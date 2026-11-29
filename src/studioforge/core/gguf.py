@@ -409,6 +409,10 @@ _QUANT_TOKEN_RE: Final = re.compile(
     r"(?<![A-Z0-9])(?:I?Q\d(?:_(?:0|1|K|S|M|L|XS|XXS|XL|NL))*|F32|F16|BF16|NVFP4|MXFP4|TQ\d_\d)"
 )
 
+#: Weight formats that name the file's quant even when another precision token
+#: follows them (that one describes the tensors left out of the FP4 pass).
+_FP4_FORMAT_LABELS: Final = frozenset({"NVFP4", "MXFP4"})
+
 # "<base>-00001-of-00005.gguf" -- llama.cpp's own split naming.
 _SHARD_RE: Final = re.compile(r"^(?P<base>.*)-(?P<index>\d{5})-of-(?P<total>\d{5})\.gguf$", re.I)
 
@@ -1171,7 +1175,18 @@ def _dominant_weight_type(tensors: Sequence[TensorInfo]) -> str | None:
 
 
 def quant_label_from_filename(path: Path | None) -> str | None:
-    """Longest whitelisted quant token in the filename, or None."""
+    """Last whitelisted quant token in the filename, or None.
+
+    The quant is the file's suffix, so the rightmost token wins. A model name
+    can carry its own precision token ahead of it -- a finetune of a BF16
+    checkpoint such as ``...-E4B-BF16-heretic-3.Q8_0.gguf`` -- and picking the
+    longest token instead labelled that file (and its Q2_K/Q6_K/f16 siblings)
+    "BF16", so a ``--quant Q8_0`` download could not select it.
+
+    One exception: an FP4 format token (NVFP4, MXFP4) is the quant wherever it
+    sits, because publishers append the precision of the remaining tensors
+    after it (llmfan46's ``...-NVFP4-BF16.gguf`` and ``...-NVFP4-Q8_0.gguf``).
+    """
     if path is None:
         return None
     stem = Path(path).name.upper()
@@ -1184,7 +1199,8 @@ def quant_label_from_filename(path: Path | None) -> str | None:
     ]
     if not candidates:
         return None
-    return max(candidates, key=len)
+    fp4 = [label for label in candidates if label in _FP4_FORMAT_LABELS]
+    return (fp4 or candidates)[-1]
 
 
 # ---------------------------------------------------------------------------

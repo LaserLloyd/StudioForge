@@ -1003,6 +1003,19 @@ def test_quant_label_reads_file_type_from_kv() -> None:
         ("mmproj-model-BF16.gguf", "BF16"),
         ("Behemoth-123B-IQ3_M-00001-of-00002.gguf", "IQ3_M"),
         ("qwen3-embedding-8b-q4_k_m.gguf", "Q4_K_M"),
+        # A precision token in the model name must not beat the file's own
+        # quant suffix (bf-20261130-01: mradermacher's Nemotron Bolt repo).
+        ("NVIDIA-Nemotron-3.5-Bolt-E4B-BF16-heretic-3.Q2_K.gguf", "Q2_K"),
+        ("NVIDIA-Nemotron-3.5-Bolt-E4B-BF16-heretic-3.Q6_K.gguf", "Q6_K"),
+        ("NVIDIA-Nemotron-3.5-Bolt-E4B-BF16-heretic-3.Q8_0.gguf", "Q8_0"),
+        ("NVIDIA-Nemotron-3.5-Bolt-E4B-BF16-heretic-3.f16.gguf", "F16"),
+        ("NVIDIA-Nemotron-3.5-Bolt-E4B-BF16-heretic-3.Q3_K_L.gguf", "Q3_K_L"),
+        ("NVIDIA-Nemotron-3.5-Bolt-E4B-BF16-heretic-3.mmproj-Q8_0.gguf", "Q8_0"),
+        ("Some-F16-Merge-Q4_K_M-00001-of-00003.gguf", "Q4_K_M"),
+        # ...but an FP4 format stays the quant when the rest-precision follows.
+        ("Qwen3.8-27B-Heretic-NVFP4-BF16.gguf", "NVFP4"),
+        ("Qwen3.8-27B-Heretic-NVFP4-Q8_0.gguf", "NVFP4"),
+        ("gpt-oss-20b-MXFP4-F16.gguf", "MXFP4"),
         ("Qwen2.5-0.5B-Instruct.gguf", None),
         ("Qwen3-VL-Embedding-8B.gguf", None),
     ],

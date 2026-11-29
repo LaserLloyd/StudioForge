@@ -185,6 +185,25 @@ def test_a_repo_named_mtp_hints_every_quant_when_no_file_says_it() -> None:
     assert all(o.discriminator for o in options)
 
 
+def test_a_precision_token_in_the_model_name_does_not_relabel_every_file() -> None:
+    """bf-20261130-01: "BF16" in the model name made four files all "BF16"."""
+    stem = "NVIDIA-Nemotron-3.5-Bolt-E4B-BF16-heretic-3"
+    info = repo(
+        f"mradermacher/{stem}-GGUF",
+        [
+            gguf_file(f"{stem}.Q2_K.gguf", 4 * GB),
+            gguf_file(f"{stem}.Q6_K.gguf", 6 * GB),
+            gguf_file(f"{stem}.Q8_0.gguf", 8 * GB),
+            gguf_file(f"{stem}.f16.gguf", 15 * GB),
+            gguf_file(f"{stem}.Q4_K_M.gguf", 5 * GB),
+            gguf_file(f"{stem}.mmproj-Q8_0.gguf", 1 * GB),
+        ],
+    )
+    by_quant = {o.quant: o for o in info.logical_models()}
+    assert set(by_quant) == {"Q2_K", "Q6_K", "Q8_0", "F16", "Q4_K_M"}
+    assert by_quant["Q8_0"].files[0].filename == f"{stem}.Q8_0.gguf"
+
+
 def test_a_file_that_says_mtp_hints_only_itself() -> None:
     """Same quant twice, one with the heads: the unmarked file is the stripped one."""
     info = repo(
