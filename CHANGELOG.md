@@ -13,6 +13,10 @@ the build implements, and the `build` field on `/health` names the exact commit.
 
 ### Fixed
 
+- **A fresh install resolves dependency versions the server is tested with.** `nicegui` is capped
+  below 4 and `typer` below 0.29: with the newest releases a fresh `pip install -e .` got a panel
+  whose pages no longer render as tested and a CLI-docs generator that fails
+  (`'TyperArgument' object has no attribute 'type'`).
 - **gpt-oss multi-turn chats no longer end in HTTP 500 "does not match the expected peg-native
   format" (D82).**
   - **Cause:** under the `--reasoning-format none` default, the engine returned harmony channel

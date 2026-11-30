@@ -40,14 +40,14 @@ dependencies = [
     "pydantic-settings>=2.6",
     "pyyaml>=6.0",
     "structlog>=24.4",
-    "nicegui>=2.7",
+    "nicegui>=2.7,<4",  # 4.x changes the element tree the panel and its tests rely on
     "huggingface-hub>=0.26",
     "nvidia-ml-py>=12.560",
     "mcp>=2.3,<3",  # 2.x: mcp.server.extension (tool-call policy), mcp_types, the 2026-07-28 revision
     "pillow>=11.0",
     "psutil>=6.1",
     "pystray>=0.19",
-    "typer>=0.15",
+    "typer>=0.15,<0.29",  # 0.29 drops Parameter.type, which the generated CLI docs read
     "rich>=13.9",
     # Accounts and keys (W3): argon2id password hashes for the owner account, and
     # the self-signed certificate for `server.tls.mode: self_signed`.
