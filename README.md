@@ -188,11 +188,13 @@ Two ways to ask:
 
 - **Plain load** (`studioforge load`, `POST /models/load`) walks the context down a ladder
   (262144, 131072, 98304, 65536, and so on down to 512) until the model fits.
-- **Load at a context** (`sfctl models load-recommended`, MCP `load_recommended`) is strict. The
-  context you name is the request: you get exactly that window per slot or a refusal that says what
-  would fit instead. Agents use this when a transcript needs a specific window.
+- **Load at a context** (`sfctl models load-recommended`, MCP `load_recommended`, or
+  `POST /models/load` naming only `context_length`) is strict. The context you name is the request:
+  you get exactly that window per slot or a refusal that says what would fit instead. Agents use
+  this when a transcript needs a specific window.
 
-To see a plan without loading anything, use `sfctl models plan <model>` or the drawer in the panel.
+To see a plan without loading anything, use `sfctl models plan <model>`, the drawer in the panel, or
+`POST /models/load?dryRun=true` with the same body as the load.
 `sfctl models options <model>` prints the best context and slot count per hardware mode.
 
 ## GPU leases
@@ -419,6 +421,8 @@ Settings live in `config.yaml` in the data directory. Edit them in the panel (Ad
   `/models/unload`, the native `/completion`, `/tokenize`, `/props`, `/slots` and friends, KServe
   `/v2/health/*`, and RFC 9457 problem details on request. The old `/api/models/{id}/load` family
   keeps working with `Deprecation` headers.
+- **Migrating:** every deprecated route, lease field and error shape, with its replacement and a
+  before/after request, is in [`docs/MIGRATION.md`](docs/MIGRATION.md). None has a removal date yet.
 - **Planning:** plan bodies say how much room a load leaves (D88), cards are grouped by class rather
   than by name (D89), and a load that overruns its plan into a card's headroom is stopped with a 507
   instead of served slowly (D92).
@@ -476,6 +480,7 @@ decisions it carries are in [`CHANGELOG.md`](CHANGELOG.md).
 - [`docs/SECURITY.md`](docs/SECURITY.md), [`SECURITY.md`](SECURITY.md) and [`docs/ACCOUNTS.md`](docs/ACCOUNTS.md): scopes, TLS, audit, reporting, logins
 - [`docs/TENANTS.md`](docs/TENANTS.md): the VRAM Tenant Protocol
 - [`docs/MULTI-INSTANCE.md`](docs/MULTI-INSTANCE.md): several copies of one model under GPU leases
+- [`docs/MIGRATION.md`](docs/MIGRATION.md): moving a client off the deprecated 2.3 spellings
 - [`docs/panel.md`](docs/panel.md): every control in the panel
 - [`docs/ENGINES.md`](docs/ENGINES.md), [`docs/ENGINE-FEATURES.md`](docs/ENGINE-FEATURES.md): llama.cpp builds, hardware detection, features
 - [`docs/CATALOG.md`](docs/CATALOG.md), [`docs/BENCHMARKING.md`](docs/BENCHMARKING.md): the model catalog and the benchmarking playbook
