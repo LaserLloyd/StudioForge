@@ -10,7 +10,7 @@ Nothing here touches a GPU, a real model, the live service or its data directory
 * the library is seven invented models (made-up names, real architectures); the planner,
   the catalog and ``plan_preview`` are the real ones, so the "fits on" column and the fit bars
   are the product's own arithmetic;
-* the host RAM shown on Status is an invented figure;
+* the host RAM (Status) and the free disk space (Downloads) are invented figures;
 * "loading" a model starts no process: a fake supervisor answers after a short pause, and
   Test Chat talks to a tiny fake OpenAI-compatible child on 127.0.0.1:18199;
 * the data directory is a fresh temp folder.
@@ -53,6 +53,7 @@ def _guard(port: int) -> int:
 def build_state(data_dir: Path) -> Any:
     import studioforge.core.gpu as gpu_module
     from studioforge.config import Config
+    from studioforge.core import diskspace
     from studioforge.core.manager import ModelManager
     from studioforge.core.planner import Planner
     from studioforge.types import (
@@ -66,8 +67,11 @@ def build_state(data_dir: Path) -> Any:
         VirtualPreset,
     )
 
-    # The Status tab reads the host's RAM: show an invented figure, never the capturing box's.
+    # The Status tab reads the host's RAM and the Downloads list its disk: show invented
+    # figures, never the capturing box's.
     gpu_module.system_ram = lambda: (64 * GIB, int(18.6 * GIB))
+    diskspace._usage = lambda base: (2000 * GIB, 1588 * GIB, 412 * GIB)
+    diskspace._drive_label = lambda base: "/data"
 
     config = Config(data_dir=data_dir)
     config.models.dir = data_dir / "models"
@@ -321,7 +325,8 @@ def build_state(data_dir: Path) -> Any:
                 )
 
             self.rows = [
-                item("g1", "example-org/Harbor-30B-GGUF", "Harbor-30B-Q4_K_M.gguf", 9.6, 18.4, "running"),
+                item("g1", "example-org/Harbor-30B-GGUF", "Harbor-30B-Q4_K_M.gguf", 9.6, 18.4,
+                     "running"),
                 item("g2", "example-org/Inlet-14B-GGUF", "Inlet-14B-Q4_K_M.gguf", 0, 8.9, "queued"),
             ]
 
