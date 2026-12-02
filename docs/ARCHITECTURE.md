@@ -150,11 +150,11 @@ reach anything. How many failed probes make a gateway `wedged` is `watchdog.wedg
 ## Versions and builds
 
 StudioForge uses semantic versioning since 2.0.0. The version lives in
-`src/studioforge/__init__.py` — `2.3.0` — and is what `GET /api/version`, `GET /health`, the MCP
+`src/studioforge/__init__.py` — `2.4.0` — and is what `GET /api/version`, `GET /health`, the MCP
 `server_status` tool and `sfctl status` report; all three `pyproject.toml` files (the app,
 `packages/studioforge-companion` for `sfctl`, and `packages/studioforge-tenant`) carry the same string,
 the companion ships from the same release and carries the same version, and release tags are
-`v2.3.0`. Releases before 2.0.0 were calendar-versioned (`1.26-08-23` style); the updater reads both
+`v2.4.0`. Releases before 2.0.0 were calendar-versioned (`1.26-08-23` style); the updater reads both
 schemes, so a 1.x install sees 2.0.0 as the update it is. Check what a server is actually running with
 `curl -s <host>/api/version`. A server running a commit past its release still reports that release,
 but the `build` field beside `version` (on `/health`, `/api/version`, `/api/status`, `server_status`

@@ -99,7 +99,7 @@ SF_BACKEND=cuda-devel
 SF_MODELS=C:/Users/you/models
 SF_OWNER_PASSWORD=change-this-password
 "@ | Set-Content .env
-docker build --build-arg BACKEND=cuda --build-arg CUDA_FLAVOR=devel --build-arg VERSION=2.3.0 -t ghcr.io/laserlloyd/studioforge:2.3.0-cuda-devel ..\..
+docker build --build-arg BACKEND=cuda --build-arg CUDA_FLAVOR=devel --build-arg VERSION=2.4.0 -t ghcr.io/laserlloyd/studioforge:2.4.0-cuda-devel ..\..
 docker compose -f compose.yml -f compose.cuda.yml up -d
 docker compose ps
 curl.exe -s http://127.0.0.1:1234/health
@@ -176,7 +176,7 @@ SF_BACKEND=cuda-devel
 SF_MODELS=./models
 SF_OWNER_PASSWORD=change-this-password
 EOF
-sudo docker build --build-arg BACKEND=cuda --build-arg CUDA_FLAVOR=devel --build-arg VERSION=2.3.0 -t ghcr.io/laserlloyd/studioforge:2.3.0-cuda-devel ../..
+sudo docker build --build-arg BACKEND=cuda --build-arg CUDA_FLAVOR=devel --build-arg VERSION=2.4.0 -t ghcr.io/laserlloyd/studioforge:2.4.0-cuda-devel ../..
 sudo docker compose -f compose.yml -f compose.cuda.yml up -d
 sudo docker compose ps
 curl --retry 20 --retry-connrefused -s http://127.0.0.1:1234/health

@@ -121,7 +121,7 @@ The llama.cpp engine is **not** in the image: it is downloaded or built by the a
 - **Offline / air-gapped:** populate the volume while online, then block the network:
 
   ```bash
-  docker run --rm -v studioforge-data:/data ghcr.io/laserlloyd/studioforge:2.3.0-cuda-devel engine --update
+  docker run --rm -v studioforge-data:/data ghcr.io/laserlloyd/studioforge:2.4.0-cuda-devel engine --update
   # later, on the offline host, run the slim -cuda image against the same volume
   ```
 
@@ -231,7 +231,7 @@ kept, native Windows and Linux commands) is in [`ACCOUNTS.md`](../ACCOUNTS.md).
 ## Build it yourself
 
 ```bash
-docker build --build-arg BACKEND=cuda --build-arg VERSION=2.3.0 \
+docker build --build-arg BACKEND=cuda --build-arg VERSION=2.4.0 \
   -t ghcr.io/laserlloyd/studioforge:2.0.0-cuda .
 ```
 

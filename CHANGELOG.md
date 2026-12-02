@@ -9,10 +9,18 @@ the decisions each one carries rather than repeating them.
 To see what a running server includes, ask it: `GET /api/capabilities` lists every decision number
 the build implements, and the `build` field on `/health` names the exact commit.
 
-## Unreleased (dev)
+## 2.4.0
 
 ### Fixed
 
+- **A load that runs over its plan into a card's headroom is stopped, not served (D92).** When the
+  measured VRAM exceeds the plan by more than the 5% bar and leaves a planned card below its
+  headroom, the load is unloaded and answered `507 insufficient_vram` (`details.reason:
+  post_load_overrun`) with the numbers and a hint to drop one parallel slot. Before, it was served and an over-full card
+  could slow it to a crawl without any error. `planner.post_load_headroom_check: false` restores the
+  old warn-and-serve behaviour.
+- A GGUF file is labelled by its last quant token, so a model whose name carries its own precision
+  (`...-BF16-...Q8_0.gguf`) is labelled `Q8_0` and `--quant Q8_0` finds it.
 - **A fresh install resolves dependency versions the server is tested with.** `nicegui` is capped
   below 4 and `typer` below 0.29: with the newest releases a fresh `pip install -e .` got a panel
   whose pages no longer render as tested and a CLI-docs generator that fails
@@ -79,6 +87,11 @@ the build implements, and the `build` field on `/health` names the exact commit.
   /api/leases/{id}` renews; `lease_id` on the load routes binds a load to a lease you hold;
   `devices: "auto"` takes `count`.
 - D85: a no-GPU staging mode for development (`engine.stub` with the fake GPU probe).
+- D91: several instances of one model under GPU leases (`X:2`, `X:3`, or `X@<tag>`), each on its own
+  cards with its own context and slots; leases record the `X-SF-Client` label they were taken with.
+  See [`docs/MULTI-INSTANCE.md`](docs/MULTI-INSTANCE.md).
+- Every 401, 403 or 429 from the auth layer is logged as `auth refused` with the code, peer, path and
+  client label (never the credential), at most one line per address and code every 10 s.
 
 ### Changed
 
@@ -100,6 +113,8 @@ the build implements, and the `build` field on `/health` names the exact commit.
   class.
 - D90: the old `/api/models/{id}/load|load-recommended|unload|plan|plan-recommended` routes carry
   `Deprecation` and `Link` headers; they keep working.
+- D91: **a second holder never replaces the first.** Leasing, or binding a load to, a model another
+  holder already holds gives you your own copy on your cards; theirs is never moved or unloaded.
 
 ## 2.3.0
 

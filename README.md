@@ -13,13 +13,13 @@ Use it when you have one or more NVIDIA GPUs, a folder of GGUF models, and sever
 them: chat apps, coding agents, an image server, a speech server. It listens on LM Studio's port
 (`1234`), so switching a client over is a host change.
 
-**Status:** v2.3.0. Windows is the reference platform and runs it daily. Linux is supported and tested
+**Status:** v2.4.0. Windows is the reference platform and runs it daily. Linux is supported and tested
 in CI, but less used. NVIDIA (CUDA) is verified on real hardware; ROCm and Vulkan builds boot but have
-not been run on AMD or Intel cards ([`docs/ENGINES.md`](docs/ENGINES.md)). Version 2.3.0 changes
-several security defaults, so read [What is new in 2.3](#what-is-new-in-23) before upgrading.
+not been run on AMD or Intel cards ([`docs/ENGINES.md`](docs/ENGINES.md)). Version 2.4.0 changes
+what releasing a GPU lease does, so read [What is new in 2.4](#what-is-new-in-24) before upgrading.
 
-The version is `2.3.0`. It is what `GET /api/version`, `GET /health`, the MCP `server_status` tool and
-`sfctl status` report, and release tags are `v2.3.0`. Releases before 2.0.0 were calendar-versioned.
+The version is `2.4.0`. It is what `GET /api/version`, `GET /health`, the MCP `server_status` tool and
+`sfctl status` report, and release tags are `v2.4.0`. Releases before 2.0.0 were calendar-versioned.
 To check what a server runs, `curl -s <host>/api/version`; to branch on behaviour, read
 `GET /api/capabilities` instead of comparing versions ([`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md#versions-and-builds)).
 
@@ -32,7 +32,7 @@ To check what a server runs, `curl -s <host>/api/version`; to branch on behaviou
 
 ## Contents
 
-[What it does](#what-it-does) · [Quick start](#quick-start) · [Architecture](#architecture) · [A request, step by step](#a-request-step-by-step) · [Loading and placement](#loading-and-placement) · [GPU leases](#gpu-leases) · [Priority tiers](#priority-tiers) · [Tenants](#tenants-sharing-the-gpus) · [Keys and auth](#keys-and-auth) · [The panel](#the-panel) · [sfctl](#the-companion-sfctl) · [MCP](#mcp-tools) · [Configuration](#configuration) · [What is new in 2.3](#what-is-new-in-23) · [Documentation](#documentation)
+[What it does](#what-it-does) · [Quick start](#quick-start) · [Architecture](#architecture) · [A request, step by step](#a-request-step-by-step) · [Loading and placement](#loading-and-placement) · [GPU leases](#gpu-leases) · [Priority tiers](#priority-tiers) · [Tenants](#tenants-sharing-the-gpus) · [Keys and auth](#keys-and-auth) · [The panel](#the-panel) · [sfctl](#the-companion-sfctl) · [MCP](#mcp-tools) · [Configuration](#configuration) · [What is new in 2.4](#what-is-new-in-24) · [Documentation](#documentation)
 
 ## What it does
 
@@ -44,7 +44,8 @@ To check what a server runs, `curl -s <host>/api/version`; to branch on behaviou
 - **Manageable by an agent.** 39 MCP tools (29 on the server, 10 on a separate watchdog) cover load, pin, download, benchmark, lease and recover.
 - **Private.** No telemetry. The only outbound requests are the ones you ask for: Hugging Face for search and downloads, GitHub for llama.cpp builds and updates.
 
-It does no inference of its own and never offloads to CPU. It speaks the OpenAI API, the Anthropic Messages API and the LM Studio native API; [`docs/API.md`](docs/API.md) lists which endpoints are complete, partial or refused.
+It does no inference of its own and never offloads to CPU. It speaks the OpenAI API, the Anthropic Messages API, the LM Studio native API and stock
+`llama-server`'s own routes (`/completion`, `/tokenize`, `/props`, `GET /models`, ...); [`docs/API.md`](docs/API.md) lists which endpoints are complete, partial or refused.
 
 ## Quick start
 
@@ -185,7 +186,7 @@ flowchart TD
 
 Two ways to ask:
 
-- **Plain load** (`studioforge load`, `POST /api/models/{id}/load`) walks the context down a ladder
+- **Plain load** (`studioforge load`, `POST /models/load`) walks the context down a ladder
   (262144, 131072, 98304, 65536, and so on down to 512) until the model fits.
 - **Load at a context** (`sfctl models load-recommended`, MCP `load_recommended`) is strict. The
   context you name is the request: you get exactly that window per slot or a refusal that says what
@@ -218,11 +219,11 @@ Once granted, a lease lives until it is released or goes idle:
 ```mermaid
 stateDiagram-v2
   [*] --> active: acquire
-  active --> active: touch
+  active --> active: renew
   active --> idle: quiet for half the TTL (at most 5 min)
-  idle --> active: touch
-  idle --> expiring: last quarter of the TTL
-  expiring --> active: touch
+  idle --> active: renew
+  idle --> expiring: last quarter of the TTL (at most 5 min)
+  expiring --> active: renew
   expiring --> [*]: idle sweep releases it
   active --> vacating: better tier asks, holder has a vacate_url
   vacating --> [*]: holder releases
@@ -230,8 +231,12 @@ stateDiagram-v2
   active --> [*]: DELETE /api/leases/id
 ```
 
-- The idle TTL defaults to 3600 s (`null` means until released). A holder must `touch` a long job
-  because StudioForge cannot see what the holder is doing.
+- The idle TTL defaults to 3600 s (`null` means until released). A holder must renew a long job
+  (`PATCH /api/leases/{id}`) because StudioForge cannot see what the holder is doing.
+- Releasing or expiring a lease unloads the idle models it names. Release with
+  `DELETE /api/leases/{id}?unload=false` to keep them loaded.
+- If a lease names a model another holder already holds, it gets its own copy on its own cards
+  instead of taking theirs ([`docs/MULTI-INSTANCE.md`](docs/MULTI-INSTANCE.md)).
 - A lease is never taken away. A better tier can only ask the holder to leave, once, and the holder
   has `leases.vacate_timeout_s` (180 s) to release.
 - Leases survive a StudioForge restart with their clocks, so a holder that did everything right keeps
@@ -282,7 +287,7 @@ sequenceDiagram
   T->>S: POST /api/leases (devices or "auto", priority, vacate_url)
   S-->>T: lease id
   loop while working
-    T->>S: POST /api/leases/{id}/touch
+    T->>S: PATCH /api/leases/{id} (renew)
   end
   Note over S: A better tier asks for the card
   S->>T: POST vacate_url (token header, one try)
@@ -295,8 +300,8 @@ sequenceDiagram
 ```
 
 Tenants hold `inference` keys, never `admin`. Each lease is bound to the key that created it, so one
-tenant cannot renew or release another's. Automatic placement (`devices: "auto"`) picks one card,
-fewest evictions first, and never triggers a vacate. The `packages/studioforge-tenant` SDK is a small
+tenant cannot renew or release another's. Automatic placement (`devices: "auto"`) picks one card
+(or `count` cards of one class), fewest evictions first, and never triggers a vacate. The `packages/studioforge-tenant` SDK is a small
 HTTP client for all of this. Full protocol: [`docs/TENANTS.md`](docs/TENANTS.md).
 
 ## Keys and auth
@@ -331,7 +336,9 @@ flowchart TD
 
 - Keys look like `sf-<r|i|a>-<43 characters>`. Only a SHA-256 is stored, and the token is shown once.
 - A server that would listen on the network refuses to start until an owner account or an admin key
-  exists. Once one does, every request needs a credential except the `/health` liveness probe.
+  exists. Once one does, every request needs a credential except the liveness probes (`/health`,
+  `/v2/health/live`, `/v2/health/ready`) and `GET /api/capabilities?brief=true` (turn that one off
+  with `server.public_capabilities_brief: false`).
 - Three wrong credentials from an address start a lockout that doubles up to five minutes.
 - Everything an admin does goes to an append-only audit log.
 
@@ -400,9 +407,28 @@ Settings live in `config.yaml` in the data directory. Edit them in the panel (Ad
 
 **Windows launchers.** [`launchers/`](launchers/) has double-click files: `Start StudioForge.bat`, `StudioForge Tray.bat`, `Open StudioForge GUI.bat`, `StudioForge Autostart.bat` and `Update StudioForge.bat`. To keep data outside the checkout, copy `launchers\local-env.example.bat` to the repo root as `local-env.bat` and set `SF_DATA_DIR`. ([What each does](docs/INSTALL.md#windows-launchers).)
 
-## What is new in 2.3
+## What is new in 2.4
 
-2.3.0 is a security release. The authentication changes:
+- **Releasing or expiring a lease unloads the idle models it names** (D87). Pass `?unload=false` on
+  `DELETE /api/leases/{id}` (MCP `release_gpus(unload=false)`) to keep them. `PATCH /api/leases/{id}`
+  renews a lease; `POST /api/leases/{id}/touch` still works but is deprecated.
+- **Several copies of one model** (D91): under a lease, a model can run as `X:2`, `X:3` or `X@<tag>`,
+  each with its own cards, context and slots. A second holder never replaces the first.
+  [`docs/MULTI-INSTANCE.md`](docs/MULTI-INSTANCE.md) is the contract.
+- **A superset of stock `llama-server`** (D90): `GET /models`, `POST /models/load` and
+  `/models/unload`, the native `/completion`, `/tokenize`, `/props`, `/slots` and friends, KServe
+  `/v2/health/*`, and RFC 9457 problem details on request. The old `/api/models/{id}/load` family
+  keeps working with `Deprecation` headers.
+- **Planning:** plan bodies say how much room a load leaves (D88), cards are grouped by class rather
+  than by name (D89), and a load that overruns its plan into a card's headroom is stopped with a 507
+  instead of served slowly (D92).
+- **Also:** gpt-oss multi-turn chats no longer fail with HTTP 500 (D82), every auth refusal is
+  logged as `auth refused`, and new MCP tools read and override chat templates and update the
+  engine. The full list is in [`CHANGELOG.md`](CHANGELOG.md).
+
+### 2.3
+
+2.3.0 was a security release. The authentication changes:
 
 ```mermaid
 flowchart TD
@@ -433,8 +459,7 @@ flowchart TD
   renewed only when needed, and are written under a lock. The legacy `server.api_key` has a
   16-character minimum, and support bundles mask more of the paths and peers they contain.
 - **Licence: MIT-0**, author Laser Lloyd.
-- **Also fixed:** gpt-oss multi-turn chats no longer fail with HTTP 500 (D82), and interleaved
-  streamed tool calls are no longer dropped.
+- **Also fixed:** interleaved streamed tool calls are no longer dropped.
 
 2.2.0 reorganised the panel into four tabs, 2.1.0 added `studioforge users` and `RESET_LOGIN`, and
 2.0.0 introduced scoped keys, secure-by-default binds and backend-aware engines. Every release and the
