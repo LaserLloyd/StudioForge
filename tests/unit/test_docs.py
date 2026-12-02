@@ -414,3 +414,41 @@ def test_openclaw_links_the_prefix_cache_section() -> None:
     text = (REPO_ROOT / "docs" / "OPENCLAW.md").read_text(encoding="utf-8")
     assert "OPENCLAW-LONG-CONTEXT.md" in text
     assert "§4" in text and "share a long prefix" in text
+
+
+
+def test_the_migration_doc_the_deprecation_headers_link_exists_and_covers_every_alias() -> None:
+    """Every ``Deprecation`` response links this page; a missing page is a dead end for a client."""
+    from studioforge.api.identity import DEPRECATED_ALIASES
+    from studioforge.core.leases import ALIASES_DEPRECATED_AT, LEASE_FIELD_ALIASES, MIGRATION_DOC
+
+    path = REPO_ROOT / MIGRATION_DOC
+    assert path.is_file(), f"{MIGRATION_DOC} is linked from every Deprecation header but missing"
+    text = path.read_text(encoding="utf-8")
+    assert f"Deprecation: @{ALIASES_DEPRECATED_AT}" in text
+    assert f'Link: <{MIGRATION_DOC}>; rel="deprecation"' in text
+    routes = {
+        ("POST", "/api/models/{id}/load"),
+        ("POST", "/api/models/{id}/load-recommended"),
+        ("POST", "/api/models/{id}/unload"),
+        ("GET", "/api/models/{id}/plan"),
+        ("GET", "/api/models/{id}/plan-recommended"),
+        ("POST", "/api/v1/models/load"),
+        ("POST", "/api/v1/models/unload"),
+        ("POST", "/api/leases/{id}/touch"),
+    }
+    for _method, route in routes:
+        assert route in text, f"MIGRATION.md does not name {route}"
+    # Every built-in alias pattern is one of the routes above, so a new alias
+    # cannot ship without its line in the doc (test-registered ones excluded).
+    for method, pattern in DEPRECATED_ALIASES:
+        if "test" in pattern.pattern:
+            continue
+        assert any(
+            m == method and pattern.fullmatch(r.replace("{id}", ident))
+            for m, r in routes
+            for ident in ("vendor/m-Q4_K_M", "3f9c2a7b1d04")
+        ), f"alias {method} {pattern.pattern} has no entry in MIGRATION.md"
+    for old, new in LEASE_FIELD_ALIASES.items():
+        assert f"`{old}`" in text and f"`{new}`" in text, f"lease field {old} -> {new} not mapped"
+    assert "?unload=false" in text and "PATCH /api/leases/{id}" in text
