@@ -100,7 +100,11 @@ the build implements, and the `build` field on `/health` names the exact commit.
   keeps a resident copy of a named base instead of evicting it and lists `evicted` and `adopted`;
   no other load may evict a model a lease names. 409 lease refusals keep `error.code:
   lease_conflict` and their words and add `error.studioforge.code`. `POST
-  /api/leases/{id}/touch` is a deprecated alias (`Deprecation` header).
+  /api/leases/{id}/touch` is a deprecated alias (`Deprecation` header). The deprecated routes,
+  lease fields and error envelope, each with its replacement, are listed in
+  [`docs/MIGRATION.md`](docs/MIGRATION.md); none has a removal date yet.
+- The tenant SDK (`studioforge-tenant`) renews with `PATCH /api/leases/{id}` and falls back to the
+  touch route when a pre-2.4 server answers 405.
 - D88: load-recommended prices the walk with the same measured (D51) correction as the load, and
   steps down one slot once when the real load is refused. `estimate_bytes.total` from
   plan-recommended is now the corrected total (`formula_bytes` is the old figure). Schema 11 adds

@@ -28,6 +28,7 @@ import hmac
 import logging
 from collections.abc import Awaitable, Callable, Iterable, Sequence
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from typing import Any
 
 import httpx
@@ -120,6 +121,18 @@ def _retry_after(response: httpx.Response, body: dict[str, Any]) -> float | None
     return None
 
 
+def _utc_now_iso() -> str:
+    """A ``renew_time`` value; the server stamps its own clock, so this is informative only."""
+    return datetime.now(UTC).isoformat(timespec="seconds").replace("+00:00", "Z")
+
+
+def _renewed(response: httpx.Response) -> bool | None:
+    """A renew's answer: ``True`` kept alive, ``False`` gone (404), ``None`` unknown."""
+    if response.status_code == 404:
+        return False
+    return True if response.is_success else None
+
+
 def _public(view: dict[str, Any]) -> dict[str, Any]:
     """The lease fields worth keeping in a tenant's own status: never the URL or token."""
     keep = (
@@ -204,6 +217,8 @@ class TenantClient:
             kwargs["transport"] = transport
         self._http = httpx.AsyncClient(**kwargs)
         self._features: set[str] | None = None
+        #: A pre-2.4 server answered the PATCH renew with 405: use the touch route.
+        self._renew_via_touch = False
 
     def __repr__(self) -> str:
         return (
@@ -321,14 +336,24 @@ class TenantClient:
         )
 
     async def touch(self, lease_id: str) -> bool | None:
-        """``True`` kept alive, ``False`` the lease is gone (404), ``None`` unknown."""
+        """``True`` kept alive, ``False`` the lease is gone (404), ``None`` unknown.
+
+        Renews with ``PATCH /api/leases/{id}`` (D87). A server older than 2.4 has
+        no PATCH on that path and answers 405; the client then falls back to the
+        older ``POST /api/leases/{id}/touch`` and keeps using it.
+        """
         try:
+            if not self._renew_via_touch:
+                response = await self._http.patch(
+                    f"/api/leases/{lease_id}", json={"renew_time": _utc_now_iso()}
+                )
+                if response.status_code != 405:
+                    return _renewed(response)
+                self._renew_via_touch = True
             response = await self._http.post(f"/api/leases/{lease_id}/touch")
         except httpx.HTTPError:
             return None
-        if response.status_code == 404:
-            return False
-        return True if response.is_success else None
+        return _renewed(response)
 
     async def release(self, lease_id: str) -> bool:
         """Give the card back. A 404 is success: the lease is gone, which is the point."""

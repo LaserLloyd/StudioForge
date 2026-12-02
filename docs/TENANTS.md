@@ -85,7 +85,7 @@ sequenceDiagram
   T->>S: POST /api/leases (devices or "auto", priority, vacate_url)
   S-->>T: lease id
   loop while working
-    T->>S: POST /api/leases/{id}/touch
+    T->>S: PATCH /api/leases/{id} (renew)
   end
   Note over S: a better class asks for the card
   S->>T: POST vacate_url (token header, one try)

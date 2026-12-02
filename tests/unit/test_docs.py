@@ -416,7 +416,6 @@ def test_openclaw_links_the_prefix_cache_section() -> None:
     assert "§4" in text and "share a long prefix" in text
 
 
-
 def test_the_migration_doc_the_deprecation_headers_link_exists_and_covers_every_alias() -> None:
     """Every ``Deprecation`` response links this page; a missing page is a dead end for a client."""
     from studioforge.api.identity import DEPRECATED_ALIASES

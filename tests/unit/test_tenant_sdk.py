@@ -217,9 +217,7 @@ async def test_acquire_reports_unreachable_and_unsupported_distinctly() -> None:
 
 async def test_touch_release_and_stale_release_by_family() -> None:
     server = Server()
-    server.script[("POST", "/api/leases/ab12cd34ef56/touch")] = httpx.Response(
-        200, json=lease_row()
-    )
+    server.script[("PATCH", "/api/leases/ab12cd34ef56")] = httpx.Response(200, json=lease_row())
     server.script[("DELETE", "/api/leases/ab12cd34ef56")] = httpx.Response(200, json={})
     server.script[("DELETE", "/api/leases/gone")] = httpx.Response(404, json={})
     server.script[("GET", "/api/leases")] = httpx.Response(
@@ -242,6 +240,28 @@ async def test_touch_release_and_stale_release_by_family() -> None:
         assert await tenant.release_stale() == 2
     deletes = [c.url.path for c in server.calls if c.method == "DELETE"]
     assert "/api/leases/theirs" not in deletes, "never another family's lease"
+    renew = next(c for c in server.calls if c.method == "PATCH")
+    assert set(json.loads(renew.content)) == {"renew_time"}, "the canonical renew, D87"
+    assert not any(c.url.path.endswith("/touch") for c in server.calls), "no deprecated touch"
+
+
+async def test_touch_falls_back_to_the_old_route_on_a_server_without_the_patch_renew() -> None:
+    """A pre-2.4 server has no PATCH on the lease path (405): the touch route, from then on."""
+    server = Server()
+    server.script[("PATCH", "/api/leases/ab12cd34ef56")] = httpx.Response(405)
+    server.script[("POST", "/api/leases/ab12cd34ef56/touch")] = httpx.Response(
+        200, json=lease_row()
+    )
+    async with client(server) as tenant:
+        assert await tenant.touch("ab12cd34ef56") is True
+        assert await tenant.touch("ab12cd34ef56") is True
+        assert await tenant.touch("gone") is False, "a 404 from the old route is still 'gone'"
+    assert [(c.method, c.url.path) for c in server.calls] == [
+        ("PATCH", "/api/leases/ab12cd34ef56"),
+        ("POST", "/api/leases/ab12cd34ef56/touch"),
+        ("POST", "/api/leases/ab12cd34ef56/touch"),
+        ("POST", "/api/leases/gone/touch"),
+    ]
 
 
 async def test_touch_loop_touches_on_its_cadence_and_ends_when_the_lease_is_gone() -> None:
@@ -271,7 +291,7 @@ async def test_touch_loop_touches_on_its_cadence_and_ends_when_the_lease_is_gone
 
 async def test_touch_loop_skips_a_quiet_tick_and_stops_on_the_event() -> None:
     server = Server()
-    server.script[("POST", "/api/leases/x/touch")] = httpx.Response(200, json={})
+    server.script[("PATCH", "/api/leases/x")] = httpx.Response(200, json={})
     stop = asyncio.Event()
     active = {"value": False}
     tenant = TenantClient("http://127.0.0.1:1234", "speechforge", transport=server.transport())

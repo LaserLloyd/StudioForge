@@ -91,6 +91,10 @@ flight, free the VRAM, `await client.release(request.lease_id)`. Answer within t
 
 Every call is bounded by `timeout_s` (5 s) and returns a value rather than raising.
 
+`touch` renews with `PATCH /api/leases/{id}` (StudioForge 2.4, D87). A server older than 2.4
+answers that with 405; the client then uses the older `POST /api/leases/{id}/touch` for the rest of
+its life, so one client works against both.
+
 ## How SpeechForge would adopt it
 
 SpeechForge's `lease.py` (its S3/S16) already does what this package does, in its own words. The
