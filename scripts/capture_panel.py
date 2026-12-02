@@ -78,7 +78,7 @@ class Shot:
 SHOTS = [
     Shot("panel-status", "/", wait=4.0),
     Shot("panel-models", "/?section=Models", wait=5.0),
-    Shot("panel-model-drawer", "/?section=Models&model=Qwen3-32B-Q4_K_M", wait=6.0),
+    Shot("panel-model-drawer", "/?section=Models&model=Aster-32B-Q4_K_M", wait=6.0),
     Shot(
         "panel-test-chat",
         "/?section=Test%20Chat",

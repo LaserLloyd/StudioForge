@@ -6,10 +6,11 @@
 
 Nothing here touches a GPU, a real model, the live service or its data directory:
 
-* the GPUs are a fake 2x RTX 5090 + 2x RTX 3090 rig whose "used" memory follows the fake
-  loads below;
-* the library is seven invented models; the planner, the catalog and ``plan_preview`` are
-  the real ones, so the "fits on" column and the fit bars are the product's own arithmetic;
+* the GPUs are four fake 24 GB cards whose "used" memory follows the fake loads below;
+* the library is seven invented models (made-up names, real architectures); the planner,
+  the catalog and ``plan_preview`` are the real ones, so the "fits on" column and the fit bars
+  are the product's own arithmetic;
+* the host RAM shown on Status is an invented figure;
 * "loading" a model starts no process: a fake supervisor answers after a short pause, and
   Test Chat talks to a tiny fake OpenAI-compatible child on 127.0.0.1:18199;
 * the data directory is a fresh temp folder.
@@ -50,6 +51,7 @@ def _guard(port: int) -> int:
 
 
 def build_state(data_dir: Path) -> Any:
+    import studioforge.core.gpu as gpu_module
     from studioforge.config import Config
     from studioforge.core.manager import ModelManager
     from studioforge.core.planner import Planner
@@ -64,12 +66,15 @@ def build_state(data_dir: Path) -> Any:
         VirtualPreset,
     )
 
+    # The Status tab reads the host's RAM: show an invented figure, never the capturing box's.
+    gpu_module.system_ram = lambda: (64 * GIB, int(18.6 * GIB))
+
     config = Config(data_dir=data_dir)
     config.models.dir = data_dir / "models"
     config.models.dir.mkdir(parents=True, exist_ok=True)
-    config.server.port = 18234
+    # The gateway and watchdog keep their default ports so the panel shows the base URL a
+    # user would see; the demo never binds them (only the panel and the fake child listen).
     config.gui.port = 18080
-    config.watchdog.port = 18235
     config.ensure_dirs()
 
     now = time.time()
@@ -95,20 +100,20 @@ def build_state(data_dir: Path) -> Any:
         )
 
     records = [
-        rec("Qwen3-32B-Q4_K_M", "Qwen3 32B", 19.8, "Q4_K_M", "qwen3",
+        rec("Aster-32B-Q4_K_M", "Aster 32B", 19.8, "Q4_K_M", "qwen3",
             meta("qwen3", 64, 8, 5120, 40960, 19.8, "Q4_K_M", 32), 1.2, tools=True, thinking=True),
-        rec("Llama-3.3-70B-Instruct-Q4_K_M", "Llama 3.3 70B Instruct", 42.5, "Q4_K_M", "llama",
+        rec("Basalt-70B-Instruct-Q4_K_M", "Basalt 70B Instruct", 42.5, "Q4_K_M", "llama",
             meta("llama", 80, 8, 8192, 131072, 42.5, "Q4_K_M", 70), 6, tools=True),
-        rec("Qwen3-Coder-122B-A10B-Q5_K_M", "Qwen3 Coder 122B A10B", 84.0, "Q5_K_M", "qwen3moe",
-            meta("qwen3moe", 48, 2, 3072, 262144, 84.0, "Q5_K_M", 122, 256, 8), 12, tools=True),
-        rec("Gemma-3-12B-it-Q8_0", "Gemma 3 12B it", 12.5, "Q8_0", "gemma3",
+        rec("Cirrus-Coder-80B-A6B-Q4_K_M", "Cirrus Coder 80B A6B", 46.0, "Q4_K_M", "qwen3moe",
+            meta("qwen3moe", 48, 2, 3072, 262144, 46.0, "Q4_K_M", 80, 256, 8), 12, tools=True),
+        rec("Dune-12B-Vision-Q8_0", "Dune 12B Vision", 12.5, "Q8_0", "gemma3",
             meta("gemma3", 48, 8, 3840, 131072, 12.5, "Q8_0", 12, vision=True), 20,
             vision=True),
-        rec("Mistral-Small-3.2-24B-Q6_K", "Mistral Small 3.2 24B", 19.3, "Q6_K", "mistral3",
+        rec("Ember-24B-Q6_K", "Ember 24B", 19.3, "Q6_K", "mistral3",
             meta("mistral3", 40, 8, 5120, 131072, 19.3, "Q6_K", 24), 31, tools=True),
-        rec("Llama-3.1-8B-Instruct-Q4_K_M", "Llama 3.1 8B Instruct", 4.9, "Q4_K_M", "llama",
+        rec("Fjord-8B-Instruct-Q4_K_M", "Fjord 8B Instruct", 4.9, "Q4_K_M", "llama",
             meta("llama", 32, 8, 4096, 131072, 4.9, "Q4_K_M", 8), 45, tools=True),
-        rec("Qwen3-Embedding-8B-Q8_0", "Qwen3 Embedding 8B", 8.1, "Q8_0", "qwen3",
+        rec("Grove-Embed-8B-Q8_0", "Grove Embed 8B", 8.1, "Q8_0", "qwen3",
             meta("qwen3", 36, 8, 4096, 32768, 8.1, "Q8_0", 8), 60, embedding=True),
     ]
     persona = ModelRecord(
@@ -185,10 +190,10 @@ def build_state(data_dir: Path) -> Any:
 
         def list_gpus(self) -> list[Any]:
             spec = [
-                (0, "NVIDIA GeForce RTX 5090", 31.84, (12, 0)),
-                (1, "NVIDIA GeForce RTX 5090", 31.84, (12, 0)),
-                (2, "NVIDIA GeForce RTX 3090", 24.0, (8, 6)),
-                (3, "NVIDIA GeForce RTX 3090", 24.0, (8, 6)),
+                (0, "NVIDIA GeForce RTX 4090", 23.99, (8, 9)),
+                (1, "NVIDIA GeForce RTX 4090", 23.99, (8, 9)),
+                (2, "NVIDIA GeForce RTX 4090", 23.99, (8, 9)),
+                (3, "NVIDIA GeForce RTX 4090", 23.99, (8, 9)),
             ]
             out = []
             for index, name, total_gib, cc in spec:
@@ -316,8 +321,8 @@ def build_state(data_dir: Path) -> Any:
                 )
 
             self.rows = [
-                item("g1", "bartowski/GLM-4.5-Air-GGUF", "GLM-4.5-Air-Q4_K_M.gguf", 31.2, 68.4, "running"),
-                item("g2", "unsloth/gemma-3-27b-it-GGUF", "gemma-3-27b-it-Q4_K_M.gguf", 0, 16.5, "queued"),
+                item("g1", "example-org/Harbor-30B-GGUF", "Harbor-30B-Q4_K_M.gguf", 9.6, 18.4, "running"),
+                item("g2", "example-org/Inlet-14B-GGUF", "Inlet-14B-Q4_K_M.gguf", 0, 8.9, "queued"),
             ]
 
         def active(self) -> list[Any]:
@@ -330,7 +335,7 @@ def build_state(data_dir: Path) -> Any:
             return next((r.status for r in self.rows if r.group_id == group_id), "queued")
 
         def queued_remaining_bytes(self) -> int:
-            return int(53.7 * GIB)
+            return int(17.7 * GIB)
 
         async def enqueue(self, option: Any) -> str:
             return "demo"
