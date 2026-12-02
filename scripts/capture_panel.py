@@ -34,7 +34,7 @@ OUT = ROOT / "docs" / "screenshots" / "readme"
 DEBUG_PORT = 18222
 ALLOWED_PORTS = range(18080, 18200)
 MAX_BYTES = 400 * 1024
-SIZE = (1440, 900)
+SIZE = (1600, 1000)  # wide enough for four GPU cards in one row and the loaded models
 
 CHROME_CANDIDATES = (
     r"C:\Program Files\Google\Chrome\Application\chrome.exe",
