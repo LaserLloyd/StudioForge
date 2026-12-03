@@ -540,6 +540,15 @@
       "surface": "api"
     },
     {
+      "code": "local_only_setting",
+      "docs": "errors/local_only_setting",
+      "error_type": "invalid_request_error",
+      "fix": "Edit config.yaml on the server's own machine (`studioforge config` prints its path) and restart, or send the change from that machine with an owner sign-in or an admin-scope key. The MCP tools, the watchdog and the MCP PIN never change it.",
+      "http_status": 403,
+      "message": "Refusing this change (nothing was saved): {keys} can only be changed from this machine with an admin credential.",
+      "surface": "api"
+    },
+    {
       "code": "method_not_allowed",
       "docs": "errors/method_not_allowed",
       "error_type": "invalid_request_error",

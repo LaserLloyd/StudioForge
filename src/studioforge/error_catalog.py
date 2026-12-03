@@ -108,6 +108,16 @@ _ENTRIES: tuple[ErrorEntry, ...] = (
         "callers.",
     ),
     _e(
+        "local_only_setting",
+        403,
+        _INVALID,
+        "Refusing this change (nothing was saved): {keys} can only be changed from this machine "
+        "with an admin credential.",
+        "Edit config.yaml on the server's own machine (`studioforge config` prints its path) and "
+        "restart, or send the change from that machine with an owner sign-in or an admin-scope "
+        "key. The MCP tools, the watchdog and the MCP PIN never change it.",
+    ),
+    _e(
         "cross_site_control_channel",
         403,
         _INVALID,

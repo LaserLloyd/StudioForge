@@ -34,7 +34,7 @@ from pathlib import Path
 from typing import Any
 
 from studioforge.authkeys import is_loopback_host, snapshot_path
-from studioforge.config import Config
+from studioforge.config import MIN_PASSWORD_LENGTH_DEFAULT, Config
 from studioforge.secure_files import is_owner_only
 from studioforge.tlsutil import scheme_for
 
@@ -562,6 +562,19 @@ def _check_auth(report: DoctorReport, config: Config, accounts: Any) -> None:
             "mcp.pin is set. It is deprecated and grants admin on the MCP endpoints.",
             "Give agents a scoped key instead (`studioforge keys create --scope admin`), then "
             "clear mcp.pin.",
+        )
+    minimum = config.server.min_password_length
+    if minimum < MIN_PASSWORD_LENGTH_DEFAULT:
+        report.add(
+            "auth.short_password_minimum",
+            "warn",
+            "Authentication",
+            f"server.min_password_length is {minimum} (the default is "
+            f"{MIN_PASSWORD_LENGTH_DEFAULT}), so new account passwords may be that short. Short "
+            "passwords are acceptable only when the server is not reachable from outside a "
+            "trusted network.",
+            f"Set server.min_password_length back to {MIN_PASSWORD_LENGTH_DEFAULT} or more in "
+            "config.yaml unless every listener stays on a network you trust.",
         )
     if any(origin.strip() == "*" for origin in config.server.cors_origins):
         report.add(

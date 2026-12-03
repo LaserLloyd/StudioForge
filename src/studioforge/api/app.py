@@ -826,7 +826,11 @@ def build_state(config: Config, *, version: str = __version__) -> Any:
     state.db = db  # type: ignore[attr-defined]
     # Who may call this server (owner account, scoped keys) and the append-only
     # record of what they changed.
-    state.accounts = AccountStore(db, config.data_dir)  # type: ignore[attr-defined]
+    # The password minimum is read from the live config on every check, so a
+    # saved server.min_password_length applies without a restart.
+    state.accounts = AccountStore(  # type: ignore[attr-defined]
+        db, config.data_dir, min_password_length=lambda: config.server.min_password_length
+    )
     state.metrics = GatewayMetrics()  # type: ignore[attr-defined]
     state.audit = AuditLog(  # type: ignore[attr-defined]
         config.logs_dir,

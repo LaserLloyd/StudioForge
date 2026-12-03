@@ -34,6 +34,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Protocol
 
+from studioforge.config import MIN_PASSWORD_LENGTH_DEFAULT
 from studioforge.core.integrations import build_snippets
 
 __all__ = [
@@ -191,6 +192,15 @@ class SetupWizard:
         self._say(f"[{n}/8] {title}: {status}" + (f" - {detail}" if detail else ""))
         return result
 
+    def _password_minimum(self) -> int:
+        """``server.min_password_length`` as the services see it, for the prompt.
+
+        The account store enforces it; this only words the question. Services
+        without the method (test doubles) get the default.
+        """
+        probe = getattr(self.services, "password_minimum", None)
+        return int(probe()) if callable(probe) else MIN_PASSWORD_LENGTH_DEFAULT
+
     def _guard(self, n: int, key: str, title: str, work: Callable[[], StepResult]) -> StepResult:
         try:
             return work()
@@ -229,7 +239,9 @@ class SetupWizard:
         if self.prompter is not None:
             username = username or self.prompter.ask("Owner username", "owner")
             if not password:
-                password = self.prompter.ask("Owner password (10+ characters)", secret=True)
+                password = self.prompter.ask(
+                    f"Owner password ({self._password_minimum()}+ characters)", secret=True
+                )
         if not username or not password:
             if opts.exposure == "lan":
                 raise ValueError(
@@ -547,7 +559,12 @@ class LiveServices:
 
         db = Database(self.config.db_path)
         db.migrate_with_recovery()
-        return db, AccountStore(db, self.config.data_dir)
+        return db, AccountStore(
+            db, self.config.data_dir, min_password_length=self.config.server.min_password_length
+        )
+
+    def password_minimum(self) -> int:
+        return int(self.config.server.min_password_length)
 
     @property
     def client(self) -> Any:

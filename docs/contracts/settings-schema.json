@@ -1,5 +1,5 @@
 {
-  "count": 121,
+  "count": 122,
   "env_nested_delimiter": "__",
   "env_prefix": "SF_",
   "levels": [
@@ -233,6 +233,23 @@
       "secret": false,
       "section": "server",
       "type": "bool"
+    },
+    {
+      "choices": null,
+      "constraints": {
+        "ge": 4,
+        "le": 128
+      },
+      "default": 10,
+      "description": "Shortest password a new account password may have (4-128; existing passwords are not re-checked, API keys keep their 16-character minimum). Below 10 only for a server nobody outside a trusted network can reach: `studioforge doctor` warns, and a running server takes a change only from this machine with an admin credential, so set it here.",
+      "env": "SF_SERVER__MIN_PASSWORD_LENGTH",
+      "key": "server.min_password_length",
+      "label": "Min password length",
+      "level": "advanced",
+      "restart_required": false,
+      "secret": false,
+      "section": "server",
+      "type": "int"
     },
     {
       "choices": null,

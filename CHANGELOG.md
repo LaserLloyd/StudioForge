@@ -35,6 +35,14 @@ the build implements, and the `build` field on `/health` names the exact commit.
 - Download progress rows carry `sha256` and `verified` (`"sha256"`, `"length-only"`, or `null` until
   the file is finished), so a remote caller can see whether a file was hash-checked. `verified` is
   stored with the row (database migration 014) and survives a restart.
+- **`server.min_password_length`** (default 10, range 4 to 128): the shortest password a new
+  account password may have, read by account creation and password changes everywhere (API, CLI
+  `users create|passwd`, the panel's Accounts & keys page, the setup wizard, `RESET_LOGIN`) and in
+  their prompts and messages. Existing passwords are not re-checked and API keys keep their
+  16-character minimum. Below 10 is meant only for a server nobody outside a trusted network can
+  reach: `studioforge doctor` warns (`auth.short_password_minimum`), and a running server accepts a
+  change only from this machine with an admin credential; the MCP `set_config` tools, the watchdog
+  and the MCP PIN get `403 local_only_setting`. Unchanged behaviour at the default.
 
 ### Changed
 

@@ -149,6 +149,31 @@ def viewer_actor() -> str:
     return str(actor) if actor else "panel"
 
 
+def viewer_is_local_admin(ctx: GuiContext) -> bool:
+    """A viewer on this machine who signed in with an admin credential.
+
+    The panel's side of :func:`studioforge.api.auth.is_local_admin_caller`, for
+    the local-only settings: the browser is on this machine (loopback peer,
+    ``Host`` naming this server, not ``server.behind_proxy``) and the sign-in
+    gate identified an owner, an admin key or ``server.api_key``. An open
+    install has no sign-in, so there the setting is changed in ``config.yaml``.
+    """
+    if viewer_actor() == "panel":
+        return False
+    from studioforge.api.auth import _is_loopback, host_header_trusted
+
+    host = viewer_host()
+    if not host:
+        return True
+    if getattr(ctx.config.server, "behind_proxy", False) or not _is_loopback(host):
+        return False
+    try:
+        request = ui.context.client.request
+    except (RuntimeError, AttributeError):
+        return True
+    return host_header_trusted(request, ctx.config)
+
+
 def viewer_may_change_box(ctx: GuiContext) -> bool:
     """Whether the current viewer passes the D32 rule.
 
@@ -293,6 +318,19 @@ async def apply_config_updates(ctx: GuiContext, updates: dict[str, Any]) -> dict
     # setting goes through, so a remote viewer on an open install cannot set
     # server.api_key and lock the owner out whichever button they found.
     require_local_admin(ctx, "change a setting")
+    # The route trusts an in-process call, so the panel applies the local-only
+    # rule (server.min_password_length) to its viewer here.
+    from studioforge.config import LOCAL_ONLY_NOTE, local_only_keys_in
+
+    local_only = local_only_keys_in(updates, ctx.config)
+    if local_only and not viewer_is_local_admin(ctx):
+        log.warning("gui action refused: local-only setting", keys=local_only)
+        raise StudioForgeError(
+            f"{', '.join(local_only)} cannot be changed from here: " + LOCAL_ONLY_NOTE,
+            code="local_only_setting",
+            status_code=403,
+            details={"keys": local_only},
+        )
     from studioforge.api.mgmt_routes import set_config
 
     payload = await set_config(api_request(ctx), updates)

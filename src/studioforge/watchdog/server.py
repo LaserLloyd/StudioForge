@@ -93,6 +93,7 @@ from studioforge.config import (
     Config,
     apply_overrides,
     find_config_path,
+    refuse_local_only_writes,
     refuse_secret_writes,
     resolve_data_dir,
 )
@@ -2185,6 +2186,8 @@ def build_watchdog_mcp(watchdog: Watchdog, access: _Access | None = None) -> MCP
                 raw = {k: v for k, v in raw.items() if k != "data_dir"}
                 merged = _set_dotted(raw, updates, reference=Config().to_yaml_dict())
                 refuse_secret_writes(raw, merged)
+                # Never from the watchdog, recovery or not: see LOCAL_ONLY_CONFIG_PATHS.
+                refuse_local_only_writes(raw, merged, local_admin=False)
                 updated = Config(
                     data_dir=resolve_data_dir(watchdog.config_path, explicit=True), **merged
                 )

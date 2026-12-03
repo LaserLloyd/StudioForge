@@ -45,6 +45,7 @@ from studioforge.authkeys import (
     looks_like_key,
     write_snapshot,
 )
+from studioforge.config import MIN_PASSWORD_LENGTH_DEFAULT
 from studioforge.db import Database
 from studioforge.errors import AuthError, BadRequestError
 from studioforge.logging import get_logger
@@ -67,8 +68,10 @@ LOCAL_CLI_KEY_FILE = "cli.key"
 #: The constant ``prefix`` of the ``legacy`` mirror: no plaintext character of the config key.
 LEGACY_KEY_PREFIX = "legacy"
 
-#: Long enough that argon2id's cost is the weak point, not the password.
-MIN_PASSWORD_LENGTH = 10
+#: Long enough that argon2id's cost is the weak point, not the password. The
+#: default of ``server.min_password_length``; an :class:`AccountStore` built
+#: without that setting enforces this.
+MIN_PASSWORD_LENGTH = MIN_PASSWORD_LENGTH_DEFAULT
 
 #: ``last_used_at`` is written at most this often per key: a busy inference
 #: client would otherwise turn every request into a database write.
@@ -134,7 +137,11 @@ class AccountStore:
         *,
         secrets: SecretStore | None = None,
         clock: Callable[[], float] = time.time,
+        min_password_length: int | Callable[[], int] = MIN_PASSWORD_LENGTH,
     ) -> None:
+        """``min_password_length`` is ``server.min_password_length``: a number, or
+        a callable read on every check (the server passes one over its live
+        config, so a saved change applies without a restart)."""
         self.db = db
         self.data_dir = Path(data_dir)
         self.secrets = secrets or SecretStore(self.data_dir)
@@ -148,6 +155,7 @@ class AccountStore:
         #: time (:meth:`adopt_legacy_key`). Dropped on any key write here and
         #: after ``_POSTURE_TTL_S`` for a revoke made by another process (the CLI).
         self._legacy_mirror: dict[str, tuple[float, KeyRecord]] = {}
+        self._min_password_length = min_password_length
 
     # ------------------------------------------------------------------
     # Keys: create / list / revoke
@@ -546,11 +554,19 @@ class AccountStore:
         )
         return _row_to_account(rows[0]) if rows else None
 
-    @staticmethod
-    def _check_password(password: str) -> None:
-        if len(password or "") < MIN_PASSWORD_LENGTH:
+    @property
+    def min_password_length(self) -> int:
+        """The shortest password a new password may have (``server.min_password_length``)."""
+        value = self._min_password_length
+        return int(value() if callable(value) else value)
+
+    def _check_password(self, password: str) -> None:
+        # Only a password being set is measured: an existing account keeps
+        # signing in with whatever it was given under an earlier minimum.
+        minimum = self.min_password_length
+        if len(password or "") < minimum:
             raise BadRequestError(
-                f"The password must be at least {MIN_PASSWORD_LENGTH} characters.",
+                f"The password must be at least {minimum} characters.",
                 code="invalid_request",
                 param="password",
             )

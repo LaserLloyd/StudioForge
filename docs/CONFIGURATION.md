@@ -24,6 +24,7 @@ Ways to change a key:
 | `server.allowed_hosts` | `[]` | Extra `Host` header values accepted as this machine, besides loopback names and the hosts of `server.cors_origins` |
 | `server.cors_origins` | `[]` | Browser origins allowed to call the API |
 | `server.api_key` | unset | Deprecated single admin key. Prefer `studioforge keys create` |
+| `server.min_password_length` | `10` | Shortest new account password (4 to 128). Below 10 only for a server no one outside a trusted network can reach; `studioforge doctor` warns. A running server accepts a change only from this machine with an admin credential, so set it in `config.yaml` |
 | `mcp.enabled`, `mcp.path` | `true`, `/mcp` | The MCP endpoint on the gateway |
 | `models.dir`, `models.extra_dirs` | unset, `[]` | The GGUF library, indexed in place |
 | `models.default_model` | unset | What the model name `local-model` (also `default`, `auto`, `current`) resolves to |

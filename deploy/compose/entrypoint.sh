@@ -155,7 +155,9 @@ PY
             if studioforge users create "$OWNER_USER" --password-env SF_OWNER_PASSWORD; then
                 log "created the owner account '${OWNER_USER}' from SF_OWNER_PASSWORD (sign in on the panel)"
             else
-                log "ERROR: could not create the owner account from SF_OWNER_PASSWORD (10+ characters?)"
+                # The CLI enforces server.min_password_length from the volume's
+                # config.yaml (10 by default) and printed the reason above.
+                log "ERROR: could not create the owner account from SF_OWNER_PASSWORD (shorter than server.min_password_length, 10 by default?)"
                 exit 1
             fi
         else

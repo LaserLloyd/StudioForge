@@ -19,8 +19,9 @@ impossible to trigger over the network, which a "reset" endpoint could never pro
 **Why it cannot replay.** The file is deleted *before* anything is changed. If it
 cannot be deleted (a read-only volume, an editor holding it open on Windows) the
 reset is refused rather than applied, so a sentinel that survives a start never
-resets anything twice. A rejected reset (password under ten characters) still
-consumes the file; the log line says why and the file is simply written again.
+resets anything twice. A rejected reset (a password shorter than
+``server.min_password_length``, 10 by default) still consumes the file; the log
+line says why and the file is simply written again.
 
 The password never reaches a log line, a console line or an exception message.
 """

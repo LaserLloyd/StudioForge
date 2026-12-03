@@ -530,7 +530,9 @@ def _store(config: Any) -> tuple[Any, Any]:
 
     db = Database(config.db_path)
     db.migrate_with_recovery()
-    return db, AccountStore(db, config.data_dir)
+    return db, AccountStore(
+        db, config.data_dir, min_password_length=config.server.min_password_length
+    )
 
 
 @keys_app.command("create")
@@ -663,7 +665,9 @@ def users_create_cmd(
     db, store = _store(config)
     try:
         password = _read_password(
-            password_env=password_env, from_stdin=password_stdin, prompt="Password (10+ characters)"
+            password_env=password_env,
+            from_stdin=password_stdin,
+            prompt=f"Password ({store.min_password_length}+ characters)",
         )
         account = store.create_account(username, password)
     except CliError as exc:
@@ -688,7 +692,9 @@ def users_passwd_cmd(
     db, store = _store(config)
     try:
         password = _read_password(
-            password_env=password_env, from_stdin=password_stdin, prompt="New password"
+            password_env=password_env,
+            from_stdin=password_stdin,
+            prompt=f"New password ({store.min_password_length}+ characters)",
         )
         account = store.set_password(username, password)
     except CliError as exc:

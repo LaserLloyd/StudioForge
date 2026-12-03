@@ -2,8 +2,8 @@
 
 How to manage panel logins and API keys from a terminal, and how to get back in when you are locked out. The rules behind them (scopes, bind rule, lockout) are in [`SECURITY.md`](SECURITY.md).
 
-The control panel signs in with an **owner account** (username and password, 10+ characters; the
-first account is the owner, later ones are `admin`). Programs use **API keys** instead. Both are
+The control panel signs in with an **owner account** (username and password, at least 10 characters by
+default (`server.min_password_length`); the first account is the owner, later ones are `admin`). Programs use **API keys** instead. Both are
 managed from a terminal, and a forgotten password never needs a reinstall.
 
 Every command below prints one line first, on stderr, saying which data directory and database it
@@ -81,7 +81,7 @@ cannot run again.
 | --- | --- |
 | *(empty)* | the owner gets a generated password, written to `RESET_LOGIN.password` in the same folder (owner-only, never logged) |
 | `alice` | the same for the account `alice` (created if it does not exist) |
-| `alice:a-new-long-password` | that password, for `alice` (split at the first colon; 10+ characters; no leading or trailing spaces) |
+| `alice:a-new-long-password` | that password, for `alice` (split at the first colon; at least 10 characters by default (`server.min_password_length`); no leading or trailing spaces) |
 
 ```powershell
 # Windows: stop StudioForge (tray: Quit), then

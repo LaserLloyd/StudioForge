@@ -449,6 +449,34 @@ def is_admin_caller(request: Any, config: Config) -> bool:
     return bool(candidate and _matches(candidate, str(pin)))
 
 
+def is_local_admin_caller(request: Any, config: Config) -> bool:
+    """A caller on this machine that ALSO presented an admin credential.
+
+    Stricter than :func:`is_admin_caller`, for the settings in
+    :data:`studioforge.config.LOCAL_ONLY_CONFIG_PATHS` (keys that weaken a
+    security floor): the D32 shortcuts do not count. A credential alone is not
+    enough -- the caller must be :func:`trusted_local_request` (loopback, not a
+    cross-site page, a ``Host`` naming this server, not ``behind_proxy``) -- and
+    being local is not enough either: it needs an owner session, an admin-scope
+    key or ``server.api_key``. The MCP PIN never counts.
+
+    An in-process call (no peer at all: the panel, which checks its own viewer
+    with :func:`studioforge.gui.tabs.viewer_is_local_admin` before calling the
+    route) is trusted the way :func:`is_local_request` trusts it.
+    """
+    client = getattr(request, "client", None)
+    if not getattr(client, "host", None):
+        return True
+    if not trusted_local_request(request, config):
+        return False
+    established = principal_of(request)
+    return bool(
+        established is not None
+        and established.kind in {"key", "legacy", "owner"}
+        and established.allows("admin")
+    )
+
+
 def require_admin_action(request: Request, config: Config, action: str) -> None:
     """D32 for an admin action the path-based middleware cannot see (D48).
 

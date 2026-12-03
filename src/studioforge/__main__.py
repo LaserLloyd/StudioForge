@@ -132,7 +132,14 @@ def _apply_login_reset(config: Config) -> None:
         db = Database(config.db_path)
         try:
             db.migrate_with_recovery()
-            result = apply_sentinel(config.data_dir, AccountStore(db, config.data_dir))
+            result = apply_sentinel(
+                config.data_dir,
+                AccountStore(
+                    db,
+                    config.data_dir,
+                    min_password_length=config.server.min_password_length,
+                ),
+            )
         finally:
             db.close()
     except Exception as exc:  # noqa: BLE001 - recovery must never be the reason a boot fails

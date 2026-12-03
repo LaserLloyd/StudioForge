@@ -17,6 +17,7 @@ surfaces and hand edits round-trip through the same file. The file lives
 from __future__ import annotations
 
 import contextlib
+import copy
 import dataclasses
 import hashlib
 import json
@@ -244,6 +245,13 @@ class TlsConfig(BaseModel):
         return self
 
 
+#: ``server.min_password_length``: the default (the floor every release before
+#: this setting enforced) and the range a configured value must stay in.
+MIN_PASSWORD_LENGTH_DEFAULT = 10
+MIN_PASSWORD_LENGTH_FLOOR = 4
+MIN_PASSWORD_LENGTH_CEILING = 128
+
+
 class ServerConfig(BaseModel):
     #: Address the OpenAI-compatible gateway (/v1, /api, /mcp) binds to. The
     #: default is loopback: nothing is reachable from the network until you
@@ -294,6 +302,19 @@ class ServerConfig(BaseModel):
     #: names, decision numbers) without a key. The full report stays ``read``
     #: scope. Off makes the brief form need a key like the rest.
     public_capabilities_brief: bool = True
+    #: Shortest password a NEW owner/admin account password may have: account
+    #: creation and password changes (API, CLI, panel, setup wizard, the
+    #: ``RESET_LOGIN`` file). Existing passwords are never re-checked, and API
+    #: keys keep their own 16-character minimum. Below the default of 10 is a
+    #: deliberate weakening for a server nobody outside a trusted network can
+    #: reach: ``studioforge doctor`` warns about it, and the running server
+    #: accepts a change only from this machine with an admin credential
+    #: (:data:`LOCAL_ONLY_CONFIG_PATHS`), so set it in ``config.yaml``.
+    min_password_length: int = Field(
+        default=MIN_PASSWORD_LENGTH_DEFAULT,
+        ge=MIN_PASSWORD_LENGTH_FLOOR,
+        le=MIN_PASSWORD_LENGTH_CEILING,
+    )
 
     @model_validator(mode="after")
     def _no_credentialed_wildcard_cors(self) -> ServerConfig:
@@ -1733,6 +1754,66 @@ def refuse_secret_writes(before: dict[str, Any], after: dict[str, Any]) -> None:
             )
 
 
+#: Keys that weaken a security floor. A running server accepts a change to one
+#: only from a caller on this machine holding an admin credential (an owner
+#: session or an admin-scope key): ``PATCH /api/config`` checks the caller, the
+#: panel checks its viewer, and every other write surface (the MCP ``set_config``
+#: tools, the watchdog's on-disk editor) refuses it outright. ``config.yaml`` is
+#: the way in for everything else -- whoever can edit that file owns the box.
+LOCAL_ONLY_CONFIG_PATHS: tuple[tuple[str, str], ...] = (("server", "min_password_length"),)
+
+LOCAL_ONLY_NOTE = (
+    "it lowers or raises a security floor, so a running server accepts it only from this "
+    "machine with an admin credential (an owner sign-in or an admin-scope key), never "
+    "from the network, the MCP PIN or the watchdog. Edit config.yaml on the box "
+    "(`studioforge config` prints its path) and restart, or send the change from this "
+    "machine with an admin key."
+)
+
+
+def changed_local_only_keys(before: dict[str, Any], after: dict[str, Any]) -> list[str]:
+    """Dotted :data:`LOCAL_ONLY_CONFIG_PATHS` whose value differs between two config trees."""
+    changed: list[str] = []
+    for section, key in LOCAL_ONLY_CONFIG_PATHS:
+        old_section = before.get(section)
+        new_section = after.get(section)
+        old = old_section.get(key) if isinstance(old_section, dict) else None
+        new = new_section.get(key) if isinstance(new_section, dict) else None
+        if new != old:
+            changed.append(f"{section}.{key}")
+    return changed
+
+
+def local_only_keys_in(updates: dict[str, Any], config: Config) -> list[str]:
+    """The local-only keys an update would change, for a caller deciding before it applies."""
+    before = config.to_yaml_dict()
+    return changed_local_only_keys(before, _merge_dotted(before, updates))
+
+
+def refuse_local_only_writes(
+    before: dict[str, Any], after: dict[str, Any], *, local_admin: bool
+) -> None:
+    """Refuse a change to a :data:`LOCAL_ONLY_CONFIG_PATHS` key unless ``local_admin``.
+
+    Run on the MERGED tree like :func:`refuse_secret_writes`, so the dotted and
+    the section form are held to the same rule. Only a value that changes
+    counts: sending a whole section back unchanged still saves.
+    """
+    if local_admin:
+        return
+    changed = changed_local_only_keys(before, after)
+    if not changed:
+        return
+    keys = ", ".join(changed)
+    raise AuthError(
+        f"Refusing this change (nothing was saved): {keys} cannot be changed this way; "
+        + LOCAL_ONLY_NOTE,
+        code="local_only_setting",
+        status_code=403,
+        details={"keys": changed},
+    )
+
+
 def refuse_new_exposure(before: Config, after: Config, accounts: Any = None) -> None:
     """The start-time bind rule, applied to a config edit before it is saved.
 
@@ -1796,6 +1877,8 @@ LIVE_SERVER_FIELDS: tuple[str, ...] = (
     "allowed_hosts",
     "identity_headers",
     "public_capabilities_brief",
+    # The account store reads it on every password check (``api/app.py``).
+    "min_password_length",
 )
 
 
@@ -1812,17 +1895,41 @@ def apply_live(config: Config, updated: Config) -> None:
         setattr(config.server, field, getattr(updated.server, field))
 
 
-def apply_overrides(config: Config, updates: dict[str, Any], *, accounts: Any = None) -> Config:
+def apply_overrides(
+    config: Config, updates: dict[str, Any], *, accounts: Any = None, local_admin: bool = False
+) -> Config:
     """Apply dotted-path updates (``"models.default_ctx": 4096``) and validate.
 
     Returns a NEW validated Config; the caller decides whether to persist. Used
     by both the GUI/MCP ``set_config`` and the watchdog's on-disk editor, so
     validation lives in exactly one place -- including the credential rules
-    (:func:`refuse_secret_writes`) and the bind rule (:func:`refuse_new_exposure`,
-    which consults ``accounts`` for an owner account or admin key).
+    (:func:`refuse_secret_writes`), the bind rule (:func:`refuse_new_exposure`,
+    which consults ``accounts`` for an owner account or admin key) and the
+    local-only keys (:func:`refuse_local_only_writes`): ``local_admin`` is the
+    caller's statement that it verified a caller on this machine with an admin
+    credential; it defaults to False, so a surface that does not check refuses.
     """
     before = config.to_yaml_dict()
-    data = config.to_yaml_dict()
+    data = _merge_dotted(before, updates)
+    refuse_secret_writes(before, data)
+    refuse_local_only_writes(before, data, local_admin=local_admin)
+    try:
+        # data_dir is not in the dump (never persisted); carry it over or the
+        # new object -- and its save() -- lands in the default data directory.
+        updated = Config(data_dir=config.data_dir, **data)
+    except Exception as exc:
+        raise ConfigError(
+            f"invalid config update (nothing was saved): {explain_validation_error(exc)}"
+        ) from exc
+    refuse_new_exposure(config, updated, accounts)
+    updated.source_path = config.source_path
+    _register_secrets(updated)
+    return updated
+
+
+def _merge_dotted(base: dict[str, Any], updates: dict[str, Any]) -> dict[str, Any]:
+    """A deep copy of ``base`` with dotted-path ``updates`` applied; unknown keys raise."""
+    data = copy.deepcopy(base)
     for dotted, value in updates.items():
         if dotted.split(".")[0] in Config.UNPERSISTED_KEYS:
             raise ConfigError(
@@ -1841,19 +1948,7 @@ def apply_overrides(config: Config, updates: dict[str, Any], *, accounts: Any = 
         if not isinstance(cursor, dict) or leaf not in cursor:
             raise ConfigError(f"unknown config key: {dotted}")
         cursor[leaf] = value
-    refuse_secret_writes(before, data)
-    try:
-        # data_dir is not in the dump (never persisted); carry it over or the
-        # new object -- and its save() -- lands in the default data directory.
-        updated = Config(data_dir=config.data_dir, **data)
-    except Exception as exc:
-        raise ConfigError(
-            f"invalid config update (nothing was saved): {explain_validation_error(exc)}"
-        ) from exc
-    refuse_new_exposure(config, updated, accounts)
-    updated.source_path = config.source_path
-    _register_secrets(updated)
-    return updated
+    return data
 
 
 @dataclass

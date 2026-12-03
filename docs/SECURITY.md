@@ -154,7 +154,15 @@ address with one code are held to one line per 10 seconds and counted (`suppress
 `studioforge setup` (or `studioforge users create`, or the panel's Advanced > Accounts & keys page) creates it. The
 password is hashed with argon2id and the hash is stored through the secret store (OS keyring, else a
 `0600` file), not in `registry.sqlite3`, so a copied database carries no login material. Passwords
-must be at least 10 characters.
+must be at least 10 characters by default (`server.min_password_length`, 4 to 128). The minimum is
+checked when a password is set (account creation, a password change, `RESET_LOGIN`), never against
+existing passwords, and it never applies to API keys, which keep their own 16-character minimum.
+Lowering it below 10 is meant only for a server nobody outside a trusted network can reach:
+`studioforge doctor` (and the panel's Diagnostics) warns while it is below 10, and a running server
+accepts a change to it only through `PATCH /api/config` (or the panel) from this machine with an
+admin credential (an owner sign-in, an admin-scope key or `server.api_key`). The MCP `set_config`
+tools, the watchdog and the MCP PIN are refused with `403 local_only_setting`; otherwise edit
+`config.yaml` on the box.
 
 Accounts are managed with `studioforge users list | add | passwd | delete` (the password on
 `--password-stdin` or `--password-env`, never an argument), and a locked-out operator with access to

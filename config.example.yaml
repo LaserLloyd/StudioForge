@@ -102,6 +102,12 @@ server:
   request_timeout_s: 900.0
   identity_headers: true
   public_capabilities_brief: true
+  # Shortest password a new account password may have (4-128; existing passwords
+  # are not re-checked, API keys keep their 16-character minimum). Below 10 only
+  # for a server nobody outside a trusted network can reach: `studioforge doctor`
+  # warns, and a running server takes a change only from this machine with an
+  # admin credential, so set it here.
+  min_password_length: 10
 gui:
   enabled: true
   host: 127.0.0.1

@@ -2694,7 +2694,16 @@ async def set_config(request: Request, updates: dict[str, Any] = Body(...)) -> d
     # apply_overrides also enforces the bind rule (the next start exits 4 when a
     # network-bound service has no owner account or admin key, so such an edit is
     # refused now) and the credential rules, for dotted and section-form updates.
-    updated = apply_overrides(state.config, updates, accounts=getattr(state, "accounts", None))
+    # A local-only key (server.min_password_length) also needs a caller on this
+    # machine holding an admin credential; every other surface refuses it.
+    from studioforge.api.auth import is_local_admin_caller
+
+    updated = apply_overrides(
+        state.config,
+        updates,
+        accounts=getattr(state, "accounts", None),
+        local_admin=is_local_admin_caller(request, state.config),
+    )
     updated.save()
     changed = sorted(updates)
     needs_restart = [k for k in changed if k in RESTART_REQUIRED_KEYS]

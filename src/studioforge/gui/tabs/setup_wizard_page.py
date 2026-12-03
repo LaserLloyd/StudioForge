@@ -161,6 +161,11 @@ class PanelServices:
         accounts = getattr(self.ctx.api_state, "accounts", None)
         return bool(accounts is not None and accounts.has_owner())
 
+    def password_minimum(self) -> int:
+        accounts = getattr(self.ctx.api_state, "accounts", None)
+        found = getattr(accounts, "min_password_length", None)
+        return int(found) if found is not None else int(self.ctx.config.server.min_password_length)
+
     def create_owner(self, username: str, password: str) -> None:
         account = self._accounts().create_account(username, password)
         self._audit("panel.account.create", f"{account.username} ({account.role})")
@@ -497,7 +502,9 @@ class WizardPage:
                 'dense outlined autocomplete="off"'
             )
             password = ui.input(
-                "Password (at least 10 characters)", password=True, password_toggle_button=True
+                f"Password (at least {self.services.password_minimum()} characters)",
+                password=True,
+                password_toggle_button=True,
             ).props('dense outlined autocomplete="new-password"')
             again = ui.input("Type the password again", password=True).props(
                 'dense outlined autocomplete="new-password"'
