@@ -95,16 +95,16 @@ There is also [a write-up](https://www.laserlloyd.com/projects/studioforge-gpu-o
 
 As of December 2026, from each product's own documentation.
 
-| | StudioForge | LM Studio | Ollama |
-| --- | --- | --- | --- |
-| How you use it | Web panel, `sfctl` command line, MCP tools | Desktop app with a chat window; `llmster` is a headless version | Command line and REST API |
-| OpenAI-compatible API | Yes (also Anthropic Messages and LM Studio native) | Yes | Yes |
-| Platforms | Windows, Linux (NVIDIA verified) | macOS, Windows, Linux | macOS, Windows, Linux |
-| Several GPUs | Plans cards, context and KV type, and shows the fit before loading | Switches for which GPUs to use and an allocation order | Loads on one GPU if the model fits, otherwise spreads it across all |
-| Sharing the GPUs with other programs | Leases and priority tiers | Not documented | Not documented |
-| Source | Open, MIT-0 | The app has its own terms; its command line and SDKs are MIT | Open, MIT |
+| | StudioForge | LM Studio | Ollama | llama.cpp `llama-server` | vLLM |
+| --- | --- | --- | --- | --- | --- |
+| How you use it | Web panel, `sfctl` command line, MCP tools | Desktop app with a chat window; `llmster` is a headless version | Command line and REST API | Command-line server with a built-in chat page and REST API | `vllm serve` command, or as a library |
+| OpenAI-compatible API | Yes (also Anthropic Messages and LM Studio native) | Yes | Yes | Yes (also Anthropic Messages) | Yes (also Anthropic Messages and gRPC) |
+| Platforms | Windows, Linux (NVIDIA verified) | macOS, Windows, Linux | macOS, Windows, Linux | Linux, macOS, Windows, Docker images | Listed by hardware: NVIDIA, AMD, Intel, Apple Silicon |
+| Several GPUs | Plans cards, context and KV type, and shows the fit before loading | Switches for which GPUs to use and an allocation order | Loads on one GPU if the model fits, otherwise spreads it across all | Options for which devices to use and how to split the model; `--fit` adjusts unset options to device memory | Tensor, pipeline and other kinds of parallelism, from one GPU to a multi-node cluster |
+| Sharing the GPUs with other programs | Leases and priority tiers | Not documented | Not documented | Not in its server README | Not found in the pages we read |
+| Source | Open, MIT-0 | The app has its own terms; its command line and SDKs are MIT | Open, MIT | Open, MIT | Open, Apache-2.0 |
 
-LM Studio is the better pick if you want a desktop app to browse models and chat, or you run an Apple Silicon Mac (it runs MLX models there). Ollama is the better pick for a simple command-line tool on macOS, Windows or Linux. StudioForge is for a PC with several GPUs where more than one program needs them at once. The longer notes on what was taken from each are in [`docs/COMPARISON.md`](docs/COMPARISON.md).
+LM Studio is the better pick if you want a desktop app to browse models and chat, or you run an Apple Silicon Mac (it runs MLX models there). Ollama is the better pick for a simple command-line tool on macOS, Windows or Linux. llama.cpp's own `llama-server` is the better pick when you want the engine with nothing around it: one program with a chat page and the API. vLLM is the better pick when serving throughput matters most, from one GPU up to a multi-node cluster. StudioForge is for a PC with several GPUs where more than one program needs them at once. The longer notes on what was taken from each are in [`docs/COMPARISON.md`](docs/COMPARISON.md).
 
 ## License and contact
 
