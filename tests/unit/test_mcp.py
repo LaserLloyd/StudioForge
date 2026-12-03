@@ -106,6 +106,9 @@ EXPECTED_TOOLS = {
     "search_models",
     "repo_details",
     "download_model",
+    # The queue a remote operator watches and trims without a person on the rig.
+    "list_downloads",
+    "cancel_download",
     "delete_model",
     "server_status",
     "test_model",
@@ -1424,7 +1427,13 @@ async def test_download_model_calls_enqueue_with_its_real_signature(
     seen: list[tuple[str, str | None]] = []
 
     async def fake_resolve(
-        config: Any, planner: Any, repo_id: str, quant: str | None = None
+        config: Any,
+        planner: Any,
+        repo_id: str,
+        quant: str | None = None,
+        *,
+        group_id: str | None = None,
+        file: str | None = None,
     ) -> Any:
         seen.append((repo_id, quant))
         return item
@@ -1453,6 +1462,96 @@ async def test_download_model_calls_enqueue_with_its_real_signature(
     assert payload["queued"]["quant"] == "Q4_K_M"
     assert seen == [("bartowski/Whatever-GGUF", "Q4_K_M")]
     assert calls == [(item, True)]
+
+
+async def test_download_model_forwards_the_exact_selectors(
+    state: State, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from studioforge.core import downloader as downloader_module
+
+    item = _logical_download()
+    seen: list[dict[str, Any]] = []
+
+    async def fake_resolve(
+        config: Any, planner: Any, repo_id: str, quant: str | None = None, **kwargs: Any
+    ) -> Any:
+        seen.append({"quant": quant, **kwargs})
+        return item
+
+    monkeypatch.setattr(downloader_module, "resolve_download_choice", fake_resolve)
+
+    class StubDownloader:
+        async def enqueue(self, item: Any, *, include_mmproj: bool = True) -> str:
+            return "grp-1"
+
+        def planned_model_id(self, item: Any) -> str:
+            return "bartowski/Whatever-GGUF/whatever-Q4_K_M"
+
+    state.downloader = StubDownloader()
+    server = build_management_mcp(state)
+    payload = await call(
+        server,
+        "download_model",
+        repo_id="bartowski/Whatever-GGUF",
+        file="Q4/whatever-Q4_K_M.gguf",
+    )
+    assert payload["ok"] is True, payload
+    assert seen == [{"quant": None, "group_id": None, "file": "Q4/whatever-Q4_K_M.gguf"}]
+    assert payload["queued"]["model_id"] == "bartowski/Whatever-GGUF/whatever-Q4_K_M"
+    assert payload["queued"]["dest_files"] == ["whatever-Q4_K_M.gguf"]
+    await call(server, "download_model", repo_id="bartowski/Whatever-GGUF", group_id="g-2")
+    assert seen[-1] == {"quant": None, "group_id": "g-2", "file": None}
+
+
+async def test_list_and_cancel_downloads(state: State) -> None:
+    from studioforge.core.downloader import DownloadProgress
+
+    row = DownloadProgress(
+        id="grp-1:a.gguf",
+        group_id="grp-1",
+        repo_id="a/b",
+        filename="a.gguf",
+        status="running",
+        downloaded_bytes=1,
+        total_bytes=2,
+        speed_bps=0.0,
+        eta_s=None,
+        error=None,
+    )
+    canceled: list[tuple[str, bool]] = []
+
+    class StubDownloader:
+        def all(self) -> list[Any]:
+            return [row]
+
+        def active(self) -> list[Any]:
+            return [row]
+
+        def group(self, group_id: str) -> list[Any]:
+            return [row] if group_id == "grp-1" else []
+
+        def group_status(self, group_id: str) -> str:
+            return "canceled"
+
+        async def cancel(self, group_id: str, *, delete_partial: bool = True) -> None:
+            canceled.append((group_id, delete_partial))
+
+    state.downloader = StubDownloader()
+    server = build_management_mcp(state)
+    listed = await call(server, "list_downloads")
+    assert listed["ok"] is True and listed["count"] == 1
+    assert listed["downloads"][0]["group_id"] == "grp-1"
+    assert listed["downloads"][0]["verified"] is None
+
+    unconfirmed = await call(server, "cancel_download", group_id="grp-1")
+    assert unconfirmed["ok"] is False and canceled == []
+    missing = await call(server, "cancel_download", group_id="nope", confirm=True)
+    assert missing["ok"] is False and missing["error"]["code"] == "download_not_found"
+    done = await call(
+        server, "cancel_download", group_id="grp-1", delete_partial=False, confirm=True
+    )
+    assert done == {"ok": True, "group_id": "grp-1", "status": "canceled"}
+    assert canceled == [("grp-1", False)]
 
 
 async def test_download_model_default_includes_mmproj(state: State) -> None:

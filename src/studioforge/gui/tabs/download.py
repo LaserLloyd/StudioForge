@@ -20,6 +20,7 @@ queue degrades to an explanatory panel when ``api_state.downloader is None``.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
@@ -431,11 +432,15 @@ def _quant_dialog(ctx: GuiContext, repo: Any) -> None:
 # ---------------------------------------------------------------------------
 
 
-#: Why a subfolder file has a greyed-out button rather than one that fails.
+#: Why a subfolder download has a greyed-out button rather than one that fails.
 _SUBFOLDER_NOTE = (
-    "This file sits in a subfolder of the repository. StudioForge downloads only files at "
-    "the repository root: a path separator cannot be a single file in the model directory."
+    "This file sits in a subfolder of the repository in a layout StudioForge cannot store "
+    "flat in the model directory: only one file, or one complete set of parts in a single "
+    "folder, is stored under its own name."
 )
+
+#: The tooltip on an allowed repo-folder download: where its files will land.
+_SUBFOLDER_FLAT_NOTE = "Stored flat in the model directory as: {names}"
 
 
 def _quant_rows(ctx: GuiContext, full: Any, *, highlight: Any, on_picked: Any) -> None:
@@ -586,9 +591,16 @@ def _quant_row(
             on_click=lambda o=option: _enqueue(ctx, o, on_picked),
         ).props("outline dense" if not is_match else "color=primary dense")
         if option.in_subfolder:
-            # Would be refused by safe_filename on click; say so up front.
-            button.disable()
-            button.tooltip(_SUBFOLDER_NOTE)
+            refusal = getattr(option, "subfolder_refusal", None)
+            if refusal:
+                # Would be refused at enqueue; say so up front, with the reason.
+                button.disable()
+                button.tooltip(f"{_SUBFOLDER_NOTE} ({refusal})")
+            else:
+                with contextlib.suppress(Exception):
+                    button.tooltip(
+                        _SUBFOLDER_FLAT_NOTE.format(names=", ".join(option.dest_files()))
+                    )
 
 
 def _mtp_badge_element(spec: st.MtpBadge | None) -> tuple[Any, Any]:

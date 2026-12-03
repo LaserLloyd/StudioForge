@@ -9,6 +9,44 @@ the decisions each one carries rather than repeating them.
 To see what a running server includes, ask it: `GET /api/capabilities` lists every decision number
 the build implements, and the `build` field on `/health` names the exact commit.
 
+## Unreleased
+
+### Added
+
+- **Pick a download exactly.** `POST /api/downloads`, `POST /api/v1/models/download`, the MCP
+  `download_model` tool and `sfctl download` take `file` (a repo path, or a unique basename) or
+  `group_id` as an alternative to `quant`. The answer names the registry id the finished model will
+  have (`model_id`) and the file names it will be stored under (`dest_files`).
+- **GGUFs in a folder of their repo can be downloaded.** A single file, or one complete shard set in
+  one folder, is stored flat in `publisher/repo/` under its basename; every path segment is
+  validated and the destination must stay inside the model directory. The repo listing reports
+  `in_subfolder`, `dest_files` and the reason for a refused layout, and the panel offers the allowed
+  ones instead of greying them out.
+- **Leftover download files can be listed and removed remotely:** `GET /api/downloads/leftovers`
+  and `DELETE /api/downloads/leftovers?confirm=true` (stale `*.gguf.part` and `*.corrupt-*` files no
+  live download owns), and `sfctl downloads leftovers [--delete --yes]`.
+- `sfctl downloads list|pause|resume|cancel`, `sfctl download --wait` (with `--json`: block until the
+  files are finished, print the final state, exit non-zero unless it completed), and the MCP tools
+  `list_downloads` and `cancel_download`.
+- Download progress rows carry `sha256` and `verified` (`"sha256"`, `"length-only"`, or `null` until
+  the file is finished), so a remote caller can see whether a file was hash-checked.
+
+### Changed
+
+- **A quant label two download options share is refused** with `400 ambiguous_quant`, listing each
+  option, instead of silently taking the first, which could fetch the wrong model. Pass `file` or
+  `group_id`.
+- **Deleting a model's files reports what really happened.** `DELETE /api/models/{id}` answers 200
+  only when every path went, and `500 delete_incomplete` with `removed[]` and `failed[]` (path and
+  reason) otherwise; a file the OS kept locked was logged and still reported as removed before.
+  `sfctl models delete` exits non-zero in that case. With `delete_files` the model's leftover
+  `.part`/`.corrupt-*` files, its finished download rows and its emptied `publisher/repo` and
+  `publisher` folders are removed too.
+- Deleting a model that a standing GPU lease names is refused with `409 model_leased`.
+- A download whose destination is already taken (two of its files share a name once stored flat,
+  another live download writes it, or a different file of a repo-folder download is already there)
+  is refused with `409 dest_collision` before anything is queued or moved.
+
 ## 2.4.0
 
 ### Fixed

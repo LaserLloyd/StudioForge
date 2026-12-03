@@ -1,5 +1,5 @@
 {
-  "count": 39,
+  "count": 41,
   "format": 1,
   "tools": [
     {
@@ -63,6 +63,45 @@
       "output_schema": {
         "additionalProperties": true,
         "title": "benchmark_parallelDictOutput",
+        "type": "object"
+      },
+      "server": "gateway"
+    },
+    {
+      "annotations": {
+        "destructive_hint": true,
+        "idempotent_hint": true,
+        "open_world_hint": false,
+        "read_only_hint": false
+      },
+      "description": "Cancel every file of one download group.\n\nDESTRUCTIVE and requires ``confirm=true``: with ``delete_partial`` (the\ndefault) the partial files are deleted and a later download starts\nfrom zero.\n\nArgs:\n    group_id: The ``group_id`` ``download_model`` or ``list_downloads``\n        reported.\n    delete_partial: Delete the ``.part`` files too (default true).\n    confirm: Must be true.\n\nReturns:\n    ``{\"ok\": true, \"group_id\": ..., \"status\": ...}``.",
+      "input_schema": {
+        "properties": {
+          "confirm": {
+            "default": false,
+            "title": "Confirm",
+            "type": "boolean"
+          },
+          "delete_partial": {
+            "default": true,
+            "title": "Delete Partial",
+            "type": "boolean"
+          },
+          "group_id": {
+            "title": "Group Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "group_id"
+        ],
+        "title": "cancel_downloadArguments",
+        "type": "object"
+      },
+      "name": "cancel_download",
+      "output_schema": {
+        "additionalProperties": true,
+        "title": "cancel_downloadDictOutput",
         "type": "object"
       },
       "server": "gateway"
@@ -205,7 +244,7 @@
         "open_world_hint": false,
         "read_only_hint": false
       },
-      "description": "Remove a model from the registry, optionally deleting its GGUF files.\n\nDESTRUCTIVE and requires ``confirm=true``. With ``delete_files=true``\nthis permanently deletes multi-gigabyte files from disk; there is no\nundo and no recycle bin. The model must not be loaded -- unload it\nfirst.\n\nWith ``delete_files=false`` only the registry entry and saved settings\ngo away; the next library scan will find the files again. That is the\nsafer choice and almost never what you actually want, so say which you\nmean. Either way, virtual models (personas) built on this base are\nremoved with it and are NOT restored by a rescan; the result lists them\nunder ``virtual_models_removed``.\n\nArgs:\n    model_id: Model id or alias.\n    delete_files: Also unlink the GGUF shards and the paired mmproj (a\n        shared mmproj used by another model is kept).\n    confirm: Must be true. Without it this call does nothing and\n        explains what it would have done.\n\nReturns:\n    ``{\"ok\": true, \"removed\": [paths]}`` -- the files that were deleted,\n    or that *would* be deleted when ``delete_files`` was false.",
+      "description": "Remove a model from the registry, optionally deleting its GGUF files.\n\nDESTRUCTIVE and requires ``confirm=true``. With ``delete_files=true``\nthis permanently deletes multi-gigabyte files from disk; there is no\nundo and no recycle bin. The model must not be loaded -- unload it\nfirst.\n\nWith ``delete_files=false`` only the registry entry and saved settings\ngo away; the next library scan will find the files again. That is the\nsafer choice and almost never what you actually want, so say which you\nmean. Either way, virtual models (personas) built on this base are\nremoved with it and are NOT restored by a rescan; the result lists them\nunder ``virtual_models_removed``.\n\nArgs:\n    model_id: Model id or alias.\n    delete_files: Also unlink the GGUF shards and the paired mmproj (a\n        shared mmproj used by another model is kept).\n    confirm: Must be true. Without it this call does nothing and\n        explains what it would have done.\n\nReturns:\n    ``{\"ok\": true, \"removed\": [paths], \"failed\": []}`` -- the paths that\n    are really gone (model files, leftover ``.part``/``.corrupt-*``\n    files, emptied folders), or the files that *would* be deleted when\n    ``delete_files`` was false. ``ok`` is false and ``failed`` lists\n    ``{path, reason}`` when something could not be removed.",
       "input_schema": {
         "properties": {
           "confirm": {
@@ -244,9 +283,33 @@
         "open_world_hint": false,
         "read_only_hint": false
       },
-      "description": "Queue a GGUF model download from HuggingFace.\n\nReturns as soon as the download is *queued* -- it proceeds in the\nbackground, survives a restart, and resumes from its partial file.\nPoll ``server_status`` (``active_downloads``) for a count, and\n``list_models`` to see the model appear once it lands. Per-file detail\n(percent, MB/s, and on a stumble ``attempt``/``max_attempts``,\n``retry_in_s`` and ``last_error``) is on ``GET /api/downloads``, which\nis HTTP rather than a tool because it is a polling surface.\n\nChoose the quant with ``repo_details`` first: it is the only place the\nreal size and fit of each quantization are known.\n\nArgs:\n    repo_id: HuggingFace repo, e.g. \"bartowski/Qwen2.5-7B-Instruct-GGUF\".\n    quant: Quantization to pick, e.g. \"Q4_K_M\". When omitted the repo is\n        inspected and a sensible default chosen; if several match, the\n        available options are listed back to you so you can pick one.\n    include_mmproj: Also fetch the vision projector when the repo has\n        one. Leave this true for vision models -- without the mmproj file\n        the model loads but cannot see images.\n\nReturns:\n    The queued download's id and resolved file list, or an error\n    explaining what to fix (unknown repo, ambiguous quant, no HF token\n    for a gated repo).",
+      "description": "Queue a GGUF model download from HuggingFace.\n\nReturns as soon as the download is *queued* -- it proceeds in the\nbackground, survives a restart, and resumes from its partial file.\nPoll ``server_status`` (``active_downloads``) for a count, and\n``list_models`` to see the model appear once it lands. Per-file detail\n(percent, MB/s, and on a stumble ``attempt``/``max_attempts``,\n``retry_in_s`` and ``last_error``) is on ``GET /api/downloads``, which\nis HTTP rather than a tool because it is a polling surface.\n\nChoose the quant with ``repo_details`` first: it is the only place the\nreal size and fit of each quantization are known.\n\nArgs:\n    repo_id: HuggingFace repo, e.g. \"bartowski/Qwen2.5-7B-Instruct-GGUF\".\n    quant: Quantization to pick, e.g. \"Q4_K_M\". When omitted (and no\n        ``file``/``group_id``) the largest option that fits is chosen.\n        A quant shared by several options is refused with\n        ``ambiguous_quant`` and the candidates listed: pass ``file`` or\n        ``group_id`` instead.\n    include_mmproj: Also fetch the vision projector when the repo has\n        one. Leave this true for vision models -- without the mmproj file\n        the model loads but cannot see images.\n    file: Pick the option containing this file, as ``repo_details``\n        lists it in ``files`` (a repo path such as\n        ``Model-Q8_0/Model-Q8_0.gguf``; the bare basename works when it\n        is unique). Not combinable with ``quant`` or ``group_id``.\n    group_id: Pick the option with exactly this ``group_id`` from\n        ``repo_details``. Not combinable with ``quant`` or ``file``.\n\nReturns:\n    The queued download's id, resolved file list, the registry\n    ``model_id`` the finished model will have and the stored file names\n    (``dest_files``), or an error explaining what to fix (unknown repo,\n    ambiguous quant, a destination occupied by another file, no HF\n    token for a gated repo).",
       "input_schema": {
         "properties": {
+          "file": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "File"
+          },
+          "group_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Group Id"
+          },
           "include_mmproj": {
             "default": true,
             "title": "Include Mmproj",
@@ -381,6 +444,33 @@
       "output_schema": {
         "additionalProperties": true,
         "title": "gpu_tenantsDictOutput",
+        "type": "object"
+      },
+      "server": "gateway"
+    },
+    {
+      "annotations": {
+        "destructive_hint": false,
+        "idempotent_hint": true,
+        "open_world_hint": false,
+        "read_only_hint": true
+      },
+      "description": "The download queue, one row per file, with progress and verification.\n\nEach row carries ``group_id``, ``repo_id``, ``filename`` (the repo\npath), ``status`` (queued, running, paused, completed, failed,\ncanceled), byte counts, ``percent``, ``error`` and, once finished,\n``verified`` (\"sha256\" when the bytes were checked against the hash\nHuggingFace published, \"length-only\" when only the size was).\n``download_model`` returns the ``group_id`` to look for.\n\nArgs:\n    active_only: Only queued and running files.\n\nReturns:\n    ``{\"ok\": true, \"downloads\": [...], \"count\": n}``.",
+      "input_schema": {
+        "properties": {
+          "active_only": {
+            "default": false,
+            "title": "Active Only",
+            "type": "boolean"
+          }
+        },
+        "title": "list_downloadsArguments",
+        "type": "object"
+      },
+      "name": "list_downloads",
+      "output_schema": {
+        "additionalProperties": true,
+        "title": "list_downloadsDictOutput",
         "type": "object"
       },
       "server": "gateway"

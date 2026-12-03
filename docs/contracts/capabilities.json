@@ -287,10 +287,39 @@
       "cli": null,
       "description": "Cancel a download group.",
       "id": "downloads.cancel",
+      "mcp": {
+        "server": "gateway",
+        "tool": "cancel_download"
+      },
+      "notes": "",
+      "panel": null,
+      "sfctl": "downloads cancel"
+    },
+    {
+      "api": {
+        "method": "GET",
+        "path": "/api/downloads/leftovers"
+      },
+      "cli": null,
+      "description": "List stale partial (.part) and moved-aside (.corrupt-*) download files.",
+      "id": "downloads.leftovers",
       "mcp": null,
       "notes": "",
       "panel": null,
-      "sfctl": null
+      "sfctl": "downloads leftovers"
+    },
+    {
+      "api": {
+        "method": "DELETE",
+        "path": "/api/downloads/leftovers"
+      },
+      "cli": null,
+      "description": "Delete the stale partial and moved-aside download files (needs confirmation).",
+      "id": "downloads.leftovers_delete",
+      "mcp": null,
+      "notes": "",
+      "panel": null,
+      "sfctl": "downloads leftovers --delete"
     },
     {
       "api": {
@@ -300,10 +329,13 @@
       "cli": null,
       "description": "List download groups and their progress.",
       "id": "downloads.list",
-      "mcp": null,
+      "mcp": {
+        "server": "gateway",
+        "tool": "list_downloads"
+      },
       "notes": "",
       "panel": "Models tab: Add model, Downloads",
-      "sfctl": "download"
+      "sfctl": "downloads list"
     },
     {
       "api": {
@@ -316,7 +348,7 @@
       "mcp": null,
       "notes": "",
       "panel": null,
-      "sfctl": null
+      "sfctl": "downloads pause"
     },
     {
       "api": {
@@ -329,7 +361,7 @@
       "mcp": null,
       "notes": "",
       "panel": null,
-      "sfctl": null
+      "sfctl": "downloads resume"
     },
     {
       "api": {

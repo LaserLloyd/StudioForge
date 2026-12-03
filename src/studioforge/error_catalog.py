@@ -721,6 +721,55 @@ _ENTRIES: tuple[ErrorEntry, ...] = (
         "Free disk space or choose another models.dir, then retry.",
     ),
     _e(
+        "ambiguous_quant",
+        400,
+        _INVALID,
+        "Quant '{quant}' matches more than one download option in {repo_id}.",
+        "Pick one exactly: pass 'file' (a repository path from the option's files) or "
+        "'group_id' from error.studioforge.matches or GET /api/hf/repo/{repo_id}.",
+    ),
+    _e(
+        "ambiguous_file",
+        400,
+        _INVALID,
+        "File name '{file}' is in more than one download option of {repo_id}.",
+        "Pass the full repository path as 'file', or 'group_id', from error.studioforge.matches.",
+    ),
+    _e(
+        "download_option_not_found",
+        400,
+        _INVALID,
+        "No download option in {repo_id} matches that 'file' or 'group_id'.",
+        "Copy a 'group_id' or a 'files' entry from error.studioforge.options or "
+        "GET /api/hf/repo/{repo_id}.",
+    ),
+    _e(
+        "dest_collision",
+        409,
+        _INVALID,
+        "Another file already uses the destination {dest}; nothing was queued or moved.",
+        "Delete or move the file in the way (or cancel the download that writes it), or pick "
+        "another option with 'file' or 'group_id'. 'force' replaces a different file already "
+        "at the destination.",
+    ),
+    _e(
+        "model_leased",
+        409,
+        _INVALID,
+        "The model is named by the GPU lease '{lease_id}' held by {holder}.",
+        "Release the lease (DELETE /api/leases/{lease_id}) or wait for its holder to, then "
+        "repeat the delete.",
+    ),
+    _e(
+        "delete_incomplete",
+        500,
+        _SERVER,
+        "Some files could not be deleted; error.studioforge lists removed[] and failed[].",
+        "Read each failed[].reason (a file another process holds open is the usual one), "
+        "close that process or unload the model, and repeat the call; what was removed stays "
+        "removed.",
+    ),
+    _e(
         "checksum_mismatch",
         502,
         _SERVER,

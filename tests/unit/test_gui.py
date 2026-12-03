@@ -1285,6 +1285,7 @@ class _FakeOption:
         mtp_hint: bool = False,
         in_subfolder: bool = False,
         discriminator: str = "",
+        stored_flat: bool = False,
     ) -> None:
         self.quant = quant
         self.label = f"model-{quant}.gguf"
@@ -1298,6 +1299,15 @@ class _FakeOption:
         self.discriminator = discriminator
         self.mtp_hint = mtp_hint
         self.in_subfolder = in_subfolder
+        # A subfolder option is refused unless a test says its shape is allowed.
+        self.subfolder_refusal = (
+            "its parts are spread over several repository folders"
+            if in_subfolder and not stored_flat
+            else None
+        )
+
+    def dest_files(self, *, include_mmproj: bool = True) -> list[str]:
+        return [f.filename.rpartition("/")[2] for f in self.files]
 
 
 class _FakeRepoFiles:

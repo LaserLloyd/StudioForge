@@ -48,7 +48,7 @@ notes column; **501** = answered with an explicit `not_implemented` error; **no*
 | `GET /api/v1/models` | yes | LM Studio's `models[]` entries: `key`, `type`, `publisher`, `display_name`, `architecture`, `quantization{name,bits_per_weight}`, `size_bytes`, `params_string`, `loaded_instances[]`, `max_context_length`, `format`, `capabilities{vision,trained_for_tool_use}`. Additive: `arch`, `state` (`loaded`/`loading`/`not-loaded`), `loaded_context_length`, `loaded_instances[].context_length`, and `object`/`data` mirroring the OpenAI list shape. `bits_per_weight` is `null` (not measured). |
 | `POST /api/v1/models/load` | yes | Same manager call as `POST /api/models/{id}/load`: the planner decides placement, and a model that cannot fit is its honest `507 insufficient_vram` with the numbers. `context_length` is the per-conversation window (`ctx_size`). `eval_batch_size`, `flash_attention` and `num_experts` are accepted and reported under `ignored` (the planner owns them). `offload_kv_cache_to_gpu: false` is a 400: the server is GPU-only. Extras: `ttl`, `priority`, `parallel`. |
 | `POST /api/v1/models/unload` | yes | `{instance_id}` (or `{model}`); 404 `instance_not_found` when nothing is loaded under that name. |
-| `POST /api/v1/models/download` | partial | `model` is a Hugging Face `owner/repo` id or link (`quantization` or `hf.co/owner/repo:QUANT` picks the quant); LM Studio's own catalog ids are not available. Needs a caller on the server's machine or an `admin` key (it writes to disk), exactly like `POST /api/downloads`. |
+| `POST /api/v1/models/download` | partial | `model` is a Hugging Face `owner/repo` id or link (`quantization` or `hf.co/owner/repo:QUANT` picks the quant); LM Studio's own catalog ids are not available. Extension: `file` or `group_id` picks one option exactly, as on `POST /api/downloads` (below). Needs a caller on the server's machine or an `admin` key (it writes to disk), exactly like `POST /api/downloads`. |
 | `GET /api/v1/models/download/status/{job_id}` | yes | `downloading`/`paused`/`completed`/`failed`. `job_id` is a StudioForge download group. |
 | `GET /api/v1/models/download/status` | extension | The same shape for every job (`{"jobs": [...]}`). |
 | `POST /api/v1/chat` | **501** | LM Studio's chat is stateful and MCP-aware; this server is stateless. Use `/v1/chat/completions`, `/v1/messages` or `/v1/responses`. |
@@ -188,6 +188,60 @@ surfaces behave the same.
   (web search, file search, MCP, computer use, code interpreter), `input_file`. `store`, `metadata`,
   `user`, `include`, `reasoning` and `truncation` are accepted and ignored; `store` is echoed `false`.
   Reasoning items are not emitted.
+
+## Downloads and deletes for a remote operator
+
+Everything below works over HTTP with an `admin` key (the reads need only `read`), so routine model
+work needs nobody at the server. `sfctl` and the MCP tools wrap the same routes.
+
+**Pick a download exactly.** `GET /api/hf/repo/{repo_id}` lists every option with `group_id`,
+`files` (repo paths), `dest_files` (the names they will be stored under), `in_subfolder` and
+`subfolder_refusal`. `POST /api/downloads` takes `repo_id` plus at most one selector:
+
+| Selector | Matches |
+| --- | --- |
+| `quant` | The option with that quant label (case-insensitive). If two options share it, the answer is `400 ambiguous_quant` and `error.studioforge.matches` lists each (`group_id`, `files`, `total_bytes`); nothing is queued. |
+| `file` | The option whose `files` contains this repo path, e.g. `Model-Q8_0/Model-Q8_0.gguf`; the bare basename works when exactly one option has it (else `400 ambiguous_file`). |
+| `group_id` | The option with exactly this `group_id`. |
+| none | The largest option the planner says fits. |
+
+An unknown `file`/`group_id` is `400 download_option_not_found` with every option in
+`error.studioforge.options`; two selectors at once are `400 invalid_request`. The answer adds
+`model_id` (the registry id the finished model will have) and `dest_files`:
+
+```json
+{"group_id": "...", "repo_id": "org/Model-GGUF", "quant": "Q8_0",
+ "files": ["Model-Q8_0/Model-Q8_0.gguf"], "mmproj": null,
+ "model_id": "org/Model-GGUF/Model-Q8_0", "dest_files": ["Model-Q8_0.gguf"],
+ "downloads": [{"id": "...", "status": "queued", "sha256": "...", "verified": null, "...": "..."}]}
+```
+
+**Files in a repo folder** are stored flat in `<models.dir>/<publisher>/<repo>/` under their
+basename. Allowed: a single file, or one complete shard set whose parts share a folder (a projector
+may sit elsewhere). Every path segment is validated (no `..`, `.`, backslash, colon, empty
+segment, reserved device name, or more than three segments). A destination that is already taken
+answers `409 dest_collision` and nothing is queued or moved: two files of the download land on one
+name, another queued/running/paused download writes it, or a different file is already there
+(sizes differ, or the sha256 differs for a file small enough to re-hash; `force` replaces it).
+
+**Progress rows** (`GET /api/downloads`) carry `sha256` (the hash the repository published, or
+`null`) and `verified`: `"sha256"` (the bytes were hashed), `"length-only"` (no hash was published,
+or a large file already on disk was adopted by size), or `null` until the file is finished (and for
+rows reloaded after a restart).
+
+**Delete honestly.** `DELETE /api/models/{id}?delete_files=true&confirm=true` removes the model's
+files, its leftover `<file>.part` and `<file>.corrupt-*` files, its finished download rows, and the
+`publisher/repo` and `publisher` folders if that left them empty (never a model directory itself).
+It answers `200 {"model_id", "files_deleted", "removed": [...], "failed": [], "download_rows_removed": [...]}`
+only when every path went; otherwise `500 delete_incomplete` with `removed` and `failed`
+(`{path, reason}`) in `error.studioforge`. A model a standing GPU lease names (or a copy of it) is
+refused with `409 model_leased`, as a loaded one is with `model_loaded`.
+
+**Leftovers.** `GET /api/downloads/leftovers` (read) lists stale `*.gguf.part` and `*.corrupt-*`
+files under the model directories that no queued, running or paused download owns: `path`, `kind`,
+`size_bytes`, `modified_at`, `age_s`, plus `count` and `total_bytes`.
+`DELETE /api/downloads/leftovers?confirm=true` (admin) removes them and answers `removed[]` and
+`freed_bytes`, or `500 delete_incomplete` with `removed[]`/`failed[]`.
 
 ## The OpenClaw-style flow
 

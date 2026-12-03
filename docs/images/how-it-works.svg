@@ -72,7 +72,7 @@
 <circle cx="70" cy="458" r="16" fill="#00e6cf" fill-opacity=".14" stroke="#00e6cf" stroke-opacity=".6"/>
 <text x="70" y="463" class="num" fill="#00e6cf" text-anchor="middle">4</text>
 <text x="98" y="455" class="h3">Your AI agent can run the whole stack</text>
-<text x="98" y="472" class="cap">an agent such as OpenClaw gets 29 tools over MCP — from another machine, with no login to the GPU box</text>
+<text x="98" y="472" class="cap">an agent such as OpenClaw gets 31 tools over MCP — from another machine, with no login to the GPU box</text>
 <rect x="98" y="484" width="150" height="34" rx="8" fill="rgba(0,230,207,.08)" stroke="#00e6cf"/><text x="112" y="506" class="chip" fill="#e6edf3">list models</text>
 <rect x="258" y="484" width="160" height="34" rx="8" fill="rgba(0,230,207,.08)" stroke="#00e6cf"/><text x="272" y="506" class="chip" fill="#e6edf3">load / unload / pin</text>
 <rect x="428" y="484" width="150" height="34" rx="8" fill="rgba(0,230,207,.08)" stroke="#00e6cf"/><text x="442" y="506" class="chip" fill="#e6edf3">download new</text>

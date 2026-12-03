@@ -1281,6 +1281,94 @@ def test_delete_model_refuses_paths_outside_model_dirs(scanned: Registry, tmp_pa
     assert outside.exists()
 
 
+def test_delete_detailed_removes_debris_and_the_emptied_repo_folder(
+    scanned: Registry, library: Path
+) -> None:
+    model = library / TREE[0]
+    part = model.with_name(model.name + ".part")
+    corrupt = model.with_name(model.name + ".corrupt-20260101-000000")
+    part.write_bytes(b"p")
+    corrupt.write_bytes(b"c")
+    unrelated = model.with_name("Other.gguf.part")  # not this model's debris
+    unrelated.write_bytes(b"u")
+
+    outcome = scanned.delete_model_detailed(QWEN_TINY, delete_files=True)
+
+    assert outcome.ok and outcome.failed == []
+    names = {path.name for path in outcome.removed}
+    assert {model.name, part.name, corrupt.name} <= names
+    assert not model.exists() and not part.exists() and not corrupt.exists()
+    # The repo folder still holds the unrelated file, so it stays; so does the root.
+    assert unrelated.exists() and model.parent.is_dir()
+    assert library.is_dir()
+
+
+def test_delete_detailed_prunes_empty_repo_and_publisher_but_never_the_root(
+    scanned: Registry, library: Path
+) -> None:
+    solo = library / "solo" / "Only-GGUF" / "Only-Q4_K_M.gguf"
+    solo.parent.mkdir(parents=True)
+    solo.write_bytes(b"\0" * 128)
+    scanned.scan()
+
+    outcome = scanned.delete_model_detailed("solo/Only-GGUF/Only-Q4_K_M", delete_files=True)
+
+    assert outcome.failed == []
+    assert not (library / "solo").exists()
+    removed = {path.resolve() for path in outcome.removed}
+    assert (library / "solo").resolve() in removed
+    assert (library / "solo" / "Only-GGUF").resolve() in removed
+    assert library.is_dir()
+    # A publisher with another repo in it is kept.
+    assert (library / "lmstudio-community").is_dir()
+
+
+def test_delete_detailed_reports_a_file_it_could_not_remove(
+    scanned: Registry, library: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The old delete logged the failure and still listed the file as removed."""
+    model = (library / TREE[0]).resolve()
+    real_unlink = Path.unlink
+
+    def locked(self: Path, missing_ok: bool = False) -> None:
+        if self == model:
+            raise PermissionError(13, "The process cannot access the file", str(self))
+        real_unlink(self, missing_ok=missing_ok)
+
+    monkeypatch.setattr(Path, "unlink", locked)
+    outcome = scanned.delete_model_detailed(QWEN_TINY, delete_files=True)
+
+    assert not outcome.ok
+    assert [path for path, _reason in outcome.failed] == [model]
+    assert "PermissionError" in outcome.failed[0][1]
+    assert model not in outcome.removed
+    assert model.exists()
+    assert model.parent.is_dir(), "a folder that still holds the model was removed"
+
+
+def test_delete_detailed_keeps_debris_a_live_download_owns(
+    scanned: Registry, library: Path
+) -> None:
+    model = library / TREE[0]
+    part = model.with_name(model.name + ".part")
+    part.write_bytes(b"p")
+    outcome = scanned.delete_model_detailed(
+        QWEN_TINY, delete_files=True, keep=lambda path: path.name.endswith(".part")
+    )
+    assert outcome.failed == []
+    assert part.exists()
+    assert part.resolve() not in outcome.removed
+
+
+def test_the_downloader_and_the_scanner_share_one_id_rule(library: Path) -> None:
+    from studioforge.core.registry import base_stem, model_id_for
+
+    shard = library / "pub" / "Repo-GGUF" / "Model-IQ3_M-00001-of-00002.gguf"
+    assert base_stem(shard.name) == "Model-IQ3_M"
+    assert model_id_for(library, shard) == "pub/Repo-GGUF/Model-IQ3_M"
+    assert model_id_for(library, library / "pub" / "Repo-GGUF" / "x.gguf") == "pub/Repo-GGUF/x"
+
+
 def test_delete_model_unknown_id(scanned: Registry) -> None:
     with pytest.raises(ModelNotFoundError):
         scanned.delete_model("nope/nope")

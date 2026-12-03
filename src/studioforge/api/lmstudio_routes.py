@@ -331,6 +331,23 @@ def _parse_download_target(body: dict[str, Any]) -> tuple[str, str | None]:
     return f"{parts[0]}/{parts[1]}", (quant.strip() if isinstance(quant, str) else None)
 
 
+def _download_selectors(body: dict[str, Any]) -> dict[str, str]:
+    """StudioForge's exact selectors (``file``, ``group_id``) on the LM Studio-style route.
+
+    Not LM Studio fields: an extension, so a caller that knows the repo can pick
+    one option exactly instead of trusting a quant label two options share.
+    """
+    out: dict[str, str] = {}
+    for key in ("file", "group_id"):
+        value = body.get(key)
+        if value is None:
+            continue
+        if not isinstance(value, str) or not value.strip():
+            raise BadRequestError(f"'{key}' must be a non-empty string", param=key)
+        out[key] = value.strip()
+    return out
+
+
 def _job_view(downloader: Any, group_id: str, meta: dict[str, Any]) -> dict[str, Any]:
     items = downloader.group(group_id)
     status = _JOB_STATES.get(str(downloader.group_status(group_id)), "downloading")
@@ -375,9 +392,16 @@ async def v1_download_model(request: Request) -> JSONResponse:
     state = _app_state(request)
     body = await _json_body(request)
     repo_id, quant = _parse_download_target(body)
+    selectors = _download_selectors(body)
     downloader = _downloader(state)
     queued = await start_download(
-        request, repo_id=repo_id, quant=quant, include_mmproj=True, force=False
+        request,
+        repo_id=repo_id,
+        quant=quant,
+        group_id=selectors.get("group_id"),
+        file=selectors.get("file"),
+        include_mmproj=True,
+        force=False,
     )
     group_id = queued["group_id"]
     if str(downloader.group_status(group_id)) == "completed":

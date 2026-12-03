@@ -89,6 +89,7 @@ GATEWAY_TOOLS: dict[str, ToolPolicy] = {
     "get_config": _read(),
     "gpu_leases": _read(),
     "gpu_tenants": _read(),
+    "list_downloads": _read(),
     "list_models": _read(),
     "model_info": _read(),
     "model_options": _read(),
@@ -112,6 +113,7 @@ GATEWAY_TOOLS: dict[str, ToolPolicy] = {
     # load; reversible (reset / reasoning_format "default"), so not destructive
     "set_model_template": _mutate(idempotent=True, scope="admin"),
     # destructive: removes files, rewrites configuration, evicts or reserves cards
+    "cancel_download": _destructive(idempotent=True),
     "delete_model": _destructive(),
     "download_model": _destructive(),
     "reserve_gpus": _destructive(),

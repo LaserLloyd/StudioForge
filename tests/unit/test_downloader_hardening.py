@@ -442,3 +442,56 @@ async def test_a_failed_projector_after_the_weights_landed_is_explained(
     assert "text-only" in (rows["mmproj-F16.gguf"].error or "")
     assert "Resume" in (rows["mmproj-F16.gguf"].error or "")
     await downloader.stop()
+
+
+# ---------------------------------------------------------------------------
+# Repo-folder paths: the traversal boundary
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "hostile",
+    [
+        "a/../b.gguf",
+        "a\\b.gguf",
+        "C:/x.gguf",
+        "/abs.gguf",
+        "a//b.gguf",
+        "a/b/c/d.gguf",
+        "a/b\x00.gguf",
+        "../../escape/Model-Q8_0.gguf",
+    ],
+)
+async def test_a_hostile_repo_folder_path_queues_and_writes_nothing(
+    config: Config, db: Database, hf_server: ServerState, tmp_path: Path, hostile: str
+) -> None:
+    item = LogicalDownload(
+        repo_id=REPO, quant="Q8_0", files=[finfo(hostile, 10)], mmproj=None, total_bytes=10
+    )
+    downloader = make_downloader(config, db, hf_server.endpoint)
+    with pytest.raises(BadRequestError):
+        await downloader.enqueue(item)
+    assert db.list_downloads() == []
+    assert _gguf_files_under(tmp_path) == []
+    await downloader.stop()
+
+
+def _gguf_files_under(root: Path) -> list[Path]:
+    return [p for p in root.rglob("*") if p.is_file() and p.suffix in {".gguf", ".part"}]
+
+
+def test_a_publisher_folder_linking_outside_the_library_is_refused(
+    config: Config, db: Database, tmp_path: Path
+) -> None:
+    """The joined destination must still resolve inside the model directory."""
+    models = Path(config.models.dir or "")
+    models.mkdir(parents=True)
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    try:
+        (models / "bartowski").symlink_to(outside, target_is_directory=True)
+    except (OSError, NotImplementedError):
+        pytest.skip("this platform or account cannot create a directory symlink")
+    downloader = make_downloader(config, db, "http://127.0.0.1:1")
+    with pytest.raises(BadRequestError, match="outside the model directory"):
+        downloader.dest_for(REPO, "Q8_0/Model-Q8_0.gguf")

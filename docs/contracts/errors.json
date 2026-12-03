@@ -18,6 +18,24 @@
       "surface": "api"
     },
     {
+      "code": "ambiguous_file",
+      "docs": "errors/ambiguous_file",
+      "error_type": "invalid_request_error",
+      "fix": "Pass the full repository path as 'file', or 'group_id', from error.studioforge.matches.",
+      "http_status": 400,
+      "message": "File name '{file}' is in more than one download option of {repo_id}.",
+      "surface": "api"
+    },
+    {
+      "code": "ambiguous_quant",
+      "docs": "errors/ambiguous_quant",
+      "error_type": "invalid_request_error",
+      "fix": "Pick one exactly: pass 'file' (a repository path from the option's files) or 'group_id' from error.studioforge.matches or GET /api/hf/repo/{repo_id}.",
+      "http_status": 400,
+      "message": "Quant '{quant}' matches more than one download option in {repo_id}.",
+      "surface": "api"
+    },
+    {
       "code": "api_key_expired",
       "docs": "errors/api_key_expired",
       "error_type": "invalid_request_error",
@@ -108,12 +126,39 @@
       "surface": "panel"
     },
     {
+      "code": "delete_incomplete",
+      "docs": "errors/delete_incomplete",
+      "error_type": "server_error",
+      "fix": "Read each failed[].reason (a file another process holds open is the usual one), close that process or unload the model, and repeat the call; what was removed stays removed.",
+      "http_status": 500,
+      "message": "Some files could not be deleted; error.studioforge lists removed[] and failed[].",
+      "surface": "api"
+    },
+    {
+      "code": "dest_collision",
+      "docs": "errors/dest_collision",
+      "error_type": "invalid_request_error",
+      "fix": "Delete or move the file in the way (or cancel the download that writes it), or pick another option with 'file' or 'group_id'. 'force' replaces a different file already at the destination.",
+      "http_status": 409,
+      "message": "Another file already uses the destination {dest}; nothing was queued or moved.",
+      "surface": "api"
+    },
+    {
       "code": "download_not_found",
       "docs": "errors/download_not_found",
       "error_type": "invalid_request_error",
       "fix": "List active and recent downloads with GET /api/v1/models/download/status.",
       "http_status": 404,
       "message": "Unknown download job '{job_id}'.",
+      "surface": "api"
+    },
+    {
+      "code": "download_option_not_found",
+      "docs": "errors/download_option_not_found",
+      "error_type": "invalid_request_error",
+      "fix": "Copy a 'group_id' or a 'files' entry from error.studioforge.options or GET /api/hf/repo/{repo_id}.",
+      "http_status": 400,
+      "message": "No download option in {repo_id} matches that 'file' or 'group_id'.",
       "surface": "api"
     },
     {
@@ -492,6 +537,15 @@
       "fix": "Pick a different id for the virtual model; the response's studioforge.colliding_model_id names the model that already owns the name (GET /api/models lists every id).",
       "http_status": 409,
       "message": "The id '{id}' collides with an existing model id or alias.",
+      "surface": "api"
+    },
+    {
+      "code": "model_leased",
+      "docs": "errors/model_leased",
+      "error_type": "invalid_request_error",
+      "fix": "Release the lease (DELETE /api/leases/{lease_id}) or wait for its holder to, then repeat the delete.",
+      "http_status": 409,
+      "message": "The model is named by the GPU lease '{lease_id}' held by {holder}.",
       "surface": "api"
     },
     {

@@ -2099,8 +2099,75 @@ async def delete_model(
     holder = _instance_holding(state, record.id)
     if holder is not None:
         raise _model_loaded_error(record.id, holder, "deleting")
-    removed = state.registry.delete_model(record.id, delete_files=delete_files)
-    return {"model_id": record.id, "removed": [str(p) for p in removed]}
+    refuse_delete_while_leased(state, record)
+    body = delete_model_everywhere(state, record, delete_files=delete_files)
+    if body["failed"]:
+        raise BadRequestError(
+            f"model '{record.id}' was removed from the registry but "
+            f"{len(body['failed'])} path(s) could not be deleted; see error.studioforge.failed",
+            code="delete_incomplete",
+            status_code=500,
+            details=body,
+        )
+    return body
+
+
+def refuse_delete_while_leased(state: Any, record: Any) -> None:
+    """409 ``model_leased`` when a standing GPU lease names this model (or a copy of it).
+
+    A lease is the promise that a model's cards -- and so its files -- belong
+    to that work for now (D43). The "is it loaded" check above does not see a
+    lease taken for a model that is between loads, which is exactly when a
+    benchmark holder reloads it.
+    """
+    leases = getattr(getattr(state, "manager", None), "leases", None)
+    if leases is None:
+        return
+    names = {record.id}
+    for other in state.registry.all():
+        if getattr(other, "base_model_id", None) == record.id:
+            names.add(other.id)
+    for lease in leases.all():
+        held = names.intersection(getattr(lease, "model_ids", None) or [])
+        if held:
+            raise BadRequestError(
+                f"model '{record.id}' is named by the GPU lease '{lease.id}' "
+                f"(holder '{lease.holder}'); release the lease before deleting it",
+                code="model_leased",
+                param="model",
+                status_code=409,
+                details={
+                    "model_id": record.id,
+                    "lease_id": lease.id,
+                    "holder": lease.holder,
+                    "held": sorted(held),
+                },
+            )
+
+
+def delete_model_everywhere(state: Any, record: Any, *, delete_files: bool) -> dict[str, Any]:
+    """Registry entry, files, download debris and download rows, reported honestly.
+
+    Shared by ``DELETE /api/models/{id}`` and the MCP ``delete_model`` tool.
+    ``removed`` keeps its old meaning for a dry run (the model's files, which a
+    rescan will find again) and lists only what is really gone when files were
+    deleted; ``failed`` lists every path that could not be removed and why.
+    """
+    downloader = getattr(state, "downloader", None)
+    keep = downloader.owns_part if delete_files and downloader is not None else None
+    outcome = state.registry.delete_model_detailed(record.id, delete_files=delete_files, keep=keep)
+    forgotten: list[str] = []
+    if delete_files and downloader is not None and outcome.targets:
+        gone = [p for p in outcome.targets if p in set(outcome.removed)]
+        forgotten = downloader.forget_finished_rows(gone)
+    removed = outcome.removed if delete_files else outcome.targets
+    return {
+        "model_id": record.id,
+        "files_deleted": delete_files,
+        "removed": [str(p) for p in removed],
+        "failed": [{"path": str(path), "reason": reason} for path, reason in outcome.failed],
+        "download_rows_removed": forgotten,
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -2845,8 +2912,8 @@ async def openclaw_setup(request: Request) -> JSONResponse:
                 "New model: search_models -> repo_details(repo_id) -> download_model.",
                 "VRAM missing: server_status names every holder; reclaim_orphan_engines "
                 "(watchdog) kills leaked engine processes and nothing else.",
-                "`sfctl mcp` merges the app's 29 management tools with the "
-                "watchdog's 10 recovery tools into one stdio tool list (39).",
+                "`sfctl mcp` merges the app's 31 management tools with the "
+                "watchdog's 10 recovery tools into one stdio tool list (41).",
             ],
         }
     )
@@ -3105,12 +3172,18 @@ async def _repo_payload(state: Any, repo: Any, *, with_context: bool = False) ->
             )
         except Exception as exc:  # pragma: no cover - never block browsing
             log.debug("fit verdict failed", repo=repo.repo_id, error=str(exc))
+        refusal = option.subfolder_refusal
         entry: dict[str, Any] = {
             "quant": option.quant,
             "total_bytes": option.total_bytes,
             "files": [f.filename for f in option.files],
             "mmproj": option.mmproj.filename if option.mmproj else None,
             "group_id": option.group_id,
+            # Repo-folder layouts: where the files will be stored (flat, in
+            # publisher/repo/), or null plus the reason when the shape is refused.
+            "in_subfolder": option.in_subfolder,
+            "dest_files": option.dest_files() if refusal is None else None,
+            "subfolder_refusal": refusal,
             "fit": verdict,
             **(mtp.get(option.group_id) or mtp_from_name(option.mtp_hint)).as_dict(),
         }
@@ -3225,7 +3298,60 @@ def _progress_payload(progress: Any) -> dict[str, Any]:
         "retry_in_s": progress.retry_in_s,
         "last_error": progress.last_error,
         "part_bytes": progress.part_bytes,
+        # Was the finished file hash-checked? "sha256", "length-only", or null
+        # until it finishes -- the question a remote caller cannot answer from
+        # the file system.
+        "sha256": progress.sha256,
+        "verified": progress.verified,
     }
+
+
+@router.get("/downloads/leftovers")
+async def list_download_leftovers(request: Request) -> dict[str, Any]:
+    """Stale ``*.gguf.part`` and ``*.corrupt-*`` files no live download owns.
+
+    Read-only. Each entry carries ``path``, ``kind`` (``part``/``corrupt``),
+    ``size_bytes``, ``modified_at`` and ``age_s``; ``total_bytes`` is what a
+    ``DELETE`` would free.
+    """
+    downloader = _require_downloader(_state(request))
+    entries = await asyncio.to_thread(downloader.leftovers)
+    return {
+        "leftovers": entries,
+        "count": len(entries),
+        "total_bytes": sum(int(e["size_bytes"]) for e in entries),
+    }
+
+
+@router.delete("/downloads/leftovers")
+async def delete_download_leftovers(request: Request, confirm: bool = Query(False)) -> JSONResponse:
+    """Delete every stale leftover (see the GET); needs ``confirm=true``.
+
+    Answers 200 with ``removed[]`` when every file went, and 500
+    ``delete_incomplete`` with ``removed[]`` and ``failed[]`` (path + reason)
+    in ``error.studioforge`` when any could not be removed.
+    """
+    if not confirm:
+        raise BadRequestError(
+            "deleting leftover download files requires confirm=true",
+            param="confirm",
+            code="confirmation_required",
+        )
+    downloader = _require_downloader(_state(request))
+    removed, failed = await asyncio.to_thread(downloader.remove_leftovers)
+    body = {
+        "removed": removed,
+        "failed": failed,
+        "freed_bytes": sum(int(e["size_bytes"]) for e in removed),
+    }
+    if failed:
+        raise BadRequestError(
+            f"{len(failed)} leftover file(s) could not be removed; {len(removed)} were",
+            code="delete_incomplete",
+            status_code=500,
+            details=body,
+        )
+    return JSONResponse(body)
 
 
 @router.post("/downloads")
@@ -3233,24 +3359,38 @@ async def start_download(
     request: Request,
     repo_id: str = Body(...),
     quant: str | None = Body(None),
+    group_id: str | None = Body(None),
+    file: str | None = Body(None),
     include_mmproj: bool = Body(True),
     force: bool = Body(False),
 ) -> dict[str, Any]:
-    """Queue a download, picking the quant when one is not named."""
+    """Queue a download, picking the quant when nothing selects one.
+
+    ``quant``, ``group_id`` (exactly as ``GET /api/hf/repo`` lists it) and
+    ``file`` (a repo path from an option's ``files``, or its basename when that
+    is unique) are mutually exclusive selectors; a ``quant`` shared by several
+    options is refused with ``ambiguous_quant``. The answer names the registry
+    id the finished download will have (``model_id``) and the file names it
+    will be stored under (``dest_files``).
+    """
     from studioforge.core.downloader import resolve_download_choice
 
     state = _state(request)
     downloader = _require_downloader(state)
-    chosen = await resolve_download_choice(state.config, state.planner, repo_id, quant)
-    group_id = await downloader.enqueue(chosen, include_mmproj=include_mmproj, force=force)
+    chosen = await resolve_download_choice(
+        state.config, state.planner, repo_id, quant, group_id=group_id, file=file
+    )
+    queued_group = await downloader.enqueue(chosen, include_mmproj=include_mmproj, force=force)
     return {
-        "group_id": group_id,
+        "group_id": queued_group,
         "repo_id": repo_id,
         "quant": chosen.quant,
         "total_bytes": chosen.total_bytes,
         "files": [f.filename for f in chosen.files],
         "mmproj": chosen.mmproj.filename if chosen.mmproj else None,
-        "downloads": [_progress_payload(p) for p in downloader.group(group_id)],
+        "model_id": downloader.planned_model_id(chosen),
+        "dest_files": chosen.dest_files(include_mmproj=include_mmproj),
+        "downloads": [_progress_payload(p) for p in downloader.group(queued_group)],
     }
 
 

@@ -717,8 +717,11 @@ def test_dest_for_rejects_traversal_in_filename_and_repo_id(config: Config, db: 
         downloader.dest_for(REPO, "/etc/passwd")
     with pytest.raises(BadRequestError):
         downloader.dest_for(REPO, "C:\\Windows\\x.gguf")
+    # A repo-folder path is stored flat now, but only within the depth cap.
     with pytest.raises(BadRequestError):
-        downloader.dest_for(REPO, "sub/dir/x.gguf")
+        downloader.dest_for(REPO, "a/b/c/x.gguf")
+    with pytest.raises(BadRequestError):
+        downloader.dest_for(REPO, "sub\\dir\\x.gguf")
     # repo_id is API-supplied too, so it is validated on the same footing.
     with pytest.raises(BadRequestError):
         downloader.dest_for("../../../etc/passwd", "model.gguf")
@@ -2949,3 +2952,506 @@ def test_part_file_write_raises_when_the_descriptor_makes_no_progress(
     part = tmp_path / "y.gguf.part"
     with dl._PartFile(part) as owned, pytest.raises(OSError):
         owned.write(b"abc")
+
+
+# ===========================================================================
+# Repo-folder files stored flat (flat_dest_name, subfolder_refusal)
+# ===========================================================================
+
+
+@pytest.mark.parametrize(
+    "hostile",
+    [
+        "a/../b.gguf",
+        "../b.gguf",
+        "./b.gguf",
+        "a/./b.gguf",
+        "a\\b.gguf",
+        "C:/x.gguf",
+        "C:x.gguf",
+        "a/C:x.gguf",
+        "/abs.gguf",
+        "a//b.gguf",
+        "a/b.gguf/",
+        "a/b/c/d.gguf",
+        "a/b\x00.gguf",
+        "CON/x.gguf",
+        "a/x.gguf ",
+        "",
+    ],
+)
+def test_flat_dest_name_refuses_hostile_repo_paths(hostile: str) -> None:
+    from studioforge.core.hf_search import flat_dest_name
+
+    with pytest.raises(BadRequestError):
+        flat_dest_name(hostile)
+
+
+def test_flat_dest_name_keeps_the_basename_of_a_safe_path() -> None:
+    from studioforge.core.hf_search import flat_dest_name
+
+    assert flat_dest_name("Model-Q8_0/Model-Q8_0.gguf") == "Model-Q8_0.gguf"
+    assert flat_dest_name("BF16/x-00001-of-00002.gguf") == "x-00001-of-00002.gguf"
+    assert flat_dest_name("a/b/Model.gguf") == "Model.gguf"
+    assert flat_dest_name("Model.gguf") == "Model.gguf"
+
+
+def _folder_option(*names: str, mmproj: str | None = None) -> LogicalDownload:
+    files = [finfo(name, 10) for name in names]
+    projector = finfo(mmproj, 5, is_mmproj=True) if mmproj else None
+    return LogicalDownload(
+        repo_id=REPO,
+        quant=files[0].quant,
+        files=files,
+        mmproj=projector,
+        total_bytes=10 * len(files) + (5 if projector else 0),
+    )
+
+
+def test_a_single_file_or_one_folder_shard_set_may_be_stored_flat() -> None:
+    single = _folder_option("Model-Q8_0/Model-Q8_0.gguf")
+    assert single.in_subfolder and single.subfolder_refusal is None
+    assert single.dest_files() == ["Model-Q8_0.gguf"]
+
+    shards = _folder_option(
+        "BF16/Model-BF16-00001-of-00002.gguf", "BF16/Model-BF16-00002-of-00002.gguf"
+    )
+    assert shards.subfolder_refusal is None
+    assert shards.dest_files() == [
+        "Model-BF16-00001-of-00002.gguf",
+        "Model-BF16-00002-of-00002.gguf",
+    ]
+    # A projector at the repo root beside a folder model is fine.
+    vision = _folder_option("Q8_0/Model-Q8_0.gguf", mmproj="mmproj-F16.gguf")
+    assert vision.subfolder_refusal is None
+    assert vision.dest_files() == ["Model-Q8_0.gguf", "mmproj-F16.gguf"]
+    assert vision.dest_files(include_mmproj=False) == ["Model-Q8_0.gguf"]
+
+
+def test_shards_spread_over_folders_or_flattening_onto_one_name_are_refused() -> None:
+    spread = _folder_option("a/Model-BF16-00001-of-00002.gguf", "b/Model-BF16-00002-of-00002.gguf")
+    assert "path separator" in (spread.subfolder_refusal or "")
+    clash = _folder_option("a/Model-Q8_0.gguf", mmproj="b/Model-Q8_0.gguf")
+    assert "stored twice" in (clash.subfolder_refusal or "")
+    deep = _folder_option("a/b/c/Model-Q8_0.gguf")
+    assert deep.subfolder_refusal is not None
+    assert _folder_option("Model-Q8_0.gguf").subfolder_refusal is None
+
+
+async def test_a_folder_file_downloads_flat_with_the_repo_path_in_the_url(
+    config: Config, db: Database, hf_server: ServerState
+) -> None:
+    data = blob(64 * 1024, seed=201)
+    repo_path = "Model-Q8_0/Model-Q8_0.gguf"
+    hf_server.files[resolve_path(REPO, repo_path)] = data
+    item = one(repo_path, data)
+
+    downloader = make_downloader(config, db, hf_server.endpoint)
+    assert downloader.planned_model_id(item) == f"{REPO}/Model-Q8_0"
+    group_id = await downloader.enqueue(item)
+    await wait_group(downloader, group_id)
+
+    dest = Path(config.models.dir or "") / "bartowski" / "Qwen2.5-7B-Instruct-GGUF"
+    assert (dest / "Model-Q8_0.gguf").read_bytes() == data
+    assert not (dest / "Model-Q8_0").exists(), "the repo folder was recreated on disk"
+    assert hf_server.request_count(resolve_path(REPO, repo_path)) >= 1
+    [row] = downloader.group(group_id)
+    assert row.filename == repo_path  # the repo path is the file's identity
+    assert row.verified == "sha256" and row.sha256 == hashlib.sha256(data).hexdigest()
+    await downloader.stop()
+
+
+async def test_a_folder_shard_set_downloads_flat_and_ids_like_the_scanner(
+    config: Config, db: Database, hf_server: ServerState
+) -> None:
+    from studioforge.core.registry import model_id_for
+
+    parts = [blob(32 * 1024, seed=202), blob(16 * 1024, seed=203)]
+    names = [f"BF16/Model-BF16-0000{i}-of-00002.gguf" for i in (1, 2)]
+    files = []
+    for name, data in zip(names, parts, strict=True):
+        hf_server.files[resolve_path(REPO, name)] = data
+        files.append(finfo(name, len(data), sha256=hashlib.sha256(data).hexdigest()))
+    item = LogicalDownload(
+        repo_id=REPO, quant="BF16", files=files, mmproj=None, total_bytes=sum(map(len, parts))
+    )
+    downloader = make_downloader(config, db, hf_server.endpoint)
+    group_id = await downloader.enqueue(item)
+    await wait_group(downloader, group_id)
+
+    first = downloader.dest_for(REPO, names[0])
+    assert first.name == "Model-BF16-00001-of-00002.gguf" and first.is_file()
+    assert downloader.dest_for(REPO, names[1]).is_file()
+    models_dir = Path(config.models.dir or "")
+    assert downloader.planned_model_id(item) == model_id_for(models_dir, first)
+    assert downloader.planned_model_id(item) == f"{REPO}/Model-BF16"
+    await downloader.stop()
+
+
+async def test_a_refused_folder_layout_queues_nothing(
+    config: Config, db: Database, hf_server: ServerState
+) -> None:
+    item = _folder_option("a/Model-BF16-00001-of-00002.gguf", "b/Model-BF16-00002-of-00002.gguf")
+    downloader = make_downloader(config, db, hf_server.endpoint)
+    with pytest.raises(BadRequestError, match="path separator"):
+        await downloader.enqueue(item)
+    assert db.list_downloads() == []
+    await downloader.stop()
+
+
+async def test_two_files_flattening_to_one_name_are_refused_before_any_io(
+    config: Config, db: Database, hf_server: ServerState
+) -> None:
+    """A model and a projector in two folders under one basename: one would overwrite the other."""
+    item = _folder_option("a/Model-Q8_0.gguf", mmproj="b/Model-Q8_0.gguf")
+    downloader = make_downloader(config, db, hf_server.endpoint)
+    with pytest.raises(BadRequestError, match="stored twice"):
+        await downloader.enqueue(item)
+    assert db.list_downloads() == []
+    # The downloader's own check says the same (dest_collision), independent
+    # of the option's rule, for a caller that hands it destinations directly.
+    files = [*item.files, item.mmproj]
+    dests = [downloader.dest_for(REPO, f.filename) for f in files if f is not None]
+    with pytest.raises(BadRequestError) as collision:
+        await downloader._refuse_dest_collisions(
+            item, [f for f in files if f is not None], dests, force=False
+        )
+    assert collision.value.code == "dest_collision"
+    assert collision.value.status_code == 409
+    await downloader.stop()
+
+
+@pytest.mark.parametrize("same_size", [False, True])
+async def test_a_different_file_at_a_flattened_destination_is_refused_and_untouched(
+    config: Config, db: Database, hf_server: ServerState, same_size: bool
+) -> None:
+    """A root-level file of the same name is another model: never quarantine, never overwrite."""
+    data = blob(64 * 1024, seed=204)
+    repo_path = "Model-Q8_0/Model-Q8_0.gguf"
+    hf_server.files[resolve_path(REPO, repo_path)] = data
+    downloader = make_downloader(config, db, hf_server.endpoint)
+    dest = downloader.dest_for(REPO, repo_path)
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    other = blob(len(data) if same_size else len(data) + 7, seed=205)
+    dest.write_bytes(other)
+
+    with pytest.raises(BadRequestError) as info:
+        await downloader.enqueue(one(repo_path, data))
+    assert info.value.code == "dest_collision"
+    assert dest.read_bytes() == other
+    assert not sorted(dest.parent.glob(dest.name + ".corrupt-*"))
+    assert db.list_downloads() == []
+    assert hf_server.request_count(resolve_path(REPO, repo_path)) == 0
+    await downloader.stop()
+
+
+async def test_an_identical_file_at_a_flattened_destination_is_adopted(
+    config: Config, db: Database, hf_server: ServerState
+) -> None:
+    data = blob(64 * 1024, seed=206)
+    repo_path = "Model-Q8_0/Model-Q8_0.gguf"
+    path = resolve_path(REPO, repo_path)
+    hf_server.files[path] = data
+    downloader = make_downloader(config, db, hf_server.endpoint)
+    dest = downloader.dest_for(REPO, repo_path)
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    dest.write_bytes(data)
+
+    group_id = await downloader.enqueue(one(repo_path, data))
+    await wait_group(downloader, group_id)
+    assert hf_server.request_count(path) == 0
+    assert downloader.group(group_id)[0].verified == "sha256"
+    await downloader.stop()
+
+
+async def test_a_live_download_of_another_repo_path_to_the_same_file_is_a_collision(
+    config: Config, db: Database, hf_server: ServerState
+) -> None:
+    data = blob(256 * 1024, seed=207)
+    root_name = "Model-Q8_0.gguf"
+    hf_server.files[resolve_path(REPO, root_name)] = data
+    hf_server.slice_bytes = 4 * 1024
+    hf_server.slice_delay_s = 0.05  # keep the first transfer running
+    downloader = make_downloader(config, db, hf_server.endpoint)
+    first = await downloader.enqueue(one(root_name, data))
+    await wait_until(lambda: downloader.group_status(first) == "running")
+
+    with pytest.raises(BadRequestError) as info:
+        await downloader.enqueue(one("Q8_0/Model-Q8_0.gguf", data))
+    assert info.value.code == "dest_collision"
+    assert info.value.details["dest"] == str(downloader.dest_for(REPO, root_name))
+    await downloader.cancel(first)
+    await downloader.stop()
+
+
+async def test_a_length_only_download_says_so(
+    config: Config, db: Database, hf_server: ServerState
+) -> None:
+    data = blob(32 * 1024, seed=208)
+    name = "model-Q4_K_M.gguf"
+    hf_server.files[resolve_path(REPO, name)] = data
+    downloader = make_downloader(config, db, hf_server.endpoint)
+    group_id = await downloader.enqueue(one(name, data, with_sha=False))
+    await wait_group(downloader, group_id)
+    [row] = downloader.group(group_id)
+    assert row.verified == "length-only" and row.sha256 is None
+    assert row.to_dict()["verified"] == "length-only"
+    await downloader.stop()
+
+
+# ===========================================================================
+# Choosing a download exactly (choose_download_option)
+# ===========================================================================
+
+
+def _two_q8_options() -> list[LogicalDownload]:
+    return repo_with(
+        [
+            finfo("Model-Q8_0.gguf", 100),
+            finfo("Model-Heretic-Q8_0.gguf", 110),
+            finfo("Model-Q4_K_M.gguf", 50),
+        ]
+    ).logical_models()
+
+
+def test_a_quant_shared_by_two_options_is_refused_with_the_candidates() -> None:
+    from studioforge.core.downloader import choose_download_option
+
+    options = _two_q8_options()
+    with pytest.raises(BadRequestError) as info:
+        choose_download_option(options, REPO, quant="q8_0")
+    assert info.value.code == "ambiguous_quant"
+    matches = info.value.details["matches"]
+    assert {tuple(m["files"]) for m in matches} == {
+        ("Model-Q8_0.gguf",),
+        ("Model-Heretic-Q8_0.gguf",),
+    }
+    assert all({"group_id", "files", "total_bytes"} <= set(m) for m in matches)
+    # A unique quant still works as before.
+    assert choose_download_option(options, REPO, quant="Q4_K_M").quant == "Q4_K_M"
+
+
+def test_file_and_group_id_pick_exactly_one_option() -> None:
+    from studioforge.core.downloader import choose_download_option
+
+    options = _two_q8_options()
+    other = next(o for o in options if o.files[0].filename == "Model-Heretic-Q8_0.gguf")
+    assert choose_download_option(options, REPO, file="Model-Heretic-Q8_0.gguf") is other
+    assert choose_download_option(options, REPO, group_id=other.group_id) is other
+    assert choose_download_option(options, REPO) is None
+    for kwargs in ({"group_id": "nope"}, {"file": "nope.gguf"}):
+        with pytest.raises(BadRequestError) as info:
+            choose_download_option(options, REPO, **kwargs)
+        assert info.value.code == "download_option_not_found"
+        assert len(info.value.details["options"]) == len(options)
+    with pytest.raises(BadRequestError) as both:
+        choose_download_option(options, REPO, quant="Q8_0", file="Model-Q8_0.gguf")
+    assert both.value.code == "invalid_request"
+
+
+def test_a_bare_basename_selects_a_folder_file_only_when_unique() -> None:
+    from studioforge.core.downloader import choose_download_option
+
+    options = repo_with(
+        [finfo("Q8_0/Model-Q8_0.gguf", 100), finfo("Q4_K_M/Model-Q4_K_M.gguf", 50)]
+    ).logical_models()
+    chosen = choose_download_option(options, REPO, file="Model-Q8_0.gguf")
+    assert chosen is not None and chosen.files[0].filename == "Q8_0/Model-Q8_0.gguf"
+    exact = choose_download_option(options, REPO, file="Q4_K_M/Model-Q4_K_M.gguf")
+    assert exact is not None and exact.quant == "Q4_K_M"
+
+    twins = repo_with(
+        [finfo("v1/Model-Q8_0.gguf", 100), finfo("v2/Model-Q8_0.gguf", 100)]
+    ).logical_models()
+    with pytest.raises(BadRequestError) as info:
+        choose_download_option(twins, REPO, file="Model-Q8_0.gguf")
+    assert info.value.code == "ambiguous_file"
+    picked = choose_download_option(twins, REPO, file="v2/Model-Q8_0.gguf")
+    assert picked is not None and picked.files[0].filename == "v2/Model-Q8_0.gguf"
+
+
+# ===========================================================================
+# Leftovers and row cleanup
+# ===========================================================================
+
+
+async def test_leftovers_lists_only_unowned_debris_and_removes_it(
+    config: Config, db: Database, hf_server: ServerState
+) -> None:
+    data = blob(256 * 1024, seed=209)
+    name = "Model-Q8_0.gguf"
+    hf_server.files[resolve_path(REPO, name)] = data
+    downloader = make_downloader(config, db, hf_server.endpoint)
+    folder = downloader.dest_for(REPO, name).parent
+    folder.mkdir(parents=True, exist_ok=True)
+    stale_part = folder / "Old-Q4_K_M.gguf.part"
+    stale_part.write_bytes(b"x" * 10)
+    corrupt = folder / "Old-Q4_K_M.gguf.corrupt-20260101-000000"
+    corrupt.write_bytes(b"y" * 20)
+    keep = [folder / "Old-Q4_K_M.gguf", folder / "notes.part", folder / "README.md"]
+    for path in keep:
+        path.write_bytes(b"z")
+
+    # A paused download owns its .part: never listed, never removed.
+    hf_server.slice_bytes = 4 * 1024
+    hf_server.slice_delay_s = 0.05
+    group_id = await downloader.enqueue(one(name, data))
+    owned = folder / (name + ".part")
+    await wait_until(owned.exists)
+    await downloader.pause(group_id)
+    assert owned.exists()
+
+    listed = {Path(e["path"]).name: e for e in downloader.leftovers()}
+    assert set(listed) == {stale_part.name, corrupt.name}
+    assert listed[stale_part.name]["kind"] == "part"
+    assert listed[corrupt.name]["kind"] == "corrupt"
+    assert listed[corrupt.name]["size_bytes"] == 20
+    assert listed[corrupt.name]["age_s"] >= 0
+
+    removed, failed = downloader.remove_leftovers()
+    assert failed == []
+    assert {Path(e["path"]).name for e in removed} == {stale_part.name, corrupt.name}
+    assert not stale_part.exists() and not corrupt.exists()
+    assert owned.exists() and all(path.exists() for path in keep)
+    await downloader.cancel(group_id)
+    await downloader.stop()
+
+
+async def test_forget_finished_rows_drops_history_but_not_live_rows(
+    config: Config, db: Database, hf_server: ServerState
+) -> None:
+    data = blob(16 * 1024, seed=210)
+    name = "model-Q4_K_M.gguf"
+    hf_server.files[resolve_path(REPO, name)] = data
+    downloader = make_downloader(config, db, hf_server.endpoint)
+    group_id = await downloader.enqueue(one(name, data))
+    await wait_group(downloader, group_id)
+    dest = downloader.dest_for(REPO, name)
+
+    assert downloader.forget_finished_rows([dest.parent / "other.gguf"]) == []
+    assert downloader.forget_finished_rows([dest]) == [f"{group_id}:{name}"]
+    assert db.list_downloads() == [] and downloader.group(group_id) == []
+    await downloader.stop()
+
+
+# ===========================================================================
+# POST /api/downloads, the LM Studio twin and the repo payload: selectors end to end
+# ===========================================================================
+
+LOCAL_PEER = {"base_url": "http://127.0.0.1", "client": ("127.0.0.1", 50000)}
+
+
+def _twin_repo(hf_server: ServerState, held: bytes) -> None:
+    """Two options at Q8_0 (two base models) plus one in a repo folder."""
+    sha = hashlib.sha256(held).hexdigest()
+    hf_server.json_routes[f"/api/models/{REPO}"] = {
+        "id": REPO,
+        "gated": False,
+        "private": False,
+        "siblings": [
+            _sibling("Model-Q8_0.gguf", 300, "1" * 64),
+            _sibling("Model-Heretic-Q8_0.gguf", 310, "2" * 64),
+            _sibling("Model-Q4_K_M/Model-Q4_K_M.gguf", len(held), sha),
+        ],
+    }
+
+
+def test_post_downloads_refuses_an_ambiguous_quant_with_the_candidates(
+    search_app: Any, hf_server: ServerState
+) -> None:
+    from fastapi.testclient import TestClient
+
+    _twin_repo(hf_server, b"x")
+    with TestClient(search_app, **LOCAL_PEER) as http:
+        response = http.post("/api/downloads", json={"repo_id": REPO, "quant": "Q8_0"})
+    assert response.status_code == 400, response.text
+    error = response.json()["error"]
+    assert error["code"] == "ambiguous_quant" and error["fix"]
+    files = sorted(m["files"][0] for m in error["studioforge"]["matches"])
+    assert files == ["Model-Heretic-Q8_0.gguf", "Model-Q8_0.gguf"]
+    assert search_app.state.downloader.all() == []
+
+
+def test_post_downloads_by_file_answers_the_model_id_and_stored_names(
+    search_app: Any, hf_server: ServerState, tmp_path: Path
+) -> None:
+    from fastapi.testclient import TestClient
+
+    held = blob(4096, seed=211)
+    _twin_repo(hf_server, held)
+    # Already on disk and identical: adopted, so no transfer leaves the test.
+    folder = tmp_path / "models" / "bartowski" / "Qwen2.5-7B-Instruct-GGUF"
+    folder.mkdir(parents=True)
+    (folder / "Model-Q4_K_M.gguf").write_bytes(held)
+
+    with TestClient(search_app, **LOCAL_PEER) as http:
+        response = http.post(
+            "/api/downloads", json={"repo_id": REPO, "file": "Model-Q4_K_M/Model-Q4_K_M.gguf"}
+        )
+        assert response.status_code == 200, response.text
+        body = response.json()
+        assert body["model_id"] == f"{REPO}/Model-Q4_K_M"
+        assert body["dest_files"] == ["Model-Q4_K_M.gguf"]
+        assert body["files"] == ["Model-Q4_K_M/Model-Q4_K_M.gguf"]
+        [row] = body["downloads"]
+        assert row["status"] == "completed" and row["verified"] == "sha256"
+
+        both = http.post(
+            "/api/downloads",
+            json={"repo_id": REPO, "quant": "Q4_K_M", "group_id": body["group_id"]},
+        )
+        assert both.status_code == 400 and both.json()["error"]["code"] == "invalid_request"
+
+
+def test_the_lm_studio_route_takes_the_same_selectors(
+    search_app: Any, hf_server: ServerState, tmp_path: Path
+) -> None:
+    from fastapi.testclient import TestClient
+
+    held = blob(4096, seed=212)
+    _twin_repo(hf_server, held)
+    folder = tmp_path / "models" / "bartowski" / "Qwen2.5-7B-Instruct-GGUF"
+    folder.mkdir(parents=True)
+    (folder / "Model-Q4_K_M.gguf").write_bytes(held)
+
+    with TestClient(search_app, **LOCAL_PEER) as http:
+        ambiguous = http.post(
+            "/api/v1/models/download", json={"model": REPO, "quantization": "Q8_0"}
+        )
+        assert ambiguous.status_code == 400
+        assert ambiguous.json()["error"]["code"] == "ambiguous_quant"
+        picked = http.post(
+            "/api/v1/models/download", json={"model": REPO, "file": "Model-Q4_K_M.gguf"}
+        )
+    assert picked.status_code == 200, picked.text
+    assert picked.json()["status"] == "already_downloaded"
+
+
+async def test_the_repo_payload_says_where_folder_files_land(config: Config) -> None:
+    from types import SimpleNamespace
+
+    from studioforge.api.mgmt_routes import _repo_payload
+
+    repo = repo_with(
+        [
+            finfo("Model-Q4_K_M/Model-Q4_K_M.gguf", 100),
+            finfo("BF16/Model-BF16-00001-of-00002.gguf", 100),
+            finfo("BF16/Model-BF16-00002-of-00002.gguf", 100),
+            finfo("CON/Model-Q5_K_M.gguf", 100),
+            finfo("Model-Q8_0.gguf", 100),
+        ]
+    )
+    state = SimpleNamespace(config=config, planner=make_planner(config, []), registry=None)
+    payload = await _repo_payload(state, repo)
+    by_quant = {entry["quant"]: entry for entry in payload["quants"]}
+    assert by_quant["Q4_K_M"]["in_subfolder"] is True
+    assert by_quant["Q4_K_M"]["dest_files"] == ["Model-Q4_K_M.gguf"]
+    assert by_quant["Q4_K_M"]["subfolder_refusal"] is None
+    assert by_quant["BF16"]["dest_files"] == [
+        "Model-BF16-00001-of-00002.gguf",
+        "Model-BF16-00002-of-00002.gguf",
+    ]
+    assert by_quant["Q5_K_M"]["dest_files"] is None
+    assert "reserved device name" in by_quant["Q5_K_M"]["subfolder_refusal"]
+    assert by_quant["Q8_0"]["in_subfolder"] is False
+    assert by_quant["Q8_0"]["dest_files"] == ["Model-Q8_0.gguf"]

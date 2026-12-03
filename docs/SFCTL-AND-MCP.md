@@ -26,7 +26,7 @@ sfctl status
 
 ## MCP tools
 
-`/mcp` on the gateway offers 29 management tools; the watchdog on `:1235` offers 10 recovery tools.
+`/mcp` on the gateway offers 31 management tools; the watchdog on `:1235` offers 10 recovery tools.
 `sfctl mcp` merges them into one stdio server, so an agent keeps `restart_server` even when the
 gateway is down. There are no inference tools: chat goes through `/v1`. Each tool needs a scope:
 read-only tools need `read`, tools that load or lease need `inference`, and anything destructive, or
@@ -36,7 +36,7 @@ policy table does not know needs `admin`.
 ```mermaid
 flowchart LR
   agent["Agent"] -- "stdio" --> bridge["sfctl mcp"]
-  bridge -- "HTTP + key" --> g["Gateway /mcp<br/>29 tools"]
+  bridge -- "HTTP + key" --> g["Gateway /mcp<br/>31 tools"]
   bridge -- "HTTP + key" --> w["Watchdog :1235<br/>10 tools"]
   g --> pol["Scope check,<br/>then audit log"]
   w --> pol

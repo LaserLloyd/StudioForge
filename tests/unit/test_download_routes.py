@@ -216,3 +216,204 @@ def test_the_payload_does_not_drift_from_the_progress_object(
     with TestClient(app) as http:
         row = http.get("/api/downloads").json()["downloads"][0]
     assert set(row) == set(progress.to_dict())
+
+
+# ---------------------------------------------------------------------------
+# Verification on the wire
+# ---------------------------------------------------------------------------
+
+
+def test_the_hash_and_how_the_file_was_verified_reach_the_wire(
+    app: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake_usage(monkeypatch, total=1 * TIB, free=500 * GIB)
+    done = make_progress("d1", status="completed")
+    done.sha256 = "ab" * 32
+    done.verified = "sha256"
+    pending = make_progress("d2", status="running")
+    app.state.downloader = FakeDownloader(tmp_path / "models", [done, pending])
+    with TestClient(app) as http:
+        rows = http.get("/api/downloads").json()["downloads"]
+    assert rows[0]["sha256"] == "ab" * 32 and rows[0]["verified"] == "sha256"
+    assert rows[1]["verified"] is None and rows[1]["sha256"] is None
+
+
+# ---------------------------------------------------------------------------
+# Leftovers
+# ---------------------------------------------------------------------------
+
+
+class LeftoverDownloader(FakeDownloader):
+    def __init__(self, models_dir: Path, entries: list[dict[str, Any]], fail: bool = False):
+        super().__init__(models_dir, [])
+        self.entries = entries
+        self.fail = fail
+        self.removed_calls = 0
+
+    def leftovers(self) -> list[dict[str, Any]]:
+        return list(self.entries)
+
+    def remove_leftovers(self) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+        self.removed_calls += 1
+        if self.fail:
+            return self.entries[:1], [{**self.entries[1], "reason": "PermissionError: in use"}]
+        return list(self.entries), []
+
+
+#: The DELETE is an admin mutation: on an install without keys it needs a
+#: caller on this machine (D32), which TestClient's default peer is not.
+LOCAL = {"base_url": "http://127.0.0.1", "client": ("127.0.0.1", 50000)}
+
+
+def _leftover(name: str, size: int) -> dict[str, Any]:
+    return {
+        "path": f"/models/pub/repo/{name}",
+        "kind": "part" if name.endswith(".part") else "corrupt",
+        "size_bytes": size,
+        "modified_at": 1.0,
+        "age_s": 3600.0,
+    }
+
+
+def test_leftovers_are_listed_with_their_total(app: Any, tmp_path: Path) -> None:
+    entries = [_leftover("a.gguf.part", 10), _leftover("b.gguf.corrupt-1", 5)]
+    app.state.downloader = LeftoverDownloader(tmp_path / "models", entries)
+    with TestClient(app) as http:
+        body = http.get("/api/downloads/leftovers").json()
+    assert body == {"leftovers": entries, "count": 2, "total_bytes": 15}
+
+
+def test_deleting_leftovers_needs_confirm_and_is_not_a_cancel(app: Any, tmp_path: Path) -> None:
+    """``DELETE /api/downloads/leftovers`` must not be routed to the cancel of a group."""
+    entries = [_leftover("a.gguf.part", 10), _leftover("b.gguf.corrupt-1", 5)]
+    fake = LeftoverDownloader(tmp_path / "models", entries)
+    app.state.downloader = fake
+    with TestClient(app, **LOCAL) as http:
+        refused = http.delete("/api/downloads/leftovers")
+        assert refused.status_code == 400
+        assert refused.json()["error"]["code"] == "confirmation_required"
+        assert fake.removed_calls == 0
+        done = http.delete("/api/downloads/leftovers", params={"confirm": "true"})
+    assert done.status_code == 200, done.text
+    assert done.json() == {"removed": entries, "failed": [], "freed_bytes": 15}
+
+
+def test_a_leftover_that_cannot_be_removed_is_an_error_with_both_lists(
+    app: Any, tmp_path: Path
+) -> None:
+    entries = [_leftover("a.gguf.part", 10), _leftover("b.gguf.corrupt-1", 5)]
+    app.state.downloader = LeftoverDownloader(tmp_path / "models", entries, fail=True)
+    with TestClient(app, **LOCAL) as http:
+        response = http.delete("/api/downloads/leftovers", params={"confirm": "true"})
+    assert response.status_code == 500
+    error = response.json()["error"]
+    assert error["code"] == "delete_incomplete" and error["fix"]
+    assert [e["path"] for e in error["studioforge"]["removed"]] == [entries[0]["path"]]
+    assert error["studioforge"]["failed"][0]["reason"] == "PermissionError: in use"
+
+
+def test_leftovers_need_read_scope_and_their_delete_needs_admin() -> None:
+    from studioforge.api.auth import required_scope
+
+    assert required_scope("GET", "/api/downloads/leftovers") == "read"
+    assert required_scope("DELETE", "/api/downloads/leftovers") == "admin"
+
+
+# ---------------------------------------------------------------------------
+# DELETE /api/models/{id}: honest results, no debris, lease guard
+# ---------------------------------------------------------------------------
+
+BASE = "pub/Tiny-GGUF/Tiny-Q8_0"
+
+
+@pytest.fixture()
+def model_client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Any:
+    import os
+
+    from studioforge.core.gpu import reset_probe
+    from tests.unit.test_gguf import llm_kv, write_gguf
+
+    for key in list(os.environ):
+        if key.startswith("SF_"):
+            monkeypatch.delenv(key, raising=False)
+    monkeypatch.setenv("SF_GPU_PROBE", "null")
+    reset_probe()
+    folder = tmp_path / "models" / "pub" / "Tiny-GGUF"
+    folder.mkdir(parents=True)
+    write_gguf(folder / "Tiny-Q8_0.gguf", llm_kv(), [("blk.0.attn_q.weight", (64, 64), 8)])
+    config = Config(
+        data_dir=tmp_path / "data",
+        models={"dir": tmp_path / "models"},
+        gui={"enabled": False},
+        watchdog={"enabled": False},
+        logging={"level": "ERROR"},
+    )
+    app = create_app(config, start_background=False)
+    with TestClient(app, base_url="http://127.0.0.1", client=("127.0.0.1", 50000)) as client:
+        client.get("/api/models")  # let the boot scan finish
+        yield client
+    reset_probe()
+
+
+def _delete_files(client: Any) -> Any:
+    return client.delete(f"/api/models/{BASE}", params={"delete_files": "true", "confirm": "true"})
+
+
+def test_a_files_delete_removes_debris_and_empty_folders(model_client: Any, tmp_path: Path) -> None:
+    folder = tmp_path / "models" / "pub" / "Tiny-GGUF"
+    (folder / "Tiny-Q8_0.gguf.part").write_bytes(b"p")
+    (folder / "Tiny-Q8_0.gguf.corrupt-20260101-000000").write_bytes(b"c")
+
+    response = _delete_files(model_client)
+
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["model_id"] == BASE and isinstance(body["removed"], list)
+    assert body["failed"] == []
+    names = {Path(p).name for p in body["removed"]}
+    assert {"Tiny-Q8_0.gguf", "Tiny-Q8_0.gguf.part", "Tiny-GGUF", "pub"} <= names
+    assert not (tmp_path / "models" / "pub").exists()
+    assert (tmp_path / "models").is_dir()
+
+
+def test_a_file_that_cannot_be_deleted_is_reported_not_claimed(
+    model_client: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    model = (tmp_path / "models" / "pub" / "Tiny-GGUF" / "Tiny-Q8_0.gguf").resolve()
+    real_unlink = Path.unlink
+
+    def locked(self: Path, missing_ok: bool = False) -> None:
+        if self == model:
+            raise PermissionError(13, "The process cannot access the file", str(self))
+        real_unlink(self, missing_ok=missing_ok)
+
+    monkeypatch.setattr(Path, "unlink", locked)
+    response = _delete_files(model_client)
+
+    assert response.status_code == 500, response.text
+    error = response.json()["error"]
+    assert error["code"] == "delete_incomplete"
+    details = error["studioforge"]
+    assert details["model_id"] == BASE
+    assert [Path(f["path"]) for f in details["failed"]] == [model]
+    assert str(model) not in details["removed"]
+    assert model.exists()
+
+
+def test_a_model_a_lease_names_cannot_be_deleted(
+    model_client: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from types import SimpleNamespace
+
+    lease = SimpleNamespace(id="lease-1", holder="bench", model_ids=[BASE], devices=[0])
+    leases = model_client.app.state.manager.leases
+    monkeypatch.setattr(leases, "all", lambda: [lease])
+
+    response = _delete_files(model_client)
+
+    assert response.status_code == 409, response.text
+    error = response.json()["error"]
+    assert error["code"] == "model_leased" and error["fix"]
+    assert error["studioforge"]["lease_id"] == "lease-1"
+    assert (tmp_path / "models" / "pub" / "Tiny-GGUF" / "Tiny-Q8_0.gguf").exists()
+    assert model_client.app.state.registry.get(BASE) is not None

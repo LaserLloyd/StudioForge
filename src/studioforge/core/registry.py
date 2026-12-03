@@ -45,6 +45,7 @@ the *parser*: see :func:`_cache_key`.
 
 from __future__ import annotations
 
+import contextlib
 import os
 import re
 import threading
@@ -107,6 +108,60 @@ _MIN_PREFIX_CHARS = 4
 _MIN_PREFIX_FRACTION = 0.25
 
 _SKIP_DIR_PREFIXES = (".", "__")
+
+#: Download debris next to a model file: a partial transfer, and a wrong file
+#: the downloader moved aside (``<file>.corrupt-<stamp>``, never deleted by it).
+PART_SUFFIX = ".part"
+CORRUPT_MARKER = ".corrupt-"
+
+
+def base_stem(file_name: str) -> str:
+    """A GGUF file name without its extension and without any shard suffix.
+
+    ``Model-Q8_0-00001-of-00003.gguf`` -> ``Model-Q8_0``. The last segment of
+    every model id (see :func:`model_id_for`).
+    """
+    stem = Path(file_name).stem
+    shard = _SHARD_RE.match(stem)
+    return shard.group("base") if shard is not None else stem
+
+
+def model_id_for(model_dir: Path, path: Path, stem: str | None = None) -> str:
+    """The registry id of the model whose (first) file is ``path``.
+
+    The path relative to the model directory, POSIX-separated, with the
+    extension and any shard suffix stripped: ``publisher/repo/Model-Q8_0``.
+    See the module docstring for why this, and not a hash, is the id. Shared
+    by the scanner and by the downloader, which reports the id a download will
+    have before its first byte arrives -- one rule, so the two cannot drift.
+    """
+    try:
+        rel = path.relative_to(model_dir)
+    except ValueError:  # pragma: no cover - callers guarantee containment
+        rel = Path(path.name)
+    return "/".join([*rel.parts[:-1], stem if stem is not None else base_stem(path.name)])
+
+
+@dataclass(slots=True)
+class ModelDeletion:
+    """What :meth:`Registry.delete_model_detailed` did, file by file.
+
+    ``targets`` are the model's own files (what a dry run lists). With files
+    deleted, ``removed`` holds every path that is gone -- model files, download
+    debris, emptied folders -- and ``failed`` every path that could not be
+    removed with the reason. Nothing is ever reported removed that is still
+    there.
+    """
+
+    model_id: str
+    targets: list[Path] = field(default_factory=list)
+    removed: list[Path] = field(default_factory=list)
+    failed: list[tuple[Path, str]] = field(default_factory=list)
+    files_deleted: bool = False
+
+    @property
+    def ok(self) -> bool:
+        return not self.failed
 
 
 @dataclass(slots=True)
@@ -613,13 +668,9 @@ class Registry:
     def _model_id(self, model_dir: Path, path: Path, base_stem: str) -> str:
         """Path relative to the model dir, POSIX-separated, extension stripped.
 
-        See the module docstring for why this, and not a hash, is the id.
+        Delegates to :func:`model_id_for`, the one copy of the rule.
         """
-        try:
-            rel = path.relative_to(model_dir)
-        except ValueError:  # pragma: no cover - _walk guarantees containment
-            rel = Path(path.name)
-        return "/".join([*rel.parts[:-1], base_stem])
+        return model_id_for(model_dir, path, base_stem)
 
     def _publisher_repo(self, model_dir: Path, path: Path) -> tuple[str | None, str | None]:
         """``publisher/repo/file.gguf`` is the LM Studio layout; adapt to depth."""
@@ -1445,8 +1496,37 @@ class Registry:
     def delete_model(self, model_id: str, *, delete_files: bool = False) -> list[Path]:
         """Remove a model from the registry, optionally deleting its files.
 
-        Returns the files that were (or would be) removed. The caller is
-        responsible for checking that the model is not currently loaded.
+        Returns the model's own files -- what a dry run would remove. For what
+        a delete actually did (a file Windows kept locked is *not* removed),
+        use :meth:`delete_model_detailed`; every server surface does.
+        """
+        return self.delete_model_detailed(model_id, delete_files=delete_files).targets
+
+    def delete_model_detailed(
+        self,
+        model_id: str,
+        *,
+        delete_files: bool = False,
+        keep: Callable[[Path], bool] | None = None,
+    ) -> ModelDeletion:
+        """Remove a model from the registry and report, path by path, what happened.
+
+        With ``delete_files`` the model's shards and its own projector are
+        unlinked, then its download debris (``<file>.part`` and
+        ``<file>.corrupt-*`` beside each of them), then the ``publisher/repo``
+        and ``publisher`` folders if that left them empty -- never a model
+        directory root, never a folder with anything else in it, and every
+        path checked to be inside a configured model directory first.
+
+        ``keep`` (a path -> bool predicate) protects debris something else
+        still owns: the downloader passes "a live download row writes this
+        ``.part``". An unlink that fails is reported in ``failed`` with its
+        reason instead of being logged and counted as removed, which is how a
+        file Windows held open used to be reported as deleted.
+
+        The registry entry is dropped either way: the files that remain are
+        found again by the next scan. The caller is responsible for checking
+        that the model is not loaded and not leased.
         """
         record = self.get(model_id)
         if record is None:
@@ -1454,19 +1534,22 @@ class Registry:
 
         if record.is_virtual:
             self.delete_virtual_model(model_id)
-            return []
+            return ModelDeletion(model_id=model_id, files_deleted=delete_files)
 
         targets = list(record.shards) if record.shards else [record.path]
         if record.mmproj_path is not None and not self._mmproj_shared(model_id, record.mmproj_path):
             targets.append(record.mmproj_path)
         resolved = self._assert_inside_model_dirs(targets)
+        outcome = ModelDeletion(model_id=model_id, targets=resolved, files_deleted=delete_files)
 
         if delete_files:
             for path in resolved:
-                try:
-                    path.unlink(missing_ok=True)
-                except OSError as exc:
-                    log.warning("registry.delete_failed", path=str(path), error=str(exc))
+                self._unlink_into(outcome, path)
+            for path in self._debris_for(resolved):
+                if keep is not None and keep(path):
+                    continue
+                self._unlink_into(outcome, path)
+            self._prune_empty_parents(outcome, resolved)
 
         with self._lock:
             self._models.pop(model_id, None)
@@ -1490,8 +1573,75 @@ class Registry:
             model_id=model_id,
             files=len(resolved),
             deleted_files=delete_files,
+            removed=len(outcome.removed),
+            failed=len(outcome.failed),
         )
-        return resolved
+        return outcome
+
+    def _unlink_into(self, outcome: ModelDeletion, path: Path) -> None:
+        """Unlink one file, recording it as removed or failed -- never both, never neither."""
+        try:
+            existed = path.is_file() or path.is_symlink()
+            path.unlink(missing_ok=True)
+        except OSError as exc:
+            reason = f"{type(exc).__name__}: {exc.strerror or exc}"
+            log.warning("registry.delete_failed", path=str(path), error=reason)
+            outcome.failed.append((path, reason))
+            return
+        if existed:
+            outcome.removed.append(path)
+
+    def _debris_for(self, files: Sequence[Path]) -> list[Path]:
+        """``<file>.part`` and ``<file>.corrupt-*`` beside each of ``files``, contained."""
+        found: list[Path] = []
+        for path in files:
+            candidates = [path.with_name(path.name + PART_SUFFIX)]
+            with contextlib.suppress(OSError):
+                candidates.extend(
+                    sibling
+                    for sibling in path.parent.iterdir()
+                    if sibling.name.startswith(path.name + CORRUPT_MARKER)
+                )
+            for candidate in candidates:
+                if candidate.is_symlink() or not candidate.is_file():
+                    continue
+                found.extend(self._assert_inside_model_dirs([candidate]))
+        return sorted(set(found))
+
+    def _prune_empty_parents(self, outcome: ModelDeletion, files: Sequence[Path]) -> None:
+        """Remove the emptied ``publisher/repo`` and ``publisher`` folders.
+
+        At most two levels above the files and never a configured model
+        directory itself: ``rmdir`` only succeeds on an empty folder, so
+        anything else a user keeps there survives by construction.
+        """
+        roots: set[Path] = set()
+        for model_dir in self._config.model_dirs():
+            try:
+                roots.add(Path(model_dir).resolve())
+            except OSError:  # pragma: no cover
+                continue
+        seen: set[Path] = set()
+        for path in files:
+            folder = path.parent
+            for _level in range(2):
+                if folder in seen or folder in roots:
+                    break
+                if not any(folder.is_relative_to(root) for root in roots):
+                    break
+                seen.add(folder)
+                try:
+                    if any(folder.iterdir()):
+                        break
+                    folder.rmdir()
+                except FileNotFoundError:
+                    pass
+                except OSError as exc:
+                    outcome.failed.append((folder, f"{type(exc).__name__}: {exc.strerror or exc}"))
+                    break
+                else:
+                    outcome.removed.append(folder)
+                folder = folder.parent
 
     def _mmproj_shared(self, model_id: str, mmproj: Path) -> bool:
         with self._lock:

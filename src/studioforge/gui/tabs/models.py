@@ -717,8 +717,13 @@ def _delete_dialog(ctx: GuiContext, record: Any, table: Any) -> None:
                 # Same rule as DELETE /api/models/ (D32): a deletion, files or
                 # registration, is a box change.
                 require_local_admin(ctx, "delete")
-                removed = await run_blocking(
-                    ctx.registry.delete_model, record.id, delete_files=delete_files
+                downloader = getattr(ctx, "downloader", None)
+                outcome = await run_blocking(
+                    ctx.registry.delete_model_detailed,
+                    record.id,
+                    delete_files=delete_files,
+                    # A .part a live download still writes is not debris.
+                    keep=downloader.owns_part if downloader is not None else None,
                 )
             except Exception as exc:  # noqa: BLE001
                 notify_error(exc, what="delete")
@@ -726,9 +731,22 @@ def _delete_dialog(ctx: GuiContext, record: Any, table: Any) -> None:
             dialog.close()
             if record.is_virtual:
                 ui.notify(f"{record.id} removed", type="positive")
-            else:
+            elif outcome.failed:
+                # Said, not swallowed: a file another process holds open is
+                # still on disk, and "deleted" would be the wrong thing to read.
                 ui.notify(
-                    f"{record.id} removed ({len(removed)} file(s) "
+                    f"{record.id} removed from the library, but "
+                    f"{len(outcome.failed)} path(s) could not be deleted: "
+                    + "; ".join(f"{path.name} ({reason})" for path, reason in outcome.failed),
+                    type="warning",
+                    multi_line=True,
+                    timeout=0,
+                    close_button=True,
+                )
+            else:
+                count = len(outcome.removed) if delete_files else len(outcome.targets)
+                ui.notify(
+                    f"{record.id} removed ({count} file(s) "
                     f"{'deleted' if delete_files else 'left on disk'})",
                     type="positive",
                 )

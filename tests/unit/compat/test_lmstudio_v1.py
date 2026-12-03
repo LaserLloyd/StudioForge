@@ -344,6 +344,9 @@ class FakeDownloader:
     def all(self) -> list[DownloadProgress]:
         return [p for items in self.progress.values() for p in items]
 
+    def planned_model_id(self, item: Any) -> str:
+        return "unsloth/Qwen3.8-27B-GGUF/q"
+
 
 class Choice:
     group_id = "g-qwen"
@@ -353,22 +356,51 @@ class Choice:
     mmproj = None
     files = [type("F", (), {"filename": "q.gguf"})()]
 
+    def dest_files(self, *, include_mmproj: bool = True) -> list[str]:
+        return ["q.gguf"]
+
 
 @pytest.fixture()
 def downloads(app: Any, monkeypatch: pytest.MonkeyPatch) -> FakeDownloader:
     downloader = FakeDownloader()
     app.state.downloader = downloader
     resolved: list[tuple[str, str | None]] = []
+    selectors: list[dict[str, Any]] = []
 
     async def fake_resolve(
-        config: Any, planner: Any, repo_id: str, quant: str | None = None
+        config: Any,
+        planner: Any,
+        repo_id: str,
+        quant: str | None = None,
+        *,
+        group_id: str | None = None,
+        file: str | None = None,
     ) -> Any:
         resolved.append((repo_id, quant))
+        selectors.append({"group_id": group_id, "file": file})
         return Choice()
 
     monkeypatch.setattr("studioforge.core.downloader.resolve_download_choice", fake_resolve)
     downloader.resolved = resolved  # type: ignore[attr-defined]
+    downloader.selectors = selectors  # type: ignore[attr-defined]
     return downloader
+
+
+def test_download_passes_studioforges_exact_selectors_through(
+    app: Any, downloads: FakeDownloader
+) -> None:
+    """``file``/``group_id`` are an extension: the same exact pick as POST /api/downloads."""
+    with TestClient(app, client=LOOPBACK) as http:
+        ok = http.post(
+            "/api/v1/models/download",
+            json={"model": "unsloth/Qwen3.8-27B-GGUF", "file": "Q8_0/q.gguf"},
+        )
+        bad = http.post(
+            "/api/v1/models/download", json={"model": "unsloth/Qwen3.8-27B-GGUF", "group_id": 7}
+        )
+    assert ok.status_code == 200, ok.text
+    assert downloads.selectors == [{"group_id": None, "file": "Q8_0/q.gguf"}]  # type: ignore[attr-defined]
+    assert bad.status_code == 400 and bad.json()["error"]["param"] == "group_id"
 
 
 def test_download_queues_the_hf_repo_and_answers_in_lm_studios_shape(

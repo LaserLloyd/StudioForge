@@ -41,6 +41,7 @@ URL = "http://127.0.0.1:11234/mcp"
 
 #: The tools that remove, rewrite or reserve things. They need an admin key.
 DESTRUCTIVE_GATEWAY = {
+    "cancel_download",
     "delete_model",
     "set_config",
     "download_model",

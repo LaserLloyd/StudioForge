@@ -16,7 +16,7 @@ flowchart LR
   subgraph host["Host machine"]
     subgraph gw["Gateway :1234"]
       api["/v1 and /api"]
-      mcp["/mcp (29 tools)"]
+      mcp["/mcp (31 tools)"]
       core["Registry, planner,<br/>supervisor, leases"]
     end
     panel["Panel :8080"]

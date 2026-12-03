@@ -248,7 +248,17 @@ def test_a_subfolder_file_is_flagged_rather_than_refused_on_click() -> None:
         ],
     ).logical_models()[0]
     assert option.in_subfolder is True
+    # One complete shard set in one folder is stored flat now, so it is offered.
+    assert option.subfolder_refusal is None
+    assert option.dest_files() == [
+        "Qwen3.8-27B-BF16-00001-of-00002.gguf",
+        "Qwen3.8-27B-BF16-00002-of-00002.gguf",
+    ]
     assert repo("a/b", [gguf_file("b-Q4_K_M.gguf")]).logical_models()[0].in_subfolder is False
+    # A shape that cannot be stored flat is still flagged with its reason.
+    hostile = repo("a/b", [gguf_file("CON/b-Q4_K_M.gguf")]).logical_models()[0]
+    assert hostile.in_subfolder is True
+    assert "reserved device name" in (hostile.subfolder_refusal or "")
 
 
 def test_logical_download_defaults_keep_existing_constructions_working() -> None:
@@ -1004,6 +1014,7 @@ def test_quant_picker_renders_shelves_badges_and_the_rig_line(
         [
             _FakeOption("Q4_K_M", 12 * GB, mtp_hint=True),
             _FakeOption("Q8_0", 30 * GB, in_subfolder=True),
+            _FakeOption("Q6_K", 24 * GB, in_subfolder=True, stored_flat=True),
             _FakeOption("F16", 60 * GB, discriminator="other-base"),
         ]
     )
@@ -1025,6 +1036,7 @@ def test_quant_picker_renders_shelves_badges_and_the_rig_line(
     assert "likely MTP" in text  # the name hint, at first paint
     assert text.count("model-F16.gguf") >= 2  # inline (duplicate label) and in the hover
     assert "subfolder of the repository" in text  # the disabled button's reason
+    assert "Stored flat in the model directory as: model-Q6_K.gguf" in text  # the allowed one
     assert "fits one GPU" in text
 
 

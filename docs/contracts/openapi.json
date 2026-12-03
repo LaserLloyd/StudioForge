@@ -623,10 +623,32 @@
       },
       "Body_start_download_api_downloads_post": {
         "properties": {
+          "file": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "File"
+          },
           "force": {
             "default": false,
             "title": "Force",
             "type": "boolean"
+          },
+          "group_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Group Id"
           },
           "include_mmproj": {
             "default": true,
@@ -1648,7 +1670,7 @@
         ]
       },
       "post": {
-        "description": "Queue a download, picking the quant when one is not named.",
+        "description": "Queue a download, picking the quant when nothing selects one.\n\n``quant``, ``group_id`` (exactly as ``GET /api/hf/repo`` lists it) and\n``file`` (a repo path from an option's ``files``, or its basename when that\nis unique) are mutually exclusive selectors; a ``quant`` shared by several\noptions is refused with ``ambiguous_quant``. The answer names the registry\nid the finished download will have (``model_id``) and the file names it\nwill be stored under (``dest_files``).",
         "operationId": "start_download_api_downloads_post",
         "requestBody": {
           "content": {
@@ -1685,6 +1707,70 @@
           }
         },
         "summary": "Start Download",
+        "tags": [
+          "management"
+        ]
+      }
+    },
+    "/api/downloads/leftovers": {
+      "delete": {
+        "description": "Delete every stale leftover (see the GET); needs ``confirm=true``.\n\nAnswers 200 with ``removed[]`` when every file went, and 500\n``delete_incomplete`` with ``removed[]`` and ``failed[]`` (path + reason)\nin ``error.studioforge`` when any could not be removed.",
+        "operationId": "delete_download_leftovers_api_downloads_leftovers_delete",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "confirm",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Confirm",
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Delete Download Leftovers",
+        "tags": [
+          "management"
+        ]
+      },
+      "get": {
+        "description": "Stale ``*.gguf.part`` and ``*.corrupt-*`` files no live download owns.\n\nRead-only. Each entry carries ``path``, ``kind`` (``part``/``corrupt``),\n``size_bytes``, ``modified_at`` and ``age_s``; ``total_bytes`` is what a\n``DELETE`` would free.",
+        "operationId": "list_download_leftovers_api_downloads_leftovers_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response List Download Leftovers Api Downloads Leftovers Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "List Download Leftovers",
         "tags": [
           "management"
         ]

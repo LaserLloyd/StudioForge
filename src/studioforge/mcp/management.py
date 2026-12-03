@@ -262,8 +262,10 @@ TO GET A NEW MODEL: search_models (compact rows -- repo, popularity, quant
 labels; HuggingFace publishes no file sizes at search time, so nothing there
 knows what fits) -> repo_details(repo_id) for that repo's real per-quant sizes,
 fit verdicts and the exact context each GPU placement reaches ->
-download_model(repo_id, quant). The download runs in the background; the model
-appears in list_models when it lands.
+download_model(repo_id, quant) -- or file=/group_id= from repo_details when two
+quants share a label (that quant is refused as ambiguous_quant). The download
+runs in the background (list_downloads shows it); the model appears in
+list_models when it lands.
 
 BEFORE load_model, load_recommended, test_model OR benchmark_parallel ON A
 SHARED SERVER: check server_status.busy. A load that must evict a model
@@ -340,7 +342,8 @@ Every tool returns a JSON object. Failures come back as
 error message: it normally tells you exactly what to do next (for example,
 which context size would fit in the free VRAM).
 
-Destructive tools (delete_model) require confirm=true and refuse otherwise.
+Destructive tools (delete_model, cancel_download) require confirm=true and refuse
+otherwise.
 """
 
 
@@ -2303,6 +2306,8 @@ def build_management_mcp(state: Any) -> MCPServer:
         repo_id: str,
         quant: str | None = None,
         include_mmproj: bool = True,
+        file: str | None = None,
+        group_id: str | None = None,
     ) -> dict[str, Any]:
         """Queue a GGUF model download from HuggingFace.
 
@@ -2319,17 +2324,27 @@ def build_management_mcp(state: Any) -> MCPServer:
 
         Args:
             repo_id: HuggingFace repo, e.g. "bartowski/Qwen2.5-7B-Instruct-GGUF".
-            quant: Quantization to pick, e.g. "Q4_K_M". When omitted the repo is
-                inspected and a sensible default chosen; if several match, the
-                available options are listed back to you so you can pick one.
+            quant: Quantization to pick, e.g. "Q4_K_M". When omitted (and no
+                ``file``/``group_id``) the largest option that fits is chosen.
+                A quant shared by several options is refused with
+                ``ambiguous_quant`` and the candidates listed: pass ``file`` or
+                ``group_id`` instead.
             include_mmproj: Also fetch the vision projector when the repo has
                 one. Leave this true for vision models -- without the mmproj file
                 the model loads but cannot see images.
+            file: Pick the option containing this file, as ``repo_details``
+                lists it in ``files`` (a repo path such as
+                ``Model-Q8_0/Model-Q8_0.gguf``; the bare basename works when it
+                is unique). Not combinable with ``quant`` or ``group_id``.
+            group_id: Pick the option with exactly this ``group_id`` from
+                ``repo_details``. Not combinable with ``quant`` or ``file``.
 
         Returns:
-            The queued download's id and resolved file list, or an error
-            explaining what to fix (unknown repo, ambiguous quant, no HF token
-            for a gated repo).
+            The queued download's id, resolved file list, the registry
+            ``model_id`` the finished model will have and the stored file names
+            (``dest_files``), or an error explaining what to fix (unknown repo,
+            ambiguous quant, a destination occupied by another file, no HF
+            token for a gated repo).
         """
         # Imported lazily and defensively: downloads are an optional subsystem,
         # and the management plane must stay fully usable on a build where it is
@@ -2371,23 +2386,99 @@ def build_management_mcp(state: Any) -> MCPServer:
         from studioforge.core import downloader as downloader_module
 
         chosen = await downloader_module.resolve_download_choice(
-            state.config, state.planner, repo_id, quant
+            state.config, state.planner, repo_id, quant, group_id=group_id, file=file
         )
         queued = downloader.enqueue(chosen, include_mmproj=include_mmproj)
         if inspect.isawaitable(queued):
             queued = await queued
-        group_id = queued if isinstance(queued, str) else _jsonable(queued)
+        queued_group = queued if isinstance(queued, str) else _jsonable(queued)
+        planned = getattr(downloader, "planned_model_id", None)
         return {
             "ok": True,
             "queued": {
-                "group_id": group_id,
+                "group_id": queued_group,
                 "repo_id": repo_id,
                 "quant": chosen.quant,
                 "total_bytes": chosen.total_bytes,
                 "files": [f.filename for f in chosen.files],
                 "mmproj": chosen.mmproj.filename if chosen.mmproj else None,
+                "model_id": planned(chosen) if callable(planned) else None,
+                "dest_files": chosen.dest_files(include_mmproj=include_mmproj),
             },
         }
+
+    @_guard
+    async def list_downloads(active_only: bool = False) -> dict[str, Any]:
+        """The download queue, one row per file, with progress and verification.
+
+        Each row carries ``group_id``, ``repo_id``, ``filename`` (the repo
+        path), ``status`` (queued, running, paused, completed, failed,
+        canceled), byte counts, ``percent``, ``error`` and, once finished,
+        ``verified`` ("sha256" when the bytes were checked against the hash
+        HuggingFace published, "length-only" when only the size was).
+        ``download_model`` returns the ``group_id`` to look for.
+
+        Args:
+            active_only: Only queued and running files.
+
+        Returns:
+            ``{"ok": true, "downloads": [...], "count": n}``.
+        """
+        downloader = getattr(state, "downloader", None)
+        if downloader is None:
+            raise BadRequestError(
+                "Downloads are unavailable on this server: no downloader is configured.",
+                code="downloads_unavailable",
+            )
+        from studioforge.api.mgmt_routes import _progress_payload
+
+        rows = downloader.active() if active_only else downloader.all()
+        payload = [_progress_payload(p) for p in rows]
+        return {"ok": True, "downloads": payload, "count": len(payload)}
+
+    @_guard
+    async def cancel_download(
+        group_id: str,
+        delete_partial: bool = True,
+        confirm: bool = False,
+    ) -> dict[str, Any]:
+        """Cancel every file of one download group.
+
+        DESTRUCTIVE and requires ``confirm=true``: with ``delete_partial`` (the
+        default) the partial files are deleted and a later download starts
+        from zero.
+
+        Args:
+            group_id: The ``group_id`` ``download_model`` or ``list_downloads``
+                reported.
+            delete_partial: Delete the ``.part`` files too (default true).
+            confirm: Must be true.
+
+        Returns:
+            ``{"ok": true, "group_id": ..., "status": ...}``.
+        """
+        if not confirm:
+            consequence = (
+                "This stops the download and deletes its partial files."
+                if delete_partial
+                else "This stops the download; its partial files are kept."
+            )
+            return _needs_confirmation(f"cancel download '{group_id}'", consequence)
+        downloader = getattr(state, "downloader", None)
+        if downloader is None:
+            raise BadRequestError(
+                "Downloads are unavailable on this server: no downloader is configured.",
+                code="downloads_unavailable",
+            )
+        if not downloader.group(group_id):
+            raise BadRequestError(
+                f"no download group '{group_id}'",
+                param="group_id",
+                code="download_not_found",
+                status_code=404,
+            )
+        await downloader.cancel(group_id, delete_partial=delete_partial)
+        return {"ok": True, "group_id": group_id, "status": downloader.group_status(group_id)}
 
     @_guard
     async def search_models(
@@ -2551,8 +2642,11 @@ def build_management_mcp(state: Any) -> MCPServer:
                 explains what it would have done.
 
         Returns:
-            ``{"ok": true, "removed": [paths]}`` -- the files that were deleted,
-            or that *would* be deleted when ``delete_files`` was false.
+            ``{"ok": true, "removed": [paths], "failed": []}`` -- the paths that
+            are really gone (model files, leftover ``.part``/``.corrupt-*``
+            files, emptied folders), or the files that *would* be deleted when
+            ``delete_files`` was false. ``ok`` is false and ``failed`` lists
+            ``{path, reason}`` when something could not be removed.
         """
         if not confirm:
             scope = (
@@ -2567,7 +2661,11 @@ def build_management_mcp(state: Any) -> MCPServer:
         # Same guard as DELETE /api/models/{id}: a virtual model with launch-time
         # overrides runs its OWN child on the BASE model's files, so "is this id
         # loaded" is not the question -- "is anything serving these files" is.
-        from studioforge.api.mgmt_routes import _instance_holding
+        from studioforge.api.mgmt_routes import (
+            _instance_holding,
+            delete_model_everywhere,
+            refuse_delete_while_leased,
+        )
 
         holder = _instance_holding(state, record.id)
         if holder is not None:
@@ -2576,17 +2674,18 @@ def build_management_mcp(state: Any) -> MCPServer:
                 "unload_model first",
                 code="model_loaded",
             )
+        refuse_delete_while_leased(state, record)
         virtual_children = [
             r.id
             for r in state.registry.all()
             if getattr(r, "is_virtual", False) and getattr(r, "base_model_id", None) == record.id
         ]
-        removed = state.registry.delete_model(record.id, delete_files=delete_files)
+        body = delete_model_everywhere(state, record, delete_files=delete_files)
         return {
-            "ok": True,
-            "model_id": record.id,
-            "files_deleted": delete_files,
-            "removed": [str(p) for p in removed],
+            # False when any path could not be removed: the registry entry is
+            # gone, but the files in ``failed`` are still on disk.
+            "ok": not body["failed"],
+            **body,
             # Personas built on this base go with it and a rescan will not
             # bring them back; the docstring's "the next scan finds the files
             # again" is true of the files, not of these.
@@ -3070,6 +3169,8 @@ def build_management_mcp(state: Any) -> MCPServer:
         search_models,
         repo_details,
         download_model,
+        list_downloads,
+        cancel_download,
         delete_model,
         server_status,
         test_model,

@@ -27,7 +27,7 @@ A local model server for a PC with one or more NVIDIA GPUs. It runs GGUF models 
 
 **Sharing the GPUs.** Other GPU programs take a lease on whole cards before they allocate, and StudioForge plans around it. Priority tiers (a person chatting, an agent, background work) decide who may evict whom, and only idle models are ever evicted. [Leases](docs/HOW-IT-WORKS.md#gpu-leases), [tiers](docs/HOW-IT-WORKS.md#priority-tiers), [the tenant protocol](docs/TENANTS.md).
 
-**A panel, a command line and agent tools.** The web panel shows health, every GPU and the loaded models, and has a test chat. `sfctl` is a remote control that installs on any machine without CUDA. 39 MCP tools let an AI agent load, pin, download, lease and recover. [Panel](docs/panel.md), [command line and MCP tools](docs/SFCTL-AND-MCP.md).
+**A panel, a command line and agent tools.** The web panel shows health, every GPU and the loaded models, and has a test chat. `sfctl` is a remote control that installs on any machine without CUDA. 41 MCP tools let an AI agent load, pin, download, lease and recover. [Panel](docs/panel.md), [command line and MCP tools](docs/SFCTL-AND-MCP.md).
 
 **Additionally:**
 

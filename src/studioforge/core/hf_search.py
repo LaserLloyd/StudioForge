@@ -56,6 +56,7 @@ __all__ = [
     "LogicalDownload",
     "age_days",
     "file_url",
+    "flat_dest_name",
     "looks_like_mtp_name",
     "parse_quant",
     "safe_filename",
@@ -105,6 +106,13 @@ _MAX_WINDOW_PAGES: Final = 3
 #: token. A wrong label would mis-steer the planner's quant/hardware affinity,
 #: so "unknown" is the honest answer.
 UNKNOWN_QUANT: Final = "unknown"
+
+#: Deepest repo path :func:`flat_dest_name` accepts, counted in segments
+#: including the file name: ``Q8_0/Model-Q8_0.gguf`` is 2 and
+#: ``a/b/Model.gguf`` is 3. Every layout seen on HuggingFace so far is one
+#: folder deep; the headroom is for a quant folder inside a variant folder, and
+#: the cap exists so a hostile listing cannot hand us an arbitrarily long path.
+MAX_REPO_PATH_SEGMENTS: Final = 3
 
 _DEFAULT_TIMEOUT_S: Final = 30.0
 _MAX_RATE_LIMIT_RETRIES: Final = 3
@@ -261,6 +269,79 @@ def safe_filename(name: str) -> str:
             param="filename",
         )
     return name
+
+
+def flat_dest_name(repo_path: str) -> str:
+    """The file name a repo file is stored under: its basename, every segment checked.
+
+    **Security boundary**, the same one :func:`safe_filename` guards, widened
+    for one shape: a GGUF published in a folder of its repo
+    (``Model-Q8_0/Model-Q8_0.gguf``), which makers increasingly do. The file is
+    stored *flat* in the model directory -- ``publisher/repo/Model-Q8_0.gguf``
+    -- because that is the layout the registry and its id rule expect; the
+    repo path is kept only for the download URL.
+
+    Split on ``/`` only, which is how HuggingFace lists repo paths. Refused
+    outright, never repaired: a backslash anywhere (on Windows it is a
+    separator, so ``a\\b.gguf`` would become a path we did not validate), a
+    leading ``/``, an empty segment (``a//b.gguf``, a trailing ``/``), a ``.``
+    or ``..`` segment, a NUL, a colon (drive letters and NTFS streams), and more
+    than :data:`MAX_REPO_PATH_SEGMENTS` segments. Every remaining segment --
+    the folders as well as the basename -- must pass :func:`safe_filename`, so
+    a folder named ``CON`` or ``x.`` is as unacceptable as a file named so.
+
+    Whether a *download* may be stored flat is a separate question (two files
+    of one group can share a basename): see
+    :attr:`LogicalDownload.subfolder_refusal` and the downloader's collision
+    checks.
+    """
+    if not isinstance(repo_path, str) or not repo_path.strip():
+        raise BadRequestError("repository file name is empty", param="filename")
+    if "\x00" in repo_path:
+        raise BadRequestError("repository file name contains a NUL byte", param="filename")
+    if "\\" in repo_path:
+        raise BadRequestError(
+            f"refusing repository file name {repo_path!r}: it contains a backslash, which "
+            "is a path separator on Windows and never part of a HuggingFace repo path",
+            param="filename",
+        )
+    if repo_path.startswith("/"):
+        raise BadRequestError(
+            f"refusing repository file name {repo_path!r}: absolute path",
+            param="filename",
+        )
+    if ":" in repo_path:
+        raise BadRequestError(
+            f"refusing repository file name {repo_path!r}: a ':' is a drive letter or an "
+            "NTFS stream on Windows",
+            param="filename",
+        )
+    segments = repo_path.split("/")
+    if len(segments) > MAX_REPO_PATH_SEGMENTS:
+        raise BadRequestError(
+            f"refusing repository file name {repo_path!r}: nested more than "
+            f"{MAX_REPO_PATH_SEGMENTS - 1} folder(s) deep",
+            param="filename",
+        )
+    for segment in segments:
+        if not segment:
+            raise BadRequestError(
+                f"refusing repository file name {repo_path!r}: empty path segment",
+                param="filename",
+            )
+        if segment in {".", ".."}:
+            raise BadRequestError(
+                f"refusing repository file name {repo_path!r}: relative path component",
+                param="filename",
+            )
+        safe_filename(segment)
+    return segments[-1]
+
+
+def repo_folder(repo_path: str) -> str:
+    """The folder part of a repo path (``""`` at the repo root). No validation."""
+    folder, _, _name = repo_path.rpartition("/")
+    return folder
 
 
 def _slug(text: str) -> str:
@@ -435,13 +516,56 @@ class LogicalDownload:
     def in_subfolder(self) -> bool:
         """True when any file sits below a directory inside the repo.
 
-        Such a download would be refused at enqueue time by
-        :func:`safe_filename` (a path separator cannot be a single file in the
-        model directory), so the picker greys the row out with that reason
-        instead of offering a button that fails on click. unsloth's
-        ``BF16/...-00001-of-00002.gguf`` is the common case.
+        unsloth's ``BF16/...-00001-of-00002.gguf`` is the common case. Such a
+        download is stored flat (:func:`flat_dest_name`) when its shape allows
+        it; :attr:`subfolder_refusal` says whether it does.
         """
         return any("/" in f.filename or "\\" in f.filename for f in self.all_files)
+
+    @property
+    def subfolder_refusal(self) -> str | None:
+        """Why this download cannot be stored flat, or ``None`` when it can.
+
+        ``None`` for every root-level download. A download with files in repo
+        folders is allowed only when its base model is **one file**, or **a
+        complete shard set whose parts all sit in the same folder** (a
+        projector beside it may live anywhere valid), every path passes
+        :func:`flat_dest_name`, and no two of its files flatten to the same
+        name. Anything else is refused with the reason, which the picker shows
+        on a greyed-out row and the downloader raises at enqueue.
+        """
+        if not self.in_subfolder:
+            return None
+        separator_note = (
+            "it contains a path separator, which cannot be a single file inside the model directory"
+        )
+        try:
+            names = [flat_dest_name(f.filename) for f in self.all_files]
+        except BadRequestError as exc:
+            return str(exc)
+        if len(self.files) > 1 and len({repo_folder(f.filename) for f in self.files}) > 1:
+            return (
+                f"refusing {self.label}: its parts are spread over several repository "
+                f"folders; {separator_note}"
+            )
+        duplicates = sorted(name for name, count in Counter(names).items() if count > 1)
+        if duplicates:
+            return (
+                f"refusing {self.label}: {', '.join(duplicates)} would be stored twice under "
+                "one name once the repository folders are dropped"
+            )
+        return None
+
+    def dest_files(self, *, include_mmproj: bool = True) -> list[str]:
+        """The file names as they will be stored in ``publisher/repo/``, in download order.
+
+        Raises :class:`BadRequestError` for a path :func:`flat_dest_name`
+        refuses; callers that only display the names catch it.
+        """
+        files = list(self.files)
+        if include_mmproj and self.mmproj is not None:
+            files.append(self.mmproj)
+        return [flat_dest_name(f.filename) for f in files]
 
     @property
     def label(self) -> str:
