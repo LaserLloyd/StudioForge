@@ -42,9 +42,13 @@ from studioforge_companion.client import (
     EXIT_CODE_TABLE,
     EXIT_CONFIRM,
     EXIT_DECLINED,
+    EXIT_DOWNLOAD_INCOMPLETE,
     EXIT_USAGE,
+    EXIT_WAIT_LOST,
+    EXIT_WAIT_TIMEOUT,
     ApiError,
     CompanionError,
+    ServerUnreachable,
     StudioForgeClient,
 )
 from studioforge_companion.config import (
@@ -1544,8 +1548,18 @@ def download(
     wait: bool = typer.Option(
         False,
         "--wait",
-        help="With --json: block until every file is finished, print the final state, and "
-        "exit non-zero unless it completed.",
+        help="With --json: block until every file is finished and print the final state. "
+        f"Exit {EXIT_DOWNLOAD_INCOMPLETE} if it failed, was canceled or paused, or is no "
+        f"longer listed; {EXIT_WAIT_TIMEOUT} when --timeout ran out first; "
+        f"{EXIT_WAIT_LOST} when the server could not be polled after "
+        "retries. 0 only when it completed.",
+    ),
+    timeout: float | None = typer.Option(
+        None,
+        "--timeout",
+        min=0.0,
+        help=f"With --wait: stop waiting after this many seconds (exit {EXIT_WAIT_TIMEOUT}); "
+        "the download keeps running on the server.",
     ),
     json_out: bool = JSON_OPTION,
 ) -> None:
@@ -1565,6 +1579,9 @@ def download(
     ]
     if len(picked) > 1:
         STATE.err.print(f"error: {' and '.join(picked)} are exclusive; pass one")
+        raise typer.Exit(EXIT_USAGE)
+    if timeout is not None and not (wait and use_json):
+        STATE.err.print("error: --timeout needs --wait --json")
         raise typer.Exit(EXIT_USAGE)
 
     async def work(client: StudioForgeClient) -> Any:
@@ -1590,7 +1607,7 @@ def download(
         if use_json:
             if not wait:
                 return started
-            return await _wait_download(client, started)
+            return await _wait_download(client, started, timeout_s=timeout)
 
         queued_group = str(started.get("group_id") or "")
         STATE.console.print(
@@ -1603,8 +1620,14 @@ def download(
     result = with_client(work)
     if use_json:
         emit(result)
-        if wait and result.get("status") != "completed":
-            raise typer.Exit(1)
+        if wait:
+            outcome = result.get("wait")
+            if outcome == "timeout":
+                raise typer.Exit(EXIT_WAIT_TIMEOUT)
+            if outcome == "lost":
+                raise typer.Exit(EXIT_WAIT_LOST)
+            if result.get("status") != "completed":
+                raise typer.Exit(EXIT_DOWNLOAD_INCOMPLETE)
         return
 
     files = result.get("downloads") or []
@@ -1703,31 +1726,76 @@ async def _follow_download(
 
 #: Seconds between polls of ``sfctl download --wait``.
 _WAIT_POLL_S = 2.0
+#: Consecutive failed polls ``--wait`` rides out before giving up (exit 9). At the
+#: poll interval that is about ten seconds of a restarting or briefly busy server.
+_WAIT_RETRIES = 5
+#: Answers worth polling again: busy, rate-limited, or a proxy between us and it.
+_TRANSIENT_STATUS = frozenset({429, 502, 503, 504})
 
 
-async def _wait_download(client: StudioForgeClient, started: dict[str, Any]) -> dict[str, Any]:
+def _transient_poll_error(exc: CompanionError) -> bool:
+    if isinstance(exc, ServerUnreachable):
+        return True
+    return isinstance(exc, ApiError) and exc.status_code in _TRANSIENT_STATUS
+
+
+async def _wait_download(
+    client: StudioForgeClient, started: dict[str, Any], *, timeout_s: float | None = None
+) -> dict[str, Any]:
     """Poll until every file of the group is terminal; return the final JSON document.
 
     The starting payload (``model_id``, ``dest_files``, ...) plus ``status`` --
     the group's, by the same precedence the server uses -- and the final
-    per-file rows. A group the server stops listing before it is terminal is
-    reported as ``status: "unknown"`` with ``vanished: true``, never as done.
+    per-file rows. ``paused`` counts as the end: nothing resumes it on its own.
+    A group the server stops listing before it is terminal is reported as
+    ``status: "unknown"`` with ``vanished: true``, never as done. Two more
+    endings carry ``wait``: ``"timeout"`` when ``timeout_s`` ran out (the rows
+    as last seen), and ``"lost"`` when more than ``_WAIT_RETRIES`` polls in a
+    row failed with an unreachable server or a 429/502/503/504 (with
+    ``error``). Any other error is raised as usual.
     """
     group = str(started.get("group_id") or "")
+    deadline = None if timeout_s is None else time.monotonic() + timeout_s
+    rows: list[dict[str, Any]] = []
+    failures = 0
     while True:
-        snapshot = await client.downloads()
-        rows = [
-            entry
-            for entry in (snapshot.get("downloads") or [])
-            if str(entry.get("group_id")) == group
-        ]
-        if not rows:
-            return {**started, "status": "unknown", "vanished": True, "downloads": []}
-        statuses = {str(entry.get("status")) for entry in rows}
-        if statuses <= _TERMINAL_DOWNLOAD:
+        try:
+            snapshot = await client.downloads()
+        except CompanionError as exc:
+            if not _transient_poll_error(exc):
+                raise
+            failures += 1
+            if failures > _WAIT_RETRIES:
+                return {
+                    **started,
+                    "status": _group_status({str(r.get("status")) for r in rows}),
+                    "wait": "lost",
+                    "error": str(exc),
+                    "vanished": False,
+                    "downloads": rows,
+                }
+        else:
+            failures = 0
+            rows = [
+                entry
+                for entry in (snapshot.get("downloads") or [])
+                if str(entry.get("group_id")) == group
+            ]
+            if not rows:
+                return {**started, "status": "unknown", "vanished": True, "downloads": []}
+            statuses = {str(entry.get("status")) for entry in rows}
+            if statuses <= _TERMINAL_DOWNLOAD:
+                return {
+                    **started,
+                    "status": _group_status(statuses),
+                    "vanished": False,
+                    "downloads": rows,
+                }
+        if deadline is not None and time.monotonic() >= deadline:
             return {
                 **started,
-                "status": _group_status(statuses),
+                "status": _group_status({str(r.get("status")) for r in rows}),
+                "wait": "timeout",
                 "vanished": False,
                 "downloads": rows,
             }

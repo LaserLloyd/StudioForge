@@ -68,7 +68,7 @@ entirely — handy in CI.
 | `sfctl models settings <model> [--set k=v ...]` | Per-model settings; server-side validation reported verbatim |
 | `sfctl models delete <model> [--files] [--yes]` | Destructive: needs confirmation. With `--files` also removes leftover `.part`/`.corrupt-*` files and emptied folders; exits non-zero and lists what failed when any path could not be removed |
 | `sfctl models scan [--force]` | Rescan the model directories |
-| `sfctl download <hf-repo> [--quant Q \| --file PATH \| --group-id ID] [--no-mmproj] [--wait]` | Download with a live progress bar (MB/s + ETA). `--file`/`--group-id` pick one option exactly (a quant two options share is refused); `--json --wait` blocks until the files are finished, prints the final state and exits non-zero unless it completed |
+| `sfctl download <hf-repo> [--quant Q \| --file PATH \| --group-id ID] [--no-mmproj] [--wait [--timeout S]]` | Download with a live progress bar (MB/s + ETA). `--file`/`--group-id` pick one option exactly (a quant two options share is refused); `--json --wait` blocks until the files are finished (or paused), prints the final state, and exits `0` only when it completed (codes `7`-`9` below) |
 | `sfctl downloads list\|pause\|resume\|cancel` | The server's download queue, with how each finished file was verified (`sha256` or `length-only`) |
 | `sfctl downloads leftovers [--delete --yes]` | Stale `.part` and `.corrupt-*` files no download owns; `--delete` removes them |
 | `sfctl logs [model] [--follow] [-n N] [--level L]` | Server ring buffer or one model's `llama-server` output |
@@ -95,6 +95,10 @@ Add `--json` to any command for machine-readable output. `--no-color` drops the 
 | `3` | confirmation required — a destructive command had no `--yes` and stdin is not a terminal |
 | `4` | server unreachable — refused, timed out, DNS |
 | `5` | auth failed — missing or wrong API key |
+| `6` | declined at the confirmation prompt |
+| `7` | `download --wait`: the download ended without completing — failed, canceled, paused, or no longer listed |
+| `8` | `download --wait --timeout`: still running when the time ran out (the download carries on server-side) |
+| `9` | `download --wait`: the server could not be polled — it was unreachable or answered 429/502/503/504 on more than five polls in a row |
 
 Code `3` exists so scripts can distinguish "I needed you to confirm" from "the server said no".
 An unreachable server prints one short line naming the URL and pointing at `sfctl recover` —

@@ -2489,12 +2489,81 @@ def test_download_wait_json_blocks_until_terminal_and_prints_the_final_state(
     assert client.started["file"] == "Q8_0/M-Q8_0.gguf" and client.started["quant"] is None
 
 
-@pytest.mark.parametrize("status", ["failed", "canceled"])
+@pytest.mark.parametrize("status", ["failed", "canceled", "paused"])
 def test_download_wait_exits_non_zero_unless_it_completed(monkeypatch: Any, status: str) -> None:
     client = _DownloadRecorder([[_row(status)]])
     result = _sfctl(monkeypatch, client, "download", "a/b", "--group-id", "g1", "--wait", "--json")
-    assert result.exit_code == 1
+    assert result.exit_code == cli_module.EXIT_DOWNLOAD_INCOMPLETE == 7
     assert json.loads(result.stdout)["status"] == status
+
+
+def test_download_wait_timeout_has_its_own_exit_code(monkeypatch: Any) -> None:
+    client = _DownloadRecorder([[_row("running")]])
+    result = _sfctl(monkeypatch, client, "download", "a/b", "--wait", "--json", "--timeout", "0")
+    assert result.exit_code == cli_module.EXIT_WAIT_TIMEOUT == 8
+    doc = json.loads(result.stdout)
+    assert doc["wait"] == "timeout" and doc["status"] == "running"
+    usage = _sfctl(monkeypatch, client, "download", "a/b", "--timeout", "5")
+    assert usage.exit_code == cli_module.EXIT_USAGE
+
+
+class _FlakyRecorder(_DownloadRecorder):
+    """Polls that fail ``failures`` times in a row before answering."""
+
+    def __init__(self, failures: int, error: Exception) -> None:
+        super().__init__([[_row("completed", "sha256")]])
+        self.failures = failures
+        self.error = error
+        self.polls_seen = 0
+
+    async def downloads(self) -> Any:
+        self.polls_seen += 1
+        if self.failures > 0:
+            self.failures -= 1
+            raise self.error
+        return await super().downloads()
+
+
+def _unreachable() -> Exception:
+    from studioforge_companion.client import ServerUnreachable
+
+    return ServerUnreachable("connection refused")
+
+
+def test_download_wait_rides_out_transient_poll_errors(monkeypatch: Any) -> None:
+    busy = ApiError("busy", code="server_busy", status_code=503)
+    for error in (_unreachable(), busy):
+        client = _FlakyRecorder(cli_module._WAIT_RETRIES, error)
+        result = _sfctl(monkeypatch, client, "download", "a/b", "--wait", "--json")
+        assert result.exit_code == 0, _all_output(result)
+        assert json.loads(result.stdout)["status"] == "completed"
+
+
+def test_download_wait_gives_up_after_the_retries_with_its_own_exit_code(
+    monkeypatch: Any,
+) -> None:
+    client = _FlakyRecorder(cli_module._WAIT_RETRIES + 1, _unreachable())
+    result = _sfctl(monkeypatch, client, "download", "a/b", "--wait", "--json")
+    assert result.exit_code == cli_module.EXIT_WAIT_LOST == 9
+    doc = json.loads(result.stdout)
+    assert doc["wait"] == "lost" and "connection refused" in doc["error"]
+    assert client.polls_seen == cli_module._WAIT_RETRIES + 1
+
+
+def test_download_wait_does_not_retry_a_real_refusal(monkeypatch: Any) -> None:
+    client = _FlakyRecorder(1, ApiError("nope", code="invalid_request", status_code=400))
+    # Raised as the API error it is (sfctl's error handler maps that to exit 1).
+    with pytest.raises(ApiError):
+        _sfctl(monkeypatch, client, "download", "a/b", "--wait", "--json")
+    assert client.polls_seen == 1
+
+
+def test_download_wait_exit_codes_are_in_the_help() -> None:
+    top = runner.invoke(cli_module.app, ["--help"], catch_exceptions=False).output
+    for code in ("7", "8", "9"):
+        assert f"  {code}  download --wait" in top
+    sub = runner.invoke(cli_module.app, ["download", "--help"], catch_exceptions=False).output
+    assert "--timeout" in sub and "Exit 7" in sub
 
 
 def test_download_without_wait_returns_at_once_and_exclusive_flags_are_refused(

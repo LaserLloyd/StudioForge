@@ -51,6 +51,15 @@ EXIT_AUTH = 5
 #: "you did not pass --yes and there is no terminal to ask", which a wrapper
 #: can fix by passing the flag, and the other is a refusal, which it must not.
 EXIT_DECLINED = 6
+#: ``sfctl download --wait``: the download stopped without completing -- failed,
+#: canceled, paused, or no longer listed by the server.
+EXIT_DOWNLOAD_INCOMPLETE = 7
+#: ``sfctl download --wait --timeout``: still in progress when the time ran out.
+#: The download itself keeps running on the server.
+EXIT_WAIT_TIMEOUT = 8
+#: ``sfctl download --wait``: the server could not be polled, retries exhausted.
+#: Says nothing about the download, which may well still be running.
+EXIT_WAIT_LOST = 9
 
 #: Rendered into ``sfctl --help`` so the contract is discoverable from the shell.
 EXIT_CODE_TABLE: tuple[tuple[int, str], ...] = (
@@ -61,6 +70,9 @@ EXIT_CODE_TABLE: tuple[tuple[int, str], ...] = (
     (EXIT_UNREACHABLE, "server unreachable (refused / timed out / DNS)"),
     (EXIT_AUTH, "auth failed (missing or wrong API key)"),
     (EXIT_DECLINED, "declined at the confirmation prompt"),
+    (EXIT_DOWNLOAD_INCOMPLETE, "download --wait: ended failed, canceled, paused or unlisted"),
+    (EXIT_WAIT_TIMEOUT, "download --wait --timeout: still running when the time ran out"),
+    (EXIT_WAIT_LOST, "download --wait: could not poll the server (retries exhausted)"),
 )
 
 
