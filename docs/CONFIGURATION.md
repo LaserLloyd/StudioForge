@@ -29,7 +29,7 @@ Ways to change a key:
 | `models.default_model` | unset | What the model name `local-model` (also `default`, `auto`, `current`) resolves to |
 | `models.default_ctx` | `8192` | Context used when a load names none |
 | `models.default_ttl_s` | `600` | Idle seconds before a model unloads; `0` means never |
-| `models.ttl_by_priority` | `1: 900, 2: 900, 3: 600` | Idle seconds per [priority tier](../README.md#priority-tiers) |
+| `models.ttl_by_priority` | `1: 900, 2: 900, 3: 600` | Idle seconds per [priority tier](HOW-IT-WORKS.md#priority-tiers) |
 | `models.auto_unload_idle_s` | unset | One idle timer for every model nobody gave a duration; replaces the two keys above |
 | `watchdog.wedged_after_failures` | `3` | Consecutive failed probes before the watchdog calls the gateway wedged |
 | `leases.vacate_timeout_s` | `180` | How long a lease holder has to release after a vacate request |
@@ -39,3 +39,13 @@ Ways to change a key:
 
 Setting meanings, ranges and restart requirements are also published machine-readably in
 [`contracts/settings-schema.json`](contracts/settings-schema.json).
+
+## Configuration, data directory, accounts, launchers (moved from the README)
+
+Settings live in `config.yaml` in the data directory. Edit them in the panel (Advanced), with `sfctl config set key=value`, or by hand. [`config.example.yaml`](../config.example.yaml) lists every key with its default, and `studioforge config check` validates the file exactly as `serve` will load it. The keys you will touch first are `server.host` (a non-loopback bind needs an owner account or an admin key), `server.tls.mode`, `models.dir`, `models.default_model` and `models.ttl_by_priority`. [`docs/CONFIGURATION.md`](CONFIGURATION.md) has the table.
+
+**Data directory.** Everything the app writes (`config.yaml`, `registry.sqlite3`, `engines/`, `logs/`, `downloads/`) lives in one directory: `SF_DATA_DIR` if set, else the folder of a `--config` file, else `<repo>/data` in a checkout, else the platform data directory. One directory serves one running instance. See [`docs/INSTALL.md`](INSTALL.md#data-directory).
+
+**Accounts and lockout recovery.** The panel signs in with an owner account; programs use API keys. Manage both with `studioforge users list|add|passwd|delete` and `studioforge keys list|create|revoke`. Locked out with no working CLI? Create a file named `RESET_LOGIN` in the data directory and start the server. It is read once at start, deleted before it is applied, and cannot be triggered over the network. Commands for Windows, Linux and Docker: [`docs/ACCOUNTS.md`](ACCOUNTS.md).
+
+**Windows launchers.** [`launchers/`](../launchers/) has double-click files: `Start StudioForge.bat`, `StudioForge Tray.bat`, `Open StudioForge GUI.bat`, `StudioForge Autostart.bat` and `Update StudioForge.bat`. To keep data outside the checkout, copy `launchers\local-env.example.bat` to the repo root as `local-env.bat` and set `SF_DATA_DIR`. ([What each does](INSTALL.md#windows-launchers).)

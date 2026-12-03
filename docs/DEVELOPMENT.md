@@ -270,3 +270,10 @@ uv build --wheel -o dist
 It deliberately does not depend on `studioforge`: it is a pure HTTP client, installable on a laptop
 or an immutable OS with `uv tool install`. It targets Python 3.11 rather than 3.12 for the same
 reason — the machine running the agent frequently lags the rig.
+
+## Dependency licences (moved from the README)
+
+The dependencies are permissive too (MIT, BSD, Apache-2.0) with one exception: `pystray`, which draws
+the Windows tray icon, is LGPL-3.0. It is an unmodified dependency installed by pip and imported at
+runtime, which is the arrangement the LGPL is written for. If you redistribute a frozen build that
+embeds it, the relinking obligation is yours.

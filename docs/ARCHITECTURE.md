@@ -1,8 +1,7 @@
 # Architecture
 
-What runs where, how one request travels, and how the pieces recover when something wedges. The
-[README](../README.md#architecture) has the short version with diagrams; this page has the detail the
-README leaves out. Every number and rule here is also a numbered decision in
+What runs where, how one request travels, and how the pieces recover when something wedges. [How StudioForge works](HOW-IT-WORKS.md) has the short version with diagrams; this page has the detail it
+leaves out. Every number and rule here is also a numbered decision in
 [`../DECISIONS.md`](../DECISIONS.md), with the measurement behind it.
 
 ## In plain English

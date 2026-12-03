@@ -294,3 +294,44 @@ scopes; `POST /restart` needs `admin`; with no credential configured it accepts 
 4. Keep `server.cors_origins` empty unless a browser app needs the API.
 5. Pin the certificate fingerprint in clients that support it.
 6. `studioforge doctor --strict` in your monitoring.
+
+## Keys and auth: overview (moved from the README)
+
+Every credential resolves to one of three scopes. A scope is enforced whenever a key is presented,
+even on an install that does not require one.
+
+| Scope | May |
+| --- | --- |
+| `read` | Look: `GET` routes, `/v1/models`, MCP read tools |
+| `inference` | Everything in `read`, plus chat and completions, load, unload and test a model, and the tenant side of leases |
+| `admin` | Change the box: config, engines, updates, downloads, delete, pin, keys, accounts, audit |
+
+```mermaid
+flowchart TD
+  cred["Credential in the request"] --> kind{"Which kind?"}
+  kind -- "sf-r-, sf-i-, sf-a- key" --> key["Key: hash lookup,<br/>expiry, rate limit"]
+  kind -- "owner password (panel)" --> owner["Session cookie, admin"]
+  kind -- "legacy server.api_key" --> legacy["Admin (deprecated)"]
+  kind -- "MCP pairing PIN" --> pin["Admin, MCP path only<br/>(deprecated)"]
+  kind -- "none" --> open{"Open install?<br/>Loopback only, no keys"}
+  open -- "yes" --> local["Caller on this machine is admin;<br/>box changes from elsewhere<br/>are refused"]
+  open -- "no" --> deny["401 key required"]
+  key --> need["Scope the route needs"]
+  owner --> need
+  legacy --> need
+  pin --> need
+  need --> ok{"Scope enough?"}
+  ok -- "yes" --> run["Run it"]
+  ok -- "no" --> d403["403 permission_denied"]
+```
+
+- Keys look like `sf-<r|i|a>-<43 characters>`. Only a SHA-256 is stored, and the token is shown once.
+- A server that would listen on the network refuses to start until an owner account or an admin key
+  exists. Once one does, every request needs a credential except the liveness probes (`/health`,
+  `/v2/health/live`, `/v2/health/ready`) and `GET /api/capabilities?brief=true` (turn that one off
+  with `server.public_capabilities_brief: false`).
+- Three wrong credentials from an address start a lockout that doubles up to five minutes.
+- Everything an admin does goes to an append-only audit log.
+
+The sections above have the full model: TLS, CORS, rate limits, secrets at rest and
+a hardening checklist.
