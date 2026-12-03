@@ -702,7 +702,7 @@ def test_openclaw_setup_next_steps_open_with_the_gate(live_server: ServerHandle)
     assert "gpu_leased" in joined and "stand down" in joined
     assert "context_exceeded" in joined
     # Whatever else moves, the tool count stays a fact rather than a guess.
-    assert "29 management tools" in joined
+    assert "31 management tools" in joined
 
 
 def test_redactor_masks_an_mcp_pin() -> None:
@@ -2396,3 +2396,149 @@ def test_an_unusable_health_answer_never_changes_a_command(
     monkeypatch.setattr(cli_module.StudioForgeClient, "health", boom)
     result = _invoke(live_server, "status")
     assert result.exit_code == 0, _all_output(result)
+
+
+# ---------------------------------------------------------------------------
+# Downloads driven remotely: exact selectors, --wait, the queue, leftovers, delete
+# ---------------------------------------------------------------------------
+
+
+def _sfctl(monkeypatch: Any, client: Any, *args: str) -> Any:
+    monkeypatch.setattr(cli_module, "with_client", lambda work: asyncio.run(work(client)))
+    monkeypatch.setattr(cli_module, "_WAIT_POLL_S", 0.0)
+    return runner.invoke(
+        cli_module.app, ["--url", "http://rig:1234", "--no-color", *args], catch_exceptions=False
+    )
+
+
+async def test_start_download_sends_the_selectors_only_when_set() -> None:
+    seen: list[Any] = []
+
+    async with StudioForgeClient(STUB_PROFILE) as client:
+        client.http._transport = _recording_transport(seen)  # noqa: SLF001 - shape the wire
+        await client.start_download("a/b", quant="Q4_K_M")
+        await client.start_download("a/b", file="Q8_0/b-Q8_0.gguf")
+        await client.start_download("a/b", group_id="a-b-q8_0")
+
+    assert "file" not in seen[0] and "group_id" not in seen[0]
+    assert seen[1]["file"] == "Q8_0/b-Q8_0.gguf" and "group_id" not in seen[1]
+    assert seen[2]["group_id"] == "a-b-q8_0" and "file" not in seen[2]
+
+
+class _DownloadRecorder:
+    """The client calls ``sfctl download`` and ``sfctl downloads`` make."""
+
+    def __init__(self, polls: list[list[dict[str, Any]]]) -> None:
+        self.polls = polls
+        self.started: dict[str, Any] = {}
+        self.calls: list[tuple[str, Any]] = []
+
+    async def start_download(self, repo_id: str, **kwargs: Any) -> Any:
+        self.started = {"repo_id": repo_id, **kwargs}
+        return {
+            "group_id": "g1",
+            "repo_id": repo_id,
+            "quant": "Q8_0",
+            "model_id": f"{repo_id}/M-Q8_0",
+            "dest_files": ["M-Q8_0.gguf"],
+            "downloads": [],
+        }
+
+    async def downloads(self) -> Any:
+        rows = self.polls.pop(0) if len(self.polls) > 1 else self.polls[0]
+        return {"downloads": rows, "active": [r for r in rows if r["status"] == "running"]}
+
+    async def pause_download(self, group_id: str) -> Any:
+        self.calls.append(("pause", group_id))
+        return {"group_id": group_id, "status": "paused"}
+
+    async def cancel_download(self, group_id: str, *, delete_partial: bool = True) -> Any:
+        self.calls.append(("cancel", (group_id, delete_partial)))
+        return {"group_id": group_id, "canceled": True}
+
+    async def download_leftovers(self) -> Any:
+        return {"leftovers": [{"path": "/m/a.gguf.part"}], "count": 1, "total_bytes": 3}
+
+    async def delete_download_leftovers(self, *, confirm: bool) -> Any:
+        self.calls.append(("leftovers-delete", confirm))
+        return {"removed": [{"path": "/m/a.gguf.part", "size_bytes": 3}], "failed": []}
+
+
+def _row(status: str, verified: str | None = None) -> dict[str, Any]:
+    return {
+        "group_id": "g1",
+        "id": "g1:M",
+        "filename": "Q8_0/M-Q8_0.gguf",
+        "status": status,
+        "verified": verified,
+        "percent": 100.0 if status == "completed" else 10.0,
+    }
+
+
+def test_download_wait_json_blocks_until_terminal_and_prints_the_final_state(
+    monkeypatch: Any,
+) -> None:
+    client = _DownloadRecorder([[_row("running")], [_row("completed", "sha256")]])
+    result = _sfctl(
+        monkeypatch, client, "download", "a/b", "--file", "Q8_0/M-Q8_0.gguf", "--wait", "--json"
+    )
+    assert result.exit_code == 0, _all_output(result)
+    doc = json.loads(result.stdout)
+    assert doc["status"] == "completed" and doc["model_id"] == "a/b/M-Q8_0"
+    assert doc["downloads"][0]["verified"] == "sha256"
+    assert client.started["file"] == "Q8_0/M-Q8_0.gguf" and client.started["quant"] is None
+
+
+@pytest.mark.parametrize("status", ["failed", "canceled"])
+def test_download_wait_exits_non_zero_unless_it_completed(monkeypatch: Any, status: str) -> None:
+    client = _DownloadRecorder([[_row(status)]])
+    result = _sfctl(monkeypatch, client, "download", "a/b", "--group-id", "g1", "--wait", "--json")
+    assert result.exit_code == 1
+    assert json.loads(result.stdout)["status"] == status
+
+
+def test_download_without_wait_returns_at_once_and_exclusive_flags_are_refused(
+    monkeypatch: Any,
+) -> None:
+    client = _DownloadRecorder([[_row("running")]])
+    result = _sfctl(monkeypatch, client, "download", "a/b", "--quant", "Q8_0", "--json")
+    assert result.exit_code == 0 and json.loads(result.stdout)["group_id"] == "g1"
+    clash = _sfctl(monkeypatch, client, "download", "a/b", "--quant", "Q8_0", "--file", "x.gguf")
+    assert clash.exit_code == cli_module.EXIT_USAGE
+
+
+def test_downloads_subcommands_reach_the_client(monkeypatch: Any) -> None:
+    client = _DownloadRecorder([[_row("running")]])
+    listed = _sfctl(monkeypatch, client, "downloads", "list", "--json")
+    assert listed.exit_code == 0 and json.loads(listed.stdout)["downloads"][0]["group_id"] == "g1"
+    assert _sfctl(monkeypatch, client, "downloads", "pause", "g1").exit_code == 0
+    cancel = _sfctl(monkeypatch, client, "downloads", "cancel", "g1", "--yes", "--json")
+    assert cancel.exit_code == 0
+    assert client.calls == [("pause", "g1"), ("cancel", ("g1", True))]
+
+    leftovers = _sfctl(monkeypatch, client, "downloads", "leftovers", "--json")
+    assert json.loads(leftovers.stdout)["count"] == 1
+    assert ("leftovers-delete", True) not in client.calls
+    deleted = _sfctl(monkeypatch, client, "downloads", "leftovers", "--delete", "--yes", "--json")
+    assert deleted.exit_code == 0 and ("leftovers-delete", True) in client.calls
+
+
+def test_models_delete_exits_non_zero_when_a_file_was_not_removed(monkeypatch: Any) -> None:
+    class _Client:
+        async def delete_model(self, model: str, **kwargs: Any) -> Any:
+            return {
+                "model_id": model,
+                "removed": ["/m/a.gguf.part"],
+                "failed": [{"path": "/m/a.gguf", "reason": "PermissionError: in use"}],
+            }
+
+    result = _sfctl(
+        monkeypatch, _Client(), "models", "delete", "a/b/c", "--files", "--yes", "--json"
+    )
+    assert result.exit_code == 1
+    doc = json.loads(result.stdout)
+    assert doc["removed"] == ["/m/a.gguf.part"] and doc["model_id"] == "a/b/c"
+
+    human = _sfctl(monkeypatch, _Client(), "models", "delete", "a/b/c", "--files", "--yes")
+    assert human.exit_code == 1
+    assert "NOT removed /m/a.gguf" in _all_output(human)

@@ -100,11 +100,16 @@ leases_app = typer.Typer(help="Claim and release GPUs (D43).", no_args_is_help=T
 tenants_app = typer.Typer(
     help="The programs sharing the rig's GPUs, with live health (D77).", no_args_is_help=True
 )
+downloads_app = typer.Typer(
+    help="The server's download queue: list, pause, resume, cancel, clean up.",
+    no_args_is_help=True,
+)
 app.add_typer(models_app, name="models")
 app.add_typer(config_app, name="config")
 app.add_typer(servers_app, name="servers")
 app.add_typer(leases_app, name="leases")
 app.add_typer(tenants_app, name="tenants")
+app.add_typer(downloads_app, name="downloads")
 
 
 # ---------------------------------------------------------------------------
@@ -1248,7 +1253,19 @@ def models_repo(repo_id: str, json_out: bool = JSON_OPTION) -> None:
             str(fit.get("message") or ""),
         )
     STATE.console.print(table)
-    STATE.console.print(f"download one with: sfctl download {repo_id} --quant <QUANT>")
+    for entry in quants:
+        # Repo-folder layouts: say where the files land, or why they cannot.
+        if not entry.get("in_subfolder"):
+            continue
+        label = entry.get("group_id") or entry.get("quant")
+        if entry.get("subfolder_refusal"):
+            STATE.console.print(f"{label}: not downloadable: {entry['subfolder_refusal']}")
+        elif entry.get("dest_files"):
+            STATE.console.print(f"{label}: stored flat as {', '.join(entry['dest_files'])}")
+    STATE.console.print(
+        f"download one with: sfctl download {repo_id} --quant <QUANT> "
+        "(or --file <repo path> / --group-id <id> when a quant is listed twice)"
+    )
 
 
 @models_app.command("unload")
@@ -1334,13 +1351,23 @@ def models_delete(
         return await client.delete_model(model, delete_files=files, confirm=True)
 
     result = with_client(work)
+    # A server answers 500 delete_incomplete when a path could not be removed
+    # (that raises above, with removed[] and failed[] in the error details);
+    # a 200 that still lists failures is treated the same way.
+    failed = result.get("failed") or []
     if want_json(json_out):
         emit(result)
+        if failed:
+            raise typer.Exit(1)
         return
     removed = result.get("removed") or []
     STATE.console.print(f"deleted {result.get('model_id')}")
     for path in removed:
         STATE.console.print(f"  removed {path}")
+    for entry in failed:
+        STATE.err.print(f"  NOT removed {entry.get('path')}: {entry.get('reason')}")
+    if failed:
+        raise typer.Exit(1)
 
 
 @models_app.command("scan")
@@ -1503,22 +1530,52 @@ _TERMINAL_DOWNLOAD = frozenset({"completed", "failed", "canceled", "cancelled", 
 def download(
     repo_id: str = typer.Argument(..., help="Hugging Face repo, e.g. unsloth/gemma-3-27b-it-GGUF"),
     quant: str | None = typer.Option(None, "--quant", help="Quant to pick, e.g. Q4_K_M."),
+    file: str | None = typer.Option(
+        None,
+        "--file",
+        help="Pick the option containing this repo file (a path from 'sfctl models repo "
+        "--json' files, or its basename when unique).",
+    ),
+    group_id: str | None = typer.Option(
+        None, "--group-id", help="Pick the option with exactly this group_id."
+    ),
     no_mmproj: bool = typer.Option(False, "--no-mmproj", help="Skip the vision projector."),
     force: bool = typer.Option(False, "--force", help="Re-download files already on disk."),
+    wait: bool = typer.Option(
+        False,
+        "--wait",
+        help="With --json: block until every file is finished, print the final state, and "
+        "exit non-zero unless it completed.",
+    ),
     json_out: bool = JSON_OPTION,
 ) -> None:
     """Download a model from Hugging Face, with a live progress bar.
 
     Progress comes from polling the server's own download state, so the bar
     survives Ctrl-C: the download keeps running server-side, and re-running this
-    command re-attaches to it.
+    command re-attaches to it. --quant, --file and --group-id are exclusive; a
+    quant two options share is refused by the server (ambiguous_quant) with the
+    candidates listed.
     """
     use_json = want_json(json_out)
+    picked = [
+        flag
+        for flag, value in (("--quant", quant), ("--file", file), ("--group-id", group_id))
+        if value
+    ]
+    if len(picked) > 1:
+        STATE.err.print(f"error: {' and '.join(picked)} are exclusive; pass one")
+        raise typer.Exit(EXIT_USAGE)
 
     async def work(client: StudioForgeClient) -> Any:
         try:
             started = await client.start_download(
-                repo_id, quant=quant, include_mmproj=not no_mmproj, force=force
+                repo_id,
+                quant=quant,
+                include_mmproj=not no_mmproj,
+                force=force,
+                file=file,
+                group_id=group_id,
             )
         except ApiError as exc:
             if exc.code == "downloads_unavailable" or exc.status_code in (404, 405, 501):
@@ -1531,18 +1588,23 @@ def download(
                 ) from None
             raise
         if use_json:
-            return started
+            if not wait:
+                return started
+            return await _wait_download(client, started)
 
-        group_id = str(started.get("group_id") or "")
+        queued_group = str(started.get("group_id") or "")
         STATE.console.print(
             f"{started.get('repo_id')} quant={started.get('quant')} "
-            f"total={fmt_bytes(started.get('total_bytes'))} group={group_id}"
+            f"total={fmt_bytes(started.get('total_bytes'))} group={queued_group}"
+            + (f" model={started['model_id']}" if started.get("model_id") else "")
         )
-        return await _follow_download(client, group_id, started)
+        return await _follow_download(client, queued_group, started)
 
     result = with_client(work)
     if use_json:
         emit(result)
+        if wait and result.get("status") != "completed":
+            raise typer.Exit(1)
         return
 
     files = result.get("downloads") or []
@@ -1637,6 +1699,164 @@ async def _follow_download(
                 break
             await asyncio.sleep(1.0)
     return latest
+
+
+#: Seconds between polls of ``sfctl download --wait``.
+_WAIT_POLL_S = 2.0
+
+
+async def _wait_download(client: StudioForgeClient, started: dict[str, Any]) -> dict[str, Any]:
+    """Poll until every file of the group is terminal; return the final JSON document.
+
+    The starting payload (``model_id``, ``dest_files``, ...) plus ``status`` --
+    the group's, by the same precedence the server uses -- and the final
+    per-file rows. A group the server stops listing before it is terminal is
+    reported as ``status: "unknown"`` with ``vanished: true``, never as done.
+    """
+    group = str(started.get("group_id") or "")
+    while True:
+        snapshot = await client.downloads()
+        rows = [
+            entry
+            for entry in (snapshot.get("downloads") or [])
+            if str(entry.get("group_id")) == group
+        ]
+        if not rows:
+            return {**started, "status": "unknown", "vanished": True, "downloads": []}
+        statuses = {str(entry.get("status")) for entry in rows}
+        if statuses <= _TERMINAL_DOWNLOAD:
+            return {
+                **started,
+                "status": _group_status(statuses),
+                "vanished": False,
+                "downloads": rows,
+            }
+        await asyncio.sleep(_WAIT_POLL_S)
+
+
+# ---------------------------------------------------------------------------
+# downloads (the queue)
+# ---------------------------------------------------------------------------
+
+
+@downloads_app.command("list")
+def downloads_list(
+    active: bool = typer.Option(False, "--active", help="Only queued and running files."),
+    json_out: bool = JSON_OPTION,
+) -> None:
+    """Every file in the download queue, with progress and how it was verified."""
+
+    async def work(client: StudioForgeClient) -> Any:
+        return await client.downloads()
+
+    payload = with_client(work)
+    rows = (payload.get("active") if active else payload.get("downloads")) or []
+    if want_json(json_out):
+        emit({**payload, "downloads": rows} if active else payload)
+        return
+    if not rows:
+        STATE.console.print("no downloads")
+        return
+    table = _table("Group", "File", "Status", "Done", "Size", "Verified", title="downloads")
+    for entry in rows:
+        table.add_row(
+            str(entry.get("group_id") or "-"),
+            str(entry.get("filename") or "-"),
+            str(entry.get("status") or "-"),
+            f"{float(entry.get('percent') or 0):.0f}%",
+            fmt_bytes(entry.get("total_bytes")) if entry.get("total_bytes") else "unknown",
+            str(entry.get("verified") or "-"),
+        )
+    STATE.console.print(table)
+    for entry in rows:
+        if entry.get("error"):
+            STATE.err.print(f"{entry.get('filename')}: {entry['error']}")
+
+
+def _group_action(group_id: str, json_out: bool, action: str, **kwargs: Any) -> None:
+    async def work(client: StudioForgeClient) -> Any:
+        method = getattr(client, f"{action}_download")
+        return await method(group_id, **kwargs)
+
+    result = with_client(work)
+    if want_json(json_out):
+        emit(result)
+        return
+    state = result.get("status") or ("canceled" if result.get("canceled") else "-")
+    STATE.console.print(f"{group_id}: {state}")
+
+
+@downloads_app.command("pause")
+def downloads_pause(group_id: str, json_out: bool = JSON_OPTION) -> None:
+    """Pause a download group; its partial files are kept for Resume."""
+    _group_action(group_id, json_out, "pause")
+
+
+@downloads_app.command("resume")
+def downloads_resume(group_id: str, json_out: bool = JSON_OPTION) -> None:
+    """Resume a paused or failed download group from its partial files."""
+    _group_action(group_id, json_out, "resume")
+
+
+@downloads_app.command("cancel")
+def downloads_cancel(
+    group_id: str,
+    keep_partial: bool = typer.Option(
+        False, "--keep-partial", help="Keep the .part files instead of deleting them."
+    ),
+    yes: bool = typer.Option(False, "--yes", help="Skip the confirmation prompt."),
+    json_out: bool = JSON_OPTION,
+) -> None:
+    """Cancel a download group (deletes its partial files unless --keep-partial)."""
+    if not keep_partial:
+        _confirm(f"cancel download '{group_id}' and delete its partial files?", yes=yes)
+    _group_action(group_id, json_out, "cancel", delete_partial=not keep_partial)
+
+
+@downloads_app.command("leftovers")
+def downloads_leftovers(
+    delete: bool = typer.Option(False, "--delete", help="Delete them (needs --yes or a prompt)."),
+    yes: bool = typer.Option(False, "--yes", help="Skip the confirmation prompt."),
+    json_out: bool = JSON_OPTION,
+) -> None:
+    """Stale .part and .corrupt-* files under the model directories that no download owns."""
+    if delete:
+        _confirm("delete every stale leftover download file?", yes=yes)
+
+    async def work(client: StudioForgeClient) -> Any:
+        if delete:
+            return await client.delete_download_leftovers(confirm=True)
+        return await client.download_leftovers()
+
+    result = with_client(work)
+    if want_json(json_out):
+        emit(result)
+        return
+    if delete:
+        for entry in result.get("removed") or []:
+            STATE.console.print(
+                f"removed {entry.get('path')} ({fmt_bytes(entry.get('size_bytes'))})"
+            )
+        STATE.console.print(f"freed {fmt_bytes(result.get('freed_bytes') or 0)}")
+        return
+    entries = result.get("leftovers") or []
+    if not entries:
+        STATE.console.print("no leftover download files")
+        return
+    table = _table("Path", "Kind", "Size", "Age", title="leftovers")
+    for entry in entries:
+        age_h = float(entry.get("age_s") or 0) / 3600.0
+        table.add_row(
+            str(entry.get("path")),
+            str(entry.get("kind")),
+            fmt_bytes(entry.get("size_bytes")),
+            f"{age_h / 24:.1f} d" if age_h >= 48 else f"{age_h:.1f} h",
+        )
+    STATE.console.print(table)
+    STATE.console.print(
+        f"{len(entries)} file(s), {fmt_bytes(result.get('total_bytes') or 0)}; "
+        "remove with: sfctl downloads leftovers --delete --yes"
+    )
 
 
 def _group_status(statuses: set[str]) -> str:
@@ -2601,8 +2821,8 @@ def openclaw_setup(
 def mcp() -> None:
     """Run the stdio MCP server OpenClaw registers.
 
-    Merges the main app's 29 management tools with the watchdog's 10 recovery
-    tools into one 39-tool list. Watchdog tools stay available when the main
+    Merges the main app's 31 management tools with the watchdog's 10 recovery
+    tools into one 41-tool list. Watchdog tools stay available when the main
     server is down, which is the entire reason the two planes are separate.
 
     Watchdog tools are exposed with a 'recovery_' prefix unless they are on the

@@ -152,7 +152,12 @@ MANAGEMENT_FALLBACK_TOOLS: tuple[tuple[str, str], ...] = (
         "repo_details",
         "One HuggingFace repo in full: quant sizes, fit, and the context matrix.",
     ),
-    ("download_model", "Queue a GGUF model download from HuggingFace."),
+    (
+        "download_model",
+        "Queue a GGUF model download from HuggingFace (pick exactly with file or group_id).",
+    ),
+    ("list_downloads", "The download queue, one row per file: progress, errors, verification."),
+    ("cancel_download", "Cancel one download group by its group_id (confirm=true)."),
     ("delete_model", "Remove a model from the registry, optionally deleting its GGUF files."),
     (
         "server_status",

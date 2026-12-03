@@ -638,19 +638,46 @@ class StudioForgeClient:
         quant: str | None = None,
         include_mmproj: bool = True,
         force: bool = False,
+        file: str | None = None,
+        group_id: str | None = None,
     ) -> Any:
-        return await self.post(
-            "downloads",
-            {
-                "repo_id": repo_id,
-                "quant": quant,
-                "include_mmproj": include_mmproj,
-                "force": force,
-            },
-        )
+        """Queue a download. ``quant``, ``file`` and ``group_id`` pick the option.
+
+        ``file`` and ``group_id`` are sent only when set, so a server that
+        predates them sees exactly the request it always saw.
+        """
+        body: dict[str, Any] = {
+            "repo_id": repo_id,
+            "quant": quant,
+            "include_mmproj": include_mmproj,
+            "force": force,
+        }
+        if file is not None:
+            body["file"] = file
+        if group_id is not None:
+            body["group_id"] = group_id
+        return await self.post("downloads", body)
 
     async def downloads(self) -> Any:
         return await self.get("downloads")
+
+    async def pause_download(self, group_id: str) -> Any:
+        return await self.post(f"downloads/{_path_segment(group_id)}/pause")
+
+    async def resume_download(self, group_id: str) -> Any:
+        return await self.post(f"downloads/{_path_segment(group_id)}/resume")
+
+    async def cancel_download(self, group_id: str, *, delete_partial: bool = True) -> Any:
+        return await self.delete(
+            f"downloads/{_path_segment(group_id)}", delete_partial=delete_partial
+        )
+
+    async def download_leftovers(self) -> Any:
+        """Stale ``.part`` / ``.corrupt-*`` files no live download owns (read scope)."""
+        return await self.get("downloads/leftovers")
+
+    async def delete_download_leftovers(self, *, confirm: bool) -> Any:
+        return await self.delete("downloads/leftovers", confirm=confirm)
 
     # -- self-update -------------------------------------------------------
 

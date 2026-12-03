@@ -66,9 +66,11 @@ entirely — handy in CI.
 | `sfctl models test <model> [--prompt TEXT]` | Latency, tok/s and the reply |
 | `sfctl models plan <model> [--ctx N]` | Fit verdict, per-GPU projection, suggestions — loads nothing |
 | `sfctl models settings <model> [--set k=v ...]` | Per-model settings; server-side validation reported verbatim |
-| `sfctl models delete <model> [--files] [--yes]` | Destructive: needs confirmation |
+| `sfctl models delete <model> [--files] [--yes]` | Destructive: needs confirmation. With `--files` also removes leftover `.part`/`.corrupt-*` files and emptied folders; exits non-zero and lists what failed when any path could not be removed |
 | `sfctl models scan [--force]` | Rescan the model directories |
-| `sfctl download <hf-repo> [--quant Q] [--no-mmproj]` | Download with a live progress bar (MB/s + ETA) |
+| `sfctl download <hf-repo> [--quant Q \| --file PATH \| --group-id ID] [--no-mmproj] [--wait]` | Download with a live progress bar (MB/s + ETA). `--file`/`--group-id` pick one option exactly (a quant two options share is refused); `--json --wait` blocks until the files are finished, prints the final state and exits non-zero unless it completed |
+| `sfctl downloads list\|pause\|resume\|cancel` | The server's download queue, with how each finished file was verified (`sha256` or `length-only`) |
+| `sfctl downloads leftovers [--delete --yes]` | Stale `.part` and `.corrupt-*` files no download owns; `--delete` removes them |
 | `sfctl logs [model] [--follow] [-n N] [--level L]` | Server ring buffer or one model's `llama-server` output |
 | `sfctl config get [key]` / `sfctl config set k=v ...` | **Server-side** config; secrets redacted |
 | `sfctl config-local set k=v` / `sfctl config-local path` | The **local** companion config |
@@ -138,9 +140,9 @@ others — want this shape:
 
 Add `"args": ["-s", "rig", "mcp"]` to pin a profile.
 
-`sfctl mcp` merges **two** upstream MCP servers into one list of **39 tools**.
+`sfctl mcp` merges **two** upstream MCP servers into one list of **41 tools**.
 
-**Management** (the main app, `<url>/mcp`) — 29 tools:
+**Management** (the main app, `<url>/mcp`) — 31 tools:
 
 | Tool | What it does |
 | --- | --- |
@@ -164,7 +166,9 @@ Add `"args": ["-s", "rig", "mcp"]` to pin a profile.
 | `benchmark_parallel` | Measure how many concurrent slots a model is worth running on a set of cards |
 | `search_models` | Browse HuggingFace. One thin row per repo — **no sizes**, HF publishes none at search time |
 | `repo_details` | One repo in full: per-quant sizes, fit verdicts, and the context each GPU placement reaches |
-| `download_model` | Queue a download; it runs in the background and appears in `list_models` when it lands |
+| `download_model` | Queue a download; it runs in the background and appears in `list_models` when it lands. `file`/`group_id` pick one option exactly |
+| `list_downloads` | The download queue, one row per file, with progress and verification — read-only |
+| `cancel_download` | Cancel one download group; requires `confirm=true` |
 | `delete_model` | Destructive; requires `confirm=true` |
 | `server_status` | VRAM per GPU, **who is holding it**, loaded models, queue, engine |
 | `connection_info` | Every address this server answers on, best first |
