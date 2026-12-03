@@ -1291,6 +1291,10 @@ def test_delete_detailed_removes_debris_and_the_emptied_repo_folder(
     corrupt.write_bytes(b"c")
     unrelated = model.with_name("Other.gguf.part")  # not this model's debris
     unrelated.write_bytes(b"u")
+    # Only the quarantine's exact tail is debris; a name that merely continues
+    # with ".corrupt-" is somebody's file.
+    lookalike = model.with_name(model.name + ".corrupt-notes.txt")
+    lookalike.write_bytes(b"n")
 
     outcome = scanned.delete_model_detailed(QWEN_TINY, delete_files=True)
 
@@ -1299,7 +1303,7 @@ def test_delete_detailed_removes_debris_and_the_emptied_repo_folder(
     assert {model.name, part.name, corrupt.name} <= names
     assert not model.exists() and not part.exists() and not corrupt.exists()
     # The repo folder still holds the unrelated file, so it stays; so does the root.
-    assert unrelated.exists() and model.parent.is_dir()
+    assert unrelated.exists() and lookalike.exists() and model.parent.is_dir()
     assert library.is_dir()
 
 

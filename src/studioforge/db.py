@@ -39,7 +39,7 @@ log = get_logger(__name__)
 
 #: Highest migration version this build of the code ships. ``migrate()``
 #: brings any older database up to this.
-SCHEMA_VERSION: int = 13
+SCHEMA_VERSION: int = 14
 
 #: SQLite's own words for "this file is not a usable database". Only a message
 #: carrying one of these is treated as corruption by ``migrate_with_recovery``;
@@ -235,6 +235,7 @@ _DOWNLOAD_OPTIONAL_COLUMNS: tuple[str, ...] = (
     "etag",
     "error",
     "group_id",
+    "verified",
 )
 
 
@@ -692,12 +693,16 @@ class Database:
                 (downloaded_bytes, total_bytes, time.time(), id),
             )
 
-    def set_download_status(self, id: str, status: str, *, error: str | None = None) -> None:
+    def set_download_status(
+        self, id: str, status: str, *, error: str | None = None, verified: str | None = None
+    ) -> None:
+        """Status, error and ``verified`` together: a row that leaves ``completed`` loses
+        its ``verified``, so a re-queued file never shows the old file's check."""
         if status not in DOWNLOAD_STATUSES:
             raise ValueError(f"invalid download status: {status!r}")
         self._write(
-            "UPDATE downloads SET status = ?, error = ?, updated_at = ? WHERE id = ?",
-            (status, error, time.time(), id),
+            "UPDATE downloads SET status = ?, error = ?, verified = ?, updated_at = ? WHERE id = ?",
+            (status, error, verified, time.time(), id),
         )
         log.info("db.download_status", download_id=id, status=status)
 

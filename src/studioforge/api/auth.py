@@ -518,6 +518,9 @@ _ADMIN_READ_PREFIXES: tuple[str, ...] = (
     "/api/audit",
     "/api/doctor",
     "/api/support-bundle",
+    # Absolute paths into the model directories (the username, the drive
+    # layout), and the list a DELETE acts on: for whoever may run that DELETE.
+    "/api/downloads/leftovers",
 )
 #: Per-model writes an ``inference`` key may make: loading is what a first
 #: request does anyway (JIT), and ``test`` is one short completion.

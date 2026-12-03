@@ -22,14 +22,19 @@ the build implements, and the `build` field on `/health` names the exact commit.
   validated and the destination must stay inside the model directory. The repo listing reports
   `in_subfolder`, `dest_files` and the reason for a refused layout, and the panel offers the allowed
   ones instead of greying them out.
-- **Leftover download files can be listed and removed remotely:** `GET /api/downloads/leftovers`
-  and `DELETE /api/downloads/leftovers?confirm=true` (stale `*.gguf.part` and `*.corrupt-*` files no
-  live download owns), and `sfctl downloads leftovers [--delete --yes]`.
-- `sfctl downloads list|pause|resume|cancel`, `sfctl download --wait` (with `--json`: block until the
-  files are finished, print the final state, exit non-zero unless it completed), and the MCP tools
+- **Leftover download files can be listed and removed remotely** (admin):
+  `GET /api/downloads/leftovers` and `DELETE /api/downloads/leftovers?confirm=true` (stale
+  `<name>.gguf.part` and `<name>.gguf.corrupt-<timestamp>` files no download row owns), and
+  `sfctl downloads leftovers [--delete --yes]`. Refused with `503 leftovers_unavailable` on a
+  secondary instance and before the queue has loaded.
+- `sfctl downloads list|pause|resume|cancel`, `sfctl download --wait [--timeout S]` (with `--json`:
+  block until the files are finished or paused, print the final state; exit 7 when it did not
+  complete, 8 on timeout, 9 when the server could not be polled after retries), and the MCP tools
   `list_downloads` and `cancel_download`.
+- `studioforge get` takes `--file` and `--group-id` too, and stops waiting on a paused download.
 - Download progress rows carry `sha256` and `verified` (`"sha256"`, `"length-only"`, or `null` until
-  the file is finished), so a remote caller can see whether a file was hash-checked.
+  the file is finished), so a remote caller can see whether a file was hash-checked. `verified` is
+  stored with the row (database migration 014) and survives a restart.
 
 ### Changed
 
@@ -44,8 +49,19 @@ the build implements, and the `build` field on `/health` names the exact commit.
   `publisher` folders are removed too.
 - Deleting a model that a standing GPU lease names is refused with `409 model_leased`.
 - A download whose destination is already taken (two of its files share a name once stored flat,
-  another live download writes it, or a different file of a repo-folder download is already there)
-  is refused with `409 dest_collision` before anything is queued or moved.
+  another live download writes it, or a repo-folder file finds a file there that no hash proves to
+  be the same) is refused with `409 dest_collision` before anything is queued or moved. Repository
+  paths that would share a stored name without a matching published sha256 are refused in the repo
+  listing. Concurrent download requests are checked one at a time.
+- **A download may land in any configured model directory.** The resolved destination must be
+  inside `models.dir` or one of `models.extra_dirs`; before, a publisher folder linked into an
+  `extra_dirs` library was refused like a link to anywhere else.
+- Deleting a model's files while a queued, running or paused download writes one of them (or
+  another shard of its set) is refused with `409 download_active`. The panel's delete now takes
+  the same path as the API, so it refuses leased models too and removes the finished download rows.
+- A `group_id` two download options share is refused with `400 ambiguous_group_id`, and a download
+  can no longer be queued under a group id that holds another download's rows
+  (`409 download_group_conflict`).
 
 ## 2.4.0
 

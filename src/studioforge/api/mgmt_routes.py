@@ -2099,7 +2099,6 @@ async def delete_model(
     holder = _instance_holding(state, record.id)
     if holder is not None:
         raise _model_loaded_error(record.id, holder, "deleting")
-    refuse_delete_while_leased(state, record)
     body = delete_model_everywhere(state, record, delete_files=delete_files)
     if body["failed"]:
         raise BadRequestError(
@@ -2145,14 +2144,49 @@ def refuse_delete_while_leased(state: Any, record: Any) -> None:
             )
 
 
+def refuse_delete_while_downloading(state: Any, record: Any) -> None:
+    """409 ``download_active`` when a live download writes this model's files.
+
+    Live means queued, running or paused. The rows checked are the ones whose
+    destination is one of the model's files, or another shard of the same set
+    (shard 2 still arriving while shard 1 is already listed). Deleting under a
+    running transfer would leave the transfer to publish a fresh file into the
+    folder the delete just emptied, and report a model the operator removed.
+    """
+    downloader = getattr(state, "downloader", None)
+    if downloader is None or getattr(record, "is_virtual", False):
+        return
+    paths = list(record.shards) if record.shards else [record.path]
+    if record.mmproj_path is not None:
+        paths.append(record.mmproj_path)
+    rows = downloader.rows_writing(record.id, paths)
+    if rows:
+        groups = sorted({row["group_id"] for row in rows})
+        raise BadRequestError(
+            f"model '{record.id}' has {len(rows)} file(s) still being downloaded "
+            f"(group {', '.join(groups)}); cancel the download or let it finish, then delete",
+            code="download_active",
+            param="model",
+            status_code=409,
+            details={"model_id": record.id, "downloads": rows},
+        )
+
+
 def delete_model_everywhere(state: Any, record: Any, *, delete_files: bool) -> dict[str, Any]:
     """Registry entry, files, download debris and download rows, reported honestly.
 
-    Shared by ``DELETE /api/models/{id}`` and the MCP ``delete_model`` tool.
+    Shared by ``DELETE /api/models/{id}``, the MCP ``delete_model`` tool and the
+    panel's Models tab, so every one of them refuses alike before anything is
+    touched: 409 ``model_leased`` (:func:`refuse_delete_while_leased`) and, when
+    files are to go, 409 ``download_active`` (:func:`refuse_delete_while_downloading`).
+    The "is it loaded" check stays with each caller, which words it its own way.
     ``removed`` keeps its old meaning for a dry run (the model's files, which a
     rescan will find again) and lists only what is really gone when files were
     deleted; ``failed`` lists every path that could not be removed and why.
     """
+    refuse_delete_while_leased(state, record)
+    if delete_files:
+        refuse_delete_while_downloading(state, record)
     downloader = getattr(state, "downloader", None)
     keep = downloader.owns_part if delete_files and downloader is not None else None
     outcome = state.registry.delete_model_detailed(record.id, delete_files=delete_files, keep=keep)
@@ -3308,14 +3342,15 @@ def _progress_payload(progress: Any) -> dict[str, Any]:
 
 @router.get("/downloads/leftovers")
 async def list_download_leftovers(request: Request) -> dict[str, Any]:
-    """Stale ``*.gguf.part`` and ``*.corrupt-*`` files no live download owns.
+    """Stale ``*.gguf.part`` and ``*.corrupt-*`` files no download row owns.
 
-    Read-only. Each entry carries ``path``, ``kind`` (``part``/``corrupt``),
-    ``size_bytes``, ``modified_at`` and ``age_s``; ``total_bytes`` is what a
-    ``DELETE`` would free.
+    Admin to read (absolute paths). 503 ``leftovers_unavailable`` on a
+    secondary instance and before the queue is loaded. Each entry carries
+    ``path``, ``kind`` (``part``/``corrupt``), ``size_bytes``, ``modified_at``
+    and ``age_s``; ``total_bytes`` is what a ``DELETE`` would free.
     """
     downloader = _require_downloader(_state(request))
-    entries = await asyncio.to_thread(downloader.leftovers)
+    entries = await downloader.leftovers()
     return {
         "leftovers": entries,
         "count": len(entries),
@@ -3338,7 +3373,7 @@ async def delete_download_leftovers(request: Request, confirm: bool = Query(Fals
             code="confirmation_required",
         )
     downloader = _require_downloader(_state(request))
-    removed, failed = await asyncio.to_thread(downloader.remove_leftovers)
+    removed, failed = await downloader.remove_leftovers()
     body = {
         "removed": removed,
         "failed": failed,

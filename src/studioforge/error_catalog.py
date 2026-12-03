@@ -736,6 +736,13 @@ _ENTRIES: tuple[ErrorEntry, ...] = (
         "Pass the full repository path as 'file', or 'group_id', from error.studioforge.matches.",
     ),
     _e(
+        "ambiguous_group_id",
+        400,
+        _INVALID,
+        "More than one download option of {repo_id} has the group_id '{group_id}'.",
+        "Pass 'file' with a repository path from error.studioforge.matches instead.",
+    ),
+    _e(
         "download_option_not_found",
         400,
         _INVALID,
@@ -751,6 +758,29 @@ _ENTRIES: tuple[ErrorEntry, ...] = (
         "Delete or move the file in the way (or cancel the download that writes it), or pick "
         "another option with 'file' or 'group_id'. 'force' replaces a different file already "
         "at the destination.",
+    ),
+    _e(
+        "download_group_conflict",
+        409,
+        _INVALID,
+        "The download group '{group_id}' already holds rows of another download.",
+        "Cancel or finish the download named in error.studioforge.row, then queue again.",
+    ),
+    _e(
+        "download_active",
+        409,
+        _INVALID,
+        "A queued, running or paused download writes this model's files.",
+        "Cancel the download named in error.studioforge.downloads (DELETE "
+        "/api/downloads/{group_id}) or let it finish, then repeat the delete.",
+    ),
+    _e(
+        "leftovers_unavailable",
+        503,
+        _SERVER,
+        "This process cannot tell leftovers from a live download's partial file right now.",
+        "Wait for startup to finish and retry; on a secondary instance, ask the instance "
+        "that owns the data directory.",
     ),
     _e(
         "model_leased",

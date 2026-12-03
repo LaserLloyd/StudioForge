@@ -113,6 +113,10 @@ _SKIP_DIR_PREFIXES = (".", "__")
 #: the downloader moved aside (``<file>.corrupt-<stamp>``, never deleted by it).
 PART_SUFFIX = ".part"
 CORRUPT_MARKER = ".corrupt-"
+#: The exact tail the downloader's quarantine appends (``.corrupt-YYYYmmdd-HHMMSS``,
+#: plus ``-n`` when that second is taken). Anchored: a file that merely contains
+#: ``.corrupt-`` in its name is somebody's file, not debris.
+CORRUPT_TAIL_RE = re.compile(r"\.corrupt-\d{8}-\d{6}(?:-\d+)?")
 
 
 def base_stem(file_name: str) -> str:
@@ -1601,6 +1605,7 @@ class Registry:
                     sibling
                     for sibling in path.parent.iterdir()
                     if sibling.name.startswith(path.name + CORRUPT_MARKER)
+                    and CORRUPT_TAIL_RE.fullmatch(sibling.name[len(path.name) :])
                 )
             for candidate in candidates:
                 if candidate.is_symlink() or not candidate.is_file():

@@ -493,5 +493,5 @@ def test_a_publisher_folder_linking_outside_the_library_is_refused(
     except (OSError, NotImplementedError):
         pytest.skip("this platform or account cannot create a directory symlink")
     downloader = make_downloader(config, db, "http://127.0.0.1:1")
-    with pytest.raises(BadRequestError, match="outside the model directory"):
+    with pytest.raises(BadRequestError, match="outside every configured model directory"):
         downloader.dest_for(REPO, "Q8_0/Model-Q8_0.gguf")

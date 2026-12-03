@@ -57,6 +57,7 @@ __all__ = [
     "age_days",
     "file_url",
     "flat_dest_name",
+    "flat_name_clashes",
     "looks_like_mtp_name",
     "parse_quant",
     "safe_filename",
@@ -444,6 +445,51 @@ class GgufFileInfo:
         return self.size_bytes > 0
 
 
+def _provably_same(a: GgufFileInfo, b: GgufFileInfo) -> bool:
+    """Both carry a published sha256 and the two agree (and no known size disagrees)."""
+    if not (a.sha256 and b.sha256) or a.sha256.lower() != b.sha256.lower():
+        return False
+    return not (a.size_known and b.size_known and a.size_bytes != b.size_bytes)
+
+
+def flat_name_clashes(files: Iterable[GgufFileInfo]) -> dict[str, str]:
+    """Repo path -> why, for each file whose flat name another repo file also takes.
+
+    Repository metadata only, no disk access. Names are compared
+    case-insensitively (one file on Windows and macOS). Two paths that flatten
+    alike are fine only when they are provably the same bytes: both have a
+    published sha256 and the two match. A differing checksum or size, or a
+    missing checksum on either side, names both paths. A path
+    :func:`flat_dest_name` refuses is left to that refusal.
+    """
+    by_name: dict[str, list[tuple[str, GgufFileInfo]]] = {}
+    for info in files:
+        try:
+            name = flat_dest_name(info.filename)
+        except BadRequestError:
+            continue
+        by_name.setdefault(name.casefold(), []).append((name, info))
+    clashes: dict[str, str] = {}
+    for group in by_name.values():
+        for name, info in group:
+            for other_name, other in group:
+                if other is info or other.filename == info.filename:
+                    continue
+                if _provably_same(info, other):
+                    continue
+                why = (
+                    "their sha256 differ"
+                    if info.sha256 and other.sha256
+                    else "the repository publishes no sha256 to prove they are the same file"
+                )
+                clashes.setdefault(
+                    info.filename,
+                    f"{info.filename} and {other.filename} would both be stored as "
+                    f"{name if name == other_name else f'{name} / {other_name}'} and {why}",
+                )
+    return clashes
+
+
 @dataclass(frozen=True)
 class LogicalDownload:
     """One selectable download: a base model (possibly sharded) + optional mmproj."""
@@ -461,6 +507,10 @@ class LogicalDownload:
     #: :meth:`GgufRepoInfo.logical_models` (see the rule there); a hint for the
     #: UI to show as "likely" until the header confirms or denies it.
     mtp_hint: bool = False
+    #: Set by :meth:`GgufRepoInfo.logical_models`: one line per file of this
+    #: download whose flat name another file of the repo also takes without
+    #: being provably the same file (see :func:`flat_name_clashes`).
+    flat_clashes: tuple[str, ...] = ()
 
     @property
     def group_id(self) -> str:
@@ -526,7 +576,11 @@ class LogicalDownload:
     def subfolder_refusal(self) -> str | None:
         """Why this download cannot be stored flat, or ``None`` when it can.
 
-        ``None`` for every root-level download. A download with files in repo
+        First, for every download, root-level ones included: a file whose flat
+        name another file of the repository also takes, when the two are not
+        provably the same file (:attr:`flat_clashes`), refuses it -- whichever
+        of the two arrived second would land on the first. Otherwise ``None``
+        for every root-level download. A download with files in repo
         folders is allowed only when its base model is **one file**, or **a
         complete shard set whose parts all sit in the same folder** (a
         projector beside it may live anywhere valid), every path passes
@@ -534,6 +588,8 @@ class LogicalDownload:
         name. Anything else is refused with the reason, which the picker shows
         on a greyed-out row and the downloader raises at enqueue.
         """
+        if self.flat_clashes:
+            return f"refusing {self.label}: " + "; ".join(self.flat_clashes)
         if not self.in_subfolder:
             return None
         separator_note = (
@@ -548,7 +604,14 @@ class LogicalDownload:
                 f"refusing {self.label}: its parts are spread over several repository "
                 f"folders; {separator_note}"
             )
-        duplicates = sorted(name for name, count in Counter(names).items() if count > 1)
+        # Case-insensitive: Windows and macOS store "Model.gguf" and "model.gguf"
+        # as one file, so a case-only difference is a clash there.
+        by_case: dict[str, list[str]] = {}
+        for name in names:
+            by_case.setdefault(name.casefold(), []).append(name)
+        duplicates = sorted(
+            " / ".join(sorted(set(group))) for group in by_case.values() if len(group) > 1
+        )
         if duplicates:
             return (
                 f"refusing {self.label}: {', '.join(duplicates)} would be stored twice under "
@@ -693,6 +756,7 @@ class GgufRepoInfo:
         any_file_says_mtp = any(looks_like_mtp_name(f.filename) for f in self.loadable_files)
         repo_says_mtp = looks_like_mtp_name(self.name)
 
+        clashes = flat_name_clashes(self.files)
         out: list[LogicalDownload] = []
         for (quant, base), parts in sorted(buckets.items(), key=lambda kv: kv[0]):
             parts.sort(key=lambda f: (f.shard_index or 1, f.filename))
@@ -727,6 +791,13 @@ class GgufRepoInfo:
                         looks_like_mtp_name(parts[0].filename)
                         if any_file_says_mtp
                         else repo_says_mtp
+                    ),
+                    flat_clashes=tuple(
+                        dict.fromkeys(
+                            clashes[f.filename]
+                            for f in [*parts, *([mmproj] if mmproj is not None else [])]
+                            if f.filename in clashes
+                        )
                     ),
                 )
             )

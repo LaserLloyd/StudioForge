@@ -223,6 +223,8 @@ studioforge engine update
 
 Download a model from Hugging Face (resumable; the quant is picked to fit).
 
+--quant, --file and --group-id are exclusive. A quant two download options share is refused by the server (ambiguous_quant), listing them; pick one with --file or --group-id.
+
 ```
 studioforge get
 ```
@@ -231,6 +233,8 @@ studioforge get
 | --- | --- | --- | --- |
 | `repo` | str |  | Hugging Face repo, e.g. unsloth/Qwen3-8B-GGUF. |
 | `--quant`, `-q` | str |  | Quantization (default: best fit). |
+| `--file` | str |  | Pick the option containing this repo file (its path in the repo, or the basename when only one option has it). |
+| `--group-id` | str |  | Pick the option with exactly this group_id. |
 | `--no-wait` | flag |  | Queue it and return. |
 | `--json` | flag |  | Print machine-readable JSON. |
 | `--config`, `-c` | path |  | Path to config.yaml |

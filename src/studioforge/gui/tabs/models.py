@@ -20,6 +20,7 @@ paraphrasing them would throw that away.
 from __future__ import annotations
 
 from collections.abc import Mapping
+from pathlib import Path
 from typing import Any, Final
 
 from nicegui import ui
@@ -717,36 +718,36 @@ def _delete_dialog(ctx: GuiContext, record: Any, table: Any) -> None:
                 # Same rule as DELETE /api/models/ (D32): a deletion, files or
                 # registration, is a box change.
                 require_local_admin(ctx, "delete")
-                downloader = getattr(ctx, "downloader", None)
-                outcome = await run_blocking(
-                    ctx.registry.delete_model_detailed,
-                    record.id,
-                    delete_files=delete_files,
-                    # A .part a live download still writes is not debris.
-                    keep=downloader.owns_part if downloader is not None else None,
-                )
+                from studioforge.api.mgmt_routes import delete_model_everywhere
+
+                # The same path as DELETE /api/models/ and the MCP tool: it
+                # refuses while a GPU lease names the model or a live download
+                # writes its files, keeps a .part a download row still owns,
+                # and drops the download rows of the files it removed. On the
+                # event loop, like the API route, because it edits the queue.
+                body = delete_model_everywhere(ctx.api_state, record, delete_files=delete_files)
             except Exception as exc:  # noqa: BLE001
                 notify_error(exc, what="delete")
                 return
             dialog.close()
+            failed = body["failed"]
             if record.is_virtual:
                 ui.notify(f"{record.id} removed", type="positive")
-            elif outcome.failed:
+            elif failed:
                 # Said, not swallowed: a file another process holds open is
                 # still on disk, and "deleted" would be the wrong thing to read.
                 ui.notify(
                     f"{record.id} removed from the library, but "
-                    f"{len(outcome.failed)} path(s) could not be deleted: "
-                    + "; ".join(f"{path.name} ({reason})" for path, reason in outcome.failed),
+                    f"{len(failed)} path(s) could not be deleted: "
+                    + "; ".join(f"{Path(f['path']).name} ({f['reason']})" for f in failed),
                     type="warning",
                     multi_line=True,
                     timeout=0,
                     close_button=True,
                 )
             else:
-                count = len(outcome.removed) if delete_files else len(outcome.targets)
                 ui.notify(
-                    f"{record.id} removed ({count} file(s) "
+                    f"{record.id} removed ({len(body['removed'])} file(s) "
                     f"{'deleted' if delete_files else 'left on disk'})",
                     type="positive",
                 )

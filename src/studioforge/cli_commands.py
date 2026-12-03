@@ -301,14 +301,33 @@ def get_cmd(
     quant: str | None = typer.Option(
         None, "--quant", "-q", help="Quantization (default: best fit)."
     ),
+    file: str | None = typer.Option(
+        None,
+        "--file",
+        help="Pick the option containing this repo file (its path in the repo, or the "
+        "basename when only one option has it).",
+    ),
+    group_id: str | None = typer.Option(
+        None, "--group-id", help="Pick the option with exactly this group_id."
+    ),
     no_wait: bool = typer.Option(False, "--no-wait", help="Queue it and return."),
     json_out: bool = JSON_OPTION,
     config_path: Path | None = CONFIG_OPTION,
 ) -> None:
-    """Download a model from Hugging Face (resumable; the quant is picked to fit)."""
+    """Download a model from Hugging Face (resumable; the quant is picked to fit).
+
+    --quant, --file and --group-id are exclusive. A quant two download options
+    share is refused by the server (ambiguous_quant), listing them; pick one
+    with --file or --group-id.
+    """
+    selectors = {"quant": quant, "file": file, "group_id": group_id}
+    named = [f"--{key.replace('_', '-')}" for key, value in selectors.items() if value]
+    if len(named) > 1:
+        raise typer.BadParameter(f"{' and '.join(named)} are exclusive; pass one")
 
     def work(client: LocalClient, _config: Any) -> Any:
-        started = client.post("/api/downloads", {"repo_id": repo, "quant": quant})
+        body = {"repo_id": repo, **{key: value for key, value in selectors.items() if value}}
+        started = client.post("/api/downloads", body)
         if no_wait:
             return started
         group = started["group_id"]
@@ -323,7 +342,9 @@ def get_cmd(
                 if r["group_id"] == group
             ]
             statuses = {str(r.get("status")) for r in rows}
-            if statuses & {"failed", "canceled"}:
+            if statuses & {"failed", "canceled", "paused"}:
+                # Paused too: nothing resumes it on its own, so waiting on it
+                # would hang forever.
                 raise CliError(
                     f"The download {', '.join(sorted(statuses))}.",
                     "Re-run `studioforge get` to resume it; partial files are kept.",

@@ -273,6 +273,43 @@ def test_get_no_wait_returns_at_once_and_a_failed_download_is_an_error(
     assert failed.exit_code == 1 and "failed" in failed.output
 
 
+def test_get_passes_file_or_group_id_and_refuses_both(scratch: Path, server: Any) -> None:
+    fake = server(
+        {("POST", "/api/downloads"): {"group_id": "g1", "quant": "Q8_0", "total_bytes": 1}}
+    )
+    assert invoke(scratch, "get", "a/b", "--file", "Q8_0/b-Q8_0.gguf", "--no-wait").exit_code == 0
+    assert invoke(scratch, "get", "a/b", "--group-id", "a-b-q8_0", "--no-wait").exit_code == 0
+    assert fake.bodies("POST", "/api/downloads") == [
+        {"repo_id": "a/b", "file": "Q8_0/b-Q8_0.gguf"},
+        {"repo_id": "a/b", "group_id": "a-b-q8_0"},
+    ]
+    both = invoke(scratch, "get", "a/b", "--quant", "Q8_0", "--file", "x.gguf", "--no-wait")
+    assert both.exit_code != 0 and "exclusive" in both.output
+    assert len(fake.bodies("POST", "/api/downloads")) == 2
+
+
+def test_get_stops_waiting_on_a_paused_download(
+    scratch: Path, server: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls: list[int] = []
+
+    def poll(_request: Any) -> Any:
+        calls.append(1)
+        if len(calls) > 3:
+            raise AssertionError("still polling a paused download")
+        return {"downloads": [{"group_id": "g1", "status": "paused"}]}
+
+    server(
+        {
+            ("POST", "/api/downloads"): {"group_id": "g1", "quant": "Q4", "total_bytes": 10},
+            ("GET", "/api/downloads"): poll,
+        }
+    )
+    monkeypatch.setattr(commands.time, "sleep", lambda _s: None)
+    paused = invoke(scratch, "get", "a/b")
+    assert paused.exit_code == 1 and "paused" in paused.output and len(calls) == 1
+
+
 # ---------------------------------------------------------------------------
 # errors read like sentences
 # ---------------------------------------------------------------------------
@@ -528,6 +565,8 @@ def old_database(path: Path, upto: int = 9) -> None:
     connection.execute("CREATE TABLE gpu_leases (id TEXT PRIMARY KEY)")
     # the table migration 011 alters (D88)
     connection.execute("CREATE TABLE load_observations (id INTEGER PRIMARY KEY)")
+    # the table migration 014 alters
+    connection.execute("CREATE TABLE downloads (id TEXT PRIMARY KEY)")
     connection.execute("CREATE TABLE precious (x TEXT)")
     connection.execute("INSERT INTO precious VALUES ('keep me')")
     connection.commit()
@@ -545,6 +584,7 @@ def test_migrate_dry_run_changes_nothing(scratch: Path) -> None:
         {"version": 11, "name": "011_observation_device_class.sql"},
         {"version": 12, "name": "012_lease_instances.sql"},
         {"version": 13, "name": "013_lease_holder_label.sql"},
+        {"version": 14, "name": "014_download_verified.sql"},
     ]
     assert summary["dry_run"] is True and "backup" not in summary
     assert db.read_bytes() == before
@@ -558,7 +598,7 @@ def test_migrate_applies_after_taking_a_backup(scratch: Path) -> None:
     old_database(db)
     result = invoke(scratch, "migrate", "--json")
     summary = json.loads(result.stdout)
-    assert summary["applied"] == [10, 11, 12, 13] and summary["current"] == 13
+    assert summary["applied"] == [10, 11, 12, 13, 14] and summary["current"] == 14
     backup = Path(summary["backup"])
     assert backup.is_file() and backup.name == "registry.sqlite3"
     assert backup.parent.parent.name == "backups" and "schema9" in backup.parent.name
@@ -572,6 +612,7 @@ def test_migrate_applies_after_taking_a_backup(scratch: Path) -> None:
     try:
         columns = {row[1] for row in now.execute("PRAGMA table_info(gpu_leases)")}
         assert {"holder_key", "instances_json", "holder_label"} <= columns
+        assert "verified" in {row[1] for row in now.execute("PRAGMA table_info(downloads)")}
     finally:
         now.close()
     assert "current" in invoke(scratch, "migrate").output  # nothing left
@@ -596,7 +637,7 @@ def test_migrate_prunes_only_its_own_backup_folders(scratch: Path) -> None:
 
 def test_migrate_with_no_database_previews_the_whole_chain(scratch: Path) -> None:
     summary = json.loads(invoke(scratch, "migrate", "--dry-run", "--json").stdout)
-    assert summary["exists"] is False and summary["current"] == 0 and len(summary["pending"]) == 13
+    assert summary["exists"] is False and summary["current"] == 0 and len(summary["pending"]) == 14
 
 
 def test_doctor_text_and_json_and_exit_codes(scratch: Path) -> None:

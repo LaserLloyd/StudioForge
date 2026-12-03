@@ -1754,7 +1754,7 @@
         ]
       },
       "get": {
-        "description": "Stale ``*.gguf.part`` and ``*.corrupt-*`` files no live download owns.\n\nRead-only. Each entry carries ``path``, ``kind`` (``part``/``corrupt``),\n``size_bytes``, ``modified_at`` and ``age_s``; ``total_bytes`` is what a\n``DELETE`` would free.",
+        "description": "Stale ``*.gguf.part`` and ``*.corrupt-*`` files no download row owns.\n\nAdmin to read (absolute paths). 503 ``leftovers_unavailable`` on a\nsecondary instance and before the queue is loaded. Each entry carries\n``path``, ``kind`` (``part``/``corrupt``), ``size_bytes``, ``modified_at``\nand ``age_s``; ``total_bytes`` is what a ``DELETE`` would free.",
         "operationId": "list_download_leftovers_api_downloads_leftovers_get",
         "responses": {
           "200": {

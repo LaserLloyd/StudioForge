@@ -202,7 +202,7 @@ work needs nobody at the server. `sfctl` and the MCP tools wrap the same routes.
 | --- | --- |
 | `quant` | The option with that quant label (case-insensitive). If two options share it, the answer is `400 ambiguous_quant` and `error.studioforge.matches` lists each (`group_id`, `files`, `total_bytes`); nothing is queued. |
 | `file` | The option whose `files` contains this repo path, e.g. `Model-Q8_0/Model-Q8_0.gguf`; the bare basename works when exactly one option has it (else `400 ambiguous_file`). |
-| `group_id` | The option with exactly this `group_id`. |
+| `group_id` | The option with exactly this `group_id`; if two options share it, `400 ambiguous_group_id` (use `file`). |
 | none | The largest option the planner says fits. |
 
 An unknown `file`/`group_id` is `400 download_option_not_found` with every option in
@@ -219,15 +219,21 @@ An unknown `file`/`group_id` is `400 download_option_not_found` with every optio
 **Files in a repo folder** are stored flat in `<models.dir>/<publisher>/<repo>/` under their
 basename. Allowed: a single file, or one complete shard set whose parts share a folder (a projector
 may sit elsewhere). Every path segment is validated (no `..`, `.`, backslash, colon, empty
-segment, reserved device name, or more than three segments). A destination that is already taken
-answers `409 dest_collision` and nothing is queued or moved: two files of the download land on one
-name, another queued/running/paused download writes it, or a different file is already there
-(sizes differ, or the sha256 differs for a file small enough to re-hash; `force` replaces it).
+segment, reserved device name, or more than three segments), and the destination must resolve
+inside `models.dir` or one of `models.extra_dirs`. Two repository paths, root-level ones included,
+that would be stored under one name (compared case-insensitively) refuse both options in the repo
+listing (`subfolder_refusal` names both paths) unless both publish the same sha256. A destination
+that is already taken answers `409 dest_collision` and nothing is queued or moved: two files of the
+download land on one name, another queued/running/paused download writes it, or, for a repo-folder
+file, a file is already there that no hash proves to be the same one (sizes differ, the sha256
+differs, no sha256 is published, or the file is too large to re-hash; a file this server itself
+downloaded with a sha256 check counts as proven; `force` replaces it). Two concurrent requests are
+checked one after the other.
 
 **Progress rows** (`GET /api/downloads`) carry `sha256` (the hash the repository published, or
 `null`) and `verified`: `"sha256"` (the bytes were hashed), `"length-only"` (no hash was published,
-or a large file already on disk was adopted by size), or `null` until the file is finished (and for
-rows reloaded after a restart).
+or a large file already on disk was adopted by size), or `null` until the file is finished. It is
+stored with the row, so it survives a restart (`null` for rows finished before database migration 014).
 
 **Delete honestly.** `DELETE /api/models/{id}?delete_files=true&confirm=true` removes the model's
 files, its leftover `<file>.part` and `<file>.corrupt-*` files, its finished download rows, and the
@@ -235,13 +241,20 @@ files, its leftover `<file>.part` and `<file>.corrupt-*` files, its finished dow
 It answers `200 {"model_id", "files_deleted", "removed": [...], "failed": [], "download_rows_removed": [...]}`
 only when every path went; otherwise `500 delete_incomplete` with `removed` and `failed`
 (`{path, reason}`) in `error.studioforge`. A model a standing GPU lease names (or a copy of it) is
-refused with `409 model_leased`, as a loaded one is with `model_loaded`.
+refused with `409 model_leased`, as a loaded one is with `model_loaded`; deleting the files of a
+model whose file, or another shard of whose set, a queued/running/paused download writes is refused
+with `409 download_active` (`error.studioforge.downloads`). The panel's delete takes the same path.
+A `.part` that any download row other than a completed one names (failed and canceled rows keep
+theirs for a Resume) is never removed.
 
-**Leftovers.** `GET /api/downloads/leftovers` (read) lists stale `*.gguf.part` and `*.corrupt-*`
-files under the model directories that no queued, running or paused download owns: `path`, `kind`,
+**Leftovers.** `GET /api/downloads/leftovers` (admin: it shows absolute paths) lists stale
+`<name>.gguf.part` and `<name>.gguf.corrupt-YYYYmmdd-HHMMSS[-n]` files under the model directories
+that no download row owns (every row not `completed` owns its `.part`): `path`, `kind`,
 `size_bytes`, `modified_at`, `age_s`, plus `count` and `total_bytes`.
-`DELETE /api/downloads/leftovers?confirm=true` (admin) removes them and answers `removed[]` and
-`freed_bytes`, or `500 delete_incomplete` with `removed[]`/`failed[]`.
+`DELETE /api/downloads/leftovers?confirm=true` (admin) removes them, re-checking ownership just
+before each file, and answers `removed[]` and `freed_bytes`, or `500 delete_incomplete` with
+`removed[]`/`failed[]`. Both answer `503 leftovers_unavailable` on a secondary instance and while
+the download queue is still loading at startup.
 
 ## The OpenClaw-style flow
 

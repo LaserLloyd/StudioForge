@@ -80,7 +80,7 @@ from studioforge.core.hf_search import (
     safe_filename,
 )
 from studioforge.core.planner import Planner, kv_alloc_bytes
-from studioforge.core.registry import CORRUPT_MARKER, PART_SUFFIX, model_id_for
+from studioforge.core.registry import PART_SUFFIX, model_id_for
 from studioforge.db import Database
 from studioforge.errors import BadRequestError, ConfigError, StudioForgeError, UpstreamError
 from studioforge.logging import get_logger
@@ -365,6 +365,7 @@ class _FileState:
             "group_id": self.group_id,
             "error": self.error,
             "created_at": self.created_at,
+            "verified": self.verified,
         }
 
 
@@ -420,6 +421,19 @@ class TransfersDisabledError(StudioForgeError):
     status_code = 409
     error_type = "invalid_request_error"
     code = "instance_secondary"
+
+
+class LeftoversUnavailableError(StudioForgeError):
+    """Leftovers cannot be judged by this process right now.
+
+    Telling debris from a paused download's ``.part`` needs the queue that owns
+    the model directory: a secondary instance (D24) does not own it, and the
+    primary has not loaded it until the downloader has started.
+    """
+
+    status_code = 503
+    error_type = "server_error"
+    code = "leftovers_unavailable"
 
 
 class _PartFile:
@@ -697,6 +711,10 @@ class Downloader:
         #: that share a file (one mmproj attached to every quant of a repo)
         #: take turns instead of one failing on the other's lock.
         self._writing: dict[Path, tuple[str, asyncio.Event]] = {}
+        #: Held by enqueue (its checks and its row writes are one step) and by
+        #: the leftovers delete, so no download can claim a ``.part`` between
+        #: the ownership check and the unlink.
+        self._queue_lock = asyncio.Lock()
 
     # ------------------------------------------------------------------
     # Lifecycle
@@ -880,21 +898,77 @@ class Downloader:
     # Rows and debris on disk
     # ------------------------------------------------------------------
 
-    def _pending_parts(self) -> set[Path]:
-        """Resolved ``.part`` paths that a queued, running or paused row will write."""
+    def _owned_parts(self) -> set[Path]:
+        """Resolved ``.part`` paths that a download row may still write.
+
+        Read from the database, the record shared by every process on this data
+        directory and the one that survives a restart: every row that is not
+        ``completed`` owns its partial file -- queued, running and paused rows
+        write it, and failed or canceled rows keep it for a Resume. Rows held in
+        memory are added too, for the moment between a status change and its
+        write.
+        """
+        dests = [
+            Path(str(row["dest_path"]))
+            for row in self.db.list_downloads()
+            if row.get("status") != "completed"
+        ]
+        dests.extend(state.dest for state in self._files.values() if state.status != "completed")
         owned: set[Path] = set()
-        for state in self._files.values():
-            if state.status in _PENDING:
-                with contextlib.suppress(OSError):
-                    owned.add(_part_path(state.dest).resolve())
+        for dest in dests:
+            with contextlib.suppress(OSError):
+                owned.add(_part_path(dest).resolve())
         return owned
 
     def owns_part(self, path: Path) -> bool:
-        """Whether a queued, running or paused download writes ``path`` (a ``.part``)."""
+        """Whether a download row that is not ``completed`` names ``path`` as its ``.part``."""
         try:
-            return path.resolve() in self._pending_parts()
+            return path.resolve() in self._owned_parts()
         except OSError:  # pragma: no cover - unresolvable: treat as owned, never delete
             return True
+
+    def rows_writing(self, model_id: str, paths: Iterable[Path]) -> list[dict[str, Any]]:
+        """Live rows (queued, running, paused) writing one of ``paths`` or a file of ``model_id``.
+
+        "Another file" is a shard of the same set: shard 2 of a model still
+        downloading while shard 1 is already in the library and deletable. Read
+        from the database and from memory, like :meth:`_owned_parts`.
+        """
+        wanted: set[Path] = set()
+        for path in paths:
+            with contextlib.suppress(OSError):
+                wanted.add(Path(path).resolve())
+        roots: list[Path] = []
+        for root in self.config.model_dirs():
+            with contextlib.suppress(OSError):
+                roots.append(Path(root).resolve())
+        rows: dict[str, tuple[str, str, Path]] = {
+            str(row["id"]): (
+                str(row["status"]),
+                str(row.get("group_id") or row["id"]),
+                Path(str(row["dest_path"])),
+            )
+            for row in self.db.list_downloads(statuses=_PENDING)
+        }
+        for state in self._files.values():
+            rows[state.id] = (state.status, state.group_id, state.dest)
+        hits: list[dict[str, Any]] = []
+        for row_id, (status, group_id, dest) in sorted(rows.items()):
+            if status not in _PENDING:
+                continue
+            try:
+                target = dest.resolve()
+            except OSError:  # pragma: no cover
+                continue
+            same_set = any(
+                target.is_relative_to(root) and model_id_for(root, target) == model_id
+                for root in roots
+            )
+            if target in wanted or same_set:
+                hits.append(
+                    {"id": row_id, "group_id": group_id, "status": status, "dest": str(target)}
+                )
+        return hits
 
     def forget_finished_rows(self, dests: Iterable[Path]) -> list[str]:
         """Drop the completed/failed/canceled rows whose destination is one of ``dests``.
@@ -932,17 +1006,66 @@ class Downloader:
             log.info("downloader.rows_forgotten", rows=len(removed))
         return removed
 
-    def leftovers(self) -> list[dict[str, Any]]:
+    def _require_queue_owner(self) -> None:
+        """503 unless this process holds the loaded queue of the model directory."""
+        if self._transfers_disabled_reason:
+            raise LeftoversUnavailableError(
+                "leftovers cannot be listed or removed from this process: "
+                f"{self._transfers_disabled_reason}"
+            )
+        if not self._started:
+            raise LeftoversUnavailableError(
+                "the download queue has not been loaded yet, so a paused download's "
+                ".part cannot be told from debris; try again once startup has finished",
+                details={"retry_after_s": 5},
+            )
+
+    async def leftovers(self) -> list[dict[str, Any]]:
         """Stale download debris under the model directories, oldest first.
 
-        Exactly two name patterns: ``*.gguf.part`` (a partial transfer) and
-        ``*.corrupt-*`` (a wrong file the downloader moved aside). A ``.part``
-        that a queued, running or paused row will still write is not stale and
-        is never listed. Symlinks are skipped and every hit is checked to
+        Exactly two name patterns, both anchored: ``<name>.gguf.part`` (a
+        partial transfer) and ``<name>.gguf.corrupt-YYYYmmdd-HHMMSS[-n]`` (a
+        wrong file the downloader moved aside). A ``.part`` named by a download
+        row that is not ``completed`` is not stale and is never listed (see
+        :meth:`_owned_parts`). Symlinks are skipped and every hit is checked to
         resolve inside its model directory, so a link cannot steer a later
-        delete outside the library.
+        delete outside the library. Refused (503) by a secondary instance and
+        before the queue is loaded.
         """
-        owned = self._pending_parts()
+        self._require_queue_owner()
+        owned = self._owned_parts()  # on the event loop, like every row write
+        return await asyncio.to_thread(self._scan_leftovers, owned)
+
+    async def remove_leftovers(self) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+        """Delete everything :meth:`leftovers` lists right now; ``(removed, failed)``.
+
+        The list is taken afresh, not from an earlier GET. The queue lock is
+        held throughout, so no download is queued in between, and ownership is
+        read again just before each unlink.
+        """
+        self._require_queue_owner()
+        removed: list[dict[str, Any]] = []
+        failed: list[dict[str, Any]] = []
+        async with self._queue_lock:
+            entries = await asyncio.to_thread(self._scan_leftovers, self._owned_parts())
+            for entry in entries:
+                path = Path(entry["path"])
+                if path in self._owned_parts():
+                    continue
+                try:
+                    await asyncio.to_thread(path.unlink)
+                except FileNotFoundError:
+                    continue
+                except OSError as exc:
+                    reason = f"{type(exc).__name__}: {exc.strerror or exc}"
+                    failed.append({**entry, "reason": reason})
+                    continue
+                removed.append(entry)
+        log.info("downloader.leftovers_removed", removed=len(removed), failed=len(failed))
+        return removed, failed
+
+    def _scan_leftovers(self, owned: set[Path]) -> list[dict[str, Any]]:
+        """Walk the model directories for debris not in ``owned``. Blocking."""
         now = time.time()
         found: list[dict[str, Any]] = []
         for root in self.config.model_dirs():
@@ -980,27 +1103,6 @@ class Downloader:
         found.sort(key=lambda entry: (entry["modified_at"], entry["path"]))
         return found
 
-    def remove_leftovers(self) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
-        """Delete everything :meth:`leftovers` lists right now; ``(removed, failed)``.
-
-        The list is taken afresh, not from an earlier GET, so a ``.part`` a
-        download claimed in between is owned again and kept.
-        """
-        removed: list[dict[str, Any]] = []
-        failed: list[dict[str, Any]] = []
-        for entry in self.leftovers():
-            path = Path(entry["path"])
-            try:
-                path.unlink()
-            except FileNotFoundError:
-                continue
-            except OSError as exc:
-                failed.append({**entry, "reason": f"{type(exc).__name__}: {exc.strerror or exc}"})
-                continue
-            removed.append(entry)
-        log.info("downloader.leftovers_removed", removed=len(removed), failed=len(failed))
-        return removed, failed
-
     # ------------------------------------------------------------------
     # Destination paths
     # ------------------------------------------------------------------
@@ -1021,9 +1123,10 @@ class Downloader:
         segment). ``repo_id`` is as untrusted as the filename -- it also comes
         from the API -- so a repo id of ``bartowski/../../../etc`` is refused
         here rather than silently escaping the model directory. After the join
-        the resolved destination must still be inside the model directory: a
-        publisher or repo folder that is a link to somewhere else is refused
-        rather than written through.
+        the resolved destination must be inside one of the configured model
+        directories (``models.dir`` or any of ``models.extra_dirs``): a
+        publisher folder linked into another library directory is written
+        through, one linked anywhere else is refused.
         """
         publisher, _, name = repo_id.partition("/")
         if not name:
@@ -1034,12 +1137,17 @@ class Downloader:
         root = self.models_dir()
         dest = root / safe_filename(publisher) / safe_filename(name) / flat_dest_name(filename)
         try:
-            inside = dest.resolve().is_relative_to(root.resolve())
+            resolved = dest.resolve()
+            inside = any(
+                resolved.is_relative_to(Path(folder).resolve())
+                for folder in self.config.model_dirs()
+            )
         except OSError:  # pragma: no cover - an unresolvable path is not "inside"
             inside = False
         if not inside:
             raise BadRequestError(
-                f"refusing to write {dest}: it resolves outside the model directory {root}",
+                f"refusing to write {dest}: it resolves outside every configured model "
+                "directory (models.dir and models.extra_dirs)",
                 param="filename",
             )
         return dest
@@ -1072,8 +1180,18 @@ class Downloader:
         without a byte of traffic unless ``force=True`` -- re-downloading a
         model the user already has is a multi-GiB mistake, and overwriting it
         while llama-server has it mmapped is worse.
+
+        Serialised: the collision checks, the adoption probe and the row
+        writes of one call finish before the next call's checks begin, so two
+        concurrent requests cannot both pass the checks for one destination.
         """
         self._check_transfers_allowed()
+        async with self._queue_lock:
+            return await self._enqueue_locked(item, include_mmproj=include_mmproj, force=force)
+
+    async def _enqueue_locked(
+        self, item: LogicalDownload, *, include_mmproj: bool, force: bool
+    ) -> str:
         files: list[GgufFileInfo] = list(item.files)
         if include_mmproj and item.mmproj is not None:
             files.append(item.mmproj)
@@ -1082,10 +1200,11 @@ class Downloader:
         refusal = item.subfolder_refusal
         if refusal is not None:
             raise BadRequestError(refusal, param="filename")
+        group_id = item.group_id
         dests = [self.dest_for(item.repo_id, info.filename) for info in files]
         await self._refuse_dest_collisions(item, files, dests, force=force)
+        self._refuse_foreign_group(item, group_id)
 
-        group_id = item.group_id
         ids: list[str] = []
         base_time = time.time()
         for index, (info, dest) in enumerate(zip(files, dests, strict=True)):
@@ -1136,7 +1255,10 @@ class Downloader:
             ids.append(file_id)
             self._emit(state)
 
-        self._groups[group_id] = ids
+        # Merge, never replace: a group re-queued without its projector keeps
+        # the projector row it already has instead of orphaning it.
+        previous = self._groups.get(group_id, [])
+        self._groups[group_id] = previous + [i for i in ids if i not in previous]
         self._refuse_if_disk_cannot_hold(ids)
         if any(self._files[i].status in _RESUMABLE for i in ids):
             self._launch(group_id)
@@ -1148,6 +1270,31 @@ class Downloader:
             total_bytes=item.total_bytes,
         )
         return group_id
+
+    def _refuse_foreign_group(self, item: LogicalDownload, group_id: str) -> None:
+        """409 ``download_group_conflict`` when ``group_id`` already holds another download's rows.
+
+        A group id is a slug of repo and quant, so two different downloads can
+        in principle slug alike; queueing the second under the first's id would
+        mix their rows and let one cancel or pause the other.
+        """
+        mine = {info.filename for info in item.files}
+        if item.mmproj is not None:
+            mine.add(item.mmproj.filename)
+        for file_id in self._groups.get(group_id, []):
+            state = self._files.get(file_id)
+            if state is None:
+                continue
+            if state.repo_id != item.repo_id or state.filename not in mine:
+                raise BadRequestError(
+                    f"the download group '{group_id}' already holds {state.repo_id}/"
+                    f"{state.filename}, which is not part of this download; nothing was "
+                    "queued. Cancel or finish that download first.",
+                    code="download_group_conflict",
+                    status_code=409,
+                    param="group_id",
+                    details={"group_id": group_id, "row": state.id},
+                )
 
     async def _refuse_dest_collisions(
         self,
@@ -1168,12 +1315,16 @@ class Downloader:
         * another queued, running or paused download writes the same
           destination for a different repo file (one projector shared by every
           quant of a repo is the *same* file and takes turns, as before);
-        * for a repo-folder file, a file already at the destination is a
-          different file: its size differs from the declared one, or, sizes
-          agreeing and the file small enough to re-hash, its sha256 differs.
-          ``force`` is the explicit "replace it" and skips this one check.
+        * for a repo-folder file, a file already at the destination that is
+          not *provably* this file. Proof is a hash match: this server's own
+          completed download of the same repo path, checked by sha256, or a
+          re-hash against the published sha256 when the file is small enough
+          (``ADOPT_HASH_MAX_BYTES``). A size mismatch, a different hash, no
+          published sha256, or a file too large to re-hash all refuse -- it
+          may be a same-named file from another folder of the repo. ``force``
+          is the explicit "replace it" and skips this one check.
 
-        An identical file is adopted later exactly as a root-level file is.
+        A proven file is adopted later exactly as a root-level file is.
         """
         seen: dict[Path, str] = {}
         for info, dest in zip(files, dests, strict=True):
@@ -1193,15 +1344,29 @@ class Downloader:
                 )
             if force or "/" not in info.filename or not dest.is_file():
                 continue
-            reason = await asyncio.to_thread(self._differs_on_disk, dest, info)
+            if self._completed_here(item.repo_id, info, dest):
+                continue
+            reason = await asyncio.to_thread(self._identity_unproven, dest, info)
             if reason is not None:
                 raise self._collision(
                     dest, f"{info.filename} and the file already there ({reason})"
                 )
 
+    def _completed_here(self, repo_id: str, info: GgufFileInfo, dest: Path) -> bool:
+        """This server finished ``repo_id``/``info`` at ``dest`` with a sha256 check, same size."""
+        for state in self._files.values():
+            if (
+                state.status == "completed"
+                and state.verified == "sha256"
+                and (state.repo_id, state.filename, state.dest) == (repo_id, info.filename, dest)
+                and _stat_size(dest) == state.total_bytes
+            ):
+                return True
+        return False
+
     @staticmethod
-    def _differs_on_disk(dest: Path, info: GgufFileInfo) -> str | None:
-        """Why the file at ``dest`` is not ``info``, or ``None`` when it may be the same.
+    def _identity_unproven(dest: Path, info: GgufFileInfo) -> str | None:
+        """Why the file at ``dest`` is not provably ``info``, or ``None`` when a hash proves it.
 
         Blocking (a stat, and a re-hash for a file under ADOPT_HASH_MAX_BYTES):
         callers run it in a worker thread.
@@ -1212,10 +1377,13 @@ class Downloader:
             return f"it cannot be read: {exc}"
         if info.size_bytes > 0 and size != info.size_bytes:
             return f"{size} bytes on disk, {info.size_bytes} declared"
-        if info.sha256 and 0 < size <= ADOPT_HASH_MAX_BYTES:
-            actual = _file_sha256(dest)
-            if actual != info.sha256.lower():
-                return f"sha256 {actual} on disk, {info.sha256.lower()} published"
+        if not info.sha256:
+            return "the repository publishes no sha256 to prove it is the same file"
+        if size > ADOPT_HASH_MAX_BYTES:
+            return f"it is too large to re-hash ({size} bytes) to prove it is the same file"
+        actual = _file_sha256(dest)
+        if actual != info.sha256.lower():
+            return f"sha256 {actual} on disk, {info.sha256.lower()} published"
         return None
 
     @staticmethod
@@ -1980,7 +2148,9 @@ class Downloader:
             if self.db.get_download(state.id) is None:
                 self.db.upsert_download(state.row())
             else:
-                self.db.set_download_status(state.id, state.status, error=state.error)
+                self.db.set_download_status(
+                    state.id, state.status, error=state.error, verified=state.verified
+                )
         except Exception as exc:  # noqa: BLE001 - see docstring
             log.warning(
                 "downloader.persist_failed",
@@ -2057,16 +2227,26 @@ class Downloader:
                 sha256=row.get("sha256"),
                 error=row.get("error"),
                 created_at=float(row.get("created_at") or time.time()),
+                verified=_as_verified(row.get("verified")),
             )
             self._files[state.id] = state
             self._groups.setdefault(state.group_id, []).append(state.id)
 
 
+_PART_NAME_RE: Final = re.compile(r".+\.gguf" + re.escape(PART_SUFFIX), re.IGNORECASE)
+_CORRUPT_NAME_RE: Final = re.compile(r".+\.gguf\.corrupt-\d{8}-\d{6}(?:-\d+)?", re.IGNORECASE)
+
+
+def _as_verified(value: Any) -> Verified | None:
+    """A stored ``verified`` value, or ``None`` for anything this build does not know."""
+    return cast(Verified, value) if value in ("sha256", "length-only") else None
+
+
 def _leftover_kind(name: str) -> str | None:
-    """``"part"`` / ``"corrupt"`` for the two debris name patterns, else ``None``."""
-    if name.lower().endswith(".gguf" + PART_SUFFIX):
+    """``"part"`` / ``"corrupt"`` for the two anchored debris name patterns, else ``None``."""
+    if _PART_NAME_RE.fullmatch(name):
         return "part"
-    if CORRUPT_MARKER in name:
+    if _CORRUPT_NAME_RE.fullmatch(name):
         return "corrupt"
     return None
 
@@ -2177,15 +2357,23 @@ def choose_download_option(
         return None
     available = [_option_summary(o) for o in options]
     if group_id:
-        chosen = next((o for o in options if o.group_id == group_id), None)
-        if chosen is None:
+        hits = [o for o in options if o.group_id == group_id]
+        if not hits:
             raise BadRequestError(
                 f"no download option with group_id '{group_id}' in {repo_id}",
                 param="group_id",
                 code="download_option_not_found",
                 details={"repo_id": repo_id, "options": available},
             )
-        return chosen
+        if len(hits) > 1:
+            raise BadRequestError(
+                f"{len(hits)} download options in {repo_id} share the group_id '{group_id}'; "
+                "select one with 'file' instead",
+                param="group_id",
+                code="ambiguous_group_id",
+                details={"repo_id": repo_id, "matches": [_option_summary(o) for o in hits]},
+            )
+        return hits[0]
     if file:
         exact = [o for o in options if any(f.filename == file for f in o.files)]
         if not exact and "/" not in file:

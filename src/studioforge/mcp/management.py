@@ -2664,7 +2664,6 @@ def build_management_mcp(state: Any) -> MCPServer:
         from studioforge.api.mgmt_routes import (
             _instance_holding,
             delete_model_everywhere,
-            refuse_delete_while_leased,
         )
 
         holder = _instance_holding(state, record.id)
@@ -2674,7 +2673,6 @@ def build_management_mcp(state: Any) -> MCPServer:
                 "unload_model first",
                 code="model_loaded",
             )
-        refuse_delete_while_leased(state, record)
         virtual_children = [
             r.id
             for r in state.registry.all()

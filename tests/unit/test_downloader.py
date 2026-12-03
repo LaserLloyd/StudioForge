@@ -9,6 +9,7 @@ ever touches huggingface.co.
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import datetime as dt
 import hashlib
 import http.server
@@ -3282,6 +3283,7 @@ async def test_leftovers_lists_only_unowned_debris_and_removes_it(
     name = "Model-Q8_0.gguf"
     hf_server.files[resolve_path(REPO, name)] = data
     downloader = make_downloader(config, db, hf_server.endpoint)
+    await downloader.start()
     folder = downloader.dest_for(REPO, name).parent
     folder.mkdir(parents=True, exist_ok=True)
     stale_part = folder / "Old-Q4_K_M.gguf.part"
@@ -3301,14 +3303,14 @@ async def test_leftovers_lists_only_unowned_debris_and_removes_it(
     await downloader.pause(group_id)
     assert owned.exists()
 
-    listed = {Path(e["path"]).name: e for e in downloader.leftovers()}
+    listed = {Path(e["path"]).name: e for e in await downloader.leftovers()}
     assert set(listed) == {stale_part.name, corrupt.name}
     assert listed[stale_part.name]["kind"] == "part"
     assert listed[corrupt.name]["kind"] == "corrupt"
     assert listed[corrupt.name]["size_bytes"] == 20
     assert listed[corrupt.name]["age_s"] >= 0
 
-    removed, failed = downloader.remove_leftovers()
+    removed, failed = await downloader.remove_leftovers()
     assert failed == []
     assert {Path(e["path"]).name for e in removed} == {stale_part.name, corrupt.name}
     assert not stale_part.exists() and not corrupt.exists()
@@ -3455,3 +3457,324 @@ async def test_the_repo_payload_says_where_folder_files_land(config: Config) -> 
     assert "reserved device name" in by_quant["Q5_K_M"]["subfolder_refusal"]
     assert by_quant["Q8_0"]["in_subfolder"] is False
     assert by_quant["Q8_0"]["dest_files"] == ["Model-Q8_0.gguf"]
+
+
+# ===========================================================================
+# Review fixes: ownership from the database, anchored names, identity, locking
+# ===========================================================================
+
+
+def _row_for(dest: Path, status: str, row_id: str = "g:x") -> dict[str, Any]:
+    return {
+        "id": row_id,
+        "group_id": row_id.split(":")[0],
+        "repo_id": REPO,
+        "filename": dest.name,
+        "dest_path": str(dest),
+        "status": status,
+        "total_bytes": 10,
+        "downloaded_bytes": 3,
+    }
+
+
+async def test_leftovers_are_refused_before_the_queue_is_loaded_and_on_a_secondary(
+    config: Config, db: Database
+) -> None:
+    from studioforge.core.downloader import LeftoversUnavailableError
+
+    booting = make_downloader(config, db, "http://127.0.0.1:1")
+    for call in (booting.leftovers, booting.remove_leftovers):
+        with pytest.raises(LeftoversUnavailableError) as info:
+            await call()
+        assert info.value.status_code == 503 and info.value.code == "leftovers_unavailable"
+
+    secondary = make_downloader(config, db, "http://127.0.0.1:1")
+    await secondary.start()
+    secondary.disable_transfers("another instance (pid 1) owns this data directory")
+    with pytest.raises(LeftoversUnavailableError, match="pid 1"):
+        await secondary.remove_leftovers()
+    await secondary.stop()
+
+
+@pytest.mark.parametrize("status", ["failed", "canceled"])
+async def test_a_failed_or_canceled_keep_row_owns_its_part(
+    config: Config, db: Database, status: str
+) -> None:
+    """Resume restarts a failed row (and a cancel that kept its partial) from the .part."""
+    downloader = make_downloader(config, db, "http://127.0.0.1:1")
+    dest = downloader.dest_for(REPO, "Model-Q8_0.gguf")
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    part = dest.with_name(dest.name + ".part")
+    part.write_bytes(b"abc")
+    db.upsert_download(_row_for(dest, status))
+    await downloader.start()
+
+    assert await downloader.leftovers() == []
+    assert await downloader.remove_leftovers() == ([], [])
+    assert part.exists()
+    assert downloader.owns_part(part)
+    await downloader.stop()
+
+
+def test_a_row_only_in_the_database_owns_its_part_for_the_model_delete(
+    config: Config, db: Database
+) -> None:
+    """The delete's ``keep`` reads the same record: a row this process never loaded counts."""
+    downloader = make_downloader(config, db, "http://127.0.0.1:1")  # never started
+    dest = downloader.dest_for(REPO, "Model-Q8_0.gguf")
+    part = dest.with_name(dest.name + ".part")
+    db.upsert_download(_row_for(dest, "paused"))
+    assert downloader.owns_part(part)
+    db.upsert_download(_row_for(dest, "completed"))
+    assert not downloader.owns_part(part)
+
+
+@pytest.mark.parametrize(
+    ("name", "kind"),
+    [
+        ("Model-Q8_0.gguf.part", "part"),
+        ("Model-Q8_0.GGUF.part", "part"),
+        ("Model-Q8_0.gguf.corrupt-20260101-000000", "corrupt"),
+        ("Model-Q8_0.gguf.corrupt-20260101-000000-2", "corrupt"),
+        ("notes.part", None),
+        ("Model-Q8_0.gguf.part.bak", None),
+        ("my.corrupt-notes.gguf", None),
+        ("Model-Q8_0.gguf.corrupt-old", None),
+        ("Model-Q8_0.bin.corrupt-20260101-000000", None),
+        ("Model-Q8_0.gguf.corrupt-20260101-000000.txt", None),
+    ],
+)
+def test_leftover_names_are_anchored(name: str, kind: str | None) -> None:
+    from studioforge.core.downloader import _leftover_kind
+
+    assert _leftover_kind(name) == kind
+
+
+async def test_ownership_is_read_again_just_before_each_unlink(
+    config: Config, db: Database, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A download that claims a .part after the scan keeps it."""
+    downloader = make_downloader(config, db, "http://127.0.0.1:1")
+    await downloader.start()
+    dest = downloader.dest_for(REPO, "Model-Q8_0.gguf")
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    part = dest.with_name(dest.name + ".part")
+    part.write_bytes(b"abc")
+
+    scan = downloader._scan_leftovers
+
+    def scan_then_claim(owned: set[Path]) -> list[dict[str, Any]]:
+        found = scan(owned)
+        db.upsert_download(_row_for(dest, "queued"))  # claimed while the walk ran
+        return found
+
+    monkeypatch.setattr(downloader, "_scan_leftovers", scan_then_claim)
+    removed, failed = await downloader.remove_leftovers()
+    assert removed == [] and failed == []
+    assert part.exists()
+    await downloader.stop()
+
+
+def test_a_flat_name_two_repo_paths_share_is_refused_unless_a_hash_proves_one_file() -> None:
+    a, b = "1" * 64, "2" * 64
+    differ = repo_with(
+        [finfo("Model-Q8_0.gguf", 100, sha256=a), finfo("old/Model-Q8_0.gguf", 100, sha256=b)]
+    ).logical_models()
+    assert len(differ) == 2
+    for option in differ:
+        refusal = option.subfolder_refusal or ""
+        assert "Model-Q8_0.gguf" in refusal and "old/Model-Q8_0.gguf" in refusal
+        assert "sha256 differ" in refusal
+
+    unhashed = repo_with(
+        [finfo("Model-Q8_0.gguf", 100), finfo("old/Model-Q8_0.gguf", 100)]
+    ).logical_models()
+    assert all("no sha256" in (o.subfolder_refusal or "") for o in unhashed)
+
+    case_only = repo_with(
+        [finfo("Model-Q8_0.gguf", 100, sha256=a), finfo("v2/model-q8_0.gguf", 100, sha256=b)]
+    ).logical_models()
+    assert all("v2/model-q8_0.gguf" in (o.subfolder_refusal or "") for o in case_only)
+
+    same = repo_with(
+        [finfo("Model-Q8_0.gguf", 100, sha256=a), finfo("old/Model-Q8_0.gguf", 100, sha256=a)]
+    ).logical_models()
+    assert all(o.subfolder_refusal is None for o in same)
+
+
+def test_a_case_only_clash_within_one_download_is_refused() -> None:
+    clash = _folder_option("a/Model-Q8_0.gguf", mmproj="b/model-q8_0.gguf")
+    refusal = clash.subfolder_refusal or ""
+    assert "stored twice" in refusal and "Model-Q8_0.gguf / model-q8_0.gguf" in refusal
+
+
+async def test_a_folder_file_on_disk_that_no_hash_can_prove_is_a_collision(
+    config: Config, db: Database, hf_server: ServerState, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Same size is not the same file: no published sha256, or too large to re-hash, refuses."""
+    import studioforge.core.downloader as downloader_module
+
+    data = blob(64 * 1024, seed=211)
+    repo_path = "Model-Q8_0/Model-Q8_0.gguf"
+    hf_server.files[resolve_path(REPO, repo_path)] = data
+    downloader = make_downloader(config, db, hf_server.endpoint)
+    dest = downloader.dest_for(REPO, repo_path)
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    dest.write_bytes(data)
+
+    with pytest.raises(BadRequestError) as unhashed:
+        await downloader.enqueue(one(repo_path, data, with_sha=False))
+    assert unhashed.value.code == "dest_collision" and "no sha256" in unhashed.value.message
+
+    monkeypatch.setattr(downloader_module, "ADOPT_HASH_MAX_BYTES", 1024)
+    with pytest.raises(BadRequestError) as large:
+        await downloader.enqueue(one(repo_path, data))
+    assert large.value.code == "dest_collision" and "too large" in large.value.message
+    assert db.list_downloads() == [] and dest.read_bytes() == data
+    await downloader.stop()
+
+
+async def test_a_folder_file_this_server_finished_with_a_hash_is_adopted_again(
+    config: Config, db: Database, hf_server: ServerState, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import studioforge.core.downloader as downloader_module
+
+    data = blob(64 * 1024, seed=212)
+    repo_path = "Model-Q8_0/Model-Q8_0.gguf"
+    path = resolve_path(REPO, repo_path)
+    hf_server.files[path] = data
+    downloader = make_downloader(config, db, hf_server.endpoint)
+    group_id = await downloader.enqueue(one(repo_path, data))
+    await wait_group(downloader, group_id)
+    fetched = hf_server.request_count(path)
+
+    monkeypatch.setattr(downloader_module, "ADOPT_HASH_MAX_BYTES", 1024)  # no re-hash possible
+    again = await downloader.enqueue(one(repo_path, data))
+    await wait_group(downloader, again)
+    assert hf_server.request_count(path) == fetched
+    await downloader.stop()
+
+
+async def test_concurrent_enqueues_of_one_destination_are_serialised(
+    config: Config, db: Database, hf_server: ServerState, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Both requests passed the checks before either wrote a row; now the second sees the first."""
+    data = blob(256 * 1024, seed=213)
+    for name in ("v1/Model-Q8_0.gguf", "v2/Model-Q8_0.gguf"):
+        hf_server.files[resolve_path(REPO, name)] = data
+    hf_server.slice_bytes = 4 * 1024
+    hf_server.slice_delay_s = 0.05
+    downloader = make_downloader(config, db, hf_server.endpoint)
+    check = downloader._refuse_dest_collisions
+
+    async def slow_check(*args: Any, **kwargs: Any) -> None:
+        await check(*args, **kwargs)
+        await asyncio.sleep(0.05)  # an await between the checks and the row writes
+
+    monkeypatch.setattr(downloader, "_refuse_dest_collisions", slow_check)
+    first = one("v1/Model-Q8_0.gguf", data)
+    second = dataclasses.replace(one("v2/Model-Q8_0.gguf", data), discriminator="v2")
+    results = await asyncio.gather(
+        downloader.enqueue(first), downloader.enqueue(second), return_exceptions=True
+    )
+    refused = [r for r in results if isinstance(r, BadRequestError)]
+    assert len(refused) == 1 and refused[0].code == "dest_collision"
+    for result in results:
+        if isinstance(result, str):
+            await downloader.cancel(result)
+    await downloader.stop()
+
+
+def test_a_group_id_two_options_share_is_refused() -> None:
+    from studioforge.core.downloader import choose_download_option
+
+    twin = one("Model-Q8_0.gguf", b"x")
+    other = one("Model-Heretic-Q8_0.gguf", b"y")
+    assert twin.group_id == other.group_id
+    with pytest.raises(BadRequestError) as info:
+        choose_download_option([twin, other], REPO, group_id=twin.group_id)
+    assert info.value.code == "ambiguous_group_id"
+    assert len(info.value.details["matches"]) == 2
+
+
+async def test_enqueue_never_takes_over_another_downloads_group(
+    config: Config, db: Database, hf_server: ServerState
+) -> None:
+    data = blob(256 * 1024, seed=214)
+    for name in ("Model-Q8_0.gguf", "Model-Heretic-Q8_0.gguf"):
+        hf_server.files[resolve_path(REPO, name)] = data
+    hf_server.slice_bytes = 4 * 1024
+    hf_server.slice_delay_s = 0.05
+    downloader = make_downloader(config, db, hf_server.endpoint)
+    first = await downloader.enqueue(one("Model-Q8_0.gguf", data))
+    with pytest.raises(BadRequestError) as info:
+        await downloader.enqueue(one("Model-Heretic-Q8_0.gguf", data))
+    assert info.value.code == "download_group_conflict" and info.value.status_code == 409
+    assert [r.filename for r in downloader.group(first)] == ["Model-Q8_0.gguf"]
+    assert len(db.list_downloads()) == 1
+    await downloader.cancel(first)
+    await downloader.stop()
+
+
+async def test_requeueing_a_group_without_its_projector_keeps_the_projector_row(
+    config: Config, db: Database, hf_server: ServerState
+) -> None:
+    model, projector = blob(16 * 1024, seed=215), blob(8 * 1024, seed=216)
+    hf_server.files[resolve_path(REPO, "Model-Q8_0.gguf")] = model
+    hf_server.files[resolve_path(REPO, "mmproj-F16.gguf")] = projector
+    item = dataclasses.replace(
+        one("Model-Q8_0.gguf", model),
+        mmproj=finfo(
+            "mmproj-F16.gguf", len(projector), sha256=hashlib.sha256(projector).hexdigest()
+        ),
+    )
+    downloader = make_downloader(config, db, hf_server.endpoint)
+    group_id = await downloader.enqueue(item)
+    await wait_group(downloader, group_id)
+    again = await downloader.enqueue(item, include_mmproj=False)
+    assert again == group_id
+    assert sorted(r.filename for r in downloader.group(group_id)) == [
+        "Model-Q8_0.gguf",
+        "mmproj-F16.gguf",
+    ]
+    await downloader.stop()
+
+
+def test_a_destination_inside_another_configured_model_dir_is_allowed(
+    tmp_path: Path, db: Database
+) -> None:
+    extra = tmp_path / "extra"
+    (extra / "bartowski").mkdir(parents=True)
+    config = Config(
+        data_dir=tmp_path / "data",
+        models={"dir": tmp_path / "models", "extra_dirs": [extra]},
+    )
+    models = tmp_path / "models"
+    models.mkdir()
+    try:
+        (models / "bartowski").symlink_to(extra / "bartowski", target_is_directory=True)
+    except (OSError, NotImplementedError):
+        pytest.skip("this platform or account cannot create a directory symlink")
+    downloader = make_downloader(config, db, "http://127.0.0.1:1")
+    dest = downloader.dest_for(REPO, "Model-Q8_0.gguf")
+    assert dest.resolve().is_relative_to(extra.resolve())
+
+
+async def test_verified_survives_a_restart(
+    config: Config, db: Database, hf_server: ServerState
+) -> None:
+    data = blob(16 * 1024, seed=217)
+    name = "model-Q4_K_M.gguf"
+    hf_server.files[resolve_path(REPO, name)] = data
+    downloader = make_downloader(config, db, hf_server.endpoint)
+    group_id = await downloader.enqueue(one(name, data))
+    await wait_group(downloader, group_id)
+    await downloader.stop()
+
+    [stored] = db.list_downloads()
+    assert stored["verified"] == "sha256"
+    restarted = make_downloader(config, db, hf_server.endpoint)
+    await restarted.start()
+    [row] = restarted.group(group_id)
+    assert row.status == "completed" and row.verified == "sha256"
+    await restarted.stop()

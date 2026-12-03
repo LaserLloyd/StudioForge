@@ -27,6 +27,15 @@
       "surface": "api"
     },
     {
+      "code": "ambiguous_group_id",
+      "docs": "errors/ambiguous_group_id",
+      "error_type": "invalid_request_error",
+      "fix": "Pass 'file' with a repository path from error.studioforge.matches instead.",
+      "http_status": 400,
+      "message": "More than one download option of {repo_id} has the group_id '{group_id}'.",
+      "surface": "api"
+    },
+    {
       "code": "ambiguous_quant",
       "docs": "errors/ambiguous_quant",
       "error_type": "invalid_request_error",
@@ -141,6 +150,24 @@
       "fix": "Delete or move the file in the way (or cancel the download that writes it), or pick another option with 'file' or 'group_id'. 'force' replaces a different file already at the destination.",
       "http_status": 409,
       "message": "Another file already uses the destination {dest}; nothing was queued or moved.",
+      "surface": "api"
+    },
+    {
+      "code": "download_active",
+      "docs": "errors/download_active",
+      "error_type": "invalid_request_error",
+      "fix": "Cancel the download named in error.studioforge.downloads (DELETE /api/downloads/{group_id}) or let it finish, then repeat the delete.",
+      "http_status": 409,
+      "message": "A queued, running or paused download writes this model's files.",
+      "surface": "api"
+    },
+    {
+      "code": "download_group_conflict",
+      "docs": "errors/download_group_conflict",
+      "error_type": "invalid_request_error",
+      "fix": "Cancel or finish the download named in error.studioforge.row, then queue again.",
+      "http_status": 409,
+      "message": "The download group '{group_id}' already holds rows of another download.",
       "surface": "api"
     },
     {
@@ -501,6 +528,15 @@
       "fix": "Retry after the Retry-After interval; the holder has been asked to release the card.",
       "http_status": 409,
       "message": "CUDA {devices} is leased by a worse class and the holder has been asked to vacate.",
+      "surface": "api"
+    },
+    {
+      "code": "leftovers_unavailable",
+      "docs": "errors/leftovers_unavailable",
+      "error_type": "server_error",
+      "fix": "Wait for startup to finish and retry; on a secondary instance, ask the instance that owns the data directory.",
+      "http_status": 503,
+      "message": "This process cannot tell leftovers from a live download's partial file right now.",
       "surface": "api"
     },
     {

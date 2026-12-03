@@ -250,10 +250,10 @@ class LeftoverDownloader(FakeDownloader):
         self.fail = fail
         self.removed_calls = 0
 
-    def leftovers(self) -> list[dict[str, Any]]:
+    async def leftovers(self) -> list[dict[str, Any]]:
         return list(self.entries)
 
-    def remove_leftovers(self) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    async def remove_leftovers(self) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
         self.removed_calls += 1
         if self.fail:
             return self.entries[:1], [{**self.entries[1], "reason": "PermissionError: in use"}]
@@ -278,7 +278,7 @@ def _leftover(name: str, size: int) -> dict[str, Any]:
 def test_leftovers_are_listed_with_their_total(app: Any, tmp_path: Path) -> None:
     entries = [_leftover("a.gguf.part", 10), _leftover("b.gguf.corrupt-1", 5)]
     app.state.downloader = LeftoverDownloader(tmp_path / "models", entries)
-    with TestClient(app) as http:
+    with TestClient(app, **LOCAL) as http:
         body = http.get("/api/downloads/leftovers").json()
     assert body == {"leftovers": entries, "count": 2, "total_bytes": 15}
 
@@ -312,11 +312,13 @@ def test_a_leftover_that_cannot_be_removed_is_an_error_with_both_lists(
     assert error["studioforge"]["failed"][0]["reason"] == "PermissionError: in use"
 
 
-def test_leftovers_need_read_scope_and_their_delete_needs_admin() -> None:
+def test_leftovers_are_admin_to_read_and_to_delete() -> None:
+    """The list is absolute paths into the model directories: not for a read key."""
     from studioforge.api.auth import required_scope
 
-    assert required_scope("GET", "/api/downloads/leftovers") == "read"
+    assert required_scope("GET", "/api/downloads/leftovers") == "admin"
     assert required_scope("DELETE", "/api/downloads/leftovers") == "admin"
+    assert required_scope("GET", "/api/downloads") == "read"
 
 
 # ---------------------------------------------------------------------------
@@ -417,3 +419,54 @@ def test_a_model_a_lease_names_cannot_be_deleted(
     assert error["studioforge"]["lease_id"] == "lease-1"
     assert (tmp_path / "models" / "pub" / "Tiny-GGUF" / "Tiny-Q8_0.gguf").exists()
     assert model_client.app.state.registry.get(BASE) is not None
+
+
+def test_leftovers_answer_503_until_the_download_queue_is_loaded(model_client: Any) -> None:
+    """The app here never started its downloader: ownership is unknown, so no list."""
+    for response in (
+        model_client.get("/api/downloads/leftovers"),
+        model_client.delete("/api/downloads/leftovers", params={"confirm": "true"}),
+    ):
+        assert response.status_code == 503, response.text
+        assert response.json()["error"]["code"] == "leftovers_unavailable"
+        assert response.headers["Retry-After"] == "5"
+
+
+@pytest.mark.parametrize("dest_name", ["Tiny-Q8_0.gguf", "Tiny-Q8_0-00002-of-00002.gguf"])
+def test_a_model_a_live_download_writes_cannot_have_its_files_deleted(
+    model_client: Any, tmp_path: Path, dest_name: str
+) -> None:
+    """The model's own file, or another shard of its set, still being downloaded."""
+    folder = tmp_path / "models" / "pub" / "Tiny-GGUF"
+    model_client.app.state.downloader.db.upsert_download(
+        {
+            "id": f"g1:{dest_name}",
+            "group_id": "g1",
+            "repo_id": "pub/Tiny-GGUF",
+            "filename": dest_name,
+            "dest_path": str(folder / dest_name),
+            "status": "paused",
+        }
+    )
+
+    response = _delete_files(model_client)
+
+    assert response.status_code == 409, response.text
+    error = response.json()["error"]
+    assert error["code"] == "download_active" and error["fix"]
+    assert [row["group_id"] for row in error["studioforge"]["downloads"]] == ["g1"]
+    assert (folder / "Tiny-Q8_0.gguf").exists()
+    assert model_client.app.state.registry.get(BASE) is not None
+    # Removing it from the registry only (no files) stays possible.
+    assert model_client.delete(f"/api/models/{BASE}").status_code == 200
+
+
+def test_the_panel_delete_takes_the_shared_delete_path() -> None:
+    """Lease and live-download refusals and the row cleanup live in delete_model_everywhere."""
+    import inspect
+
+    from studioforge.gui.tabs import models as models_tab
+
+    source = inspect.getsource(models_tab._delete_dialog)
+    assert "delete_model_everywhere(" in source
+    assert "delete_model_detailed(" not in source
