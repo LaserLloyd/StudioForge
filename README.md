@@ -106,7 +106,14 @@ As of December 2026, from each product's own documentation.
 
 LM Studio is the better pick if you want a desktop app to browse models and chat, or you run an Apple Silicon Mac (it runs MLX models there). Ollama is the better pick for a simple command-line tool on macOS, Windows or Linux. llama.cpp's own `llama-server` is the better pick when you want the engine with nothing around it: one program with a chat page and the API. vLLM is the better pick when serving throughput matters most, from one GPU up to a multi-node cluster. StudioForge is for a PC with several GPUs where more than one program needs them at once. The longer notes on what was taken from each are in [`docs/COMPARISON.md`](docs/COMPARISON.md).
 
-Four more sit close by, described here from each project's own README. [Jan](https://github.com/janhq/jan) (Apache-2.0) is a desktop app that runs models offline and has a local OpenAI-compatible server; pick it when you want a desktop chat app whose source is open. [LocalAI](https://github.com/mudler/LocalAI) (MIT) runs open models for chat, images, speech and video behind one OpenAI-compatible API, with a distributed mode over several machines; pick it when you want all of those from one server. [llama-swap](https://github.com/mostlygeek/llama-swap) (MIT) is one binary and one configuration file that hot-swaps models on demand in front of any OpenAI-compatible server; pick it when you already run a model server and only need the swapping. [GPUStack](https://github.com/gpustack/gpustack) (Apache-2.0) is a GPU cluster manager that serves models with vLLM or SGLang across on-premises servers, Kubernetes clusters and cloud providers, on Linux worker nodes; pick it when you run a cluster.
+Four more sit close by, described here from each project's own README.
+
+| | What it is | Pick it when | Licence |
+| --- | --- | --- | --- |
+| [Jan](https://github.com/janhq/jan) | A desktop app that runs models offline, with a local OpenAI-compatible server | You want a desktop chat app whose source is open | Apache-2.0 |
+| [LocalAI](https://github.com/mudler/LocalAI) | Open models for chat, images, speech and video behind one OpenAI-compatible API, with a distributed mode over several machines | You want all of those from one server | MIT |
+| [llama-swap](https://github.com/mostlygeek/llama-swap) | One binary and one configuration file that hot-swaps models on demand in front of any OpenAI-compatible server | You already run a model server and only need the swapping | MIT |
+| [GPUStack](https://github.com/gpustack/gpustack) | A GPU cluster manager that serves models with vLLM or SGLang across on-premises servers, Kubernetes clusters and cloud providers, on Linux worker nodes | You run a cluster | Apache-2.0 |
 
 ## License and contact
 
