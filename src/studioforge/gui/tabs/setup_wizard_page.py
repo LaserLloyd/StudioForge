@@ -270,7 +270,14 @@ class PanelServices:
         self.cancelled.clear()
         started = self._await(
             start_download(
-                api_request(self.ctx), repo_id=repo, quant=None, include_mmproj=True, force=False
+                api_request(self.ctx),
+                repo_id=repo,
+                quant=None,
+                group_id=None,
+                file=None,
+                include_mmproj=True,
+                force=False,
+                revision=None,
             )
         )
         group = str(started["group_id"])

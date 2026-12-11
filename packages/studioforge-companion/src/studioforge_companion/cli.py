@@ -1545,6 +1545,11 @@ def download(
     ),
     no_mmproj: bool = typer.Option(False, "--no-mmproj", help="Skip the vision projector."),
     force: bool = typer.Option(False, "--force", help="Re-download files already on disk."),
+    revision: str | None = typer.Option(
+        None,
+        "--revision",
+        help="Fetch every file from this commit (a full 40-character sha, or 'main').",
+    ),
     wait: bool = typer.Option(
         False,
         "--wait",
@@ -1593,6 +1598,7 @@ def download(
                 force=force,
                 file=file,
                 group_id=group_id,
+                revision=revision,
             )
         except ApiError as exc:
             if exc.code == "downloads_unavailable" or exc.status_code in (404, 405, 501):

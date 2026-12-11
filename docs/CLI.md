@@ -235,6 +235,7 @@ studioforge get
 | `--quant`, `-q` | str |  | Quantization (default: best fit). |
 | `--file` | str |  | Pick the option containing this repo file (its path in the repo, or the basename when only one option has it). |
 | `--group-id` | str |  | Pick the option with exactly this group_id. |
+| `--revision` | str |  | Fetch every file from this commit (a full 40-character sha, or 'main'). |
 | `--no-wait` | flag |  | Queue it and return. |
 | `--json` | flag |  | Print machine-readable JSON. |
 | `--config`, `-c` | path |  | Path to config.yaml |
@@ -274,7 +275,7 @@ studioforge keys create
 | Option | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `--name`, `-n` | str |  | A label, e.g. openclaw or my-agent. |
-| `--scope`, `-s` | str | `inference` | read (look only) \| inference (chat, load) \| admin. |
+| `--scope`, `-s` | str | `inference` | read (look only) \| inference (chat, load) \| models (inference + downloads) \| admin. |
 | `--expires-in-days` | float range |  |  |
 | `--rate-limit-rpm` | int range |  |  |
 | `--json` | flag |  | Print machine-readable JSON. |

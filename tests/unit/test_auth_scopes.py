@@ -1,6 +1,6 @@
 """Scoped authentication over the real FastAPI app.
 
-``read < inference < admin``, enforced per route by ``api/auth.py:required_scope``;
+``read < inference < models < admin``, enforced per route by ``api/auth.py:required_scope``;
 the legacy ``server.api_key`` and the deprecated ``mcp.pin`` still work; auth is
 required exactly when it should be; the bind rule refuses an unsafe start; every
 admin mutation lands in the audit log; CORS is closed by default.
@@ -144,7 +144,7 @@ def test_revoking_the_last_key_does_not_reopen_a_network_bound_server(tmp_path: 
         ("POST", "/api/v0/chat/completions", "inference"),
         ("POST", "/api/v1/models/load", "inference"),
         ("POST", "/api/v1/models/unload", "inference"),
-        ("POST", "/api/v1/models/download", "admin"),
+        ("POST", "/api/v1/models/download", "models"),
         ("POST", "/api/models/x/load", "inference"),
         ("POST", "/api/models/x/load-recommended", "inference"),
         ("POST", "/api/models/x/unload", "inference"),
@@ -157,7 +157,7 @@ def test_revoking_the_last_key_does_not_reopen_a_network_bound_server(tmp_path: 
         ("POST", "/api/restart/server", "admin"),
         ("POST", "/api/engine/install", "admin"),
         ("POST", "/api/update/install", "admin"),
-        ("POST", "/api/downloads", "admin"),
+        ("POST", "/api/downloads", "models"),
         ("POST", "/api/leases", "inference"),  # tenant protocol (2.0.1)
         ("GET", "/api/keys", "admin"),
         ("POST", "/api/keys", "admin"),
@@ -697,3 +697,116 @@ def test_a_running_server_makes_sure_local_helpers_have_a_key(tmp_path: Path) ->
         lock = getattr(quiet_app.state, "instance_lock", None)
         if lock is not None:
             lock.release()
+
+
+# ---------------------------------------------------------------------------
+# D93: the ``models`` scope -- inference plus the download queue, nothing more
+# ---------------------------------------------------------------------------
+
+#: Every route a ``models`` key may call that an ``inference`` key may not. The
+#: list is pinned: a route joining it is a decision, not a side effect.
+MODELS_ONLY_VERBS = [
+    ("POST", "/api/downloads"),
+    ("DELETE", "/api/downloads/g1"),
+    ("POST", "/api/downloads/g1/pause"),
+    ("POST", "/api/downloads/g1/resume"),
+    ("GET", "/api/downloads/leftovers"),
+    ("DELETE", "/api/downloads/leftovers"),
+    ("POST", "/api/v1/models/download"),
+]
+
+#: Admin-only routes a ``models`` key must still be refused.
+ADMIN_ONLY_VERBS = [
+    ("DELETE", "/api/models/x"),
+    ("POST", "/api/models/x/pin"),
+    ("PUT", "/api/models/x/settings"),
+    ("PATCH", "/api/models/x/settings"),
+    ("PATCH", "/api/config"),
+    ("POST", "/api/engine/install"),
+    ("POST", "/api/engine/activate"),
+    ("POST", "/api/update/install"),
+    ("POST", "/api/restart/server"),
+    ("GET", "/api/keys"),
+    ("POST", "/api/keys"),
+    ("GET", "/api/users"),
+    ("POST", "/api/users"),
+    ("POST", "/api/models/scan"),
+    ("POST", "/api/models/unload-all"),
+    ("POST", "/api/virtual-models"),
+    ("POST", "/api/support-bundle"),
+    ("POST", "/api/something/new"),
+]
+
+
+@pytest.mark.parametrize(("method", "path"), MODELS_ONLY_VERBS)
+def test_the_download_queue_needs_exactly_the_models_scope(method: str, path: str) -> None:
+    from studioforge.authkeys import scope_at_least
+
+    need = required_scope(method, path, Config())
+    assert need == "models"
+    assert scope_at_least("models", need) and scope_at_least("admin", need)
+    assert not scope_at_least("inference", need) and not scope_at_least("read", need)
+
+
+@pytest.mark.parametrize(("method", "path"), ADMIN_ONLY_VERBS)
+def test_a_models_key_gains_nothing_else_admin_may_do(method: str, path: str) -> None:
+    from studioforge.authkeys import scope_at_least
+
+    need = required_scope(method, path, Config())
+    assert need == "admin"
+    assert not scope_at_least("models", need)
+
+
+def test_a_models_key_keeps_every_inference_right() -> None:
+    from studioforge.authkeys import scope_at_least
+
+    for method, path in [
+        ("POST", "/v1/chat/completions"),
+        ("POST", "/api/models/x/load"),
+        ("POST", "/api/v1/models/unload"),
+        ("POST", "/api/leases"),
+        ("GET", "/api/downloads"),
+    ]:
+        assert scope_at_least("models", required_scope(method, path, Config()))
+
+
+def test_a_models_key_downloads_but_cannot_change_the_box(tmp_path: Path) -> None:
+    app = make_app(tmp_path)
+    keys = keys_for(app)
+    record, models_token = app.state.accounts.create_key("puller", "models")
+    assert record.scope == "models" and models_token.startswith("sf-m-")
+    with TestClient(app, client=LOOPBACK) as client:
+        # Downloads: refused to inference on scope; models and admin reach the
+        # handler, which refuses the malformed revision before any network call.
+        body = {"repo_id": "a/b", "revision": "not-a-commit"}
+        refused = client.post("/api/downloads", json=body, headers=bearer(keys["inference"]))
+        assert refused.status_code == 403
+        assert refused.json()["error"]["studioforge"]["needed"] == "models"
+        for token in (models_token, keys["admin"]):
+            reached = client.post("/api/downloads", json=body, headers=bearer(token))
+            assert reached.status_code == 400, reached.text
+            assert reached.json()["error"]["code"] == "invalid_revision"
+        # Box changes stay admin.
+        assert (
+            client.patch(
+                "/api/config", json={"models.default_ctx": 4096}, headers=bearer(models_token)
+            ).status_code
+            == 403
+        )
+        assert client.get("/api/keys", headers=bearer(models_token)).status_code == 403
+        assert client.delete("/api/models/x", headers=bearer(models_token)).status_code == 403
+        # And inference still works for it.
+        loading = client.post("/api/models/none/load", json={}, headers=bearer(models_token))
+        assert loading.status_code == 404
+
+
+def test_keys_create_accepts_the_models_scope_over_the_api(tmp_path: Path) -> None:
+    app = make_app(tmp_path)
+    keys = keys_for(app)
+    with TestClient(app, client=LOOPBACK) as client:
+        made = client.post(
+            "/api/keys", json={"name": "puller", "scope": "models"}, headers=bearer(keys["admin"])
+        )
+        assert made.status_code == 200, made.text
+        assert made.json()["key"]["scope"] == "models"
+        assert made.json()["token"].startswith("sf-m-")

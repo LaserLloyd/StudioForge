@@ -2423,6 +2423,19 @@ async def test_start_download_sends_the_selectors_only_when_set() -> None:
     assert "file" not in seen[0] and "group_id" not in seen[0]
     assert seen[1]["file"] == "Q8_0/b-Q8_0.gguf" and "group_id" not in seen[1]
     assert seen[2]["group_id"] == "a-b-q8_0" and "file" not in seen[2]
+    assert all("revision" not in body and body["include_mmproj"] is True for body in seen)
+
+
+async def test_start_download_sends_a_revision_when_one_is_given() -> None:
+    """D93: --revision pins the commit; the projector flag is always explicit."""
+    seen: list[Any] = []
+    sha = "0123456789abcdef0123456789abcdef01234567"
+
+    async with StudioForgeClient(STUB_PROFILE) as client:
+        client.http._transport = _recording_transport(seen)  # noqa: SLF001 - shape the wire
+        await client.start_download("a/b", revision=sha, include_mmproj=False)
+
+    assert seen[0]["revision"] == sha and seen[0]["include_mmproj"] is False
 
 
 class _DownloadRecorder:

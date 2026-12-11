@@ -155,6 +155,10 @@ models:
   auto_load_pinned: true
   default_model: null
   preload_default_model: false
+  # GiB a download must leave free on the models volume after everything queued
+  # has landed; a download that would cut below it is refused. The floor is
+  # never lower than 10 GiB, whatever this says.
+  download_min_free_gb: 10
 engine:
   pinned_tag: b10425
   cuda_variant: auto

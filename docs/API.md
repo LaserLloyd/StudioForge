@@ -28,8 +28,11 @@ Authorization: Bearer <key>
 x-api-key: <key>
 ```
 
-Keys have a scope (`read`, `inference`, `admin`) and may carry an expiry and a rate limit; a route above a
-key's scope answers `403 permission_denied`. The old single `server.api_key` still works as an `admin`
+Keys have a scope (`read`, `inference`, `models`, `admin`) and may carry an expiry and a rate limit; a
+route above a key's scope answers `403 permission_denied`. `models` is `inference` plus the download
+queue (queue, pause, resume and cancel downloads, the leftovers list and its delete, and
+`POST /api/v1/models/download`, plus the MCP `download_model` and `cancel_download` tools) and nothing
+else `admin` may do (D93). The old single `server.api_key` still works as an `admin`
 credential and the MCP pairing PIN as an MCP-only one, but both are deprecated. The scope table and the
 rules are in [`SECURITY.md`](SECURITY.md).
 
@@ -48,7 +51,7 @@ notes column; **501** = answered with an explicit `not_implemented` error; **no*
 | `GET /api/v1/models` | yes | LM Studio's `models[]` entries: `key`, `type`, `publisher`, `display_name`, `architecture`, `quantization{name,bits_per_weight}`, `size_bytes`, `params_string`, `loaded_instances[]`, `max_context_length`, `format`, `capabilities{vision,trained_for_tool_use}`. Additive: `arch`, `state` (`loaded`/`loading`/`not-loaded`), `loaded_context_length`, `loaded_instances[].context_length`, and `object`/`data` mirroring the OpenAI list shape. `bits_per_weight` is `null` (not measured). |
 | `POST /api/v1/models/load` | yes | Same manager call as `POST /api/models/{id}/load`: the planner decides placement, and a model that cannot fit is its honest `507 insufficient_vram` with the numbers. `context_length` is the per-conversation window (`ctx_size`). `eval_batch_size`, `flash_attention` and `num_experts` are accepted and reported under `ignored` (the planner owns them). `offload_kv_cache_to_gpu: false` is a 400: the server is GPU-only. Extras: `ttl`, `priority`, `parallel`. |
 | `POST /api/v1/models/unload` | yes | `{instance_id}` (or `{model}`); 404 `instance_not_found` when nothing is loaded under that name. |
-| `POST /api/v1/models/download` | partial | `model` is a Hugging Face `owner/repo` id or link (`quantization` or `hf.co/owner/repo:QUANT` picks the quant); LM Studio's own catalog ids are not available. Extension: `file` or `group_id` picks one option exactly, as on `POST /api/downloads` (below). Needs a caller on the server's machine or an `admin` key (it writes to disk), exactly like `POST /api/downloads`. |
+| `POST /api/v1/models/download` | partial | `model` is a Hugging Face `owner/repo` id or link (`quantization` or `hf.co/owner/repo:QUANT` picks the quant); LM Studio's own catalog ids are not available. Extension: `file` or `group_id` picks one option exactly, as on `POST /api/downloads` (below). Needs a caller on the server's machine or a `models` or `admin` key (it writes to disk), exactly like `POST /api/downloads`. Fetches a vision model's projector, as LM Studio does. |
 | `GET /api/v1/models/download/status/{job_id}` | yes | `downloading`/`paused`/`completed`/`failed`. `job_id` is a StudioForge download group. |
 | `GET /api/v1/models/download/status` | extension | The same shape for every job (`{"jobs": [...]}`). |
 | `POST /api/v1/chat` | **501** | LM Studio's chat is stateful and MCP-aware; this server is stateless. Use `/v1/chat/completions`, `/v1/messages` or `/v1/responses`. |
@@ -191,8 +194,8 @@ surfaces behave the same.
 
 ## Downloads and deletes for a remote operator
 
-Everything below works over HTTP with an `admin` key (the reads need only `read`), so routine model
-work needs nobody at the server. `sfctl` and the MCP tools wrap the same routes.
+Everything below works over HTTP with an `admin` key (the reads need only `read`; the download queue
+also takes a `models` key), so routine model work needs nobody at the server. `sfctl` and the MCP tools wrap the same routes.
 
 **Pick a download exactly.** `GET /api/hf/repo/{repo_id}` lists every option with `group_id`,
 `files` (repo paths), `dest_files` (the names they will be stored under), `in_subfolder` and
@@ -213,8 +216,24 @@ An unknown `file`/`group_id` is `400 download_option_not_found` with every optio
 {"group_id": "...", "repo_id": "org/Model-GGUF", "quant": "Q8_0",
  "files": ["Model-Q8_0/Model-Q8_0.gguf"], "mmproj": null,
  "model_id": "org/Model-GGUF/Model-Q8_0", "dest_files": ["Model-Q8_0.gguf"],
- "downloads": [{"id": "...", "status": "queued", "sha256": "...", "verified": null, "...": "..."}]}
+ "revision": "0123456789abcdef0123456789abcdef01234567",
+ "downloads": [{"id": "...", "status": "queued", "sha256": "...", "verified": null,
+                "revision": "0123...4567", "...": "..."}]}
 ```
+
+**Projector and commit (D93).** `include_mmproj` defaults to `false`: send `true` to fetch a vision
+model's projector with it (`studioforge get`, `sfctl download`, the setup wizards and
+`POST /api/v1/models/download` all send it). `revision` pins the commit every file is fetched from:
+a full 40-character commit sha, or `main`; anything else (another branch, a tag, a short sha) is
+`400 invalid_revision` before any request leaves the server. Either way the answer's `revision`, and
+each progress row's, is the commit the repository listing named; files are fetched from it
+(`resolve/<sha>/...`), so the published `sha256` they are checked against belongs to the same commit.
+`null` means the listing named none and the files come from `main`. The CLI flags are
+`studioforge get --revision <sha>` and `sfctl download --revision <sha>`.
+
+**Disk floor (D93).** A queue is refused with `400 insufficient_disk` when the free space left after
+everything queued would fall below the larger of 10 GiB and `models.download_min_free_gb`;
+`error.studioforge` carries `free_bytes`, `queued_bytes`, `min_free_bytes` and `short_bytes`.
 
 **Files in a repo folder** are stored flat in `<models.dir>/<publisher>/<repo>/` under their
 basename. Allowed: a single file, or one complete shard set whose parts share a folder (a projector
@@ -234,6 +253,16 @@ checked one after the other.
 `null`) and `verified`: `"sha256"` (the bytes were hashed), `"length-only"` (no hash was published,
 or a large file already on disk was adopted by size), or `null` until the file is finished. It is
 stored with the row, so it survives a restart (`null` for rows finished before database migration 014).
+Rows also carry `revision` (the commit the file is fetched from; `null` = `main`, and for rows written
+before migration 015).
+
+**Integrity per model file (D93).** Each `GET /api/models` row carries `file_integrity`: one
+`{"file", "role", "sha256", "verified", "revision"}` per file a load reads (shards in order, then the
+projector; `role` is `"model"` or `"mmproj"`, `file` the file name). The other three come from the
+completed download row of that exact path -- `sha256` (the hash the repository published),
+`verified` (`"sha256"`, `"length-only"`) and `revision` (the commit) -- and are `null` for a file this
+server did not download, or whose row has aged out (finished rows are kept 30 days).
+`studioforge ls --json` passes the rows through unchanged.
 
 **Delete honestly.** `DELETE /api/models/{id}?delete_files=true&confirm=true` removes the model's
 files, its leftover `<file>.part` and `<file>.corrupt-*` files, its finished download rows, and the

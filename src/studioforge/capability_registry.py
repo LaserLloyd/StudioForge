@@ -444,7 +444,7 @@ CAPABILITIES: tuple[Capability, ...] = (
     ),
     Capability(
         "keys.create",
-        "Create a named, scoped (read | inference | admin) key; the token is shown once.",
+        "Create a named, scoped (read | inference | models | admin) key; the token is shown once.",
         api=("POST", "/api/keys"),
         cli="keys create",
         panel="Advanced > Accounts & keys: Create key",

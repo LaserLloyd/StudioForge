@@ -10,7 +10,7 @@ policy all agree:
   no login material. The ``accounts`` row holds only the username and clocks.
 * **API keys** -- ``sf-<scope letter>-<base62>`` tokens (see :mod:`studioforge.authkeys`).
   Only the SHA-256 is stored. Each key has a scope (``read`` < ``inference`` <
-  ``admin``), an optional expiry and requests-per-minute limit, a last-used time
+  ``models`` < ``admin``; D93), an optional expiry and requests-per-minute limit, a last-used time
   and a revoked flag.
 * **Legacy key** -- an existing ``server.api_key`` is mirrored into the table as
   an ``admin`` key named ``legacy`` the first time it is seen, so it shows up in

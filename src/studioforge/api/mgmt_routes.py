@@ -1096,9 +1096,14 @@ async def list_models(
     unsupported_architecture``. ``last_load_failure`` (``{at, code, message,
     engine_tag}``) is the last launch of the model that died, until one works:
     the failed child is gone, so ``state`` alone would just say ``stopped``.
+
+    ``file_integrity`` (D93): one ``{file, role, sha256, verified, revision}``
+    per file a load reads, from the completed download row of that path --
+    ``null`` values for a file this server did not download.
     """
     state = _state(request)
     from studioforge.api.app import wait_for_boot
+    from studioforge.core.downloader import completed_download_index, file_integrity
 
     await wait_for_boot(state, timeout_s=60.0, scan_only=True)  # D33: not an empty list mid-boot
     loaded = {i.model_id: i for i in state.supervisor.list()}
@@ -1108,6 +1113,14 @@ async def list_models(
     # D66: can the build that would serve each model load its architecture, and
     # did its last launch die? One lookup per build for the whole list.
     arch_memo: dict[Any, Any] = {}
+    # D93: one read of the completed download rows for the whole list.
+    integrity_index: dict[str, Any] = {}
+    db = getattr(state, "db", None)
+    if db is not None:
+        try:
+            integrity_index = await asyncio.to_thread(completed_download_index, db)
+        except Exception as exc:  # noqa: BLE001 - a listing never fails on integrity
+            log.debug("models.integrity_unavailable", error=str(exc))
     models = []
     for record in records:
         # Preset-only virtual models serve from their base's instance; report
@@ -1141,6 +1154,7 @@ async def list_models(
                     if instance is not None and instance.effective is not None
                     else None
                 ),
+                "file_integrity": file_integrity(record, integrity_index),
                 **support,
             }
         )
@@ -3346,6 +3360,8 @@ def _progress_payload(progress: Any) -> dict[str, Any]:
         # the file system.
         "sha256": progress.sha256,
         "verified": progress.verified,
+        # The commit the file is fetched from (D93); null means "main".
+        "revision": getattr(progress, "revision", None),
     }
 
 
@@ -3405,8 +3421,9 @@ async def start_download(
     quant: str | None = Body(None),
     group_id: str | None = Body(None),
     file: str | None = Body(None),
-    include_mmproj: bool = Body(True),
+    include_mmproj: bool = Body(False),
     force: bool = Body(False),
+    revision: str | None = Body(None),
 ) -> dict[str, Any]:
     """Queue a download, picking the quant when nothing selects one.
 
@@ -3416,13 +3433,21 @@ async def start_download(
     options is refused with ``ambiguous_quant``. The answer names the registry
     id the finished download will have (``model_id``) and the file names it
     will be stored under (``dest_files``).
+
+    D93: the vision projector comes only when asked (``include_mmproj: true``;
+    the default is ``false``), and ``revision`` -- a 40-hex commit sha, or
+    ``main`` -- pins the commit every file is fetched from. The answer's
+    ``revision`` is the commit actually used (``null`` when the listing named
+    none, which fetches ``main``).
     """
     from studioforge.core.downloader import resolve_download_choice
 
     state = _state(request)
     downloader = _require_downloader(state)
+    # ``revision`` only when given, so the pick is the same call it always was.
+    pinned = {"revision": revision} if revision else {}
     chosen = await resolve_download_choice(
-        state.config, state.planner, repo_id, quant, group_id=group_id, file=file
+        state.config, state.planner, repo_id, quant, group_id=group_id, file=file, **pinned
     )
     queued_group = await downloader.enqueue(chosen, include_mmproj=include_mmproj, force=force)
     return {
@@ -3434,6 +3459,7 @@ async def start_download(
         "mmproj": chosen.mmproj.filename if chosen.mmproj else None,
         "model_id": downloader.planned_model_id(chosen),
         "dest_files": chosen.dest_files(include_mmproj=include_mmproj),
+        "revision": getattr(chosen, "revision", None),
         "downloads": [_progress_payload(p) for p in downloader.group(queued_group)],
     }
 

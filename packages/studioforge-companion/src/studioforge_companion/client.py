@@ -652,11 +652,14 @@ class StudioForgeClient:
         force: bool = False,
         file: str | None = None,
         group_id: str | None = None,
+        revision: str | None = None,
     ) -> Any:
         """Queue a download. ``quant``, ``file`` and ``group_id`` pick the option.
 
-        ``file`` and ``group_id`` are sent only when set, so a server that
-        predates them sees exactly the request it always saw.
+        ``file``, ``group_id`` and ``revision`` (a 40-character commit sha, or
+        ``main``) are sent only when set, so a server that predates them sees
+        exactly the request it always saw. ``include_mmproj`` is always sent:
+        servers from D93 on fetch the projector only when asked.
         """
         body: dict[str, Any] = {
             "repo_id": repo_id,
@@ -668,6 +671,8 @@ class StudioForgeClient:
             body["file"] = file
         if group_id is not None:
             body["group_id"] = group_id
+        if revision is not None:
+            body["revision"] = revision
         return await self.post("downloads", body)
 
     async def downloads(self) -> Any:

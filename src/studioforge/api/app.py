@@ -242,7 +242,9 @@ def _audited(method: str, path: str, config: Config) -> bool:
     """
     if method not in _MUTATING or is_mcp_path(path, config):
         return False
-    return required_scope(method, path, config) == "admin" or path.startswith("/api/v1/models/")
+    return required_scope(method, path, config) in {"admin", "models"} or path.startswith(
+        "/api/v1/models/"
+    )
 
 
 class AuthMiddleware(BaseHTTPMiddleware):

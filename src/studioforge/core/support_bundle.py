@@ -49,7 +49,7 @@ _SECRET_NAME = re.compile(r"(key|token|pin|password|secret|hash|credential)", re
 
 #: Shapes of credentials, independent of where they came from.
 _SHAPES: tuple[tuple[re.Pattern[str], str], ...] = (
-    (re.compile(r"sf-[ria]-[0-9A-Za-z]{20,}"), "sf-?-[REDACTED]"),
+    (re.compile(r"sf-[rima]-[0-9A-Za-z]{20,}"), "sf-?-[REDACTED]"),
     (re.compile(r"(?i)\b(bearer)\s+[A-Za-z0-9._~+/=-]{8,}"), r"\1 [REDACTED]"),
     (
         re.compile(r"(?i)(x-(?:mcp|studioforge)-pin['\"]?\s*[:=]\s*['\"]?)[^\s'\",;]+"),

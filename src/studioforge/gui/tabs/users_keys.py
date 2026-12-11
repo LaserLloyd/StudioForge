@@ -47,11 +47,12 @@ from studioforge.logging import get_logger
 
 log = get_logger(__name__)
 
-SCOPES = ("read", "inference", "admin")
+SCOPES = ("read", "inference", "models", "admin")
 
 SCOPE_HELP = {
     "read": "can look at status and lists, and read metrics",
     "inference": "can also chat with models and load them",
+    "models": "can also download models (and cancel downloads), nothing more",
     "admin": "can change settings, delete models and manage keys",
 }
 

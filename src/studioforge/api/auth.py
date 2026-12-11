@@ -550,6 +550,18 @@ _ADMIN_READ_PREFIXES: tuple[str, ...] = (
     # layout), and the list a DELETE acts on: for whoever may run that DELETE.
     "/api/downloads/leftovers",
 )
+#: What a ``models`` key adds to ``inference`` (D93): the download queue --
+#: queue, pause, resume and cancel (``POST``/``DELETE /api/downloads...``), the
+#: stale-leftovers list and its delete, and LM Studio's native download. Nothing
+#: else ``admin`` guards: deleting a model, pins, settings, config, engines,
+#: keys, users and restarts stay ``admin``. Matched as the path or a path below it.
+_MODELS_PATHS: tuple[str, ...] = ("/api/downloads", "/api/v1/models/download")
+
+
+def _is_models_path(path: str) -> bool:
+    return any(path == p or path.startswith(p + "/") for p in _MODELS_PATHS)
+
+
 #: Per-model writes an ``inference`` key may make: loading is what a first
 #: request does anyway (JIT), and ``test`` is one short completion.
 _INFERENCE_MODEL_SUFFIXES: tuple[str, ...] = ("/load", "/load-recommended", "/unload", "/test")
@@ -585,14 +597,17 @@ _INFERENCE_NATIVE_POSTS: frozenset[str] = frozenset(
 def required_scope(
     method: str, path: str, config: Config | None = None, *, deep: bool = False
 ) -> str:
-    """The weakest scope that may call ``method path``: ``read``, ``inference`` or ``admin``.
+    """The weakest scope that may call ``method path``: read, inference, models or admin.
 
     * ``/mcp``: ``read`` here -- each tool then demands its own scope
       (:mod:`studioforge.mcp_policy`).
     * Reads (GET/HEAD) are ``read``, except the account/audit/doctor pages.
     * ``/v1/*`` and ``/api/v0/*`` POSTs, plus the three native ``/api/v1`` ones (chat,
-      models/load, models/unload), are ``inference``; the native model download and any
-      other ``/api/v1`` write are ``admin``.
+      models/load, models/unload), are ``inference``; any other ``/api/v1`` write is
+      ``admin``.
+    * The download queue (:data:`_MODELS_PATHS`: every write under ``/api/downloads``,
+      the native ``/api/v1/models/download``, and reading the leftovers list) is
+      ``models`` (D93).
     * The tenant half of the VRAM protocol (:func:`is_tenant_protocol`: take,
       renew or release a lease; register or deregister a tenant) is
       ``inference``; the handlers then bind each lease and registration to the
@@ -608,12 +623,14 @@ def required_scope(
     if path in PUBLIC_PATHS:
         return "inference" if deep else "read"
     if verb in {"GET", "HEAD", "OPTIONS"}:
-        return "admin" if path.startswith(_ADMIN_READ_PREFIXES) else "read"
+        if path.startswith(_ADMIN_READ_PREFIXES):
+            return "models" if _is_models_path(path) else "admin"
+        return "read"
     if is_tenant_protocol(verb, path):
         return "inference"
+    if _is_models_path(path):
+        return "models"
     if is_admin_mutation(verb, path):
-        return "admin"
-    if path.startswith("/api/v1/models/download"):
         return "admin"
     if path.startswith(_INFERENCE_PREFIXES) or path.rstrip("/") in _INFERENCE_NATIVE_POSTS:
         return "inference"
@@ -834,7 +851,8 @@ def require_owner(request: Any, owner: str | None, what: str) -> None:
 def deny_scope(principal: Principal, need: str, action: str) -> AuthError:
     return AuthError(
         f"This credential's scope ({principal.scope}) is not enough for {action}; it needs "
-        f"{need}. Use a key with the scope the message names (read < inference < admin): "
+        f"{need}. Use a key with the scope the message names (read < inference < models < "
+        "admin): "
         "`studioforge keys create --scope admin`, or the panel's Users & Keys page.",
         code="permission_denied",
         status_code=403,

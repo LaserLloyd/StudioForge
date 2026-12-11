@@ -708,7 +708,7 @@ class LiveServices:
         return [m for m in rows if not m.get("is_virtual")]
 
     def download_model(self, repo: str) -> dict[str, Any]:
-        started = self.client.post("/api/downloads", {"repo_id": repo})
+        started = self.client.post("/api/downloads", {"repo_id": repo, "include_mmproj": True})
         group = started["group_id"]
         deadline = time.monotonic() + 60 * 60 * 3
         while time.monotonic() < deadline:

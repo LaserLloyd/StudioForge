@@ -251,7 +251,7 @@ def test_get_queues_a_download_and_follows_it_to_the_end(
     result = invoke(scratch, "get", "org/Model-GGUF", "--quant", "Q4_K_M")
     assert result.exit_code == 0, result.output
     assert fake.bodies("POST", "/api/downloads") == [
-        {"repo_id": "org/Model-GGUF", "quant": "Q4_K_M"}
+        {"repo_id": "org/Model-GGUF", "quant": "Q4_K_M", "include_mmproj": True}
     ]
     assert (
         "50%" in result.output and "100%" in result.output and "studioforge load" in result.output
@@ -280,12 +280,25 @@ def test_get_passes_file_or_group_id_and_refuses_both(scratch: Path, server: Any
     assert invoke(scratch, "get", "a/b", "--file", "Q8_0/b-Q8_0.gguf", "--no-wait").exit_code == 0
     assert invoke(scratch, "get", "a/b", "--group-id", "a-b-q8_0", "--no-wait").exit_code == 0
     assert fake.bodies("POST", "/api/downloads") == [
-        {"repo_id": "a/b", "file": "Q8_0/b-Q8_0.gguf"},
-        {"repo_id": "a/b", "group_id": "a-b-q8_0"},
+        {"repo_id": "a/b", "file": "Q8_0/b-Q8_0.gguf", "include_mmproj": True},
+        {"repo_id": "a/b", "group_id": "a-b-q8_0", "include_mmproj": True},
     ]
     both = invoke(scratch, "get", "a/b", "--quant", "Q8_0", "--file", "x.gguf", "--no-wait")
     assert both.exit_code != 0 and "exclusive" in both.output
     assert len(fake.bodies("POST", "/api/downloads")) == 2
+
+
+def test_get_revision_is_sent_and_the_projector_is_asked_for(scratch: Path, server: Any) -> None:
+    """D93: the API stopped fetching a projector by default, so `get` asks for it
+    (its behaviour is unchanged), and `--revision` pins the commit."""
+    fake = server(
+        {("POST", "/api/downloads"): {"group_id": "g1", "quant": "Q8_0", "total_bytes": 1}}
+    )
+    sha = "0123456789abcdef0123456789abcdef01234567"
+    assert invoke(scratch, "get", "a/b", "--revision", sha, "--no-wait").exit_code == 0
+    assert fake.bodies("POST", "/api/downloads") == [
+        {"repo_id": "a/b", "include_mmproj": True, "revision": sha}
+    ]
 
 
 def test_get_stops_waiting_on_a_paused_download(
@@ -519,6 +532,14 @@ def test_keys_create_prints_the_token_once_and_warns_that_auth_is_on(scratch: Pa
     assert "Authentication is now ON" not in second.output
 
 
+def test_keys_create_makes_a_models_key(scratch: Path) -> None:
+    """D93: `--scope models` (inference plus downloads) through the migrated table."""
+    created = invoke(scratch, "keys", "create", "--name", "puller", "--scope", "models", "--json")
+    assert created.exit_code == 0, created.output
+    payload = json.loads(created.stdout)
+    assert payload["token"].startswith("sf-m-") and payload["key"]["scope"] == "models"
+
+
 def test_keys_create_validates(scratch: Path) -> None:
     bad = invoke(scratch, "keys", "create", "--name", "x", "--scope", "root")
     assert bad.exit_code == 1 and "scope" in bad.output
@@ -567,6 +588,17 @@ def old_database(path: Path, upto: int = 9) -> None:
     connection.execute("CREATE TABLE load_observations (id INTEGER PRIMARY KEY)")
     # the table migration 014 alters
     connection.execute("CREATE TABLE downloads (id TEXT PRIMARY KEY)")
+    # the table migration 016 rebuilds, as migration 009 left it (D93)
+    connection.execute(
+        "CREATE TABLE api_keys (id TEXT PRIMARY KEY, name TEXT NOT NULL, scope TEXT NOT NULL "
+        "CHECK (scope IN ('read', 'inference', 'admin')), key_hash TEXT NOT NULL UNIQUE, "
+        "prefix TEXT NOT NULL, created_at REAL NOT NULL, expires_at REAL, last_used_at REAL, "
+        "rate_limit_rpm INTEGER, revoked_at REAL, created_by TEXT)"
+    )
+    connection.execute(
+        "INSERT INTO api_keys (id, name, scope, key_hash, prefix, created_at) "
+        "VALUES ('k1', 'old', 'inference', 'h1', 'sf-i-abcd', 0)"
+    )
     connection.execute("CREATE TABLE precious (x TEXT)")
     connection.execute("INSERT INTO precious VALUES ('keep me')")
     connection.commit()
@@ -585,6 +617,8 @@ def test_migrate_dry_run_changes_nothing(scratch: Path) -> None:
         {"version": 12, "name": "012_lease_instances.sql"},
         {"version": 13, "name": "013_lease_holder_label.sql"},
         {"version": 14, "name": "014_download_verified.sql"},
+        {"version": 15, "name": "015_download_revision.sql"},
+        {"version": 16, "name": "016_api_key_models_scope.sql"},
     ]
     assert summary["dry_run"] is True and "backup" not in summary
     assert db.read_bytes() == before
@@ -598,7 +632,7 @@ def test_migrate_applies_after_taking_a_backup(scratch: Path) -> None:
     old_database(db)
     result = invoke(scratch, "migrate", "--json")
     summary = json.loads(result.stdout)
-    assert summary["applied"] == [10, 11, 12, 13, 14] and summary["current"] == 14
+    assert summary["applied"] == [10, 11, 12, 13, 14, 15, 16] and summary["current"] == 16
     backup = Path(summary["backup"])
     assert backup.is_file() and backup.name == "registry.sqlite3"
     assert backup.parent.parent.name == "backups" and "schema9" in backup.parent.name
@@ -613,6 +647,14 @@ def test_migrate_applies_after_taking_a_backup(scratch: Path) -> None:
         columns = {row[1] for row in now.execute("PRAGMA table_info(gpu_leases)")}
         assert {"holder_key", "instances_json", "holder_label"} <= columns
         assert "verified" in {row[1] for row in now.execute("PRAGMA table_info(downloads)")}
+        assert "revision" in {row[1] for row in now.execute("PRAGMA table_info(downloads)")}
+        # 016 rebuilt api_keys: the old key is still there, unchanged, and a
+        # models key can now be stored.
+        assert now.execute("SELECT id, scope FROM api_keys").fetchall() == [("k1", "inference")]
+        now.execute(
+            "INSERT INTO api_keys (id, name, scope, key_hash, prefix, created_at) "
+            "VALUES ('k2', 'm', 'models', 'h2', 'sf-m-abcd', 0)"
+        )
     finally:
         now.close()
     assert "current" in invoke(scratch, "migrate").output  # nothing left
@@ -637,7 +679,7 @@ def test_migrate_prunes_only_its_own_backup_folders(scratch: Path) -> None:
 
 def test_migrate_with_no_database_previews_the_whole_chain(scratch: Path) -> None:
     summary = json.loads(invoke(scratch, "migrate", "--dry-run", "--json").stdout)
-    assert summary["exists"] is False and summary["current"] == 0 and len(summary["pending"]) == 14
+    assert summary["exists"] is False and summary["current"] == 0 and len(summary["pending"]) == 16
 
 
 def test_doctor_text_and_json_and_exit_codes(scratch: Path) -> None:

@@ -60,7 +60,7 @@ def _set_audit_target(request: Request, target: str) -> None:
 
 class CreateKeyBody(BaseModel):
     name: str = Field(min_length=1, max_length=80)
-    scope: Literal["read", "inference", "admin"] = "inference"
+    scope: Literal["read", "inference", "models", "admin"] = "inference"
     expires_in_days: float | None = Field(default=None, gt=0, le=3650)
     rate_limit_rpm: int | None = Field(default=None, ge=1)
 

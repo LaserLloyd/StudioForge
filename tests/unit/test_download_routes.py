@@ -312,12 +312,15 @@ def test_a_leftover_that_cannot_be_removed_is_an_error_with_both_lists(
     assert error["studioforge"]["failed"][0]["reason"] == "PermissionError: in use"
 
 
-def test_leftovers_are_admin_to_read_and_to_delete() -> None:
-    """The list is absolute paths into the model directories: not for a read key."""
+def test_leftovers_are_for_the_download_queue_scope_to_read_and_to_delete() -> None:
+    """The list is absolute paths into the model directories: not for a read key.
+
+    D93: whoever may run the queue (a ``models`` key, or ``admin``) reads and
+    clears it."""
     from studioforge.api.auth import required_scope
 
-    assert required_scope("GET", "/api/downloads/leftovers") == "admin"
-    assert required_scope("DELETE", "/api/downloads/leftovers") == "admin"
+    assert required_scope("GET", "/api/downloads/leftovers") == "models"
+    assert required_scope("DELETE", "/api/downloads/leftovers") == "models"
     assert required_scope("GET", "/api/downloads") == "read"
 
 

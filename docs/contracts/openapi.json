@@ -651,7 +651,7 @@
             "title": "Group Id"
           },
           "include_mmproj": {
-            "default": true,
+            "default": false,
             "title": "Include Mmproj",
             "type": "boolean"
           },
@@ -669,6 +669,17 @@
           "repo_id": {
             "title": "Repo Id",
             "type": "string"
+          },
+          "revision": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Revision"
           }
         },
         "required": [
@@ -797,6 +808,7 @@
             "enum": [
               "read",
               "inference",
+              "models",
               "admin"
             ],
             "title": "Scope",
@@ -1670,7 +1682,7 @@
         ]
       },
       "post": {
-        "description": "Queue a download, picking the quant when nothing selects one.\n\n``quant``, ``group_id`` (exactly as ``GET /api/hf/repo`` lists it) and\n``file`` (a repo path from an option's ``files``, or its basename when that\nis unique) are mutually exclusive selectors; a ``quant`` shared by several\noptions is refused with ``ambiguous_quant``. The answer names the registry\nid the finished download will have (``model_id``) and the file names it\nwill be stored under (``dest_files``).",
+        "description": "Queue a download, picking the quant when nothing selects one.\n\n``quant``, ``group_id`` (exactly as ``GET /api/hf/repo`` lists it) and\n``file`` (a repo path from an option's ``files``, or its basename when that\nis unique) are mutually exclusive selectors; a ``quant`` shared by several\noptions is refused with ``ambiguous_quant``. The answer names the registry\nid the finished download will have (``model_id``) and the file names it\nwill be stored under (``dest_files``).\n\nD93: the vision projector comes only when asked (``include_mmproj: true``;\nthe default is ``false``), and ``revision`` -- a 40-hex commit sha, or\n``main`` -- pins the commit every file is fetched from. The answer's\n``revision`` is the commit actually used (``null`` when the listing named\nnone, which fetches ``main``).",
         "operationId": "start_download_api_downloads_post",
         "requestBody": {
           "content": {
@@ -3038,7 +3050,7 @@
     },
     "/api/models": {
       "get": {
-        "description": "The whole library, each row's saved record plus what it is doing now.\n\nAdditive per-row keys on top of the stored ``ModelRecord``: ``loaded`` /\n``state`` / ``port`` (is there a child, and where), ``ttl_remaining_s`` and\n``effective_ttl_s`` (0 means pinned), ``active_requests`` and\n``last_tokens_per_second``, and ``priority`` -- the tier this model would\nload at right now (D46/D48): the running instance if there is one, else the\nin-memory memo of what clients have been asking for, else the saved\n``settings.priority``, else background.\n\n``priority`` and ``effective_ttl_s`` share a caveat: both are **soft\nanswers** about the *next* load, not promises. A request may still name its\nown tier, and a tier that outranks the standing one wins.\n\n``effective`` (D54) is the opposite kind of answer: the launch settings a\n*running* child was really started with -- prompt cache, continuous\nbatching, KV pool shape, slots -- parsed from its argv with the engine's\ndefaults filled in. ``null`` for anything not loaded.\n\n``arch_supported`` (D66): whether the llama.cpp build that would serve the\nnext load (the model's ``engine_tag`` pin, else the active build) can load\nits architecture -- ``false`` with a short ``arch_note``, ``engine_supported:\nfalse`` and the full ``unsupported_reason`` when it certainly cannot, ``null``\nwhen that cannot be told. Every load of a ``false`` model is refused ``400\nunsupported_architecture``. ``last_load_failure`` (``{at, code, message,\nengine_tag}``) is the last launch of the model that died, until one works:\nthe failed child is gone, so ``state`` alone would just say ``stopped``.",
+        "description": "The whole library, each row's saved record plus what it is doing now.\n\nAdditive per-row keys on top of the stored ``ModelRecord``: ``loaded`` /\n``state`` / ``port`` (is there a child, and where), ``ttl_remaining_s`` and\n``effective_ttl_s`` (0 means pinned), ``active_requests`` and\n``last_tokens_per_second``, and ``priority`` -- the tier this model would\nload at right now (D46/D48): the running instance if there is one, else the\nin-memory memo of what clients have been asking for, else the saved\n``settings.priority``, else background.\n\n``priority`` and ``effective_ttl_s`` share a caveat: both are **soft\nanswers** about the *next* load, not promises. A request may still name its\nown tier, and a tier that outranks the standing one wins.\n\n``effective`` (D54) is the opposite kind of answer: the launch settings a\n*running* child was really started with -- prompt cache, continuous\nbatching, KV pool shape, slots -- parsed from its argv with the engine's\ndefaults filled in. ``null`` for anything not loaded.\n\n``arch_supported`` (D66): whether the llama.cpp build that would serve the\nnext load (the model's ``engine_tag`` pin, else the active build) can load\nits architecture -- ``false`` with a short ``arch_note``, ``engine_supported:\nfalse`` and the full ``unsupported_reason`` when it certainly cannot, ``null``\nwhen that cannot be told. Every load of a ``false`` model is refused ``400\nunsupported_architecture``. ``last_load_failure`` (``{at, code, message,\nengine_tag}``) is the last launch of the model that died, until one works:\nthe failed child is gone, so ``state`` alone would just say ``stopped``.\n\n``file_integrity`` (D93): one ``{file, role, sha256, verified, revision}``\nper file a load reads, from the completed download row of that path --\n``null`` values for a file this server did not download.",
         "operationId": "list_models_api_models_get",
         "parameters": [
           {

@@ -17,8 +17,8 @@ snapshot yields nothing usable; the token itself is shown once, at creation.
 SHA-256 (not argon2) is right for a 256-bit random secret: there is nothing to
 brute-force, and the check runs on every request.
 
-Scopes are ordered: ``read < inference < admin``. "inference+" means inference
-or admin.
+Scopes are ordered: ``read < inference < models < admin``. "inference+" means
+inference or anything above it. ``models`` (D93) adds only the download queue.
 """
 
 from __future__ import annotations
@@ -59,11 +59,14 @@ __all__ = [
     "write_snapshot",
 ]
 
-Scope = Literal["read", "inference", "admin"]
+Scope = Literal["read", "inference", "models", "admin"]
 
-#: Weakest to strongest.
-SCOPES: tuple[str, ...] = ("read", "inference", "admin")
-SCOPE_LETTER: dict[str, str] = {"read": "r", "inference": "i", "admin": "a"}
+#: Weakest to strongest. ``models`` (D93) is ``inference`` plus the download
+#: queue -- start, pause, resume, cancel, leftovers -- and nothing else ``admin``
+#: may do; each scope's routes are a superset of the one before it, which is
+#: what makes a plain ordering enough.
+SCOPES: tuple[str, ...] = ("read", "inference", "models", "admin")
+SCOPE_LETTER: dict[str, str] = {"read": "r", "inference": "i", "models": "m", "admin": "a"}
 _LETTER_SCOPE = {v: k for k, v in SCOPE_LETTER.items()}
 
 _BASE62 = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
@@ -80,7 +83,7 @@ OWNER_EVER_FILE = ".had-owner"
 
 
 def scope_at_least(have: str | None, need: str) -> bool:
-    """Whether scope ``have`` satisfies the requirement ``need`` (admin >= inference >= read)."""
+    """Whether scope ``have`` satisfies ``need`` (admin >= models >= inference >= read)."""
     if have not in SCOPES or need not in SCOPES:
         return False
     return SCOPES.index(have) >= SCOPES.index(need)
@@ -105,9 +108,11 @@ def hash_token(token: str) -> str:
 
 
 def looks_like_key(value: str | None) -> bool:
-    """Cheap shape test (``sf-r|i|a-...``) used to skip a lookup for obviously other tokens."""
+    """Cheap shape test (``sf-r|i|m|a-...``) used to skip a lookup for obviously other tokens."""
     return (
-        bool(value) and str(value).startswith(KEY_PREFIX) and str(value)[3:5] in {"r-", "i-", "a-"}
+        bool(value)
+        and str(value).startswith(KEY_PREFIX)
+        and str(value)[3:5] in {f"{letter}-" for letter in SCOPE_LETTER.values()}
     )
 
 

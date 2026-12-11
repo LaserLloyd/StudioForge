@@ -76,7 +76,7 @@ FEATURE_NOTES: dict[str, str] = {
 #: on instead. **Bump it in the same commit that appends a decision**:
 #: ``tests/unit/test_capabilities_implemented.py`` reads the headings of
 #: ``DECISIONS.md`` and fails until the two agree.
-LATEST_DECISION = 92
+LATEST_DECISION = 93
 
 #: Every decision number this build includes, ``"D1"`` .. ``"D<LATEST_DECISION>"``.
 IMPLEMENTED_DECISIONS: tuple[str, ...] = tuple(f"D{n}" for n in range(1, LATEST_DECISION + 1))
@@ -232,6 +232,16 @@ SERVER_FEATURES: dict[str, str] = {
     # unloaded and answered 507 (details.reason "post_load_overrun") instead of
     # served from an over-full card (D92).
     "post_load_headroom_check": "D92",
+    # POST /api/downloads: include_mmproj defaults to false (send true for the
+    # projector) and takes revision (a 40-hex commit, or "main"); every file is
+    # fetched from the commit the listing named, reported as "revision".
+    "download_revision_pin": "D93",
+    "download_mmproj_opt_in": "D93",
+    # GET /api/models rows carry file_integrity[{file, role, sha256, verified,
+    # revision}].
+    "model_file_integrity": "D93",
+    # A "models" key scope: inference plus the download queue (D93).
+    "models_key_scope": "D93",
 }
 
 

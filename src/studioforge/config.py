@@ -452,6 +452,10 @@ class ModelsConfig(BaseModel):
     # Load the default model at startup so the first request is not also the
     # first (slow) load.
     preload_default_model: bool = False
+    #: GiB a download must leave free on the models volume once everything
+    #: queued has landed; a download that would cut below it is refused
+    #: (insufficient_disk). Never lower than 10 GiB whatever this says (D93).
+    download_min_free_gb: NonNegativeInt = 10
 
     # NOTE: ``max_loaded`` was removed. It was declared here and never read by
     # anything, so it read as a working cap while VRAM was the only real limit

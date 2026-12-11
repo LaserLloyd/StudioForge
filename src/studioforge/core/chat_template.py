@@ -30,6 +30,7 @@ __all__ = [
     "TemplateSource",
     "diagnose",
     "effective_template",
+    "oversized_embedded_template",
     "override_path",
     "save_override",
     "validate_template_text",
@@ -73,6 +74,25 @@ def effective_template(record: Any) -> TemplateSource:
     if text:
         return TemplateSource("gguf", text)
     return TemplateSource("engine_default", None)
+
+
+def oversized_embedded_template(record: Any) -> int | None:
+    """Byte size of ``record``'s embedded template when a launch must refuse it (D93).
+
+    ``None`` when the template is within :data:`MAX_TEMPLATE_BYTES`, when there
+    is none, or when ``settings.chat_template_file`` names an override -- the
+    engine then never compiles the embedded one. The same cap as an override:
+    a GGUF is a file somebody else wrote, and the engine compiles its template
+    at load before any request can be answered.
+    """
+    if getattr(getattr(record, "settings", None), "chat_template_file", None) is not None:
+        return None
+    meta = getattr(record, "meta", None)
+    text = getattr(meta, "chat_template", None) if meta is not None else None
+    if not isinstance(text, str) or not text:
+        return None
+    size = len(text.encode("utf-8", "surrogatepass"))
+    return size if size > MAX_TEMPLATE_BYTES else None
 
 
 def diagnose(record: Any, default_reasoning_format: str | None) -> list[dict[str, str]]:
@@ -171,10 +191,13 @@ def _syntax_environment() -> Any:
     assistant's tokens for training masks and renders its body unchanged. A
     bare ``Environment`` rejects all three as unknown tags, so a real
     template would be refused here. The generation block is parsed as its
-    body: this environment only checks syntax, it never renders.
+    body: this environment only checks syntax, it never renders. It is still
+    the immutable sandbox (D93), so a later change that does render a
+    caller-supplied template here cannot reach Python attributes or mutate
+    the objects it is handed.
     """
-    import jinja2  # noqa: PLC0415 - see validate_template_text
-    from jinja2.ext import Extension, loopcontrols  # noqa: PLC0415
+    from jinja2.ext import Extension, loopcontrols  # noqa: PLC0415 - see validate_template_text
+    from jinja2.sandbox import ImmutableSandboxedEnvironment  # noqa: PLC0415
 
     class GenerationBlock(Extension):
         tags = {"generation"}
@@ -183,7 +206,7 @@ def _syntax_environment() -> Any:
             next(parser.stream)  # the "generation" name
             return parser.parse_statements(("name:endgeneration",), drop_needle=True)
 
-    return jinja2.Environment(extensions=[loopcontrols, GenerationBlock])
+    return ImmutableSandboxedEnvironment(extensions=[loopcontrols, GenerationBlock])
 
 
 def override_path(data_dir: Path, model_id: str, text: str) -> Path:

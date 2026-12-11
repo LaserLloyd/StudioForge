@@ -61,7 +61,7 @@ import re
 import sys
 import time
 from collections import deque
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Final, Literal, cast
@@ -77,7 +77,9 @@ from studioforge.core.hf_search import (
     LogicalDownload,
     file_url,
     flat_dest_name,
+    is_commit_sha,
     safe_filename,
+    validate_revision,
 )
 from studioforge.core.planner import Planner, kv_alloc_bytes
 from studioforge.core.registry import PART_SUFFIX, model_id_for
@@ -99,6 +101,9 @@ __all__ = [
     "Downloader",
     "PartFileLockedError",
     "Verified",
+    "completed_download_index",
+    "download_floor_bytes",
+    "file_integrity",
     "fit_verdict",
     "resolve_download_choice",
 ]
@@ -240,6 +245,8 @@ class DownloadProgress:
     #: is finished, and for a row reloaded after a restart (the check that ran
     #: is not persisted, and guessing would be the dishonest answer).
     verified: Verified | None = None
+    #: The commit the file is fetched from (D93); ``None`` means ``main``.
+    revision: str | None = None
 
     @property
     def percent(self) -> float:
@@ -276,6 +283,7 @@ class DownloadProgress:
             "part_bytes": self.part_bytes,
             "sha256": self.sha256,
             "verified": self.verified,
+            "revision": self.revision,
         }
 
 
@@ -305,6 +313,8 @@ class _FileState:
     part_bytes: int = 0
     #: How the finished file was checked; runtime only (see DownloadProgress).
     verified: Verified | None = None
+    #: The commit the file is fetched from (D93); ``None`` fetches ``main``.
+    revision: str | None = None
 
     def observe(self, now: float) -> None:
         """Record a speed sample and drop everything outside the window."""
@@ -350,6 +360,7 @@ class _FileState:
             part_bytes=self.part_bytes,
             sha256=self.sha256,
             verified=self.verified,
+            revision=self.revision,
         )
 
     def row(self) -> dict[str, Any]:
@@ -366,6 +377,7 @@ class _FileState:
             "error": self.error,
             "created_at": self.created_at,
             "verified": self.verified,
+            "revision": self.revision,
         }
 
 
@@ -1241,6 +1253,7 @@ class Downloader:
                 status="queued",
                 total_bytes=info.size_bytes,
                 sha256=info.sha256,
+                revision=item.revision,
                 # Sub-millisecond offsets so the DB's (created_at, id) ordering
                 # reproduces enqueue order -- shards before the projector.
                 created_at=base_time + index * 1e-3,
@@ -1407,6 +1420,11 @@ class Downloader:
         for an hour and failed with ``ENOSPC`` at 30%. The remainder of *this*
         group is added to everything already queued; a report that cannot be
         produced (an unmounted path, an exotic filesystem) never refuses.
+
+        D93: the queue must also leave a floor free -- the larger of
+        ``LOW_FREE_BYTES`` (10 GiB) and ``models.download_min_free_gb`` -- so a
+        download that fits to the last byte cannot leave the volume holding
+        the library, the registry and the logs at zero.
         """
         from studioforge.core.diskspace import disk_report
 
@@ -1425,9 +1443,11 @@ class Downloader:
         if report.get("error") is not None:
             return
         after = int(report.get("free_after_queue_bytes") or 0)
-        if after >= 0:
+        floor = download_floor_bytes(self.config)
+        if after >= floor:
             return
-        short = -after
+        short = floor - after
+        floor_note = f", keeping {floor / GB:.0f} GiB free"
         for file_id in ids:
             state = self._files[file_id]
             if state.status in _PENDING:
@@ -1436,17 +1456,24 @@ class Downloader:
                     f"not enough disk space on {report.get('drive')}: "
                     f"{report.get('free_bytes', 0) / GB:.1f} GiB free, "
                     f"{int(report.get('queued_bytes') or 0) / GB:.1f} GiB queued "
-                    f"(this download included) -- {short / GB:.1f} GiB short"
+                    f"(this download included){floor_note} -- {short / GB:.1f} GiB short"
                 )
                 self._persist_status(state)
                 self._emit(state)
         raise BadRequestError(
             f"not enough disk space on {report.get('drive')} for this download: "
             f"{report.get('free_bytes', 0) / GB:.1f} GiB free, "
-            f"{int(report.get('queued_bytes') or 0) / GB:.1f} GiB queued including it "
-            f"({short / GB:.1f} GiB short). Free space or point models.dir at a bigger "
-            "drive, then Resume.",
+            f"{int(report.get('queued_bytes') or 0) / GB:.1f} GiB queued including it"
+            f"{floor_note} ({short / GB:.1f} GiB short). Free space or point models.dir at a "
+            "bigger drive, then Resume.",
             code="insufficient_disk",
+            details={
+                "drive": report.get("drive"),
+                "free_bytes": int(report.get("free_bytes") or 0),
+                "queued_bytes": int(report.get("queued_bytes") or 0),
+                "min_free_bytes": floor,
+                "short_bytes": short,
+            },
         )
 
     async def _adopt_complete(self, state: _FileState, *, quarantine: bool = True) -> bool:
@@ -1869,7 +1896,12 @@ class Downloader:
                 have = 0
                 hasher = hashlib.sha256()
 
-        url = file_url(state.repo_id, state.filename, endpoint=self._endpoint)
+        url = file_url(
+            state.repo_id,
+            state.filename,
+            endpoint=self._endpoint,
+            revision=state.revision or "main",
+        )
         headers = self._headers()
         if have > 0:
             headers["Range"] = f"bytes={have}-"
@@ -2207,7 +2239,7 @@ class Downloader:
         """Rebuild in-memory state from the DB.
 
         Everything needed is on the row: the URL is re-derived from
-        ``repo_id`` + ``filename``, so no download-specific column can go stale
+        ``repo_id`` + ``filename`` (+ ``revision``, D93), so no URL column can go stale
         against a future HF URL layout change.
         """
         self._files.clear()
@@ -2228,6 +2260,7 @@ class Downloader:
                 error=row.get("error"),
                 created_at=float(row.get("created_at") or time.time()),
                 verified=_as_verified(row.get("verified")),
+                revision=_as_revision(row.get("revision")),
             )
             self._files[state.id] = state
             self._groups.setdefault(state.group_id, []).append(state.id)
@@ -2240,6 +2273,68 @@ _CORRUPT_NAME_RE: Final = re.compile(r".+\.gguf\.corrupt-\d{8}-\d{6}(?:-\d+)?", 
 def _as_verified(value: Any) -> Verified | None:
     """A stored ``verified`` value, or ``None`` for anything this build does not know."""
     return cast(Verified, value) if value in ("sha256", "length-only") else None
+
+
+def _as_revision(value: Any) -> str | None:
+    """A stored ``revision``, or ``None`` (fetch ``main``) for anything that is not one."""
+    return value if isinstance(value, str) and (value == "main" or is_commit_sha(value)) else None
+
+
+def _path_key(path: Path | str) -> str:
+    return os.path.normcase(os.path.normpath(str(path)))
+
+
+def completed_download_index(db: Database) -> dict[str, dict[str, Any]]:
+    """Completed download rows keyed by normalised destination path (D93).
+
+    When one destination was completed more than once (a forced re-download)
+    the newest row wins: rows come back oldest first.
+    """
+    return {
+        _path_key(row["dest_path"]): row
+        for row in db.list_downloads(statuses=["completed"])
+        if row.get("dest_path")
+    }
+
+
+def file_integrity(record: Any, index: Mapping[str, Mapping[str, Any]]) -> list[dict[str, Any]]:
+    """``[{file, role, sha256, verified, revision}]`` for each file of a model (D93).
+
+    One entry per file a load reads (shards in order, then the projector).
+    ``sha256`` is the checksum the hub published, ``verified`` how the download
+    checked it (``"sha256"`` or ``"length-only"``) and ``revision`` the commit
+    it came from -- all three from the completed download row of that exact
+    path, and ``null`` for a file this server did not download (or whose row
+    has aged out, see ``TERMINAL_ROW_RETENTION_S``). Only the file name is
+    given: the listing is open to anyone who can reach the port (D55).
+    """
+    out: list[dict[str, Any]] = []
+    mmproj = getattr(record, "mmproj_path", None)
+    for path in list(getattr(record, "all_files", None) or []):
+        row = index.get(_path_key(path)) or {}
+        out.append(
+            {
+                "file": Path(path).name,
+                "role": "mmproj" if mmproj is not None and path == mmproj else "model",
+                "sha256": row.get("sha256") or None,
+                "verified": _as_verified(row.get("verified")),
+                "revision": _as_revision(row.get("revision")),
+            }
+        )
+    return out
+
+
+def download_floor_bytes(config: Config) -> int:
+    """Free bytes a download queue must leave on the models volume (D93).
+
+    The larger of :data:`~studioforge.core.diskspace.LOW_FREE_BYTES` and
+    ``models.download_min_free_gb``: the setting can raise the floor, never
+    lower it below the point the panel already calls the disk low.
+    """
+    from studioforge.core.diskspace import LOW_FREE_BYTES
+
+    configured = getattr(getattr(config, "models", None), "download_min_free_gb", 0) or 0
+    return max(int(LOW_FREE_BYTES), int(float(configured) * GB))
 
 
 def _leftover_kind(name: str) -> str | None:
@@ -2423,6 +2518,7 @@ async def resolve_download_choice(
     *,
     group_id: str | None = None,
     file: str | None = None,
+    revision: str | None = None,
 ) -> LogicalDownload:
     """Resolve a repo (+ optional selector) to the LogicalDownload to enqueue.
 
@@ -2432,12 +2528,19 @@ async def resolve_download_choice(
     :func:`choose_download_option`), and with none named the largest option
     the planner says fits is chosen. Raises :class:`BadRequestError` with the
     available options when the request cannot be satisfied.
+
+    ``revision`` (D93: a 40-hex commit sha, or ``main``) reads the listing at
+    that commit; either way the option returned carries the commit the
+    listing named, and its files are fetched from it.
     """
     from studioforge.core.hf_search import HfSearch
 
+    revision = validate_revision(revision)
     search = HfSearch(config)
     try:
-        repo = await search.repo_info(repo_id)
+        repo = await (
+            search.repo_info(repo_id, revision=revision) if revision else search.repo_info(repo_id)
+        )
     finally:
         await search.aclose()
 

@@ -1,5 +1,5 @@
 {
-  "count": 122,
+  "count": 123,
   "env_nested_delimiter": "__",
   "env_prefix": "SF_",
   "levels": [
@@ -782,6 +782,22 @@
       "secret": false,
       "section": "models",
       "type": "bool"
+    },
+    {
+      "choices": null,
+      "constraints": {
+        "ge": 0
+      },
+      "default": 10,
+      "description": "GiB a download must leave free on the models volume after everything queued has landed; a download that would cut below it is refused. The floor is never lower than 10 GiB, whatever this says.",
+      "env": "SF_MODELS__DOWNLOAD_MIN_FREE_GB",
+      "key": "models.download_min_free_gb",
+      "label": "Download min free gb",
+      "level": "advanced",
+      "restart_required": false,
+      "secret": false,
+      "section": "models",
+      "type": "int"
     },
     {
       "choices": null,

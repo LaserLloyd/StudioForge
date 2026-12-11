@@ -338,7 +338,7 @@ def test_patching_a_network_bind_without_an_admin_credential_is_refused(tmp_path
 def test_unknown_native_api_v1_posts_are_admin_not_inference() -> None:
     assert required_scope("POST", "/api/v1/chat") == "inference"
     assert required_scope("POST", "/api/v1/models/load") == "inference"
-    assert required_scope("POST", "/api/v1/models/download") == "admin"
+    assert required_scope("POST", "/api/v1/models/download") == "models"  # D93
     assert required_scope("POST", "/api/v1/something-new") == "admin"
     assert required_scope("POST", "/v1/chat/completions") == "inference"
 

@@ -310,6 +310,11 @@ def get_cmd(
     group_id: str | None = typer.Option(
         None, "--group-id", help="Pick the option with exactly this group_id."
     ),
+    revision: str | None = typer.Option(
+        None,
+        "--revision",
+        help="Fetch every file from this commit (a full 40-character sha, or 'main').",
+    ),
     no_wait: bool = typer.Option(False, "--no-wait", help="Queue it and return."),
     json_out: bool = JSON_OPTION,
     config_path: Path | None = CONFIG_OPTION,
@@ -326,7 +331,15 @@ def get_cmd(
         raise typer.BadParameter(f"{' and '.join(named)} are exclusive; pass one")
 
     def work(client: LocalClient, _config: Any) -> Any:
-        body = {"repo_id": repo, **{key: value for key, value in selectors.items() if value}}
+        # The API fetches a vision projector only when asked (D93); this
+        # command always has, so it asks.
+        body: dict[str, Any] = {
+            "repo_id": repo,
+            **{key: value for key, value in selectors.items() if value},
+            "include_mmproj": True,
+        }
+        if revision:
+            body["revision"] = revision
         started = client.post("/api/downloads", body)
         if no_wait:
             return started
@@ -539,7 +552,10 @@ def _store(config: Any) -> tuple[Any, Any]:
 def keys_create_cmd(
     name: str = typer.Option(..., "--name", "-n", help="A label, e.g. openclaw or my-agent."),
     scope: str = typer.Option(
-        "inference", "--scope", "-s", help="read (look only) | inference (chat, load) | admin."
+        "inference",
+        "--scope",
+        "-s",
+        help="read (look only) | inference (chat, load) | models (inference + downloads) | admin.",
     ),
     expires_in_days: float | None = typer.Option(None, "--expires-in-days", min=0.01),
     rate_limit_rpm: int | None = typer.Option(None, "--rate-limit-rpm", min=1),

@@ -132,7 +132,8 @@ _ENTRIES: tuple[ErrorEntry, ...] = (
         403,
         _INVALID,
         "This credential's scope ({scope}) is not enough for {action}; it needs {needed}.",
-        "Use a key with the scope the message names (read < inference < admin). Create one "
+        "Use a key with the scope the message names (read < inference < models < admin). "
+        "Create one "
         "with `studioforge keys create --scope admin`, or in the panel under Users & Keys.",
     ),
     _e(
@@ -728,7 +729,25 @@ _ENTRIES: tuple[ErrorEntry, ...] = (
         400,
         _INVALID,
         "Not enough disk space on {drive} for this download.",
-        "Free disk space or choose another models.dir, then retry.",
+        "Free disk space or choose another models.dir, then retry. The queue must also leave "
+        "the larger of 10 GiB and models.download_min_free_gb free "
+        "(error.studioforge.min_free_bytes).",
+    ),
+    _e(
+        "invalid_revision",
+        400,
+        _INVALID,
+        "Revision '{revision}' is not accepted.",
+        "Pass a full 40-character commit sha (the repository's commit history lists them), "
+        "or 'main', or leave revision out.",
+    ),
+    _e(
+        "chat_template_too_large",
+        400,
+        _INVALID,
+        "'{model}' embeds a chat template larger than the limit, so it was not loaded.",
+        "Give the model a template override (settings.chat_template_file, or the MCP "
+        "set_model_template tool), then load it again. error.studioforge carries the sizes.",
     ),
     _e(
         "ambiguous_quant",

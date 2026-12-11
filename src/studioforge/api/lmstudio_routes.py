@@ -400,8 +400,11 @@ async def v1_download_model(request: Request) -> JSONResponse:
         quant=quant,
         group_id=selectors.get("group_id"),
         file=selectors.get("file"),
+        # LM Studio's own download fetches a vision model's projector with
+        # it, and its clients send no flag for it: keep that (D93).
         include_mmproj=True,
         force=False,
+        revision=None,
     )
     group_id = queued["group_id"]
     if str(downloader.group_status(group_id)) == "completed":

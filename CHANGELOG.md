@@ -70,6 +70,18 @@ the build implements, and the `build` field on `/health` names the exact commit.
 - A `group_id` two download options share is refused with `400 ambiguous_group_id`, and a download
   can no longer be queued under a group id that holds another download's rows
   (`409 download_group_conflict`).
+- **Security hardening (D93).** `POST /api/downloads` fetches a vision projector only with
+  `include_mmproj: true` (the CLI, sfctl, the setup wizards and the LM Studio route ask for it, so
+  they behave as before); `revision` (a 40-hex commit or `main`; `studioforge get --revision`,
+  `sfctl download --revision`) pins the commit, and every download now fetches its files from the
+  commit its listing named (`revision` on the answer and the rows; migration 015). `GET /api/models`
+  rows carry `file_integrity[{file, role, sha256, verified, revision}]`. A queue must leave the
+  larger of 10 GiB and the new `models.download_min_free_gb` free (`insufficient_disk`). A model
+  whose embedded chat template exceeds 256 KiB is refused at load (`400 chat_template_too_large`)
+  unless it has a template override; the GGUF reader caps metadata at 65,536 keys and 16 MiB per
+  string; override templates are parsed in Jinja's immutable sandbox. A new `models` key scope
+  (`keys create --scope models`, tokens `sf-m-`) is `inference` plus the download queue and nothing
+  else `admin` may do (migration 016 widens the key table; existing keys are unchanged).
 
 ## 2.4.0
 

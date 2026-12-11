@@ -146,9 +146,14 @@ _READ_CHUNK: Final = 4 << 20
 # Sanity limits. A garbage/truncated file happily decodes as "3.4e18 tensors";
 # refusing absurd counts up front turns that into a clean GgufError instead of
 # a MemoryError or a multi-hour loop.
+#: D93: a 59-file library (2026-12-11) peaked at 70 metadata keys and 28 KiB
+#: for its longest single string (a chat template; tokenizer arrays count as
+#: one key, and each entry is its own short string), so these keep three
+#: orders of magnitude of room while a hostile header can no longer make the
+#: scan allocate half a gigabyte for one value.
 _MAX_TENSORS: Final = 1 << 22  # 4M tensors
-_MAX_KV: Final = 1 << 20
-_MAX_STRING_BYTES: Final = 512 << 20
+_MAX_KV: Final = 1 << 16
+_MAX_STRING_BYTES: Final = 16 << 20
 _MAX_DIMS: Final = 8
 
 #: Numeric arrays at most this long are materialised in full even when they

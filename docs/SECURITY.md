@@ -10,7 +10,7 @@ vulnerability see [`SECURITY.md`](../SECURITY.md) at the repository root.
 - **A server that would listen on the network refuses to start** until an owner account or an
   admin API key exists. The message names the services and the two commands that fix it
   (`studioforge setup`, `studioforge keys create --name admin --scope admin`).
-- **Credentials are named, scoped and hashed.** `read` < `inference` < `admin`; an optional expiry
+- **Credentials are named, scoped and hashed.** `read` < `inference` < `models` < `admin`; an optional expiry
   and requests-per-minute limit; last use is recorded; only a SHA-256 is stored.
 - **Everything an admin does is written to an append-only audit log.**
 - **Secrets at rest are owner-only files or the OS keyring.**
@@ -94,6 +94,7 @@ flowchart TD
 | --- | --- | --- |
 | `read` | look | `GET` anything except accounts, keys, audit, doctor; `/v1/models`; `/metrics`; MCP read tools |
 | `inference` | read + use the models | `POST /v1/chat/completions`, `/v1/messages`, `/v1/responses`, `/api/v0/*`, `/api/v1/*`; load, unload and test a model; **the tenant side of the VRAM protocol** (take, renew and release your own lease; register and deregister yourself); MCP `load_model` |
+| `models` | inference + the download queue (D93) | queue, pause, resume and cancel downloads (`POST`/`DELETE /api/downloads*`, `POST /api/v1/models/download`), the leftovers list and its delete; MCP `download_model`, `cancel_download`. Nothing else `admin` may do |
 | `admin` | change the box | config, restart, engine install/activate, updates, downloads, delete, pin, keys, accounts, audit, doctor, support bundle, releasing or renewing another key's lease, warming a tenant; MCP destructive tools |
 
 The mapping is code, not convention: `api/auth.py:required_scope`. It matches by prefix
@@ -305,13 +306,14 @@ scopes; `POST /restart` needs `admin`; with no credential configured it accepts 
 
 ## Keys and auth: overview (moved from the README)
 
-Every credential resolves to one of three scopes. A scope is enforced whenever a key is presented,
+Every credential resolves to one of four scopes. A scope is enforced whenever a key is presented,
 even on an install that does not require one.
 
 | Scope | May |
 | --- | --- |
 | `read` | Look: `GET` routes, `/v1/models`, MCP read tools |
 | `inference` | Everything in `read`, plus chat and completions, load, unload and test a model, and the tenant side of leases |
+| `models` | Everything in `inference`, plus queueing, cancelling and listing downloads (and their leftovers) -- nothing else `admin` may do (D93) |
 | `admin` | Change the box: config, engines, updates, downloads, delete, pin, keys, accounts, audit |
 
 ```mermaid

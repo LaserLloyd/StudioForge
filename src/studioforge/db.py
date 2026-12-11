@@ -39,7 +39,7 @@ log = get_logger(__name__)
 
 #: Highest migration version this build of the code ships. ``migrate()``
 #: brings any older database up to this.
-SCHEMA_VERSION: int = 14
+SCHEMA_VERSION: int = 16
 
 #: SQLite's own words for "this file is not a usable database". Only a message
 #: carrying one of these is treated as corruption by ``migrate_with_recovery``;
@@ -236,6 +236,7 @@ _DOWNLOAD_OPTIONAL_COLUMNS: tuple[str, ...] = (
     "error",
     "group_id",
     "verified",
+    "revision",
 )
 
 

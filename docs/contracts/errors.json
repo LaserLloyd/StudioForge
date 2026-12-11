@@ -90,6 +90,15 @@
       "surface": "api"
     },
     {
+      "code": "chat_template_too_large",
+      "docs": "errors/chat_template_too_large",
+      "error_type": "invalid_request_error",
+      "fix": "Give the model a template override (settings.chat_template_file, or the MCP set_model_template tool), then load it again. error.studioforge carries the sizes.",
+      "http_status": 400,
+      "message": "'{model}' embeds a chat template larger than the limit, so it was not loaded.",
+      "surface": "api"
+    },
+    {
       "code": "checksum_mismatch",
       "docs": "errors/checksum_mismatch",
       "error_type": "server_error",
@@ -372,7 +381,7 @@
       "code": "insufficient_disk",
       "docs": "errors/insufficient_disk",
       "error_type": "invalid_request_error",
-      "fix": "Free disk space or choose another models.dir, then retry.",
+      "fix": "Free disk space or choose another models.dir, then retry. The queue must also leave the larger of 10 GiB and models.download_min_free_gb free (error.studioforge.min_free_bytes).",
       "http_status": 400,
       "message": "Not enough disk space on {drive} for this download.",
       "surface": "api"
@@ -447,6 +456,15 @@
       "fix": "Fix the fields named in the message; the body does not match the endpoint's schema (see /docs or docs/contracts/openapi.json).",
       "http_status": 400,
       "message": "Invalid request: {validation errors}",
+      "surface": "api"
+    },
+    {
+      "code": "invalid_revision",
+      "docs": "errors/invalid_revision",
+      "error_type": "invalid_request_error",
+      "fix": "Pass a full 40-character commit sha (the repository's commit history lists them), or 'main', or leave revision out.",
+      "http_status": 400,
+      "message": "Revision '{revision}' is not accepted.",
       "surface": "api"
     },
     {
@@ -723,7 +741,7 @@
       "code": "permission_denied",
       "docs": "errors/permission_denied",
       "error_type": "invalid_request_error",
-      "fix": "Use a key with the scope the message names (read < inference < admin). Create one with `studioforge keys create --scope admin`, or in the panel under Users & Keys.",
+      "fix": "Use a key with the scope the message names (read < inference < models < admin). Create one with `studioforge keys create --scope admin`, or in the panel under Users & Keys.",
       "http_status": 403,
       "message": "This credential's scope ({scope}) is not enough for {action}; it needs {needed}.",
       "surface": "api"

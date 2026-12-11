@@ -660,7 +660,7 @@
         "path": "/api/keys"
       },
       "cli": "keys create",
-      "description": "Create a named, scoped (read | inference | admin) key; the token is shown once.",
+      "description": "Create a named, scoped (read | inference | models | admin) key; the token is shown once.",
       "id": "keys.create",
       "mcp": null,
       "notes": "",

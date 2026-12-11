@@ -158,6 +158,34 @@ def test_policy_scopes_are_ordered_read_inference_admin() -> None:
     assert policy_for("gateway", "load_recommended").admin_arg == "persist"
 
 
+def test_the_models_scope_adds_exactly_the_download_tools() -> None:
+    """D93: pinned, so a tool joining the ``models`` scope is a decision."""
+    assert {name for name, row in GATEWAY_TOOLS.items() if row.scope == "models"} == {
+        "download_model",
+        "cancel_download",
+    }
+    assert {name for name, row in WATCHDOG_TOOLS.items() if row.scope == "models"} == set()
+
+
+async def test_a_models_key_may_queue_downloads_but_not_administer(app: Any) -> None:
+    _r, key = app.state.accounts.create_key("puller", "models")
+    async with app.router.lifespan_context(app), session(app, "legacy", **bearer(key)) as client:
+        cancel = await client.call_tool("cancel_download", {"group_id": "no-such-group"})
+        assert error_code(cancel) != "permission_denied"
+        load = await client.call_tool("load_model", {"model_id": "no-such-model"})
+        assert error_code(load) == "model_not_found"  # inference rights kept
+        for tool, args in (
+            ("delete_model", {"model_id": "x", "confirm": True}),
+            ("set_config", {"updates": {"models.default_ctx": 4096}}),
+            ("pin_model", {"model_id": "x"}),
+            ("update_engine", {}),
+            ("reserve_gpus", {"devices": [0], "holder": "h"}),
+        ):
+            denied = await client.call_tool(tool, args)
+            assert error_code(denied) == "permission_denied", tool
+            assert denied.structured_content["error"]["details"]["needed"] == "admin", tool
+
+
 def test_the_sdk_supports_both_revisions_the_server_must_speak() -> None:
     assert "2025-11-25" in HANDSHAKE_PROTOCOL_VERSIONS
     assert "2026-07-28" in MODERN_PROTOCOL_VERSIONS
@@ -200,7 +228,8 @@ async def test_a_read_key_is_blocked_from_destructive_tools(
             assert denied.is_error is True, tool
             assert error_code(denied) == "permission_denied", tool
             details = denied.structured_content["error"]["details"]
-            assert details["needed"] == "admin" and details["scope"] == "read"
+            needed = "models" if tool == "download_model" else "admin"  # D93
+            assert details["needed"] == needed and details["scope"] == "read"
         # a state-changing but non-destructive tool needs inference, which read lacks
         load = await client.call_tool("load_model", {"model_id": "x"})
         assert error_code(load) == "permission_denied"

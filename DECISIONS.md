@@ -8363,3 +8363,68 @@ what they already handle -- the client fell back 9 -> 8 slots on the same evenin
 **Surfaces.** `core/planner.py` (`post_load_headroom_shortfall`), `core/manager.py`
 (`_record_actual_vram` returns the measured bytes; `_enforce_post_load_headroom`), `config.py`
 (`planner.post_load_headroom_check`), `tests/unit/test_post_load_headroom.py`.
+
+## D93 -- Downloads fetch what was asked from one commit, a models scope, and caps on what a GGUF may carry
+
+**Problem.** A read-only security audit of 2.3.x (2026-12-11) found seven low-risk gaps: `POST
+/api/downloads` fetched a vision projector nobody asked for (`include_mmproj` defaulted to true);
+every file came from `resolve/main`, so a repo updated between the listing and the transfer (or
+between a pause and a resume) could hand over bytes from another commit than the one whose sha256
+was listed; nothing said which commit or check a model file came with once it was in the library; a
+download that fit "to the last byte" was admitted and left the volume holding the library, the
+registry and the logs at zero; a GGUF's embedded chat template of any size went to the engine's
+Jinja compiler at load; the Python GGUF reader accepted 1,048,576 metadata keys and 512 MiB strings;
+override templates were parsed in a plain `jinja2.Environment`; and the only key that could queue
+a download was `admin`, which also deletes models, rewrites config and mints keys.
+
+**Decision.**
+
+1. **Projector on request.** `include_mmproj` defaults to `false` on `POST /api/downloads`. Every
+   in-repo caller that always fetched it now says so: `studioforge get`, `sfctl download` (it already
+   sent the flag), both setup wizards. The LM Studio route `POST /api/v1/models/download` still
+   sends `true`: LM Studio clients send no such flag and expect a vision model to arrive able to see.
+   The MCP `download_model` tool keeps its own `true` default (its docstring tells agents to).
+2. **One commit per download.** `revision` on `POST /api/downloads`, `studioforge get --revision`
+   and `sfctl download --revision`: a full 40-hex commit sha, or `main`, nothing else (`400
+   invalid_revision`, before any request). The listing is read at that commit
+   (`/api/models/{repo}/revision/{rev}`), and whichever way it was read the commit the listing
+   names (`sha`) is carried on every option, every file row (`downloads.revision`, migration 015)
+   and into `file_url`, so files are fetched from `resolve/<sha>/` -- the commit the published
+   sha256 belongs to, across pauses and restarts. A listing without a sha (old mirrors, test
+   fakes) and rows written before 015 fetch `main` as before. The sha256 check is unchanged.
+3. **Integrity per model file.** `GET /api/models` rows gain `file_integrity: [{file, role, sha256,
+   verified, revision}]`, one per file a load reads, from the completed download row of that exact
+   path; `null`s for a file this server did not download or whose row aged out (30 days).
+4. **A disk floor.** Admission refuses a queue that would leave less than `max(LOW_FREE_BYTES,
+   models.download_min_free_gb)` free (default 10 GiB; the setting can raise the floor, never lower
+   it below the point the panel already calls the disk low). `insufficient_disk` now carries
+   `min_free_bytes` and `short_bytes`.
+5. **Template and metadata caps.** A load (every path through `_refuse_unsupported`) is refused
+   with `400 chat_template_too_large`, before any child is spawned, when the embedded
+   `tokenizer.chat_template` exceeds `MAX_TEMPLATE_BYTES` and no `settings.chat_template_file`
+   override is set. The existing 256 KiB cap is reused rather than a new 1 MiB one: it is already
+   the ceiling on an override (so an embedded template gets no more room than one an operator
+   writes), and the largest template in the rig's 59-file library is 28 KiB -- 9x headroom. The
+   reader caps drop to 65,536 keys and 16 MiB per string: the same library peaks at 70 keys and a
+   28 KiB longest string (tokenizer arrays are one key each, every entry its own short string, and
+   a 262k-entry vocabulary still reads). An over-cap file is a `GgufError`, which the scan already
+   treats as an unreadable file; the rest of the library lists normally.
+6. **Sandboxed parse.** Override templates are parsed in `jinja2.sandbox.ImmutableSandboxedEnvironment`
+   (still parse-only; same extensions, same verdicts).
+7. **A `models` key scope.** Ordered `read < inference < models < admin`: each scope's routes are a
+   superset of the one before, so a plain ordering is exact and every existing check
+   (`allows("admin")`, `allows("inference")`) keeps its meaning -- an admin key still does
+   everything, an inference key still cannot download. `models` adds exactly: every write under
+   `/api/downloads` (queue, pause, resume, cancel, leftovers delete), `GET /api/downloads/leftovers`,
+   `POST /api/v1/models/download`, and the MCP `download_model` / `cancel_download` tools. Nothing
+   else `admin` guards moves. Tokens are `sf-m-...`; `keys create --scope models` works from the CLI,
+   the API and the panel. The `api_keys.scope` CHECK is widened by rebuilding the table (migration
+   016, rows copied as they are); no existing key changes. Download routes stay D32-gated on an
+   install without credentials, as before.
+
+**Surfaces.** `core/hf_search.py` (`validate_revision`, `GgufRepoInfo.sha`,
+`LogicalDownload.revision`, `repo_info(revision=)`), `core/downloader.py` (row `revision`,
+`file_url`, `download_floor_bytes`, `file_integrity`), `api/mgmt_routes.py`, `api/auth.py`
+(`_MODELS_PATHS`), `authkeys.py`, `mcp_policy.py`, `core/chat_template.py`
+(`oversized_embedded_template`), `core/manager.py`, `core/gguf.py`, `config.py`
+(`models.download_min_free_gb`), migrations 015/016, `tests/unit/test_security_hardening_d93.py`.

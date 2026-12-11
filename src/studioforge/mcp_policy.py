@@ -74,8 +74,8 @@ def _mutate(
     return ToolPolicy("mutate", scope, idempotent=idempotent, admin_arg=admin_arg)
 
 
-def _destructive(*, idempotent: bool = False) -> ToolPolicy:
-    return ToolPolicy("destructive", "admin", idempotent=idempotent)
+def _destructive(*, idempotent: bool = False, scope: str = "admin") -> ToolPolicy:
+    return ToolPolicy("destructive", scope, idempotent=idempotent)
 
 
 #: The gateway's ``/mcp`` tools. A new tool MUST get a row (a test enforces it);
@@ -113,9 +113,10 @@ GATEWAY_TOOLS: dict[str, ToolPolicy] = {
     # load; reversible (reset / reasoning_format "default"), so not destructive
     "set_model_template": _mutate(idempotent=True, scope="admin"),
     # destructive: removes files, rewrites configuration, evicts or reserves cards
-    "cancel_download": _destructive(idempotent=True),
+    # the download queue: a ``models`` key's whole extra right (D93)
+    "cancel_download": _destructive(idempotent=True, scope="models"),
     "delete_model": _destructive(),
-    "download_model": _destructive(),
+    "download_model": _destructive(scope="models"),
     "reserve_gpus": _destructive(),
     "set_config": _destructive(idempotent=True),
     "unload_model": _destructive(idempotent=True),
@@ -243,7 +244,8 @@ def _denial(tool: str, principal: Principal | None, needed: str) -> CallToolResu
         "error": {
             "message": (
                 f"This credential's scope ({scope}) is not enough for {tool}; it needs {needed}. "
-                "Use a key with the scope the message names (read < inference < admin)."
+                "Use a key with the scope the message names "
+                "(read < inference < models < admin)."
             ),
             "code": "permission_denied",
             "type": "invalid_request_error",
@@ -282,7 +284,7 @@ class PolicyExtension(Extension):
         self._audit = audit
 
     def settings(self) -> dict[str, Any]:
-        return {"scopes": ["read", "inference", "admin"], "annotations": True}
+        return {"scopes": ["read", "inference", "models", "admin"], "annotations": True}
 
     def _audit_log(self) -> AuditLog | None:
         return self._audit() if callable(self._audit) else self._audit

@@ -345,8 +345,11 @@ def test_a_download_is_polled_to_completion_and_matched_in_the_library(
     assert asked == {
         "repo_id": "unsloth/Qwen3-4B-GGUF",
         "quant": None,
+        "group_id": None,
+        "file": None,
         "include_mmproj": True,
         "force": False,
+        "revision": None,
     }
     assert state.registry.scans == 1  # type: ignore[attr-defined]
     assert svc.progress["phase"] == "indexing"

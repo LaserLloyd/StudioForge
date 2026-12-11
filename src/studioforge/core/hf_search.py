@@ -27,7 +27,7 @@ import re
 import time
 from collections import Counter
 from collections.abc import Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any, Final
 
@@ -62,6 +62,7 @@ __all__ = [
     "parse_quant",
     "safe_filename",
     "shard_parts",
+    "validate_revision",
 ]
 
 DEFAULT_HF_ENDPOINT: Final = "https://huggingface.co"
@@ -120,6 +121,8 @@ _MAX_RATE_LIMIT_RETRIES: Final = 3
 _MAX_RETRY_SLEEP_S: Final = 30.0
 
 _SHA256_RE: Final = re.compile(r"\A[0-9a-f]{64}\Z")
+#: A git commit id as the hub prints it: 40 lowercase hex digits (D93).
+_COMMIT_RE: Final = re.compile(r"\A[0-9a-f]{40}\Z")
 # llama.cpp's own split naming: "<base>-00001-of-00005.gguf".
 _SHARD_RE: Final = re.compile(r"\A(?P<base>.+)-(?P<index>\d{5})-of-(?P<total>\d{5})\.gguf\Z", re.I)
 _SLUG_RE: Final = re.compile(r"[^a-z0-9]+")
@@ -401,6 +404,34 @@ def age_days(iso: str | None, now: float | None = None) -> float | None:
     return max(0.0, (reference - parsed.timestamp()) / 86400.0)
 
 
+def validate_revision(value: Any) -> str | None:
+    """A download's ``revision``, checked strictly (D93): ``None``, ``"main"`` or a commit sha.
+
+    A commit is exactly 40 hex digits (normalised to lower case); the only
+    branch accepted is ``main``. Anything else -- another branch, a tag, a
+    short sha, a path -- is refused with ``invalid_revision``, because the value
+    goes into the listing URL and every file URL of the download.
+    """
+    if value is None or (isinstance(value, str) and not value.strip()):
+        return None
+    if isinstance(value, str):
+        text = value.strip()
+        if text == "main":
+            return text
+        if _COMMIT_RE.match(text.lower()):
+            return text.lower()
+    raise BadRequestError(
+        f"revision {value!r} is not accepted: pass a full 40-character commit sha, or 'main'",
+        param="revision",
+        code="invalid_revision",
+    )
+
+
+def is_commit_sha(value: str | None) -> bool:
+    """Whether ``value`` is a full commit sha as :func:`validate_revision` returns it."""
+    return bool(value) and _COMMIT_RE.match(str(value)) is not None
+
+
 def file_url(repo_id: str, filename: str, *, endpoint: str, revision: str = "main") -> str:
     """Resolve URL for one repo file.
 
@@ -511,6 +542,10 @@ class LogicalDownload:
     #: download whose flat name another file of the repo also takes without
     #: being provably the same file (see :func:`flat_name_clashes`).
     flat_clashes: tuple[str, ...] = ()
+    #: The commit every file is fetched from (D93): the sha the repo listing
+    #: was read at, or the one the caller pinned. ``None`` (a listing that
+    #: named no commit) fetches from ``main``, as before.
+    revision: str | None = None
 
     @property
     def group_id(self) -> str:
@@ -674,6 +709,9 @@ class GgufRepoInfo:
     #: never "zero", and the difference matters -- treating an absent score as 0
     #: would rank every repo in a date-windowed search identically.
     trending_score: int | None = None
+    #: The commit sha the listing describes (HF's ``sha``), or ``None`` when the
+    #: response carried none. Downloads chosen from this listing fetch from it.
+    sha: str | None = None
 
     @property
     def updated_days_ago(self) -> float | None:
@@ -799,6 +837,7 @@ class GgufRepoInfo:
                             if f.filename in clashes
                         )
                     ),
+                    revision=self.sha,
                 )
             )
         return out
@@ -979,6 +1018,7 @@ def _repo_from_payload(payload: dict[str, Any]) -> GgufRepoInfo:
     gated: bool | str = gated_raw if isinstance(gated_raw, (bool, str)) else False
     last_modified = payload.get("lastModified")
     created_at = payload.get("createdAt")
+    sha = payload.get("sha")
 
     return GgufRepoInfo(
         repo_id=repo_id,
@@ -992,6 +1032,7 @@ def _repo_from_payload(payload: dict[str, Any]) -> GgufRepoInfo:
         files=files,
         created_at=created_at if isinstance(created_at, str) else None,
         trending_score=_as_optional_int(payload.get("trendingScore")),
+        sha=sha.lower() if isinstance(sha, str) and _COMMIT_RE.match(sha.lower()) else None,
     )
 
 
@@ -1393,18 +1434,21 @@ class HfSearch:
             params["author"] = author
         return params
 
-    async def repo_info(self, repo_id: str) -> GgufRepoInfo:
+    async def repo_info(self, repo_id: str, *, revision: str | None = None) -> GgufRepoInfo:
         """Full file listing for one repo, with sizes and LFS checksums.
 
         ``?blobs=true`` is what turns ``siblings`` from bare filenames into
         entries with ``size`` and ``lfs.{oid,size,sha256}`` -- i.e. the only way
         to get both a real size for the fit estimate and a hash to verify the
-        download against.
+        download against. ``revision`` (checked by :func:`validate_revision`)
+        reads the listing at that commit instead of the default branch.
         """
         repo_id = repo_id.strip().strip("/")
         if not repo_id:
             raise BadRequestError("repo_id is required", param="repo_id")
-        payload = await self._get_json(f"/api/models/{repo_id}", {"blobs": "true"})
+        revision = validate_revision(revision)
+        path = f"/api/models/{repo_id}" + (f"/revision/{revision}" if revision else "")
+        payload = await self._get_json(path, {"blobs": "true"})
         if not isinstance(payload, dict):
             raise UpstreamError(f"HuggingFace returned an unexpected payload for {repo_id}")
         repo = _repo_from_payload(payload)
@@ -1422,7 +1466,12 @@ class HfSearch:
                 files=repo.files,
                 created_at=repo.created_at,
                 trending_score=repo.trending_score,
+                sha=repo.sha,
             )
+        if is_commit_sha(revision) and repo.sha != revision:
+            # Asked for one commit: every file is fetched from it, whatever
+            # the listing echoed (or failed to).
+            repo = replace(repo, sha=revision)
         unsized = [f.filename for f in repo.files if not f.size_known]
         if unsized:
             log.warning("hf.repo_missing_sizes", repo_id=repo.repo_id, count=len(unsized))

@@ -30,6 +30,7 @@ from studioforge.core.arch_support import (
     startup_rejection,
 )
 from studioforge.core.attribution import attributed_source
+from studioforge.core.chat_template import MAX_TEMPLATE_BYTES, oversized_embedded_template
 from studioforge.core.gpu import vram_processes
 from studioforge.core.harmony import effective_reasoning_format, record_uses_harmony
 from studioforge.core.instances import (
@@ -1441,6 +1442,30 @@ class ModelManager:
         verdict = self.arch_verdict(record)
         if verdict.supported is False:
             raise verdict.error()
+        self._refuse_oversized_template(record)
+
+    @staticmethod
+    def _refuse_oversized_template(record: ModelRecord) -> None:
+        """400 ``chat_template_too_large`` before any launch of an outsized embedded template (D93).
+
+        The engine compiles the GGUF's ``tokenizer.chat_template`` at load; a
+        file that carries megabytes there is refused before a child is spawned,
+        so nothing is loaded and the server is untouched. A
+        ``settings.chat_template_file`` override replaces the embedded template
+        and lifts the refusal.
+        """
+        size = oversized_embedded_template(record)
+        if size is None:
+            return
+        raise BadRequestError(
+            f"'{record.id}' embeds a {size}-byte chat template; the limit is "
+            f"{MAX_TEMPLATE_BYTES} bytes, so it was not loaded. Set an override "
+            "(settings.chat_template_file, or the MCP set_model_template tool) to load it "
+            "with another template.",
+            code="chat_template_too_large",
+            param="model",
+            details={"model": record.id, "template_bytes": size, "limit_bytes": MAX_TEMPLATE_BYTES},
+        )
 
     def _arch_skip(self, record: ModelRecord, *, what: str) -> bool:
         """True when a background pass must leave ``record`` alone (D66).
