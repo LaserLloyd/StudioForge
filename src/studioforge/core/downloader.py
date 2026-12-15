@@ -1225,6 +1225,14 @@ class Downloader:
             if existing is not None and existing.status in ("running", "queued"):
                 ids.append(file_id)
                 continue
+            if not force and existing is not None and self._still_verified(existing, info, dest):
+                # Queued again (a retry of the same download after another
+                # file of the group failed): this server already hashed this
+                # file against the published sha256. Re-adopting it would
+                # downgrade it to "length-only" above ADOPT_HASH_MAX_BYTES and
+                # throw that proof away. Keep the row as it is.
+                ids.append(file_id)
+                continue
 
             if force and dest.is_file():
                 # The docstring above is explicit that overwriting a file while
@@ -1376,6 +1384,26 @@ class Downloader:
             ):
                 return True
         return False
+
+    @staticmethod
+    def _still_verified(state: _FileState, info: GgufFileInfo, dest: Path) -> bool:
+        """``state`` is this file, finished here with a sha256 check, and still the same size on disk.
+
+        The same proof :meth:`_completed_here` accepts: completed with
+        ``verified == "sha256"``, same destination, the same published sha256
+        as the new listing, the declared size unchanged and the file on disk
+        that size.
+        """
+        return (
+            state.status == "completed"
+            and state.verified == "sha256"
+            and state.dest == dest
+            and bool(state.sha256 and info.sha256)
+            and str(state.sha256).lower() == str(info.sha256).lower()
+            and (info.size_bytes <= 0 or info.size_bytes == state.total_bytes)
+            and state.total_bytes > 0
+            and _stat_size(dest) == state.total_bytes
+        )
 
     @staticmethod
     def _identity_unproven(dest: Path, info: GgufFileInfo) -> str | None:

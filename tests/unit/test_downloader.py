@@ -911,6 +911,51 @@ async def test_sha256_verification_success(
     await downloader.stop()
 
 
+async def test_requeue_keeps_the_sha256_proof_of_a_finished_large_file(
+    config: Config, db: Database, hf_server: ServerState, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """2026-12-15: a split Q8_0 whose second shard failed was queued again by the same
+    ``download --file`` call; the first shard, already hashed here, was re-adopted from disk
+    and, being larger than the re-hash ceiling, listed as ``length-only``. The proof must stay."""
+    import studioforge.core.downloader as dl
+
+    monkeypatch.setattr(dl, "ADOPT_HASH_MAX_BYTES", 1024)  # the test file counts as "large"
+    data = blob(100 * 1024, seed=23)
+    name = "model-Q8_0.gguf"
+    path = resolve_path(REPO, name)
+    hf_server.files[path] = data
+    item = one(name, data)
+
+    downloader = make_downloader(config, db, hf_server.endpoint)
+    group_id = await downloader.enqueue(item)
+    await wait_group(downloader, group_id)
+    assert db.list_downloads(group_id=group_id)[0]["verified"] == "sha256"
+
+    # The same download queued again: no traffic, and still sha256.
+    assert await downloader.enqueue(item) == group_id
+    await wait_group(downloader, group_id)
+    assert hf_server.request_count(path) == 1
+    assert [p.verified for p in downloader.group(group_id)] == ["sha256"]
+    assert db.list_downloads(group_id=group_id)[0]["verified"] == "sha256"
+    await downloader.stop()
+
+    # After a restart the stored proof is kept too.
+    again = make_downloader(config, db, hf_server.endpoint)
+    await again.start()
+    assert await again.enqueue(item) == group_id
+    await wait_group(again, group_id)
+    assert db.list_downloads(group_id=group_id)[0]["verified"] == "sha256"
+
+    # A file that changed size on disk is not vouched for by the old proof.
+    dest = again.dest_for(REPO, name)
+    with dest.open("ab") as fh:
+        fh.write(b"x")
+    await again.enqueue(item)
+    await wait_group(again, group_id)
+    assert db.list_downloads(group_id=group_id)[0]["verified"] != "sha256" or dest.read_bytes() == data
+    await again.stop()
+
+
 async def test_sha256_mismatch_fails_deletes_file_and_names_both_hashes(
     config: Config, db: Database, hf_server: ServerState
 ) -> None:
