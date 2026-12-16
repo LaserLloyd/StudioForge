@@ -378,13 +378,18 @@ def test_a_split_model_with_the_table_in_another_shard_is_not_warned_about(
     read_meta(first, shard_paths=[first, tmp_path / "m-00002-of-00002.gguf"])
     assert recorder.warnings == []
 
+
 # D94: gpu_bytes / cpu_bytes reported per model (bf-req-20261216-02)
 # ---------------------------------------------------------------------------
 
 
 def _record(meta: GgufMeta | None, size: int) -> ModelRecord:
     return ModelRecord(
-        id="pub/repo/model", name="model", path=Path("/models/model.gguf"), size_bytes=size, meta=meta
+        id="pub/repo/model",
+        name="model",
+        path=Path("/models/model.gguf"),
+        size_bytes=size,
+        meta=meta,
     )
 
 
@@ -395,7 +400,9 @@ def test_resident_bytes_split_a_model_with_the_table(tmp_path: Path) -> None:
     meta = read_meta(path)
     out = resident_weight_bytes(_record(meta, meta.tensor_bytes))
     assert out == {"gpu_bytes": _bytes(_BODY), "cpu_bytes": _bytes(_PLE)}
-    assert out["gpu_bytes"] == device_weight_bytes(meta, meta.tensor_bytes)  # agrees with the planner
+    assert out["gpu_bytes"] == device_weight_bytes(
+        meta, meta.tensor_bytes
+    )  # agrees with the planner
 
 
 def test_resident_bytes_of_a_model_without_the_table_are_all_gpu(tmp_path: Path) -> None:
