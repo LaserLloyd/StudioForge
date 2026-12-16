@@ -146,9 +146,15 @@ class MonitorRunner:
             )
             state.history = deque(maxlen=int(self.config.history))
             self.states[model_id] = state
+        elif state.spec == spec:
+            # Idempotent: a guard that re-PUTs the same spec every few minutes
+            # must not push the next check back each time (it would never run).
+            return state
         else:
+            old_interval = self.interval_for(state)
             state.spec = spec
-            state.next_check_at = now + self.interval_for(state)
+            if self.interval_for(state) != old_interval:
+                state.next_check_at = min(state.next_check_at, now + self.interval_for(state))
         log.info(
             "monitor enabled",
             model_id=model_id,

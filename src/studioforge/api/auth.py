@@ -306,6 +306,8 @@ def is_admin_mutation(method: str, path: str) -> bool:
         verb == m and path.endswith(s) for m, s in _ADMIN_SETTINGS_SUFFIXES
     ):
         return True
+    if verb == "DELETE" and path.startswith("/api/models/") and path.endswith("/monitor"):
+        return False  # D95: stops a live monitor; deletes nothing on disk
     return verb == "DELETE" and any(path.startswith(p) for p in _ADMIN_DELETE_PREFIXES)
 
 
@@ -564,7 +566,14 @@ def _is_models_path(path: str) -> bool:
 
 #: Per-model writes an ``inference`` key may make: loading is what a first
 #: request does anyway (JIT), and ``test`` is one short completion.
-_INFERENCE_MODEL_SUFFIXES: tuple[str, ...] = ("/load", "/load-recommended", "/unload", "/test")
+_INFERENCE_MODEL_SUFFIXES: tuple[str, ...] = (
+    "/load",
+    "/load-recommended",
+    "/unload",
+    "/test",
+    # D95: a check is part of running a load, like the load that asked for it.
+    "/monitor/check",
+)
 #: Browser-reachable inference surfaces (prefix-matched, so routes added later
 #: -- LM Studio's ``/api/v1``, Anthropic's ``/v1/messages`` -- are covered
 #: without an edit here).
@@ -639,6 +648,10 @@ def required_scope(
         and verb == "POST"
         and path.endswith(_INFERENCE_MODEL_SUFFIXES)
     ):
+        return "inference"
+    if path.startswith("/api/models/") and verb in {"PUT", "DELETE"} and path.endswith("/monitor"):
+        # D95: turning the monitor on is what a load's own `monitor` does, and
+        # a load is ``inference``; the handler checks lease ownership.
         return "inference"
     return "admin"
 

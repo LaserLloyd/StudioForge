@@ -405,3 +405,31 @@ async def test_runner_reports_only_without_fixes_and_closes_on_unload(
     await runner.tick()
     assert runner.get("m") is None
     assert runner.finished[0]["why"] == "unloaded"
+
+
+def test_re_enabling_the_same_spec_does_not_postpone_the_check(tmp_path: Any) -> None:
+    from studioforge.core.monitor_runner import MonitorRunner
+
+    runner = MonitorRunner(_fake_manager(tmp_path, free_gib=(10.0, 10.0)))
+    first = runner.enable("m", mon.MonitorSpec())
+    due = first.next_check_at
+    again = runner.enable("m", mon.MonitorSpec())
+    assert again is first and again.next_check_at == due
+    shorter = runner.enable("m", mon.MonitorSpec(interval_s=60))
+    assert shorter.next_check_at <= due
+    runner.enable("m", mon.MonitorSpec(interval_s=60, fixes=["drop_slots"]))
+    assert runner.get("m").spec.fixes == ["drop_slots"]
+
+
+def test_monitor_route_scopes() -> None:
+    from studioforge.api.auth import is_admin_mutation, required_scope
+
+    m = "/api/models/org/repo/file-Q8_0/monitor"
+    assert required_scope("GET", m) == "read"
+    assert required_scope("GET", "/api/monitor") == "read"
+    assert required_scope("PUT", m) == "inference"
+    assert required_scope("DELETE", m) == "inference"
+    assert required_scope("POST", m + "/check") == "inference"
+    assert not is_admin_mutation("DELETE", m)
+    # Deleting the model itself is still an admin box change.
+    assert is_admin_mutation("DELETE", "/api/models/org/repo/file-Q8_0")
