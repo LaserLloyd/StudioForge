@@ -97,9 +97,12 @@ GATEWAY_TOOLS: dict[str, ToolPolicy] = {
     "repo_details": _read(),
     "search_models": _read(),
     "server_status": _read(),
+    "monitor_status": _read(),
     # state-changing, additive: residency and benchmarking
     "benchmark_parallel": _mutate(),
     "load_model": _mutate(idempotent=True),
+    # D95: start/stop/re-spec the live monitor on a loaded model
+    "set_monitor": _mutate(idempotent=True),
     "load_recommended": _mutate(idempotent=True, admin_arg="persist"),
     "release_gpus": _mutate(idempotent=True),
     # D87: renew a lease (the k8s verb) and its legacy-named twin; ownership is

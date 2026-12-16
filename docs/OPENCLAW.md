@@ -88,7 +88,7 @@ others — want this shape:
 }
 ```
 
-`sfctl mcp` merges **two** upstream toolsets into one list of 41 tools:
+`sfctl mcp` merges **two** upstream toolsets into one list of 43 tools:
 
 | Tools | Source | Available when the main server is wedged? |
 | --- | --- | --- |

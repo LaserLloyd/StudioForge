@@ -91,6 +91,7 @@ from studioforge.core.model_gate import (
     parse_min_params,
     parse_tags,
 )
+from studioforge.core.monitor import parse_spec as parse_monitor_spec
 from studioforge.error_catalog import with_error_extras
 from studioforge.errors import BadRequestError, ModelNotFoundError, StudioForgeError
 from studioforge.logging import get_logger
@@ -1276,6 +1277,7 @@ def build_management_mcp(state: Any) -> MCPServer:
         force: bool = False,
         priority: int | None = None,
         lease_id: str | None = None,
+        monitor: bool | list[str] | dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         """Load a model into VRAM now, returning once it is serving.
 
@@ -1375,6 +1377,15 @@ def build_management_mcp(state: Any) -> MCPServer:
                 (``devices`` may name a subset of them), no other model can
                 evict it, and ``release_gpus`` unloads it. Only the lease's
                 holder may bind to it.
+            monitor: Opt this run into the live monitor (off unless given):
+                ``true`` checks it every few minutes and reports (live
+                tokens/s over all streams, VRAM per card vs the plan, spare
+                room for more slots); a list such as ``["drop_slots"]`` also
+                lets it fix an over-burdened run on its own (``drop_slots``,
+                ``drop_context``, ``add_devices`` -- each reloads the model);
+                an object takes ``interval_s``, ``fixes``, ``min_gen_tps``,
+                ``min_slots``, ``min_ctx_per_slot``. Read it with
+                ``monitor_status``.
 
         Returns:
             The running instance: port, pid, devices, planned VRAM breakdown,
@@ -1396,12 +1407,108 @@ def build_management_mcp(state: Any) -> MCPServer:
             priority=priority,
             lease_id=lease_id,
             caller=_mcp_caller(lease_id),
+            monitor=monitor,
         )
+        watched = state.manager.monitor.get(instance.model_id)
         return {
             "ok": True,
             **_compact_instance(instance),
             "plan": instance.plan.model_dump(mode="json") if instance.plan else None,
+            **({"monitor": watched.summary()} if watched is not None else {}),
         }
+
+    @_guard
+    async def monitor_status(
+        model_id: str | None = None, check_now: bool = False
+    ) -> dict[str, Any]:
+        """What the live monitor knows about monitored runs (D95).
+
+        Without ``model_id``: every monitored run in short form (speed, issues,
+        verdict) plus the last finished ones. With it: that run in full -- the
+        last report (planned vs actual VRAM per card and the verdict on the
+        planner for this architecture, ``could_add_slots`` /
+        ``could_raise_ctx_per_slot_to``, ``throughput.aggregate_tps`` over all
+        streams and ``per_stream_tps``), its issues, fixes and history.
+        ``check_now`` runs a check first (reports only; it never applies a fix).
+
+        Args:
+            model_id: A monitored model, or None for the overview.
+            check_now: Run one check now and include it as ``check``.
+        """
+        runner = state.manager.monitor
+        if model_id is None:
+            return {
+                "ok": True,
+                "enabled": bool(state.config.monitor.enabled),
+                "monitors": [s.summary() for s in runner.states.values()],
+                "finished": list(runner.finished),
+            }
+        watched = runner.get(model_id)
+        if watched is None:
+            return {
+                "ok": False,
+                "error": f"'{model_id}' is not being monitored",
+                "hint": "load it with monitor=true (or a list of fixes), or call set_monitor",
+            }
+        out: dict[str, Any] = {"ok": True}
+        if check_now:
+            out["check"] = await runner.check(model_id, allow_fix=False)
+        out.update(watched.view())
+        return out
+
+    @_guard
+    async def set_monitor(
+        model_id: str,
+        enabled: bool = True,
+        fixes: list[str] | None = None,
+        interval_s: int | None = None,
+        min_gen_tps: float | None = None,
+        min_slots: int | None = None,
+        min_ctx_per_slot: int | None = None,
+    ) -> dict[str, Any]:
+        """Turn the live monitor on or off for a loaded model, or change its fixes (D95).
+
+        Args:
+            model_id: The loaded model.
+            enabled: False stops monitoring it.
+            fixes: What it may do on its own when the run is over-burdened (a
+                card out of memory headroom at once; generation collapsed for
+                a few checks in a row): ``drop_slots``, ``drop_context``,
+                ``add_devices``. Each reloads the model and cuts its in-flight
+                requests. Empty (the default) means report only.
+            interval_s: Seconds between checks (default ``monitor.interval_s``).
+            min_gen_tps: Per-stream tok/s floor below which generation is slow.
+            min_slots: The fewest slots ``drop_slots`` may leave.
+            min_ctx_per_slot: The least context per slot ``drop_context`` may leave.
+        """
+        manager = state.manager
+        lease = manager.leases.for_model(model_id)
+        if lease is not None:
+            _check_lease_owner(lease.id)
+        if not enabled:
+            return {
+                "ok": True,
+                "model_id": model_id,
+                "was_enabled": manager.monitor.disable(model_id),
+            }
+        if not state.config.monitor.enabled:
+            return {
+                "ok": False,
+                "error": "the live monitor is switched off (monitor.enabled: false)",
+            }
+        if manager.supervisor.get(model_id) is None:
+            return {"ok": False, "error": f"'{model_id}' is not loaded"}
+        spec = parse_monitor_spec(
+            {
+                "fixes": list(fixes or []),
+                "interval_s": interval_s,
+                "min_gen_tps": min_gen_tps,
+                "min_slots": min_slots,
+                "min_ctx_per_slot": min_ctx_per_slot,
+            }
+        )
+        assert spec is not None
+        return {"ok": True, **manager.monitor.enable(model_id, spec).view()}
 
     @_guard
     async def load_recommended(
@@ -3154,6 +3261,8 @@ def build_management_mcp(state: Any) -> MCPServer:
         check_loaded_model,
         load_model,
         load_recommended,
+        monitor_status,
+        set_monitor,
         unload_model,
         pin_model,
         get_model_template,

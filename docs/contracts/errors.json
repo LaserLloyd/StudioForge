@@ -666,6 +666,15 @@
       "surface": "api"
     },
     {
+      "code": "monitor_off",
+      "docs": "errors/monitor_off",
+      "error_type": "invalid_request_error",
+      "fix": "Load it with monitor (true, a list of fixes, or an object), or start monitoring the loaded model with PUT /api/models/{id}/monitor. GET /api/monitor lists the monitored runs.",
+      "http_status": 404,
+      "message": "That model is not being monitored by the live run monitor.",
+      "surface": "api"
+    },
+    {
       "code": "no_benchmark_modes",
       "docs": "errors/no_benchmark_modes",
       "error_type": "invalid_request_error",

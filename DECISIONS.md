@@ -8485,3 +8485,59 @@ as `device_weight_bytes`, so a client and the planner agree. No load behaviour c
 **Files.** `core/planner.py`, `core/manager.py` (`plan_preview`), `api/mgmt_routes.py`,
 `core/capabilities.py`, `tests/unit/test_planner_host_tensors.py`.
 
+
+## D95 -- Opt-in live run monitor; looped stacks split where llama.cpp actually puts them
+
+**Context.** 2026-12-16, a MakoBench lane on the 5090 pair: Inkling-2-Mini-26B Q8_0 (`inkling2_loop`,
+24 real layers, layers 6-18 run three times) at 3 slots x 89960 measured GPU0 28.5 GiB / GPU1 3.9 GiB
+against a plan of 15.8 / 16.1, GPU0 98% full, and served ~14.5 tok/s a stream (43.5 tok/s in total)
+for hours. Nothing failed and nothing warned: D92's post-load check runs once, and the plan's total was
+right -- only the split was wrong. `llama-fit-params` (b13342) showed why: llama.cpp deals layers out
+against the UNROLLED count (24 + 13 x 2 = 50), so `--tensor-split 0.5,0.5` put all 24 real layers on
+the first card (25.0 GiB) and the output layer alone on the second, and it puts each repeat's KV
+cache on the card owning its unrolled index (the last card). The status page's tok/s is one request's
+own rate, and `/metrics`' `tokens_predicted_total` moves only when a request finishes, so a long
+generation reads as zero there for its whole length.
+
+**Decision.**
+
+1. **Looped stacks.** `gguf.read_meta` records `loop_start/loop_end/loop_count` (META_FORMAT_VERSION
+   9). `planner.unrolled_layer_count` is `n_layer + (end - start + 1) x (count - 1)`. Measured on the
+   3090 pair (llama-batched-bench, decode tok/s at 1 / 3 / 6 streams): the whole loop on one card
+   (boundary at `loop_start`) 39.6 / 71.3 / 89.5; an even split 23.4 / 53.4 / 79.4; the loop on the
+   first card 14.9 / 29.0 / 70.9 -- every boundary inside the loop costs a cross-card hop per
+   repeat. So `loop_contained_split` places the layers before the loop on the leading cards and the
+   loop and everything after it on the last, when that card can hold it (the plan carries
+   `tensor_split_space: "engine"`, llama.cpp's own fractions, passed verbatim). Otherwise the plan's
+   proportional split is translated at launch by `engine_tensor_split`, which sets each boundary
+   where weights (per real layer) plus cache (per unrolled layer) reach the card's share. Every
+   non-looped model is unchanged.
+2. **Live run monitor, off unless a load asks.** `monitor` on `POST /api/models/{id}/load` (and the
+   MCP `load_model`): `true` (report only), a list of fixes, or `{interval_s, fixes, min_gen_tps,
+   min_slots, min_ctx_per_slot}`; `PUT/DELETE /api/models/{id}/monitor` and MCP `set_monitor` on a
+   loaded model. Every `monitor.interval_s` (300 s) a check reads `/slots` (`n_decoded` per slot ->
+   `aggregate_tps` over every stream per wall-clock second, and `per_stream_tps`), measures the
+   child's VRAM per card, and reports planned vs actual with a verdict (`ok` within 10%,
+   `planner_under` above -- "the planner needs work for this architecture" -- `planner_over` more
+   than 20% below), `could_add_slots` / `could_raise_ctx_per_slot_to` from the free memory over
+   headroom, and issues: `card_full` and `vram_overrun` (critical), `split_mismatch`,
+   `slow_generation` (below `min_gen_tps`, or under `slow_fraction` of the run's own first healthy
+   checks), `restarted`, `not_ready`.
+3. **Fixes are opt-in, one flag each.** `drop_slots`, `drop_context`, `add_devices` (free cards, the
+   lease's own when leased), tried in that order, sized from the measured deficit. A critical memory
+   issue acts on the first check; slow generation after `strikes_to_fix` (2) checks in a row;
+   `fix_cooldown_s` (600) between fixes and `max_fixes` (3) per run. A fix is the rebalancer's
+   forced reload (plan before stop, `allow_evict=False`, the lease kept) with `evict_busy=True`: it
+   cuts the run's own in-flight requests, which is why each fix needs its flag.
+4. **Where it shows.** `GET /api/monitor` (all monitored runs plus the last finished ones),
+   `GET /api/models/{id}/monitor` (report, issues, fixes, history), `POST .../monitor/check`,
+   MCP `monitor_status`; a `monitor` summary on `/api/status` loaded rows; `monitor_issues` on
+   `/health`; a warning log line per issue; every check and fix appended to
+   `<data_dir>/logs/monitor.jsonl` for tuning future runs. Capabilities `live_monitor`,
+   `loop_aware_split`.
+
+**Files.** `core/monitor.py`, `core/monitor_runner.py`, `core/planner.py`
+(`unrolled_layer_count`, `engine_tensor_split`, `loop_contained_split`), `core/supervisor.py`,
+`core/gguf.py`, `core/manager.py`, `api/mgmt_routes.py`, `api/app.py`, `mcp/management.py`,
+`mcp_policy.py`, `config.py` (`monitor.*`), `types.py` (`LoadPlan.tensor_split_space`),
+`error_catalog.py` (`monitor_off`), `capability_registry.py`, `tests/unit/test_monitor.py`.

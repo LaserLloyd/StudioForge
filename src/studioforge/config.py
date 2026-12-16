@@ -722,6 +722,41 @@ def default_quant_affinity() -> dict[str, QuantAffinity]:
     }
 
 
+class MonitorConfig(BaseModel):
+    """The live run monitor (D95). Off for every load that does not ask for it."""
+
+    #: Master switch. Off, no load is monitored whatever it asks for and the
+    #: monitor routes say so; on (the default), a load is monitored only when it
+    #: passes ``monitor`` or someone enables it on the loaded model.
+    enabled: bool = True
+    #: Seconds between two checks of one monitored model. Each check samples the
+    #: child's ``/slots`` and VRAM; a fix (if enabled) reloads the model.
+    interval_s: int = Field(default=300, ge=30, le=86400)
+    #: Per-stream generation below this many tok/s is ``slow_generation``.
+    min_gen_tps: NonNegativeFloat = 5.0
+    #: Per-stream generation under this fraction of the run's own healthy
+    #: baseline (its first measured checks) is ``slow_generation`` too.
+    slow_fraction: float = Field(default=0.4, gt=0.0, lt=1.0)
+    #: A card of the placement with less free memory than this is ``card_full``.
+    min_free_mb: NonNegativeInt = 768
+    #: Checks in a row with slow generation before a fix is applied. Memory
+    #: pressure (``card_full``/``vram_overrun``) acts on the first check.
+    strikes_to_fix: int = Field(default=2, ge=1, le=20)
+    #: Seconds after a fix before another one may run on the same model.
+    fix_cooldown_s: NonNegativeInt = 600
+    #: Fixes one monitored load may apply in total before it only reports.
+    max_fixes: int = Field(default=3, ge=0, le=50)
+    #: The fewest slots ``drop_slots`` may leave (a load may raise it).
+    min_slots: int = Field(default=1, ge=1)
+    #: The least context per slot ``drop_context`` may leave (a load may raise it).
+    min_ctx_per_slot: int = Field(default=8192, ge=512)
+    #: Reports kept in memory per model for ``GET /api/models/{id}/monitor``.
+    history: int = Field(default=48, ge=1, le=10000)
+    #: Append every check to ``<data_dir>/logs/monitor.jsonl``, so planned vs
+    #: actual and the throughput of each run survive the process for tuning.
+    report_file: bool = True
+
+
 class PlannerConfig(BaseModel):
     headroom_fraction: float = Field(default=0.10, ge=0.0, lt=0.9)
     on_insufficient: Literal["evict", "reject"] = "evict"
@@ -1262,6 +1297,7 @@ class Config(BaseSettings):
     engine: EngineConfig = Field(default_factory=EngineConfig)
     gpu: GpuConfig = Field(default_factory=GpuConfig)
     planner: PlannerConfig = Field(default_factory=PlannerConfig)
+    monitor: MonitorConfig = Field(default_factory=MonitorConfig)
     gateway: GatewayConfig = Field(default_factory=GatewayConfig)
     leases: LeasesConfig = Field(default_factory=LeasesConfig)
     tenants: TenantsConfig = Field(default_factory=TenantsConfig)

@@ -72,6 +72,8 @@ EXPECTED_TOOLS = {
     # and because a yes has to name the model id to send the work to.
     "check_loaded_model",
     "load_model",
+    "monitor_status",
+    "set_monitor",
     # "the model and the context, and the server works the rest" -- the load
     # path an agent should reach for first, and the only one that is strict
     # about the context it was asked for (WP19 / D37).

@@ -293,6 +293,45 @@ before each file, and answers `removed[]` and `freed_bytes`, or `500 delete_inco
 `removed[]`/`failed[]`. Both answer `503 leftovers_unavailable` on a secondary instance and while
 the download queue is still loading at startup.
 
+## Live run monitor (D95)
+
+Off unless a load asks for it. Turn it on with the load, or on a model already loaded:
+
+```http
+POST /api/models/{id}/load
+{"parallel": 8, "ctx_size": 65536, "lease_id": "...", "monitor": {"fixes": ["drop_slots"]}}
+
+PUT /api/models/{id}/monitor
+{"interval_s": 300, "fixes": ["drop_slots", "drop_context"], "min_gen_tps": 5}
+```
+
+`monitor` takes `true` (checks and reports only), a list of fixes, or the object above. Each fix is
+off unless named, and a fix **reloads the model, cutting its in-flight requests**:
+
+| fix | what it does |
+|---|---|
+| `drop_slots` | fewer slots, same context per slot, sized from the memory deficit |
+| `drop_context` | less context per slot, same slots |
+| `add_devices` | spread onto free cards (the lease's own cards when leased) |
+
+A card out of headroom (`card_full`, `vram_overrun`) acts on the first check; slow generation after
+`monitor.strikes_to_fix` checks in a row. `GET /api/models/{id}/monitor` returns the last report:
+
+- `throughput.aggregate_tps`: every stream together, tokens per wall-clock second (from `/slots`);
+  `per_stream_tps`: what one request sees; `busy_slots`.
+- `planned_bytes` / `measured_bytes` / `delta_pct` and `verdict`: `ok` (within 10%),
+  `planner_under` (the planner needs work for this architecture), `planner_over` (memory left
+  unused); `per_gpu[]` the same per card, with `free_bytes` and `spare_bytes`.
+- `could_add_slots` and `could_raise_ctx_per_slot_to`: what the free memory over headroom would hold.
+- `issues[]`: `card_full`, `vram_overrun`, `split_mismatch`, `slow_generation`, `restarted`,
+  `not_ready`; `fixes[]`: each fix applied, with `from` / `to` and `result`.
+
+`GET /api/monitor` lists every monitored run and the last finished ones. `POST
+/api/models/{id}/monitor/check` runs a check now (`{"allow_fix": true}` lets it fix).
+`DELETE /api/models/{id}/monitor` stops it. MCP: `load_model(monitor=...)`, `monitor_status`,
+`set_monitor`. `/health` carries `monitor_issues`, and every check is appended to
+`<data_dir>/logs/monitor.jsonl`.
+
 ## The OpenClaw-style flow
 
 OpenClaw preloads through the native load endpoint, then chats. The same three calls work for any

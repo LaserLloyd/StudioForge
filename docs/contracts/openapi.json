@@ -326,6 +326,32 @@
             "description": "Bind this load to a standing lease you hold (B.6): the model joins the lease and loads onto its cards. Also accepted as ?lease_id=.",
             "title": "Lease Id"
           },
+          "monitor": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "$ref": "#/components/schemas/MonitorSpec"
+              },
+              {
+                "items": {
+                  "enum": [
+                    "drop_slots",
+                    "drop_context",
+                    "add_devices"
+                  ],
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Opt this run into the live monitor (D95): true for checks and reports only, a list of fixes it may apply on its own (drop_slots, drop_context, add_devices), or an object {interval_s, fixes, min_gen_tps, min_slots, min_ctx_per_slot}. Off unless sent; false turns it off.",
+            "title": "Monitor"
+          },
           "parallel": {
             "anyOf": [
               {
@@ -467,6 +493,17 @@
           "ctx_size"
         ],
         "title": "Body_load_recommended_api_models__model_id__load_recommended_post",
+        "type": "object"
+      },
+      "Body_monitor_check_api_models__model_id__monitor_check_post": {
+        "properties": {
+          "allow_fix": {
+            "default": false,
+            "title": "Allow Fix",
+            "type": "boolean"
+          }
+        },
+        "title": "Body_monitor_check_api_models__model_id__monitor_check_post",
         "type": "object"
       },
       "Body_pin_model_api_models__model_id__pin_post": {
@@ -1064,6 +1101,80 @@
           }
         },
         "title": "ModelsUnloadBody",
+        "type": "object"
+      },
+      "MonitorSpec": {
+        "additionalProperties": false,
+        "description": "What one load asked the monitor to do. Every fix is off unless named.\n\n``fixes`` lists the corrective actions the monitor may take **on its own**\nwhen the run is over-burdened (a card out of memory headroom, or\ngeneration collapsed for ``strikes_to_fix`` checks in a row):\n\n* ``drop_slots`` -- reload with fewer slots (same context per slot);\n* ``drop_context`` -- reload with less context per slot (same slots);\n* ``add_devices`` -- reload spread over more cards (free ones, inside the\n  lease when the model is leased).\n\nA fix reloads the model: requests in flight on it are cut. That is the\ntrade the flag buys -- a run paging at 3 tok/s is worth less than one\nrestarted at full speed -- and why each fix is opt-in.",
+        "properties": {
+          "enabled": {
+            "default": true,
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "fixes": {
+            "items": {
+              "enum": [
+                "drop_slots",
+                "drop_context",
+                "add_devices"
+              ],
+              "type": "string"
+            },
+            "title": "Fixes",
+            "type": "array"
+          },
+          "interval_s": {
+            "anyOf": [
+              {
+                "maximum": 86400.0,
+                "minimum": 30.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Interval S"
+          },
+          "min_ctx_per_slot": {
+            "anyOf": [
+              {
+                "minimum": 512.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Min Ctx Per Slot"
+          },
+          "min_gen_tps": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Min Gen Tps"
+          },
+          "min_slots": {
+            "anyOf": [
+              {
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Min Slots"
+          }
+        },
+        "title": "MonitorSpec",
         "type": "object"
       },
       "ValidationError": {
@@ -3671,6 +3782,201 @@
         ]
       }
     },
+    "/api/models/{model_id}/monitor": {
+      "delete": {
+        "description": "Stop monitoring a model. Its final summary moves to ``GET /api/monitor``'s ``finished``.",
+        "operationId": "monitor_delete_api_models__model_id__monitor_delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "model_id",
+            "required": true,
+            "schema": {
+              "title": "Model Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Monitor Delete Api Models  Model Id  Monitor Delete",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Monitor Delete",
+        "tags": [
+          "management"
+        ]
+      },
+      "get": {
+        "description": "One monitored run in full: spec, last report, issues, fixes and history (D95).\n\nThe report compares the plan with what the child really holds, per card\n(``verdict``: ``ok`` / ``planner_under`` / ``planner_over``), says how many\nmore slots or how much more context the free memory would hold\n(``could_add_slots``, ``could_raise_ctx_per_slot_to``), and gives the live\nspeed: ``throughput.aggregate_tps`` is every stream together per wall-clock\nsecond, ``per_stream_tps`` what one request sees. 404 ``monitor_off`` when\nthe model is not being monitored.",
+        "operationId": "monitor_get_api_models__model_id__monitor_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "model_id",
+            "required": true,
+            "schema": {
+              "title": "Model Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Monitor Get Api Models  Model Id  Monitor Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Monitor Get",
+        "tags": [
+          "management"
+        ]
+      },
+      "put": {
+        "description": "Start monitoring a loaded model, or change what its monitor may do (D95).\n\nThe body is the same object a load's ``monitor`` takes. ``fixes`` names the\nactions the monitor may take **on its own** when the run is over-burdened\n(a card out of headroom: at once; generation collapsed: after\n``monitor.strikes_to_fix`` checks): ``drop_slots``, ``drop_context``,\n``add_devices``. A fix reloads the model and cuts its in-flight requests.\n``{\"enabled\": false}`` turns monitoring off. 409 ``model_not_loaded`` when\nthe model is not loaded.",
+        "operationId": "monitor_put_api_models__model_id__monitor_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "model_id",
+            "required": true,
+            "schema": {
+              "title": "Model Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MonitorSpec"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Monitor Put Api Models  Model Id  Monitor Put",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Monitor Put",
+        "tags": [
+          "management"
+        ]
+      }
+    },
+    "/api/models/{model_id}/monitor/check": {
+      "post": {
+        "description": "Run one check now and return it (report, issues, any fix) (D95).\n\nThe live speed needs two ``/slots`` samples, so the first check of a run\nreports memory only. ``allow_fix`` (default false) lets this check apply an\nenabled fix too, as the scheduled check would.",
+        "operationId": "monitor_check_api_models__model_id__monitor_check_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "model_id",
+            "required": true,
+            "schema": {
+              "title": "Model Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_monitor_check_api_models__model_id__monitor_check_post"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Monitor Check Api Models  Model Id  Monitor Check Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Monitor Check",
+        "tags": [
+          "management"
+        ]
+      }
+    },
     "/api/models/{model_id}/options": {
       "get": {
         "description": "Every loading option for one model -- the MCP ``model_options`` table, over REST.\n\nRead-only capacity math (context/KV matrices, per-placement fit, the\n``load_args`` recipes), previously reachable only through the MCP plane --\nso a planning agent without MCP credentials had to *estimate* the very\nnumbers this server computes exactly. GET, ungated, like every other\nread surface.",
@@ -4625,6 +4931,30 @@
           }
         },
         "summary": "Unload Model",
+        "tags": [
+          "management"
+        ]
+      }
+    },
+    "/api/monitor": {
+      "get": {
+        "description": "Every monitored run: its last check, issues, speed and verdict (D95).\n\n``monitors`` holds one summary per model being monitored now; ``finished``\nthe last runs that were unloaded (or switched off) while monitored, with\ntheir final report and any fixes applied -- the record of what each\nconfiguration really used and how fast it ran.",
+        "operationId": "monitor_list_api_monitor_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Monitor List Api Monitor Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Monitor List",
         "tags": [
           "management"
         ]

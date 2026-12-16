@@ -780,6 +780,38 @@ CAPABILITIES: tuple[Capability, ...] = (
         panel="Advanced > GPUs & placement: GPU leases",
     ),
     Capability(
+        "monitor.list",
+        "Monitored runs: live tok/s, VRAM vs plan, issues, verdicts, finished runs (D95).",
+        api=("GET", "/api/monitor"),
+        mcp=_g("monitor_status"),
+    ),
+    Capability(
+        "monitor.get",
+        "One monitored run in full: report, issues, fixes, history (D95).",
+        api=("GET", "/api/models/{model_id}/monitor"),
+        mcp=_g("monitor_status"),
+    ),
+    Capability(
+        "monitor.set",
+        "Start, re-spec (auto-fixes) or stop the live monitor on a loaded model (D95).",
+        api=("PUT", "/api/models/{model_id}/monitor"),
+        mcp=_g("set_monitor"),
+    ),
+    Capability(
+        "monitor.stop",
+        "Stop monitoring a model (D95).",
+        api=("DELETE", "/api/models/{model_id}/monitor"),
+        mcp=_g("set_monitor"),
+        notes="MCP: set_monitor(enabled=false).",
+    ),
+    Capability(
+        "monitor.check",
+        "Run one monitor check now (D95).",
+        api=("POST", "/api/models/{model_id}/monitor/check"),
+        mcp=_g("monitor_status"),
+        notes="MCP: monitor_status(model_id, check_now=true); never applies a fix.",
+    ),
+    Capability(
         "evictions.list",
         "Recent evictions and why.",
         api=("GET", "/api/evictions"),

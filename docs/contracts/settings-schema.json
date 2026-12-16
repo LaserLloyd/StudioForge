@@ -1,5 +1,5 @@
 {
-  "count": 123,
+  "count": 135,
   "env_nested_delimiter": "__",
   "env_prefix": "SF_",
   "levels": [
@@ -1340,6 +1340,199 @@
       "secret": false,
       "section": "planner",
       "type": "map[int, int]"
+    },
+    {
+      "choices": null,
+      "constraints": {},
+      "default": true,
+      "description": "Master switch: off refuses every monitor request.",
+      "env": "SF_MONITOR__ENABLED",
+      "key": "monitor.enabled",
+      "label": "Enabled",
+      "level": "advanced",
+      "restart_required": false,
+      "secret": false,
+      "section": "monitor",
+      "type": "bool"
+    },
+    {
+      "choices": null,
+      "constraints": {
+        "ge": 30,
+        "le": 86400
+      },
+      "default": 300,
+      "description": "Seconds between two checks of one monitored model.",
+      "env": "SF_MONITOR__INTERVAL_S",
+      "key": "monitor.interval_s",
+      "label": "Interval s",
+      "level": "advanced",
+      "restart_required": false,
+      "secret": false,
+      "section": "monitor",
+      "type": "int"
+    },
+    {
+      "choices": null,
+      "constraints": {
+        "ge": 0
+      },
+      "default": 5.0,
+      "description": "Per-stream tok/s below this is slow generation.",
+      "env": "SF_MONITOR__MIN_GEN_TPS",
+      "key": "monitor.min_gen_tps",
+      "label": "Min gen tps",
+      "level": "advanced",
+      "restart_required": false,
+      "secret": false,
+      "section": "monitor",
+      "type": "float"
+    },
+    {
+      "choices": null,
+      "constraints": {
+        "gt": 0.0,
+        "lt": 1.0
+      },
+      "default": 0.4,
+      "description": "Per-stream speed under this fraction of the run's own baseline is slow too.",
+      "env": "SF_MONITOR__SLOW_FRACTION",
+      "key": "monitor.slow_fraction",
+      "label": "Slow fraction",
+      "level": "advanced",
+      "restart_required": false,
+      "secret": false,
+      "section": "monitor",
+      "type": "float"
+    },
+    {
+      "choices": null,
+      "constraints": {
+        "ge": 0
+      },
+      "default": 768,
+      "description": "A card of the placement with less free memory than this (MiB) is full.",
+      "env": "SF_MONITOR__MIN_FREE_MB",
+      "key": "monitor.min_free_mb",
+      "label": "Min free mb",
+      "level": "advanced",
+      "restart_required": false,
+      "secret": false,
+      "section": "monitor",
+      "type": "int"
+    },
+    {
+      "choices": null,
+      "constraints": {
+        "ge": 1,
+        "le": 20
+      },
+      "default": 2,
+      "description": "Checks in a row with slow generation before an enabled fix runs; a card out of headroom acts on the first check.",
+      "env": "SF_MONITOR__STRIKES_TO_FIX",
+      "key": "monitor.strikes_to_fix",
+      "label": "Strikes to fix",
+      "level": "advanced",
+      "restart_required": false,
+      "secret": false,
+      "section": "monitor",
+      "type": "int"
+    },
+    {
+      "choices": null,
+      "constraints": {
+        "ge": 0
+      },
+      "default": 600,
+      "description": "Seconds after a fix before another may run on the same model.",
+      "env": "SF_MONITOR__FIX_COOLDOWN_S",
+      "key": "monitor.fix_cooldown_s",
+      "label": "Fix cooldown s",
+      "level": "advanced",
+      "restart_required": false,
+      "secret": false,
+      "section": "monitor",
+      "type": "int"
+    },
+    {
+      "choices": null,
+      "constraints": {
+        "ge": 0,
+        "le": 50
+      },
+      "default": 3,
+      "description": "Fixes one monitored load may apply before it only reports.",
+      "env": "SF_MONITOR__MAX_FIXES",
+      "key": "monitor.max_fixes",
+      "label": "Max fixes",
+      "level": "advanced",
+      "restart_required": false,
+      "secret": false,
+      "section": "monitor",
+      "type": "int"
+    },
+    {
+      "choices": null,
+      "constraints": {
+        "ge": 1
+      },
+      "default": 1,
+      "description": "The fewest slots drop_slots may leave.",
+      "env": "SF_MONITOR__MIN_SLOTS",
+      "key": "monitor.min_slots",
+      "label": "Min slots",
+      "level": "advanced",
+      "restart_required": false,
+      "secret": false,
+      "section": "monitor",
+      "type": "int"
+    },
+    {
+      "choices": null,
+      "constraints": {
+        "ge": 512
+      },
+      "default": 8192,
+      "description": "The least context per slot drop_context may leave.",
+      "env": "SF_MONITOR__MIN_CTX_PER_SLOT",
+      "key": "monitor.min_ctx_per_slot",
+      "label": "Min ctx per slot",
+      "level": "advanced",
+      "restart_required": false,
+      "secret": false,
+      "section": "monitor",
+      "type": "int"
+    },
+    {
+      "choices": null,
+      "constraints": {
+        "ge": 1,
+        "le": 10000
+      },
+      "default": 48,
+      "description": "Reports kept in memory per monitored model.",
+      "env": "SF_MONITOR__HISTORY",
+      "key": "monitor.history",
+      "label": "History",
+      "level": "advanced",
+      "restart_required": false,
+      "secret": false,
+      "section": "monitor",
+      "type": "int"
+    },
+    {
+      "choices": null,
+      "constraints": {},
+      "default": true,
+      "description": "Append every check to <data_dir>/logs/monitor.jsonl.",
+      "env": "SF_MONITOR__REPORT_FILE",
+      "key": "monitor.report_file",
+      "label": "Report file",
+      "level": "advanced",
+      "restart_required": false,
+      "secret": false,
+      "section": "monitor",
+      "type": "bool"
     },
     {
       "choices": null,

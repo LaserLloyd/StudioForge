@@ -60,6 +60,8 @@ from studioforge.core.model_gate import (
     parse_min_params,
     parse_tags,
 )
+from studioforge.core.monitor import FixAction, MonitorSpec
+from studioforge.core.monitor import parse_spec as parse_monitor_spec
 from studioforge.core.parallel_bench import (
     DEFAULT_MAX_TOKENS as PARALLEL_MAX_TOKENS,
 )
@@ -241,6 +243,8 @@ async def health(request: Request) -> dict[str, Any]:
         "loaded_models": [i.model_id for i in state.supervisor.list()],
         "busy": state.manager.busy_snapshot(),
         "draining": state.manager.draining,
+        # Monitored runs whose last check raised an issue (D95); in memory only.
+        "monitor_issues": _monitor_issues(state.manager),
     }
 
 
@@ -396,6 +400,9 @@ def _attach_child_metrics(state: Any, data: dict[str, Any]) -> None:
             gauges.get(throughput.METRIC_BUSY_SLOTS) if gauges else None
         )
         entry["metrics_sampled_at"] = gauges.get("sampled_at") if gauges else None
+        # The live monitor's last word on this run (D95), when it is monitored.
+        watched = state.manager.monitor.get(entry.get("model_id") or "")
+        entry["monitor"] = watched.summary() if watched is not None else None
         # Is this child's prompt cache WORKING -- as opposed to configured,
         # which `effective` on the same row answers (D54). Lifetime totals
         # from the child's own counters; null until the first scrape and on
@@ -1491,6 +1498,15 @@ async def load_model(
         ),
     ),
     lease_id_query: str | None = Query(None, alias="lease_id", include_in_schema=False),
+    monitor: bool | MonitorSpec | list[FixAction] | None = Body(
+        None,
+        description=(
+            "Opt this run into the live monitor (D95): true for checks and reports only, "
+            "a list of fixes it may apply on its own (drop_slots, drop_context, "
+            "add_devices), or an object {interval_s, fixes, min_gen_tps, min_slots, "
+            "min_ctx_per_slot}. Off unless sent; false turns it off."
+        ),
+    ),
 ) -> dict[str, Any]:
     """Load one model, optionally onto named GPUs.
 
@@ -1561,8 +1577,140 @@ async def load_model(
         priority=priority,
         lease_id=lease,
         caller=caller,
+        monitor=monitor,
     )
-    return instance.model_dump(mode="json")
+    body = instance.model_dump(mode="json")
+    watched = state.manager.monitor.get(instance.model_id)
+    if watched is not None:
+        body["monitor"] = watched.summary()
+    return body
+
+
+# ---------------------------------------------------------------------------
+# Live run monitor (D95)
+# ---------------------------------------------------------------------------
+
+
+def _monitor_target(state: Any, request: Request, model_id: str) -> str:
+    """The serving id a monitor route means, ownership-checked like a load.
+
+    A base id resolves to the caller's own instance the way an unload does; a
+    leased model needs its lease's holder or an admin to change its monitor.
+    """
+    caller = request_caller(state, request)
+    targeter = getattr(state.manager, "unload_target", None)
+    target = targeter(model_id, caller) if targeter is not None else model_id
+    lease = state.manager.leases.for_model(target)
+    if lease is not None and request.method != "GET":
+        _require_lease_owner(state, request, lease.id)
+    return target
+
+
+@router.get("/monitor")
+async def monitor_list(request: Request) -> dict[str, Any]:
+    """Every monitored run: its last check, issues, speed and verdict (D95).
+
+    ``monitors`` holds one summary per model being monitored now; ``finished``
+    the last runs that were unloaded (or switched off) while monitored, with
+    their final report and any fixes applied -- the record of what each
+    configuration really used and how fast it ran.
+    """
+    state = _state(request)
+    runner = state.manager.monitor
+    return {
+        "enabled": bool(state.config.monitor.enabled),
+        "interval_s": int(state.config.monitor.interval_s),
+        "monitors": [s.summary() for s in runner.states.values()],
+        "finished": list(runner.finished),
+    }
+
+
+@router.get("/models/{model_id:path}/monitor")
+async def monitor_get(model_id: str, request: Request) -> dict[str, Any]:
+    """One monitored run in full: spec, last report, issues, fixes and history (D95).
+
+    The report compares the plan with what the child really holds, per card
+    (``verdict``: ``ok`` / ``planner_under`` / ``planner_over``), says how many
+    more slots or how much more context the free memory would hold
+    (``could_add_slots``, ``could_raise_ctx_per_slot_to``), and gives the live
+    speed: ``throughput.aggregate_tps`` is every stream together per wall-clock
+    second, ``per_stream_tps`` what one request sees. 404 ``monitor_off`` when
+    the model is not being monitored.
+    """
+    state = _state(request)
+    target = _monitor_target(state, request, model_id)
+    watched = state.manager.monitor.get(target)
+    if watched is None:
+        raise StudioForgeError(
+            f"'{target}' is not being monitored; load it with monitor, or PUT this route",
+            code="monitor_off",
+            status_code=404,
+        )
+    return watched.view()
+
+
+@router.put("/models/{model_id:path}/monitor")
+async def monitor_put(
+    model_id: str, request: Request, spec: MonitorSpec = Body(...)
+) -> dict[str, Any]:
+    """Start monitoring a loaded model, or change what its monitor may do (D95).
+
+    The body is the same object a load's ``monitor`` takes. ``fixes`` names the
+    actions the monitor may take **on its own** when the run is over-burdened
+    (a card out of headroom: at once; generation collapsed: after
+    ``monitor.strikes_to_fix`` checks): ``drop_slots``, ``drop_context``,
+    ``add_devices``. A fix reloads the model and cuts its in-flight requests.
+    ``{"enabled": false}`` turns monitoring off. 409 ``model_not_loaded`` when
+    the model is not loaded.
+    """
+    state = _state(request)
+    manager = state.manager
+    target = _monitor_target(state, request, model_id)
+    if not spec.enabled:
+        manager.monitor.disable(target)
+        return {"model_id": target, "enabled": False}
+    if not state.config.monitor.enabled:
+        raise BadRequestError(
+            "the live monitor is switched off on this server (monitor.enabled: false)",
+            param="enabled",
+        )
+    instance = manager.supervisor.get(target)
+    if instance is None:
+        raise StudioForgeError(
+            f"'{target}' is not loaded", code="model_not_loaded", status_code=404
+        )
+    parsed = parse_monitor_spec(spec)
+    assert parsed is not None
+    return manager.monitor.enable(target, parsed).view()
+
+
+@router.delete("/models/{model_id:path}/monitor")
+async def monitor_delete(model_id: str, request: Request) -> dict[str, Any]:
+    """Stop monitoring a model. Its final summary moves to ``GET /api/monitor``'s ``finished``."""
+    state = _state(request)
+    target = _monitor_target(state, request, model_id)
+    return {"model_id": target, "was_enabled": state.manager.monitor.disable(target)}
+
+
+@router.post("/models/{model_id:path}/monitor/check")
+async def monitor_check(
+    model_id: str,
+    request: Request,
+    allow_fix: bool = Body(False, embed=True),
+) -> dict[str, Any]:
+    """Run one check now and return it (report, issues, any fix) (D95).
+
+    The live speed needs two ``/slots`` samples, so the first check of a run
+    reports memory only. ``allow_fix`` (default false) lets this check apply an
+    enabled fix too, as the scheduled check would.
+    """
+    state = _state(request)
+    target = _monitor_target(state, request, model_id)
+    if state.manager.monitor.get(target) is None:
+        raise StudioForgeError(
+            f"'{target}' is not being monitored", code="monitor_off", status_code=404
+        )
+    return await state.manager.monitor.check(target, allow_fix=allow_fix)
 
 
 def request_caller(state: Any, request: Request, lease_ids: Any = ()) -> Caller:
@@ -2978,7 +3126,7 @@ async def openclaw_setup(request: Request) -> JSONResponse:
                 "New model: search_models -> repo_details(repo_id) -> download_model.",
                 "VRAM missing: server_status names every holder; reclaim_orphan_engines "
                 "(watchdog) kills leaked engine processes and nothing else.",
-                "`sfctl mcp` merges the app's 31 management tools with the "
+                "`sfctl mcp` merges the app's 33 management tools with the "
                 "watchdog's 10 recovery tools into one stdio tool list (41).",
             ],
         }
@@ -3946,3 +4094,9 @@ async def list_parallel_observations(
     # the table (or a test's db=None) instead of a 500.
     rows = await asyncio.to_thread(state.manager.parallel_observations, record.id, limit=limit)
     return {"model_id": record.id, "observations": rows}
+
+
+def _monitor_issues(manager: Any) -> int:
+    """Monitored runs with an open issue (D95); 0 for a manager without a monitor."""
+    runner = getattr(manager, "monitor", None)
+    return int(runner.issue_count()) if runner is not None else 0

@@ -74,6 +74,9 @@ from studioforge.core.leases import (
     vacate_url_targets_self,
     validate_vacate_url,
 )
+from studioforge.core.monitor import MonitorSpec
+from studioforge.core.monitor import parse_spec as parse_monitor_spec
+from studioforge.core.monitor_runner import MonitorRunner
 from studioforge.core.planner import (
     BUSY_RETRY_AFTER_S,
     OBSERVATION_NOTE_PER_PID_DEVICE,
@@ -817,6 +820,8 @@ class ModelManager:
         #: lives on the app state, which this object cannot reach.
         self.benchmarker: Any = None
         self._ttl_task: asyncio.Task[None] | None = None
+        #: The live run monitor (D95): per-model state for the runs that opted in.
+        self.monitor = MonitorRunner(self)
         self._autoload_task: asyncio.Task[None] | None = None
         #: The reconcile pass keeping pinned models resident (D41). Spawned by
         #: the TTL loop so a multi-minute cold load never stalls the sweeper,
@@ -963,6 +968,7 @@ class ModelManager:
                 await self._restore_task
             self._restore_task = None
         self._restore_entries.clear()
+        await self.monitor.stop()
 
         deadline = time.time() + (
             drain_timeout_s if drain_timeout_s is not None else self.config.server.drain_timeout_s
@@ -1745,8 +1751,15 @@ class ModelManager:
         kv_unified: bool = False,
         lease_id: str | None = None,
         caller: Caller | None = None,
+        monitor: Any = None,
     ) -> InstanceInfo:
         """Explicit load (GUI/CLI/MCP); every argument is :meth:`_load_body`'s.
+
+        ``monitor`` (D95) opts this run into the live monitor: ``True`` for
+        checks and reports only, or a :class:`~studioforge.core.monitor.MonitorSpec`
+        (``{"fixes": ["drop_slots"], ...}``) to let it act on its own. ``None``
+        (the default) leaves any monitoring already on the model as it is;
+        ``False`` turns it off.
 
         ``caller`` (D91) is who asked, for the routes that know: a base id from
         a caller holding its own instance of the model loads that instance; a
@@ -1758,6 +1771,7 @@ class ModelManager:
         its stored spec (:meth:`_load_instance`). ``None`` (in-process callers)
         changes nothing.
         """
+        monitor_spec = self._monitor_spec(monitor)
         created: str | None = None
         shaped = any(
             value is not None
@@ -1810,11 +1824,13 @@ class ModelManager:
             )
             if shapeless or created is not None:
                 try:
-                    return await self._load_instance(record, source=source, priority=priority)
+                    loaded = await self._load_instance(record, source=source, priority=priority)
                 except BaseException:
                     if created is not None:
                         self._drop_instance(created, record.lease_id)
                     raise
+                self._apply_monitor(loaded, monitor, monitor_spec)
+                return loaded
         instance = await self._load_body(
             name,
             ctx_size=ctx_size,
@@ -1836,7 +1852,32 @@ class ModelManager:
         )
         if ephemeral:
             await self._settle_instance_load(instance, caller=caller, in_process_is_owner=False)
+        self._apply_monitor(instance, monitor, monitor_spec)
         return instance
+
+    def _monitor_spec(self, monitor: Any) -> MonitorSpec | None:
+        """Validate a load's ``monitor`` before anything loads (a 400, never a
+        half-done load), and refuse it while ``monitor.enabled`` is off."""
+        if monitor is None or monitor is False:
+            return None
+        try:
+            spec = parse_monitor_spec(monitor)
+        except (ValueError, TypeError) as exc:
+            raise BadRequestError(f"invalid monitor: {exc}", param="monitor") from exc
+        if spec is not None and not self.config.monitor.enabled:
+            raise BadRequestError(
+                "the live monitor is switched off on this server (monitor.enabled: false)",
+                param="monitor",
+            )
+        return spec
+
+    def _apply_monitor(
+        self, instance: InstanceInfo, monitor: Any, spec: MonitorSpec | None
+    ) -> None:
+        if spec is not None:
+            self.monitor.enable(instance.model_id, spec)
+        elif monitor is False:
+            self.monitor.disable(instance.model_id)
 
     async def _settle_instance_load(
         self, instance: InstanceInfo, *, caller: Caller | None, in_process_is_owner: bool
@@ -8118,6 +8159,7 @@ class ModelManager:
             await self._sweep_step("reconcile_pinned", self._maybe_reconcile_pinned)
             await self._sweep_step("rebalance", self._maybe_rebalance)
             await self._sweep_step("sample_throughput", self._sample_throughput)
+            await self._sweep_step("monitor", self.monitor.tick)
 
     async def _sweep_step(self, name: str, step: Callable[[], Any]) -> None:
         """Run one sweep step; a failure is logged with its traceback and skipped."""

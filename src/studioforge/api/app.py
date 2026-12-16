@@ -1146,6 +1146,8 @@ def create_app(
             # is non-zero.
             "busy": app.state.manager.busy_snapshot(),
             "draining": app.state.manager.draining,
+            # Monitored runs whose last check raised an issue (D95). In memory.
+            "monitor_issues": _monitor_issues(app.state.manager),
             # "secondary" means another process owns this data directory, so
             # this one runs no background work: downloads do not resume, models
             # are not evicted on TTL and nothing is auto-loaded. A poller that
@@ -1358,3 +1360,9 @@ def _install_error_handlers(app: FastAPI) -> None:
             },
             500,
         )
+
+
+def _monitor_issues(manager: Any) -> int:
+    """Monitored runs with an open issue (D95); 0 for a manager without a monitor."""
+    runner = getattr(manager, "monitor", None)
+    return int(runner.issue_count()) if runner is not None else 0

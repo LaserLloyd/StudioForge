@@ -13,6 +13,17 @@ the build implements, and the `build` field on `/health` names the exact commit.
 
 ### Added
 
+- **Live run monitor (D95), opt-in per load.** `monitor` on a load (`true`, a list of fixes, or an
+  object), or `PUT /api/models/{id}/monitor` on a loaded model. Every 5 minutes it reports the live
+  total tok/s over all streams and per stream (from `/slots`), VRAM per card against the plan with a
+  verdict on the planner for the architecture, how many more slots or how much more context would
+  fit, and issues (a full card, an overrun, a lopsided split, collapsed generation, a restart).
+  `drop_slots` / `drop_context` / `add_devices` fix an over-burdened run on their own, each only when
+  named. `GET /api/monitor`, `GET /api/models/{id}/monitor`, MCP `monitor_status` / `set_monitor`,
+  `monitor_issues` on `/health`, every check in `logs/monitor.jsonl`.
+- **Looped models split correctly (D95).** `inkling2_loop` models put every layer on the first card
+  under a 50/50 split (llama.cpp splits against the unrolled layer count); the loop now runs whole on
+  one card, measured +69% single-stream and +34% at 3 streams over an even split.
 - **GPU vs host bytes per model (D94).** `GET /api/models` rows and the plan answer carry
   `gpu_bytes` / `cpu_bytes`, so a client sizes placement from what reaches the GPUs instead of the
   file size (the n-gram lookup table of a Qwen4-35B-A3B is 20 GiB of host memory). Capability

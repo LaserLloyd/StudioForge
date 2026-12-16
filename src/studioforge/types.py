@@ -927,6 +927,13 @@ class LoadPlan(BaseModel):
     model_id: str
     devices: list[int]
     tensor_split: list[float] | None = None
+    #: What ``tensor_split``'s fractions are over (D95). ``"layers"`` (every
+    #: plan before D95, and every non-looped model): each card's share of the
+    #: model, translated at launch by ``planner.engine_tensor_split``.
+    #: ``"engine"``: already llama.cpp's own fractions over the unrolled layers
+    #: -- a looped model placed with the whole loop on one card -- and passed
+    #: verbatim.
+    tensor_split_space: Literal["layers", "engine"] = "layers"
     split_mode: SplitMode = "layer"
     main_gpu: int = 0
     ctx_size: int = 8192

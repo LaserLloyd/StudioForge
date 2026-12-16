@@ -986,6 +986,148 @@ def resident_weight_bytes(record: Any) -> dict[str, int]:
     return {"gpu_bytes": gpu, "cpu_bytes": size - gpu}
 
 
+def unrolled_layer_count(meta: Any) -> int:
+    """How many layers llama.cpp deals out to devices: ``n_layer`` unrolled (D95).
+
+    A looped stack (``inkling2_loop``) runs layers ``loop_start..loop_end``
+    (inclusive) ``loop_count`` times, and llama.cpp splits layers across
+    devices against that unrolled count, not against ``block_count``. For every
+    other model this is ``n_layer``.
+    """
+    n_layer = int(getattr(meta, "n_layer", 0) or 0)
+    extra = getattr(meta, "extra", None)
+    if n_layer <= 0 or not isinstance(extra, Mapping):
+        return n_layer
+    try:
+        start = int(extra.get("loop_start"))  # type: ignore[arg-type]
+        end = int(extra.get("loop_end"))  # type: ignore[arg-type]
+        count = int(extra.get("loop_count"))  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return n_layer
+    if count <= 1 or not 0 <= start <= end < n_layer:
+        return n_layer
+    return n_layer + (end - start + 1) * (count - 1)
+
+
+def engine_tensor_split(
+    meta: Any,
+    split: Sequence[float],
+    *,
+    weights_bytes: int = 0,
+    kv_bytes: int = 0,
+) -> list[float]:
+    """``--tensor-split`` that lands a plan's split where the plan put it (D95).
+
+    The plan's fractions are each card's share of the model. llama.cpp assigns
+    layer ``il`` to the device whose cumulative fraction first exceeds
+    ``il / n_unrolled``. For a looped stack (more unrolled layers than real
+    ones) that means two things, both measured with llama-fit-params (b13342,
+    Inkling-2-Mini-26B Q8_0, 24 real / 50 unrolled layers, 2026-12-16):
+
+    * the WEIGHTS of real layer ``il`` go to the card owning index ``il``: a
+      0.5,0.5 split put all 24 real layers on the first card (25.0 GiB) and the
+      output layer alone on the second -- 98% full on one 5090, 4 GiB on the
+      other, ~14 tok/s a stream;
+    * the KV CACHE of unrolled layer ``v`` goes to the card owning ``v``: the
+      repeats (``v >= n_layer``) all land on the last card, 3x the first
+      card's cache at a weights-balanced split.
+
+    So each boundary is placed where the cumulative weights + cache reach the
+    card's share: ``weights/n_layer`` per real index below ``n_layer``,
+    ``kv/n_unrolled`` per unrolled index everywhere. Without byte figures the
+    cache is ignored (weights-only rescale). Unchanged for every non-looped
+    model.
+    """
+    fractions = [max(0.0, float(f)) for f in split]
+    total = sum(fractions)
+    n_layer = int(getattr(meta, "n_layer", 0) or 0) if meta is not None else 0
+    unrolled = unrolled_layer_count(meta) if meta is not None else 0
+    if len(fractions) < 2 or total <= 0 or n_layer <= 0 or unrolled <= n_layer:
+        return list(split)
+    w = max(0, int(weights_bytes)) / n_layer if weights_bytes > 0 else 1.0
+    k = max(0, int(kv_bytes)) / unrolled
+    whole = w * n_layer + k * unrolled
+    bounds: list[float] = []
+    cum = 0.0
+    for f in fractions[:-1]:
+        cum += f / total * whole
+        if cum <= (w + k) * n_layer:
+            x = cum / (w + k)
+        else:
+            x = n_layer + ((cum - (w + k) * n_layer) / k if k > 0 else 0.0)
+        bounds.append(min(float(unrolled), x) / unrolled)
+    out: list[float] = []
+    prev = 0.0
+    for bound in bounds:
+        out.append(max(0.0, bound - prev))
+        prev = max(prev, bound)
+    out.append(max(0.0, 1.0 - prev))
+    return [round(f, 4) for f in out]
+
+
+def loop_contained_split(
+    meta: Any,
+    devices: Sequence[int],
+    capacities: Mapping[int, int],
+    estimate: Any,
+) -> tuple[list[float], dict[int, int]] | None:
+    """The fastest layer split for a looped stack, or ``None`` if it does not fit (D95).
+
+    Every layer boundary that falls inside (or after) the loop makes each
+    repeat cross cards: the repeats' KV and compute live on the card owning
+    their *unrolled* index, their weights on the card owning the real layer.
+    Measured on the 3090 pair (Inkling-2-Mini-26B Q8_0, llama-batched-bench,
+    b13342, 2026-12-16), decode tok/s at 1 / 3 / 6 streams:
+
+    * boundary at the loop start (prefix on the first card, the loop and all
+      after it on the last): **39.6 / 71.3 / 89.5**, prompt 1163 tok/s at 3;
+    * an even split (boundary mid-loop): 23.4 / 53.4 / 79.4;
+    * the loop on the first card, the repeats' cache on the second: 14.9 /
+      29.0 / 70.9, and pipeline parallelism no longer fit.
+
+    So the layers before ``loop_start`` go to the leading cards (in proportion
+    to their capacity) and everything from the loop on -- its repeats' cache
+    and the output layer included -- to the last card, when that fits. Each
+    card also carries an equal share of the non-weight, non-KV terms (compute
+    buffers, CUDA context). Returns llama.cpp's own fractions (over the
+    unrolled layers) and the bytes per card.
+    """
+    n_layer = int(getattr(meta, "n_layer", 0) or 0)
+    unrolled = unrolled_layer_count(meta)
+    extra = getattr(meta, "extra", None)
+    if len(devices) < 2 or n_layer <= 0 or unrolled <= n_layer or not isinstance(extra, Mapping):
+        return None
+    start = int(extra.get("loop_start") or 0)
+    if start <= 0:
+        return None
+    weights = int(getattr(estimate, "weights_bytes", 0) or 0)
+    kv = int(getattr(estimate, "kv_bytes", 0) or 0)
+    total = int(getattr(estimate, "total_bytes", 0) or 0)
+    if weights <= 0 or total <= 0:
+        return None
+    out_bytes = min(output_layer_bytes(meta), weights)
+    per_layer = (weights - out_bytes) / n_layer
+    overhead = max(0, total - weights - kv) / len(devices)
+    lead, last = list(devices[:-1]), devices[-1]
+    prefix = per_layer * start + kv * start / unrolled
+    lead_cap = sum(max(0, int(capacities.get(d, 0))) for d in lead)
+    if lead_cap <= 0:
+        return None
+    per_gpu: dict[int, int] = {}
+    fractions: list[float] = []
+    for dev in lead:
+        share = max(0, int(capacities.get(dev, 0))) / lead_cap
+        per_gpu[dev] = int(prefix * share + overhead)
+        fractions.append(start / unrolled * share)
+    per_gpu[last] = int(
+        per_layer * (n_layer - start) + out_bytes + kv * (unrolled - start) / unrolled + overhead
+    )
+    fractions.append(1.0 - sum(fractions))
+    if any(per_gpu[d] > int(capacities.get(d, 0)) for d in devices):
+        return None
+    return [round(f, 4) for f in fractions], per_gpu
+
+
 def compute_basis_bytes(meta: Any, weights_bytes: int) -> int:
     """The weight bytes the compute term is a fraction of (D71).
 
@@ -3658,6 +3800,27 @@ class Planner:
                 ],
                 **shared,
             )
+
+        # A looped stack (D95) runs fastest with the whole loop on one card.
+        if self._split_mode_for(record) == "layer":
+            looped = loop_contained_split(record.meta, devices, capacities, estimate)
+            if looped is not None:
+                fractions, loop_per_gpu = looped
+                return LoadPlan(
+                    devices=list(devices),
+                    tensor_split=fractions,
+                    tensor_split_space="engine",
+                    split_mode="layer",
+                    main_gpu=devices[0],
+                    per_gpu_bytes=loop_per_gpu,
+                    notes=[
+                        "looped model: the loop and everything after it on "
+                        f"CUDA{devices[-1]}, the layers before it on "
+                        f"CUDA{list(devices[:-1])} (no cross-card hop per repeat, D95)",
+                        *obs_notes,
+                    ],
+                    **shared,
+                )
 
         # Proportional split by usable capacity. Every device must actually be
         # able to hold its share, otherwise the split is not viable even though

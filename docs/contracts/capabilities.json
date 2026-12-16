@@ -1192,6 +1192,86 @@
     {
       "api": {
         "method": "POST",
+        "path": "/api/models/{model_id}/monitor/check"
+      },
+      "cli": null,
+      "description": "Run one monitor check now (D95).",
+      "id": "monitor.check",
+      "mcp": {
+        "server": "gateway",
+        "tool": "monitor_status"
+      },
+      "notes": "MCP: monitor_status(model_id, check_now=true); never applies a fix.",
+      "panel": null,
+      "sfctl": null
+    },
+    {
+      "api": {
+        "method": "GET",
+        "path": "/api/models/{model_id}/monitor"
+      },
+      "cli": null,
+      "description": "One monitored run in full: report, issues, fixes, history (D95).",
+      "id": "monitor.get",
+      "mcp": {
+        "server": "gateway",
+        "tool": "monitor_status"
+      },
+      "notes": "",
+      "panel": null,
+      "sfctl": null
+    },
+    {
+      "api": {
+        "method": "GET",
+        "path": "/api/monitor"
+      },
+      "cli": null,
+      "description": "Monitored runs: live tok/s, VRAM vs plan, issues, verdicts, finished runs (D95).",
+      "id": "monitor.list",
+      "mcp": {
+        "server": "gateway",
+        "tool": "monitor_status"
+      },
+      "notes": "",
+      "panel": null,
+      "sfctl": null
+    },
+    {
+      "api": {
+        "method": "PUT",
+        "path": "/api/models/{model_id}/monitor"
+      },
+      "cli": null,
+      "description": "Start, re-spec (auto-fixes) or stop the live monitor on a loaded model (D95).",
+      "id": "monitor.set",
+      "mcp": {
+        "server": "gateway",
+        "tool": "set_monitor"
+      },
+      "notes": "",
+      "panel": null,
+      "sfctl": null
+    },
+    {
+      "api": {
+        "method": "DELETE",
+        "path": "/api/models/{model_id}/monitor"
+      },
+      "cli": null,
+      "description": "Stop monitoring a model (D95).",
+      "id": "monitor.stop",
+      "mcp": {
+        "server": "gateway",
+        "tool": "set_monitor"
+      },
+      "notes": "MCP: set_monitor(enabled=false).",
+      "panel": null,
+      "sfctl": null
+    },
+    {
+      "api": {
+        "method": "POST",
         "path": "/apply-template"
       },
       "cli": null,

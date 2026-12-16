@@ -77,7 +77,12 @@ from studioforge.core.engine import (
 from studioforge.core.gguf import is_mtp_draft
 from studioforge.core.gpu import llama_device_name
 from studioforge.core.harmony import effective_reasoning_format, record_uses_harmony
-from studioforge.core.planner import attention_kind, effective_ubatch, is_moe
+from studioforge.core.planner import (
+    attention_kind,
+    effective_ubatch,
+    engine_tensor_split,
+    is_moe,
+)
 from studioforge.errors import ModelLoadError, ModelUnloadError
 from studioforge.logging import get_logger
 from studioforge.types import (
@@ -1835,7 +1840,7 @@ class Supervisor:
             str(plan.parallel),
         ]
 
-        argv += self._placement_args(plan, decided)
+        argv += self._placement_args(plan, decided, meta=record.meta)
         argv += ["--cache-type-k", plan.kv_cache_type, "--cache-type-v", plan.kv_cache_type_v]
         # b10425: --flash-attn takes a value (on|off|auto), it is not a switch.
         argv += ["--flash-attn", plan.flash_attn]
@@ -1941,7 +1946,9 @@ class Supervisor:
         """
         return llama_device_name(getattr(self._probe, "backend", None), index)
 
-    def _placement_args(self, plan: LoadPlan, decided: ResolvedFeatures) -> list[str]:
+    def _placement_args(
+        self, plan: LoadPlan, decided: ResolvedFeatures, *, meta: Any = None
+    ) -> list[str]:
         """Device selection, split mode and main GPU.
 
         ``--main-gpu`` indexes the *filtered* device list produced by
@@ -1960,7 +1967,19 @@ class Supervisor:
 
         args = ["--device", device_arg]
         if plan.tensor_split:
-            args += ["--tensor-split", ",".join(_fmt_float(v) for v in plan.tensor_split)]
+            # The plan's split is over the model's real layers; a looped stack
+            # is dealt out by llama.cpp over its unrolled layers (D95).
+            split = (
+                list(plan.tensor_split)
+                if plan.tensor_split_space == "engine"
+                else engine_tensor_split(
+                    meta,
+                    plan.tensor_split,
+                    weights_bytes=plan.estimate.weights_bytes,
+                    kv_bytes=plan.estimate.kv_bytes,
+                )
+            )
+            args += ["--tensor-split", ",".join(_fmt_float(v) for v in split)]
         args += ["--split-mode", decided.split_mode]
         # --main-gpu is only read for split modes 'none' and 'row', but passing
         # it under tensor mode is harmless and keeps the argv shape stable.

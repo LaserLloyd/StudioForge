@@ -76,7 +76,7 @@ FEATURE_NOTES: dict[str, str] = {
 #: on instead. **Bump it in the same commit that appends a decision**:
 #: ``tests/unit/test_capabilities_implemented.py`` reads the headings of
 #: ``DECISIONS.md`` and fails until the two agree.
-LATEST_DECISION = 94
+LATEST_DECISION = 95
 
 #: Every decision number this build includes, ``"D1"`` .. ``"D<LATEST_DECISION>"``.
 IMPLEMENTED_DECISIONS: tuple[str, ...] = tuple(f"D{n}" for n in range(1, LATEST_DECISION + 1))
@@ -244,6 +244,14 @@ SERVER_FEATURES: dict[str, str] = {
     "models_key_scope": "D93",
     # GET /api/models rows and the plan answer carry gpu_bytes / cpu_bytes.
     "resident_weight_bytes": "D94",
+    # The opt-in live run monitor: load arg `monitor`, /api/monitor,
+    # /api/models/{id}/monitor (GET/PUT/DELETE, POST .../check), MCP
+    # monitor_status / set_monitor, status rows' `monitor`, /health
+    # `monitor_issues`.
+    "live_monitor": "D95",
+    # Looped stacks (inkling2_loop): --tensor-split rescaled to the unrolled
+    # layer count, and the loop kept on one card when it fits.
+    "loop_aware_split": "D95",
 }
 
 

@@ -252,6 +252,35 @@ planner:
       mode: prefer
   excluded_devices: []
   reserved_mb: {}
+# The live run monitor (D95). A load is monitored only when it asks
+# ("monitor": true, a list of fixes, or an object) or someone PUTs
+# /api/models/{id}/monitor; this section sets the defaults and the switch.
+monitor:
+  # Master switch: off refuses every monitor request.
+  enabled: true
+  # Seconds between two checks of one monitored model.
+  interval_s: 300
+  # Per-stream tok/s below this is slow generation.
+  min_gen_tps: 5.0
+  # Per-stream speed under this fraction of the run's own baseline is slow too.
+  slow_fraction: 0.4
+  # A card of the placement with less free memory than this (MiB) is full.
+  min_free_mb: 768
+  # Checks in a row with slow generation before an enabled fix runs; a card out
+  # of headroom acts on the first check.
+  strikes_to_fix: 2
+  # Seconds after a fix before another may run on the same model.
+  fix_cooldown_s: 600
+  # Fixes one monitored load may apply before it only reports.
+  max_fixes: 3
+  # The fewest slots drop_slots may leave.
+  min_slots: 1
+  # The least context per slot drop_context may leave.
+  min_ctx_per_slot: 8192
+  # Reports kept in memory per monitored model.
+  history: 48
+  # Append every check to <data_dir>/logs/monitor.jsonl.
+  report_file: true
 gateway:
   child_port_start: 18100
   child_port_end: 18200

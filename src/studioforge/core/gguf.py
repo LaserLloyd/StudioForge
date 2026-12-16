@@ -97,7 +97,11 @@ GGUF_MAGIC_SWAPPED: Final = b"FUGG"  # big-endian writers emit the magic reverse
 #:         ``attention.sliding_window`` and whose layer pattern llama.cpp sets
 #:         in code (gpt-oss: every other layer), so the planner stops charging
 #:         its window layers full context (D82).
-META_FORMAT_VERSION: Final = 8
+#: 8 -> 9: loop_start / loop_end / loop_count -- a looped stack
+#:         (``inkling2_loop``) whose repeated layers llama.cpp counts when it
+#:         deals layers out to devices, so ``--tensor-split`` has to be
+#:         rescaled for the split to land where the plan put it (D95).
+META_FORMAT_VERSION: Final = 9
 
 #: Architectures whose sliding-window layer pattern llama.cpp hard-codes
 #: rather than reads (``load_swa_pattern(ml, n_pattern, dense_first)`` in the
@@ -1688,6 +1692,23 @@ def meta_from_gguf(
     # placed a 27B on four GPUs and forced a q4_0 cache on the 122B at 262k.
     # ``time_step_rank`` sizes weights rather than state and is captured only so
     # the catalog can describe the model.
+    # A looped stack (inkling2_loop, D95): layers loop.start..loop.end
+    # (inclusive) run loop.count times. llama.cpp deals layers out to devices
+    # against the unrolled count, so the launch rescales --tensor-split.
+    loop_count = _as_int(kv.get(f"{prefix}loop.count"))
+    loop_start = _as_int(kv.get(f"{prefix}loop.start"))
+    loop_end = _as_int(kv.get(f"{prefix}loop.end"))
+    if (
+        loop_count is not None
+        and loop_count > 1
+        and loop_start is not None
+        and loop_end is not None
+        and 0 <= loop_start <= loop_end
+    ):
+        extra["loop_start"] = int(loop_start)
+        extra["loop_end"] = int(loop_end)
+        extra["loop_count"] = int(loop_count)
+
     interval = _as_int(kv.get(f"{prefix}full_attention_interval"))
     if interval:
         extra["full_attention_interval"] = int(interval)

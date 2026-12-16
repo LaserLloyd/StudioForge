@@ -532,6 +532,15 @@ _ENTRIES: tuple[ErrorEntry, ...] = (
         "these once the lease ends), or lease other devices.",
     ),
     _e(
+        "monitor_off",
+        404,
+        _INVALID,
+        "That model is not being monitored by the live run monitor.",
+        "Load it with monitor (true, a list of fixes, or an object), or start monitoring "
+        "the loaded model with PUT /api/models/{id}/monitor. GET /api/monitor lists the "
+        "monitored runs.",
+    ),
+    _e(
         "lease_not_found",
         404,
         _INVALID,
