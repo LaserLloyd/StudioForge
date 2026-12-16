@@ -8536,6 +8536,15 @@ generation reads as zero there for its whole length.
    `<data_dir>/logs/monitor.jsonl` for tuning future runs. Capabilities `live_monitor`,
    `loop_aware_split`.
 
+**Amendment (same day, after deploy).** The loop-contained placement OOM'd live on the 5090 pair:
+Inkling-2-Mini Q8_0 at 3 x 89960 with q8_0 KV, ts 0.12/0.88, asked for a 6.4 GiB (pipeline-parallel)
+then 4.8 GiB compute buffer on the last card, where `llama-fit-params` predicts about 1 GiB; the 3090
+bench never saw it because it ran short contexts. It is now opt-in
+(`planner.loop_contained_split`, default false). Looped models get the weights+cache balanced
+engine-space split by default, which leaves every card below what the old all-on-one-card
+placement already held (21.9/50.7/82.6 tok/s at 1/3/6 streams on the 3090 pair, against 14.9/29.0/70.9
+for the unrolled-index split). Turn it on once the last card's compute buffer is measured and budgeted.
+
 **Files.** `core/monitor.py`, `core/monitor_runner.py`, `core/planner.py`
 (`unrolled_layer_count`, `engine_tensor_split`, `loop_contained_split`), `core/supervisor.py`,
 `core/gguf.py`, `core/manager.py`, `api/mgmt_routes.py`, `api/app.py`, `mcp/management.py`,

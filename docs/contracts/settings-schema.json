@@ -1,5 +1,5 @@
 {
-  "count": 135,
+  "count": 136,
   "env_nested_delimiter": "__",
   "env_prefix": "SF_",
   "levels": [
@@ -1203,6 +1203,20 @@
       "env": "SF_PLANNER__PREFER_SINGLE_GPU",
       "key": "planner.prefer_single_gpu",
       "label": "Prefer single GPU",
+      "level": "advanced",
+      "restart_required": false,
+      "secret": false,
+      "section": "planner",
+      "type": "bool"
+    },
+    {
+      "choices": null,
+      "constraints": {},
+      "default": false,
+      "description": "Looped stacks (inkling2_loop): put the whole loop on the last card (D95). Faster when it fits, but its long-context compute buffer is not yet estimated well, so off by default (looped models get a balanced split).",
+      "env": "SF_PLANNER__LOOP_CONTAINED_SPLIT",
+      "key": "planner.loop_contained_split",
+      "label": "Loop contained split",
       "level": "advanced",
       "restart_required": false,
       "secret": false,

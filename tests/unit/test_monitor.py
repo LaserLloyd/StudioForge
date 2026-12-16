@@ -433,3 +433,9 @@ def test_monitor_route_scopes() -> None:
     assert not is_admin_mutation("DELETE", m)
     # Deleting the model itself is still an admin box change.
     assert is_admin_mutation("DELETE", "/api/models/org/repo/file-Q8_0")
+
+
+def test_loop_contained_split_is_opt_in() -> None:
+    from studioforge.config import PlannerConfig
+
+    assert PlannerConfig().loop_contained_split is False

@@ -230,6 +230,10 @@ planner:
   image_tokens_default: 1024
   mmproj_compute_mb: 512
   prefer_single_gpu: true
+  # Looped stacks (inkling2_loop): put the whole loop on the last card (D95).
+  # Faster when it fits, but its long-context compute buffer is not yet
+  # estimated well, so off by default (looped models get a balanced split).
+  loop_contained_split: false
   mixed_generation_split: fallback
   # Trust what a configuration measured last time over what the formula
   # computes for it (D51): a clean per-device observation of the same model at

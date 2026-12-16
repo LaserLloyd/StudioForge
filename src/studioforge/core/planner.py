@@ -3801,8 +3801,11 @@ class Planner:
                 **shared,
             )
 
-        # A looped stack (D95) runs fastest with the whole loop on one card.
-        if self._split_mode_for(record) == "layer":
+        # A looped stack (D95) runs fastest with the whole loop on one card. Off by
+        # default: the last card's compute buffer at long context is far larger
+        # than the estimate (a 3x89960 Inkling load OOM'd on a 5090 at 0.12/0.88),
+        # so until that is measured the balanced engine-space split below is used.
+        if self._split_mode_for(record) == "layer" and self.config.planner.loop_contained_split:
             looped = loop_contained_split(record.meta, devices, capacities, estimate)
             if looped is not None:
                 fractions, loop_per_gpu = looped

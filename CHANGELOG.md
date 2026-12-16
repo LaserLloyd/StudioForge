@@ -22,8 +22,9 @@ the build implements, and the `build` field on `/health` names the exact commit.
   named. `GET /api/monitor`, `GET /api/models/{id}/monitor`, MCP `monitor_status` / `set_monitor`,
   `monitor_issues` on `/health`, every check in `logs/monitor.jsonl`.
 - **Looped models split correctly (D95).** `inkling2_loop` models put every layer on the first card
-  under a 50/50 split (llama.cpp splits against the unrolled layer count); the loop now runs whole on
-  one card, measured +69% single-stream and +34% at 3 streams over an even split.
+  under a 50/50 split (llama.cpp splits against the unrolled layer count); the split is now rescaled
+  so weights and cache really land where the planner put them. Running the whole loop on one card is
+  faster again but opt-in (`planner.loop_contained_split`) until its compute buffer is budgeted.
 - **GPU vs host bytes per model (D94).** `GET /api/models` rows and the plan answer carry
   `gpu_bytes` / `cpu_bytes`, so a client sizes placement from what reaches the GPUs instead of the
   file size (the n-gram lookup table of a Qwen4-35B-A3B is 20 GiB of host memory). Capability

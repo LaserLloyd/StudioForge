@@ -768,6 +768,11 @@ class PlannerConfig(BaseModel):
     image_tokens_default: PositiveInt = 1024
     mmproj_compute_mb: NonNegativeInt = 512
     prefer_single_gpu: bool = True
+    #: Put the whole loop of a looped stack (inkling2_loop) on the last card (D95).
+    #: Faster when it fits (+69% single-stream on the 3090 pair), but the last
+    #: card's compute buffer at long context is not yet estimated well, so it is
+    #: off by default and looped models get the weights+cache balanced split.
+    loop_contained_split: bool = False
     #: Whether a layer split may mix GPU generations (Blackwell with Ampere).
     #:
     #: A layer split pipelines the model across its cards, so every token pays
