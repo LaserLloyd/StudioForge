@@ -31,6 +31,10 @@ log = get_logger(__name__)
 #: Healthy per-stream samples averaged into a run's own baseline speed.
 BASELINE_SAMPLES = 3
 
+#: Fewest tokens llama.cpp must have counted (finished requests) before its
+#: lifetime average is trusted as the run's pre-monitor history (D97).
+HISTORY_MIN_TOKENS = 2000
+
 #: Finished runs (unloaded while monitored) kept for ``GET /api/monitor``.
 FINISHED_KEEP = 20
 
@@ -49,6 +53,12 @@ class MonitorState:
     restarts: int = 0
     strikes: int = 0
     baseline: list[float] = field(default_factory=list)
+    #: The run's speed before the monitor attached (D97), from the child's
+    #: lifetime ``/metrics``: ``{"per_stream_tps", "busy_slots", "tokens"}``.
+    #: Read once, from the child that was serving when monitoring began; kept
+    #: across a fix's reload (the new child's counters start at zero).
+    pre_monitor: dict[str, Any] | None = None
+    pre_monitor_read: bool = False
     checks: int = 0
     fixes: list[dict[str, Any]] = field(default_factory=list)
     exhausted: set[str] = field(default_factory=set)
@@ -79,6 +89,7 @@ class MonitorState:
             "aggregate_tps": throughput.get("aggregate_tps"),
             "per_stream_tps": throughput.get("per_stream_tps"),
             "baseline_tps": self.baseline_tps,
+            "history_tps": (self.pre_monitor or {}).get("per_stream_tps"),
             "verdict": report.get("verdict"),
             "could_add_slots": report.get("could_add_slots"),
             "fixes_applied": len([f for f in self.fixes if f.get("result") == "ok"]),
@@ -92,6 +103,7 @@ class MonitorState:
             "spec": self.spec.model_dump(),
             "started_at": self.started_at,
             "strikes": self.strikes,
+            "pre_monitor": self.pre_monitor,
             "issues": self.last_issues,
             "report": self.last_report,
             "fixes": list(self.fixes),
@@ -120,6 +132,7 @@ class MonitorRunner:
             headroom_fraction=float(self.manager.config.planner.headroom_fraction),
             min_free_bytes=int(cfg.min_free_mb) * 1024 * 1024,
             slow_fraction=float(cfg.slow_fraction),
+            history_slow_fraction=float(cfg.history_slow_fraction),
             min_gen_tps=float(cfg.min_gen_tps),
             strikes_to_fix=int(cfg.strikes_to_fix),
             min_slots=int(cfg.min_slots),
@@ -214,9 +227,36 @@ class MonitorRunner:
         payload = await self.manager.supervisor.slots(state.model_id)
         state.slots = mon.parse_slots(payload)
         state.slots_at = now
+        if not state.pre_monitor_read:
+            state.pre_monitor_read = True
+            with contextlib.suppress(Exception):
+                state.pre_monitor = await self._read_history(state.model_id)
         if state.child_started_at != instance.started_at:
             state.child_started_at = instance.started_at
             state.restarts = int(getattr(instance, "restarts", 0) or 0)
+
+    async def _read_history(self, model_id: str) -> dict[str, Any] | None:
+        """The run's per-stream speed so far, from llama.cpp's lifetime counters.
+
+        ``tokens_predicted_seconds_total`` sums every slot's decode time, so
+        tokens over seconds is the average speed *one stream* saw; the busy-
+        slots gauge is how many streams shared each decode on average. Only
+        finished requests are counted, which is why a short history is ignored.
+        """
+        from studioforge.core import throughput
+
+        text = await self.manager.supervisor.metrics(model_id)
+        counters = throughput.parse_metrics(text)
+        tokens = counters.get(throughput.METRIC_PREDICTED_TOKENS) or 0.0
+        seconds = counters.get(throughput.METRIC_PREDICTED_SECONDS) or 0.0
+        if tokens < HISTORY_MIN_TOKENS or seconds <= 0:
+            return None
+        busy = counters.get(throughput.METRIC_BUSY_SLOTS)
+        return {
+            "per_stream_tps": round(tokens / seconds, 1),
+            "busy_slots": round(float(busy), 1) if busy else None,
+            "tokens": int(tokens),
+        }
 
     # -- one check ---------------------------------------------------------------
 
@@ -269,6 +309,7 @@ class MonitorRunner:
                 baseline_tps=state.baseline_tps,
                 thresholds=thresholds,
                 min_gen_tps=state.spec.min_gen_tps,
+                history=state.pre_monitor,
             )
         )
         memory_trouble = any(i["severity"] == "critical" for i in issues)
@@ -386,10 +427,15 @@ class MonitorRunner:
             return {"skipped": "max_fixes reached", "max_fixes": int(self.config.max_fixes)}
         if state.last_fix_at and now - state.last_fix_at < int(self.config.fix_cooldown_s):
             return {"skipped": "cooldown", "until": state.last_fix_at + self.config.fix_cooldown_s}
+        # A restart is worth one try per run: if the run is slow again after
+        # it, the shape is the problem and the next enabled fix gets its turn.
+        restarted = any(
+            f.get("action") == "restart" and f.get("result") == "ok" for f in state.fixes
+        )
         proposal = mon.propose_fix(
             state.spec,
             report,
-            exhausted=state.exhausted,
+            exhausted=state.exhausted | ({"restart"} if restarted else set()),
             extra_devices=self._extra_devices(state.model_id, list(report.get("devices") or [])),
             thresholds=thresholds,
         )

@@ -337,6 +337,7 @@
               {
                 "items": {
                   "enum": [
+                    "restart",
                     "drop_slots",
                     "drop_context",
                     "add_devices"
@@ -349,7 +350,7 @@
                 "type": "null"
               }
             ],
-            "description": "Opt this run into the live monitor (D95): true for checks and reports only, a list of fixes it may apply on its own (drop_slots, drop_context, add_devices), or an object {interval_s, fixes, min_gen_tps, min_slots, min_ctx_per_slot}. Off unless sent; false turns it off.",
+            "description": "Opt this run into the live monitor (D95): true for checks and reports only, a list of fixes it may apply on its own (restart, drop_slots, drop_context, add_devices), or an object {interval_s, fixes, min_gen_tps, min_slots, min_ctx_per_slot}. Off unless sent; false turns it off.",
             "title": "Monitor"
           },
           "parallel": {
@@ -1105,7 +1106,7 @@
       },
       "MonitorSpec": {
         "additionalProperties": false,
-        "description": "What one load asked the monitor to do. Every fix is off unless named.\n\n``fixes`` lists the corrective actions the monitor may take **on its own**\nwhen the run is over-burdened (a card out of memory headroom, or\ngeneration collapsed for ``strikes_to_fix`` checks in a row):\n\n* ``drop_slots`` -- reload with fewer slots (same context per slot);\n* ``drop_context`` -- reload with less context per slot (same slots);\n* ``add_devices`` -- reload spread over more cards (free ones, inside the\n  lease when the model is leased).\n\nA fix reloads the model: requests in flight on it are cut. That is the\ntrade the flag buys -- a run paging at 3 tok/s is worth less than one\nrestarted at full speed -- and why each fix is opt-in.",
+        "description": "What one load asked the monitor to do. Every fix is off unless named.\n\n``fixes`` lists the corrective actions the monitor may take **on its own**\nwhen the run is over-burdened (a card out of memory headroom, or\ngeneration collapsed for ``strikes_to_fix`` checks in a row):\n\n* ``restart`` -- reload at the same shape (D97). Offered only when\n  generation collapsed while every card has memory to spare -- an engine\n  that fell off its fast path (on 2026-12-17 llama.cpp stopped reusing its\n  compute graph mid-run and every stream dropped from 15 to 6 tok/s with\n  both cards 80% idle) -- and only once per run;\n* ``drop_slots`` -- reload with fewer slots (same context per slot);\n* ``drop_context`` -- reload with less context per slot (same slots);\n* ``add_devices`` -- reload spread over more cards (free ones, inside the\n  lease when the model is leased).\n\nA fix reloads the model: requests in flight on it are cut. That is the\ntrade the flag buys -- a run paging at 3 tok/s is worth less than one\nrestarted at full speed -- and why each fix is opt-in.",
         "properties": {
           "enabled": {
             "default": true,
@@ -1115,6 +1116,7 @@
           "fixes": {
             "items": {
               "enum": [
+                "restart",
                 "drop_slots",
                 "drop_context",
                 "add_devices"
@@ -3870,7 +3872,7 @@
         ]
       },
       "put": {
-        "description": "Start monitoring a loaded model, or change what its monitor may do (D95).\n\nThe body is the same object a load's ``monitor`` takes. ``fixes`` names the\nactions the monitor may take **on its own** when the run is over-burdened\n(a card out of headroom: at once; generation collapsed: after\n``monitor.strikes_to_fix`` checks): ``drop_slots``, ``drop_context``,\n``add_devices``. A fix reloads the model and cuts its in-flight requests.\n``{\"enabled\": false}`` turns monitoring off. 409 ``model_not_loaded`` when\nthe model is not loaded.",
+        "description": "Start monitoring a loaded model, or change what its monitor may do (D95).\n\nThe body is the same object a load's ``monitor`` takes. ``fixes`` names the\nactions the monitor may take **on its own** when the run is over-burdened\n(a card out of headroom: at once; generation collapsed: after\n``monitor.strikes_to_fix`` checks): ``restart`` (same shape; only for slow\ngeneration with memory to spare, once per run), ``drop_slots``,\n``drop_context``, ``add_devices``. A fix reloads the model and cuts its in-flight requests.\n``{\"enabled\": false}`` turns monitoring off. 409 ``model_not_loaded`` when\nthe model is not loaded.",
         "operationId": "monitor_put_api_models__model_id__monitor_put",
         "parameters": [
           {

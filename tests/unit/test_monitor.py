@@ -191,6 +191,44 @@ def test_slow_against_own_baseline() -> None:
     assert mon.evaluate(report, baseline_tps=40.0, thresholds=t)[0]["code"] == "slow_generation"
 
 
+def test_slower_than_its_own_history_at_fewer_streams() -> None:
+    """The 2026-12-17 Inkling run (D97): ~14.6 tok/s a stream at ~8.9 busy for
+    four hours, then 6.2 at 4 busy from the minute the monitor attached -- so
+    its own baseline was the slow speed and nothing was raised."""
+    t = mon.Thresholds()
+    plan = _plan({0: 17.9, 1: 18.2}, 33.6, parallel=9, ctx=73728)
+    rate = {"aggregate_tps": 24.8, "per_stream_tps": 6.2, "busy_slots": 4}
+    report = _report({0: 19.3, 1: 24.2}, [_gpu(0, 13.1), _gpu(1, 8.9)], plan, rate=rate)
+    history = {"per_stream_tps": 14.6, "busy_slots": 8.9, "tokens": 1998990}
+    assert mon.evaluate(report, baseline_tps=6.5, thresholds=t) == []
+    issues = mon.evaluate(report, baseline_tps=6.5, thresholds=t, history=history)
+    assert [i["code"] for i in issues] == ["slow_generation"]
+    assert issues[0]["data"]["memory_ok"] is True
+    assert issues[0]["data"]["history_tps"] == 14.6
+    assert "before the monitor attached" in issues[0]["message"]
+    # Busier than the history averaged: more streams share the cards, not judged.
+    busier = dict(rate, busy_slots=12)
+    report2 = _report({0: 19.3, 1: 24.2}, [_gpu(0, 13.1), _gpu(1, 8.9)], plan, rate=busier)
+    assert mon.evaluate(report2, baseline_tps=None, thresholds=t, history=history) == []
+    # Within the fraction: fine.
+    ok = dict(rate, per_stream_tps=9.0)
+    report3 = _report({0: 19.3, 1: 24.2}, [_gpu(0, 13.1), _gpu(1, 8.9)], plan, rate=ok)
+    assert mon.evaluate(report3, baseline_tps=None, thresholds=t, history=history) == []
+
+
+def test_slow_with_a_card_out_of_headroom_is_not_memory_ok() -> None:
+    t = mon.Thresholds()
+    plan = _plan({0: 12.0, 1: 12.0}, 24.0)
+    report = _report(
+        {0: 12.0, 1: 12.0},
+        [_gpu(0, 2.0), _gpu(1, 15.0)],
+        plan,
+        rate={"aggregate_tps": 9.0, "per_stream_tps": 3.0},
+    )
+    slow = mon.evaluate(report, baseline_tps=None, thresholds=t)
+    assert slow[0]["code"] == "slow_generation" and slow[0]["data"]["memory_ok"] is False
+
+
 # ---------------------------------------------------------------------------
 # fixes
 # ---------------------------------------------------------------------------
@@ -221,6 +259,32 @@ def test_floors_and_add_devices() -> None:
     assert mon.propose_fix(spec, report, exhausted=set(), extra_devices=[], thresholds=t) is None
     fix = mon.propose_fix(spec, report, exhausted=set(), extra_devices=[2, 3], thresholds=t)
     assert fix is not None and fix.action == "add_devices" and fix.devices == [0, 1, 2, 3]
+
+
+def test_restart_is_for_slow_runs_with_memory_to_spare() -> None:
+    t = mon.Thresholds()
+    plan = _plan({0: 12.0, 1: 12.0}, 24.0, parallel=8, ctx=65536)
+    roomy = _report({0: 12.0, 1: 12.0}, [_gpu(0, 15.0), _gpu(1, 15.0)], plan)
+    spec = mon.MonitorSpec(fixes=["drop_slots", "restart"])
+    assert spec.fixes == ["drop_slots", "restart"]  # as given; parse_spec orders
+    spec = mon.parse_spec(["drop_slots", "restart"])
+    assert spec is not None and spec.fixes == ["restart", "drop_slots"]
+    fix = mon.propose_fix(spec, roomy, exhausted=set(), extra_devices=[], thresholds=t)
+    assert fix is not None and fix.action == "restart"
+    assert (fix.parallel, fix.ctx_per_slot, fix.devices) == (8, 65536, [0, 1])
+    # Already restarted once: the shape is the problem, drop slots next.
+    nxt = mon.propose_fix(spec, roomy, exhausted={"restart"}, extra_devices=[], thresholds=t)
+    assert nxt is not None and nxt.action == "drop_slots"
+    # Out of headroom: a restart would land in the same place.
+    tight = _report({0: 14.5, 1: 14.0}, [_gpu(0, 1.0), _gpu(1, 1.5)], plan)
+    mem = mon.propose_fix(spec, tight, exhausted=set(), extra_devices=[], thresholds=t)
+    assert mem is not None and mem.action == "drop_slots"
+    only_restart = mon.parse_spec(["restart"])
+    assert only_restart is not None
+    assert (
+        mon.propose_fix(only_restart, tight, exhausted=set(), extra_devices=[], thresholds=t)
+        is None
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -292,6 +356,11 @@ class _FakeSupervisor:
 
     async def slots(self, model_id: str) -> Any:
         return self.slot_rows.pop(0) if self.slot_rows else None
+
+    metrics_text: str | None = None
+
+    async def metrics(self, model_id: str) -> str | None:
+        return self.metrics_text
 
 
 def _fake_manager(tmp_path: Any, free_gib: tuple[float, float]) -> Any:
@@ -439,3 +508,61 @@ def test_loop_contained_split_is_opt_in() -> None:
     from studioforge.config import PlannerConfig
 
     assert PlannerConfig().loop_contained_split is False
+
+
+async def test_runner_reads_pre_monitor_history_and_restarts_once(
+    tmp_path: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import asyncio
+
+    from studioforge.core import manager as manager_mod
+    from studioforge.core.monitor_runner import MonitorRunner
+
+    monkeypatch.setattr(
+        manager_mod,
+        "measure_child_vram",
+        lambda probe, pid, devices: (28 * GIB, {0: 14 * GIB, 1: 14 * GIB}),
+    )
+    fake = _fake_manager(tmp_path, free_gib=(12.0, 12.0))
+    fake.config.monitor.strikes_to_fix = 1
+    fake.config.monitor.fix_cooldown_s = 0
+    # Four hours at ~14.6 tok/s a stream, ~8.9 streams busy per decode.
+    fake.supervisor.metrics_text = (
+        "llamacpp:tokens_predicted_total 1998990\n"
+        "llamacpp:tokens_predicted_seconds_total 136512\n"
+        "llamacpp:n_busy_slots_per_decode 8.9\n"
+    )
+    # Two streams decoding 6 tok/s each over a 10 s window.
+    fake.supervisor.slot_rows = [
+        _slots((0, 1, True, 100), (1, 2, True, 100)),
+        _slots((0, 1, True, 160), (1, 2, True, 160)),
+    ]
+    runner = MonitorRunner(fake)
+    runner.enable("m", mon.MonitorSpec(fixes=["restart", "drop_slots"]))
+    await runner.tick()
+    state = runner.get("m")
+    assert state is not None
+    assert state.pre_monitor == {"per_stream_tps": 14.6, "busy_slots": 8.9, "tokens": 1998990}
+    assert state.summary()["history_tps"] == 14.6
+    state.slots_at -= 10.0
+    row = await runner.check("m")
+    assert [i["code"] for i in row["issues"]] == ["slow_generation"]
+    assert row["fix"]["action"] == "restart"
+    for _ in range(5):
+        if fake.loads:
+            break
+        await asyncio.sleep(0)
+    assert fake.loads[0]["parallel"] == 8 and fake.loads[0]["devices"] == [0, 1]
+    await runner.stop()
+    assert state.fixes[0]["result"] == "ok"
+    # The history survives the reload; a second collapse is not another restart.
+    assert state.pre_monitor is not None
+    fake.supervisor.slot_rows = [
+        _slots((0, 1, True, 100), (1, 2, True, 100)),
+        _slots((0, 1, True, 160), (1, 2, True, 160)),
+    ]
+    await runner.tick()
+    state.slots_at -= 10.0
+    row2 = await runner.check("m")
+    assert row2["fix"]["action"] == "drop_slots"
+    await runner.stop()

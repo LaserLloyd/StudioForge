@@ -13,6 +13,12 @@ the build implements, and the `build` field on `/health` names the exact commit.
 
 ### Added
 
+- **Monitor catches a run that slowed before it attached; `restart` fix (D97).** On attach the monitor
+  reads the run's lifetime speed from llama.cpp (`pre_monitor`, `history_tps`) and raises
+  `slow_generation` when a stream runs under half of it with no more streams busy than before. Each
+  `slow_generation` says whether memory was fine (`memory_ok`); the new opt-in fix `restart` reloads
+  at the same shape for that case, once per run. Found on a live run whose engine stopped reusing
+  its compute graph: 15 -> 6 tok/s a stream with both cards mostly idle and nothing raised.
 - **Live run monitor (D95), opt-in per load.** `monitor` on a load (`true`, a list of fixes, or an
   object), or `PUT /api/models/{id}/monitor` on a loaded model. Every 5 minutes it reports the live
   total tok/s over all streams and per stream (from `/slots`), VRAM per card against the plan with a

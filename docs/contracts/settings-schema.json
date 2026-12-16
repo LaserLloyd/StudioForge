@@ -1,5 +1,5 @@
 {
-  "count": 136,
+  "count": 137,
   "env_nested_delimiter": "__",
   "env_prefix": "SF_",
   "levels": [
@@ -1413,6 +1413,23 @@
       "env": "SF_MONITOR__SLOW_FRACTION",
       "key": "monitor.slow_fraction",
       "label": "Slow fraction",
+      "level": "advanced",
+      "restart_required": false,
+      "secret": false,
+      "section": "monitor",
+      "type": "float"
+    },
+    {
+      "choices": null,
+      "constraints": {
+        "gt": 0.0,
+        "lt": 1.0
+      },
+      "default": 0.5,
+      "description": "Per-stream speed under this fraction of what the run did before the monitor attached (at no more busy streams than it averaged then) is slow too.",
+      "env": "SF_MONITOR__HISTORY_SLOW_FRACTION",
+      "key": "monitor.history_slow_fraction",
+      "label": "History slow fraction",
       "level": "advanced",
       "restart_required": false,
       "secret": false,

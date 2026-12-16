@@ -1502,7 +1502,7 @@ async def load_model(
         None,
         description=(
             "Opt this run into the live monitor (D95): true for checks and reports only, "
-            "a list of fixes it may apply on its own (drop_slots, drop_context, "
+            "a list of fixes it may apply on its own (restart, drop_slots, drop_context, "
             "add_devices), or an object {interval_s, fixes, min_gen_tps, min_slots, "
             "min_ctx_per_slot}. Off unless sent; false turns it off."
         ),
@@ -1658,8 +1658,9 @@ async def monitor_put(
     The body is the same object a load's ``monitor`` takes. ``fixes`` names the
     actions the monitor may take **on its own** when the run is over-burdened
     (a card out of headroom: at once; generation collapsed: after
-    ``monitor.strikes_to_fix`` checks): ``drop_slots``, ``drop_context``,
-    ``add_devices``. A fix reloads the model and cuts its in-flight requests.
+    ``monitor.strikes_to_fix`` checks): ``restart`` (same shape; only for slow
+    generation with memory to spare, once per run), ``drop_slots``,
+    ``drop_context``, ``add_devices``. A fix reloads the model and cuts its in-flight requests.
     ``{"enabled": false}`` turns monitoring off. 409 ``model_not_loaded`` when
     the model is not loaded.
     """

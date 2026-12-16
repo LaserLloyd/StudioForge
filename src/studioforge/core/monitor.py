@@ -39,12 +39,14 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-FixAction = Literal["drop_slots", "drop_context", "add_devices"]
+FixAction = Literal["restart", "drop_slots", "drop_context", "add_devices"]
 
-#: The order fixes are tried in when more than one is enabled. Dropping slots
-#: first: it frees KV without touching what each request can see, and it is the
-#: fix the operator asked for by default.
-FIX_ORDER: tuple[FixAction, ...] = ("drop_slots", "drop_context", "add_devices")
+#: The order fixes are tried in when more than one is enabled. ``restart`` is
+#: only ever offered for slow generation with memory to spare (D97) and only
+#: once per run, so it sits first without displacing the others: for memory
+#: pressure dropping slots comes first -- it frees KV without touching what
+#: each request can see, and it is the fix the operator asked for by default.
+FIX_ORDER: tuple[FixAction, ...] = ("restart", "drop_slots", "drop_context", "add_devices")
 
 Severity = Literal["info", "warning", "critical"]
 
@@ -58,6 +60,11 @@ class MonitorSpec(BaseModel):
     when the run is over-burdened (a card out of memory headroom, or
     generation collapsed for ``strikes_to_fix`` checks in a row):
 
+    * ``restart`` -- reload at the same shape (D97). Offered only when
+      generation collapsed while every card has memory to spare -- an engine
+      that fell off its fast path (on 2026-12-17 llama.cpp stopped reusing its
+      compute graph mid-run and every stream dropped from 15 to 6 tok/s with
+      both cards 80% idle) -- and only once per run;
     * ``drop_slots`` -- reload with fewer slots (same context per slot);
     * ``drop_context`` -- reload with less context per slot (same slots);
     * ``add_devices`` -- reload spread over more cards (free ones, inside the
@@ -217,6 +224,7 @@ class Thresholds:
     split_mismatch_pct: float = 35.0
     split_mismatch_min_bytes: int = 2 * GIB
     slow_fraction: float = 0.4
+    history_slow_fraction: float = 0.5
     min_gen_tps: float = 5.0
     strikes_to_fix: int = 2
     min_slots: int = 1
@@ -401,6 +409,7 @@ def evaluate(
     baseline_tps: float | None,
     thresholds: Thresholds,
     min_gen_tps: float | None = None,
+    history: Mapping[str, Any] | None = None,
 ) -> list[dict[str, Any]]:
     """The problems one report shows, worst first.
 
@@ -412,8 +421,14 @@ def evaluate(
       while the model serves.
     * ``split_mismatch`` (warning): a card holds far more or less than the
       plan put there (the lopsided-split case).
-    * ``slow_generation`` (warning): per-stream speed below the floor, or
-      below ``slow_fraction`` of this run's own healthy baseline.
+    * ``slow_generation`` (warning): per-stream speed below the floor, below
+      ``slow_fraction`` of this run's own healthy baseline, or below
+      ``history_slow_fraction`` of ``history`` -- the per-stream speed the run
+      had before the monitor attached -- while no more streams are busy than
+      it averaged then (D97). The baseline alone cannot see a run that
+      degraded before or as the monitor started: its first checks *are* the
+      slow speed. ``memory_ok`` in the issue's data says every card had memory
+      to spare, i.e. the slowness is not paging.
     """
     out: list[dict[str, Any]] = []
     cards = list(report.get("per_gpu") or [])
@@ -494,9 +509,65 @@ def evaluate(
                     baseline_tps=baseline_tps,
                 )
             )
+        elif slower_than_history(throughput, history, thresholds.history_slow_fraction):
+            assert history is not None
+            hist_tps = float(history["per_stream_tps"])
+            hist_busy = history.get("busy_slots")
+            busy = throughput.get("busy_slots")
+            out.append(
+                issue(
+                    "slow_generation",
+                    "warning",
+                    f"{per_stream:.1f} tok/s per stream with {busy} stream(s) busy is under "
+                    f"{thresholds.history_slow_fraction:.0%} of the {hist_tps:.1f} this run "
+                    f"averaged before the monitor attached"
+                    + (f" at {float(hist_busy):.1f} busy" if hist_busy else ""),
+                    per_stream_tps=per_stream,
+                    history_tps=hist_tps,
+                    history_busy_slots=hist_busy,
+                )
+            )
+    memory_ok = not any(i["severity"] == "critical" for i in out) and all(
+        c.get("free_bytes") is not None and c["free_bytes"] >= c.get("headroom_bytes", 0)
+        for c in cards
+    )
+    for found in out:
+        if found["code"] == "slow_generation":
+            found.setdefault("data", {})["memory_ok"] = bool(cards) and memory_ok
     rank = {"critical": 0, "warning": 1, "info": 2}
     out.sort(key=lambda i: rank.get(i["severity"], 3))
     return out
+
+
+def slower_than_history(
+    throughput: Mapping[str, Any], history: Mapping[str, Any] | None, fraction: float
+) -> bool:
+    """Whether this window's per-stream speed fell under ``fraction`` of the
+    run's pre-monitor history while no more streams were busy than then.
+
+    Per-stream decode speed does not drop when fewer streams share the cards,
+    so "slower *and* less busy than its own past" is the engine, not the load.
+    A window busier than the history's average is not judged (more streams
+    legitimately share the bandwidth).
+    """
+    if not history:
+        return False
+    per_stream = throughput.get("per_stream_tps")
+    hist_tps = history.get("per_stream_tps")
+    if not isinstance(per_stream, int | float) or not isinstance(hist_tps, int | float):
+        return False
+    if hist_tps <= 0:
+        return False
+    busy = throughput.get("busy_slots")
+    hist_busy = history.get("busy_slots")
+    # Half a slot of slack: the history's busy count is an average.
+    if (
+        isinstance(busy, int | float)
+        and isinstance(hist_busy, int | float)
+        and busy > hist_busy + 0.5
+    ):
+        return False
+    return per_stream < hist_tps * fraction
 
 
 def overburdened(
@@ -567,9 +638,11 @@ def propose_fix(
     """The first enabled fix that can still help, sized from the report.
 
     Memory pressure is sized: enough slots (or context) to bring every card
-    back to its headroom. Slow generation without a memory deficit sheds a
-    quarter of the slots or context. ``exhausted`` names fixes that already
-    failed on this run, so the next one gets its turn instead of retrying.
+    back to its headroom. Slow generation without a memory deficit is first
+    a ``restart`` at the same shape (when enabled -- nothing about the shape
+    is wrong), then sheds a quarter of the slots or context. ``exhausted``
+    names fixes that already failed (or, for ``restart``, already ran) on this
+    run, so the next one gets its turn instead of retrying.
     """
     parallel = max(1, int(report.get("parallel") or 1))
     ctx = int(report.get("ctx_per_slot") or 0)
@@ -587,6 +660,15 @@ def propose_fix(
     for action in spec.fixes:
         if action in exhausted:
             continue
+        if action == "restart" and deficit <= 0:
+            return FixProposal(
+                action,
+                parallel,
+                ctx,
+                devices,
+                "generation collapsed with memory to spare: restart at the same shape",
+                before,
+            )
         if action == "drop_slots" and parallel > min_slots:
             if deficit > 0 and slot_cost > 0:
                 drop = max(1, math.ceil(deficit / slot_cost))

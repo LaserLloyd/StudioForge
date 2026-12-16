@@ -8577,3 +8577,39 @@ Capability `indexer_aware_planner`.
 
 **Files.** `core/gguf.py`, `core/planner.py`, `core/capabilities.py`,
 `tests/unit/test_planner_qwen4exp.py`.
+
+## D97 -- Monitor: judge a run against its pre-monitor speed; `restart` for engine-side slowdowns
+
+**Context.** 2026-12-17. The first live monitor reading on the 5090 pair (Inkling-2-Mini-26B Q8_0,
+9 slots x 73728, held by a benchmark lane) showed 6.2 tok/s per stream with 4 streams busy, both
+cards ~80% idle and over 9 GiB free on each, and no issue raised. The engine log shows the run held
+~15 tok/s per stream at ~9 busy streams for 4h20m; at 04:38:38 llama.cpp's `graphs reused` counter
+froze (222461, never moving again): from then on it rebuilt the compute graph for every token on
+one CPU thread, and every stream fell to 6-7 tok/s. The monitor had attached 14 s earlier, so its
+own baseline (its first checks) *was* the slow speed, and 6.2 is above the 5 tok/s floor. No
+memory fix would have helped; a reload at the same shape is what does.
+
+**Decision.**
+
+1. When monitoring starts, the runner reads the child's lifetime `/metrics` once:
+   `tokens_predicted_total / tokens_predicted_seconds_total` (llama.cpp sums decode time per slot,
+   so this is what one stream saw) and `n_busy_slots_per_decode`, kept as `pre_monitor` (at least
+   2000 finished tokens, else nothing). It survives a fix's reload.
+2. `slow_generation` also fires when per-stream speed is under `monitor.history_slow_fraction`
+   (0.5) of `pre_monitor` while no more streams are busy than it averaged (half a slot of slack).
+   Fewer streams never make each one slower, so that comparison is about the engine, not the load;
+   a busier window is not judged against it.
+3. Every `slow_generation` issue carries `memory_ok`: every card of the placement had free memory
+   over its headroom and no memory issue was raised.
+4. New fix `restart`: reload at the same parallel, context and cards. Proposed only when there is no
+   memory deficit, and only once per run (after a successful restart, a second collapse goes to the
+   next enabled fix -- the shape is then the problem). Opt-in like every fix.
+
+**Not changed.** The speed estimate (`est_single_stream_tps`) over-states looped MoE stacks: 151
+tok/s against a measured ~20 for one stream on this model (50 unrolled layers, launch-bound MoE).
+It is informational and raises nothing; correcting it needs single-stream measurements across
+looped models first.
+
+**Files.** `core/monitor.py`, `core/monitor_runner.py`, `config.py`, `config.example.yaml`,
+`core/capabilities.py`, `api/mgmt_routes.py`, `mcp/management.py`, `docs/API.md`,
+`tests/unit/test_monitor.py`.

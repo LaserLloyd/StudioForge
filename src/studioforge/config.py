@@ -737,6 +737,12 @@ class MonitorConfig(BaseModel):
     #: Per-stream generation under this fraction of the run's own healthy
     #: baseline (its first measured checks) is ``slow_generation`` too.
     slow_fraction: float = Field(default=0.4, gt=0.0, lt=1.0)
+    #: Per-stream generation under this fraction of the speed the run had
+    #: *before* the monitor attached (llama.cpp's lifetime counters), while no
+    #: more streams are busy than it averaged then, is ``slow_generation`` too
+    #: (D97): fewer streams never make each one slower, so this catches a run
+    #: that degraded before or as the monitor started watching it.
+    history_slow_fraction: float = Field(default=0.5, gt=0.0, lt=1.0)
     #: A card of the placement with less free memory than this is ``card_full``.
     min_free_mb: NonNegativeInt = 768
     #: Checks in a row with slow generation before a fix is applied. Memory

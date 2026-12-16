@@ -310,12 +310,18 @@ off unless named, and a fix **reloads the model, cutting its in-flight requests*
 
 | fix | what it does |
 |---|---|
+| `restart` | the same shape again; only for slow generation with memory to spare, once per run (D97) |
 | `drop_slots` | fewer slots, same context per slot, sized from the memory deficit |
 | `drop_context` | less context per slot, same slots |
 | `add_devices` | spread onto free cards (the lease's own cards when leased) |
 
 A card out of headroom (`card_full`, `vram_overrun`) acts on the first check; slow generation after
-`monitor.strikes_to_fix` checks in a row. `GET /api/models/{id}/monitor` returns the last report:
+`monitor.strikes_to_fix` checks in a row. Slow means per-stream speed under `monitor.min_gen_tps`,
+under `monitor.slow_fraction` of the run's first checks, or (D97) under
+`monitor.history_slow_fraction` of what the run averaged *before* the monitor attached (llama.cpp's
+lifetime counters, reported as `pre_monitor`) while no more streams are busy than then. A
+`slow_generation` issue carries `memory_ok`: true means every card had room, so the engine, not
+memory, is the cause, and `restart` is the fix that helps. `GET /api/models/{id}/monitor` returns the last report:
 
 - `throughput.aggregate_tps`: every stream together, tokens per wall-clock second (from `/slots`);
   `per_stream_tps`: what one request sees; `busy_slots`.

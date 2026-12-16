@@ -1381,8 +1381,9 @@ def build_management_mcp(state: Any) -> MCPServer:
                 ``true`` checks it every few minutes and reports (live
                 tokens/s over all streams, VRAM per card vs the plan, spare
                 room for more slots); a list such as ``["drop_slots"]`` also
-                lets it fix an over-burdened run on its own (``drop_slots``,
-                ``drop_context``, ``add_devices`` -- each reloads the model);
+                lets it fix an over-burdened run on its own (``restart``,
+                ``drop_slots``, ``drop_context``, ``add_devices`` -- each
+                reloads the model);
                 an object takes ``interval_s``, ``fixes``, ``min_gen_tps``,
                 ``min_slots``, ``min_ctx_per_slot``. Read it with
                 ``monitor_status``.
@@ -1473,9 +1474,11 @@ def build_management_mcp(state: Any) -> MCPServer:
             enabled: False stops monitoring it.
             fixes: What it may do on its own when the run is over-burdened (a
                 card out of memory headroom at once; generation collapsed for
-                a few checks in a row): ``drop_slots``, ``drop_context``,
-                ``add_devices``. Each reloads the model and cuts its in-flight
-                requests. Empty (the default) means report only.
+                a few checks in a row): ``restart`` (same shape, for slow
+                generation with memory to spare, once per run),
+                ``drop_slots``, ``drop_context``, ``add_devices``. Each
+                reloads the model and cuts its in-flight requests. Empty (the
+                default) means report only.
             interval_s: Seconds between checks (default ``monitor.interval_s``).
             min_gen_tps: Per-stream tok/s floor below which generation is slow.
             min_slots: The fewest slots ``drop_slots`` may leave.

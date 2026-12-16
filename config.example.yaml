@@ -268,6 +268,9 @@ monitor:
   min_gen_tps: 5.0
   # Per-stream speed under this fraction of the run's own baseline is slow too.
   slow_fraction: 0.4
+  # Per-stream speed under this fraction of what the run did before the monitor
+  # attached (at no more busy streams than it averaged then) is slow too.
+  history_slow_fraction: 0.5
   # A card of the placement with less free memory than this (MiB) is full.
   min_free_mb: 768
   # Checks in a row with slow generation before an enabled fix runs; a card out
