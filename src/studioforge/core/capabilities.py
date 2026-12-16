@@ -76,7 +76,7 @@ FEATURE_NOTES: dict[str, str] = {
 #: on instead. **Bump it in the same commit that appends a decision**:
 #: ``tests/unit/test_capabilities_implemented.py`` reads the headings of
 #: ``DECISIONS.md`` and fails until the two agree.
-LATEST_DECISION = 93
+LATEST_DECISION = 94
 
 #: Every decision number this build includes, ``"D1"`` .. ``"D<LATEST_DECISION>"``.
 IMPLEMENTED_DECISIONS: tuple[str, ...] = tuple(f"D{n}" for n in range(1, LATEST_DECISION + 1))
@@ -242,6 +242,8 @@ SERVER_FEATURES: dict[str, str] = {
     "model_file_integrity": "D93",
     # A "models" key scope: inference plus the download queue (D93).
     "models_key_scope": "D93",
+    # GET /api/models rows and the plan answer carry gpu_bytes / cpu_bytes.
+    "resident_weight_bytes": "D94",
 }
 
 

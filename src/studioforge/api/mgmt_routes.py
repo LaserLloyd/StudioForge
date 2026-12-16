@@ -1100,10 +1100,16 @@ async def list_models(
     ``file_integrity`` (D93): one ``{file, role, sha256, verified, revision}``
     per file a load reads, from the completed download row of that path --
     ``null`` values for a file this server did not download.
+
+    ``gpu_bytes`` / ``cpu_bytes`` (D94): the weight bytes a load puts on GPUs
+    and the bytes llama.cpp keeps in host memory (the per-layer n-gram /
+    token-embedding lookup table, D73), from the GGUF tensor table. They sum to
+    ``size_bytes``; ``mmproj_bytes`` and the KV cache are separate.
     """
     state = _state(request)
     from studioforge.api.app import wait_for_boot
     from studioforge.core.downloader import completed_download_index, file_integrity
+    from studioforge.core.planner import resident_weight_bytes
 
     await wait_for_boot(state, timeout_s=60.0, scan_only=True)  # D33: not an empty list mid-boot
     loaded = {i.model_id: i for i in state.supervisor.list()}
@@ -1155,6 +1161,9 @@ async def list_models(
                     else None
                 ),
                 "file_integrity": file_integrity(record, integrity_index),
+                # D94: gpu_bytes / cpu_bytes -- size a placement from these,
+                # not size_bytes (host-resident lookup tables never reach a GPU).
+                **resident_weight_bytes(record),
                 **support,
             }
         )

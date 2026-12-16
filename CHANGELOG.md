@@ -13,6 +13,10 @@ the build implements, and the `build` field on `/health` names the exact commit.
 
 ### Added
 
+- **GPU vs host bytes per model (D94).** `GET /api/models` rows and the plan answer carry
+  `gpu_bytes` / `cpu_bytes`, so a client sizes placement from what reaches the GPUs instead of the
+  file size (the n-gram lookup table of a Qwen4-35B-A3B is 20 GiB of host memory). Capability
+  `resident_weight_bytes`.
 - **Pick a download exactly.** `POST /api/downloads`, `POST /api/v1/models/download`, the MCP
   `download_model` tool and `sfctl download` take `file` (a repo path, or a unique basename) or
   `group_id` as an alternative to `quant`. The answer names the registry id the finished model will

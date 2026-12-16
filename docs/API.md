@@ -264,6 +264,14 @@ completed download row of that exact path -- `sha256` (the hash the repository p
 server did not download, or whose row has aged out (finished rows are kept 30 days).
 `studioforge ls --json` passes the rows through unchanged.
 
+**Where the weights live (D94).** Each `GET /api/models` row and every `GET /api/models/{id}/plan`
+answer carry `gpu_bytes` and `cpu_bytes`: the weight bytes a load puts on the GPUs, and the bytes
+llama.cpp keeps in host memory whatever `-ngl` says (the per-layer token-embedding / n-gram lookup
+table `per_layer_token_embd.weight` of Gemma-3n and the Qwen4 / Qwen3.8-Flash-Next families, D73).
+They come from the GGUF tensor table and sum to `size_bytes`; `mmproj_bytes` and the KV cache are
+separate. Size a card choice from `gpu_bytes`, not the file size: a Qwen4-35B-A3B Q8_0 is a 60 GB
+file with about 38 GB on the GPUs. Without a tensor table the whole file is `gpu_bytes`.
+
 **Delete honestly.** `DELETE /api/models/{id}?delete_files=true&confirm=true` removes the model's
 files, its leftover `<file>.part` and `<file>.corrupt-*` files, its finished download rows, and the
 `publisher/repo` and `publisher` folders if that left them empty (never a model directory itself).

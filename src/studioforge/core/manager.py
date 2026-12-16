@@ -79,6 +79,7 @@ from studioforge.core.planner import (
     OBSERVATION_NOTE_PER_PID_DEVICE,
     Planner,
     post_load_headroom_shortfall,
+    resident_weight_bytes,
 )
 from studioforge.core.priority import PRIORITY_BACKGROUND, PriorityLock, normalise_priority
 from studioforge.core.registry import Registry
@@ -9165,6 +9166,8 @@ class ModelManager:
             "priority": tier,
             "allowed_devices": sorted(narrowed) if narrowed is not None else None,
             "dry_run": True,
+            # D94: weight bytes a load puts on GPUs vs keeps in host memory.
+            **resident_weight_bytes(record),
         }
         if isinstance(result, LoadRejected):
             term = result.largest_term()

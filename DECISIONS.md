@@ -8468,3 +8468,20 @@ a download was `admin`, which also deletes models, rewrites config and mints key
 (`_MODELS_PATHS`), `authkeys.py`, `mcp_policy.py`, `core/chat_template.py`
 (`oversized_embedded_template`), `core/manager.py`, `core/gguf.py`, `config.py`
 (`models.download_min_free_gb`), migrations 015/016, `tests/unit/test_security_hardening_d93.py`.
+
+## D94 -- Report where a model's weights live: gpu_bytes / cpu_bytes
+
+**Context.** MakoBench sized Qwen4-35B-A3B Q8_0 loads (60 GB files) from the file size and ran them on
+all four cards, pausing its second lane. 20.27 GiB of each file is the per-layer n-gram lookup table
+(`per_layer_token_embd.weight`), which llama.cpp keeps in host memory (D73), so the GPU part is about
+38 GB: the same as the table-free variant that runs on the 5090 pair. StudioForge's planner already
+knew; its clients could not see it.
+
+**Decision.** `GET /api/models` rows and the plan answer report `gpu_bytes` (size_bytes minus the
+host-resident tensors) and `cpu_bytes`, computed by `planner.resident_weight_bytes` with the same rule
+as `device_weight_bytes`, so a client and the planner agree. No load behaviour changes; free-form
+`--override-tensor` stays refused (GPU-only policy). Capability `resident_weight_bytes`.
+
+**Files.** `core/planner.py`, `core/manager.py` (`plan_preview`), `api/mgmt_routes.py`,
+`core/capabilities.py`, `tests/unit/test_planner_host_tensors.py`.
+

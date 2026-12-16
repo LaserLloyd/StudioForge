@@ -968,6 +968,24 @@ def device_weight_bytes(meta: Any, weights_bytes: int) -> int:
     return weights
 
 
+def resident_weight_bytes(record: Any) -> dict[str, int]:
+    """Where a model's weight bytes live on a load: ``gpu_bytes`` / ``cpu_bytes`` (D94).
+
+    ``cpu_bytes`` is the host-resident tensors llama.cpp never puts on a GPU
+    (:data:`studioforge.core.gguf.HOST_RESIDENT_TENSOR_NAMES`, D73: the per-layer
+    token-embedding / n-gram lookup table), read from the GGUF tensor table;
+    ``gpu_bytes`` is the rest of ``size_bytes``. Same rule as
+    :func:`device_weight_bytes`, so a client sizing a card pair from
+    ``gpu_bytes`` agrees with the planner. The projector (``mmproj_bytes``) and
+    the KV cache are not included. Without a tensor count the whole file is
+    ``gpu_bytes``, the conservative answer.
+    """
+    size = max(0, int(getattr(record, "size_bytes", 0) or 0))
+    meta = getattr(record, "meta", None)
+    gpu = device_weight_bytes(meta, size) if meta is not None else size
+    return {"gpu_bytes": gpu, "cpu_bytes": size - gpu}
+
+
 def compute_basis_bytes(meta: Any, weights_bytes: int) -> int:
     """The weight bytes the compute term is a fraction of (D71).
 
