@@ -43,6 +43,7 @@ from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import Any, BinaryIO, Final
 
+from studioforge.logging import get_logger
 from studioforge.types import GgufMeta
 
 __all__ = [
@@ -60,6 +61,8 @@ __all__ = [
     "sampling_defaults",
     "shard_paths_for",
 ]
+
+log = get_logger(__name__)
 
 GGUF_MAGIC: Final = b"GGUF"
 GGUF_MAGIC_SWAPPED: Final = b"FUGG"  # big-endian writers emit the magic reversed
@@ -1341,12 +1344,139 @@ def expert_tensor_bytes(tensors: Sequence[TensorInfo]) -> int:
 #: It is 27-36 GiB of a 177B Qwen3.8-Flash-Next file. ``token_embd`` is
 #: deliberately NOT listed: a tied model duplicates it onto the output device,
 #: and at under 1 GiB the over-charge is the safe direction.
+#:
+#: Checked against llama.cpp b13269 (D73, amended): ``src/llama-model.cpp``
+#: ``load_tensors`` sets ``dev_input`` to the CPU device unconditionally ("there
+#: is very little benefit to offloading the input layer"), and
+#: ``llama_model_loader::create_tensor`` (``src/llama-model-loader.cpp``) gives
+#: every ``LLM_TENSOR_LAYER_INPUT`` tensor that buffer list, unless it is
+#: ``token_embd`` created ``TENSOR_DUPLICATED`` as the tied output. The
+#: input-layer GET_ROWS tensors in ``LLM_TENSOR_INFOS`` (``src/llama-arch.cpp``)
+#: are ``token_embd``, ``position_embd``, ``token_types``, ``value_embd``
+#: (limite), ``mask_embd`` (dspark) and ``per_layer_token_embd``. Every large
+#: lookup table upstream -- gemma3n, gemma4 (E-series), qwen4exp, and
+#: hy_v4_flash's Engram hash table -- is created under the one name listed
+#: here (``src/models/*.cpp``). The others are a single row per token (at most
+#: ``n_embd`` wide) or a handful of rows, so charging them is the safe
+#: direction, as for ``token_embd``.
 HOST_RESIDENT_TENSOR_NAMES: Final = frozenset({"per_layer_token_embd.weight"})
 
 
 def host_tensor_bytes(tensors: Sequence[TensorInfo]) -> int:
     """Bytes llama.cpp places in host memory, never on a GPU (D73)."""
     return sum(t.n_bytes for t in tensors if t.name in HOST_RESIDENT_TENSOR_NAMES)
+
+
+#: Metadata that says an architecture has a big lookup table (D73, amended).
+#: ``<arch>.embedding_length_per_layer_input`` is the PLE width (gemma3n,
+#: gemma4, qwen4exp, hy_v4_flash), ``<arch>.ple.*`` the n-gram hash table's
+#: shape (qwen4exp, hy_v4_flash) and ``<arch>.engram.*`` the Engram token map
+#: (hy_v4_flash): ``LLM_KV_EMBEDDING_LENGTH_PER_LAYER`` / ``LLM_KV_PLE_*`` /
+#: ``LLM_KV_ENGRAM_*`` in llama.cpp's ``src/llama-arch.cpp``. A zero or empty
+#: value means "no table" (a gemma4 31B writes the PLE width as 0).
+LOOKUP_TABLE_KEY_SUFFIXES: Final = (".embedding_length_per_layer_input",)
+LOOKUP_TABLE_KEY_GROUPS: Final = (".ple.", ".engram.")
+
+#: Non-block tensors that are never a lookup table worth naming.
+_NOT_A_TABLE: Final = frozenset({"token_embd.weight", "output.weight", "output_norm.weight"})
+
+#: How many candidate tensors an unmatched-table warning names.
+_TABLE_CANDIDATES_NAMED: Final = 5
+
+
+def lookup_table_keys(kv: Mapping[str, Any], arch: str) -> list[str]:
+    """The metadata keys that announce a lookup table, with a non-empty value."""
+    if not arch:
+        return []
+    prefix = f"{arch}."
+    found: list[str] = []
+    for key, value in kv.items():
+        if not key.startswith(prefix):
+            continue
+        rest = key[len(prefix) - 1 :]
+        if not (
+            any(rest == suffix for suffix in LOOKUP_TABLE_KEY_SUFFIXES)
+            or any(rest.startswith(group) for group in LOOKUP_TABLE_KEY_GROUPS)
+        ):
+            continue
+        length = array_len(value)
+        if length is not None:
+            if length > 0:
+                found.append(key)
+            continue
+        number = _as_int(value)
+        if number is None or number != 0:
+            found.append(key)
+    return sorted(found)
+
+
+def unmatched_lookup_table(
+    kv: Mapping[str, Any], arch: str, tensors: Sequence[TensorInfo]
+) -> tuple[list[str], list[str]] | None:
+    """``(keys, candidates)`` when the metadata announces a lookup table and no
+    tensor matches :data:`HOST_RESIDENT_TENSOR_NAMES`; else ``None``.
+
+    The guard for an architecture this module has not met yet (D73, amended):
+    a table under a new name would be planned as VRAM without a word. The
+    candidates are the largest non-block tensors other than the embedding and
+    output, which is where an input-layer table lives. Only meaningful with a
+    tensor table: a header-only read (no tensors) answers ``None``.
+    """
+    if not tensors:
+        return None
+    if any(t.name in HOST_RESIDENT_TENSOR_NAMES for t in tensors):
+        return None
+    keys = lookup_table_keys(kv, arch)
+    if not keys:
+        return None
+    loose = [
+        t
+        for t in tensors
+        if not t.name.startswith("blk.")
+        and t.name not in _NOT_A_TABLE
+        and not t.name.startswith("mm.")
+        and not t.name.startswith("v.")
+    ]
+    loose.sort(key=lambda t: (-t.n_bytes, t.name))
+    candidates = [
+        f"{t.name} ({t.n_bytes / (1 << 30):.2f} GiB)" for t in loose[:_TABLE_CANDIDATES_NAMED]
+    ]
+    return keys, candidates
+
+
+def _warn_if_table_unmatched(
+    kv: Mapping[str, Any],
+    arch: str,
+    tensors: Sequence[TensorInfo],
+    extra: Mapping[str, Any],
+    path: Path,
+) -> None:
+    """Log once per parse when :func:`unmatched_lookup_table` fires.
+
+    Skipped when a count was recorded (some shard holds the table), when a
+    shard is missing (the table may be in it) and for an MTP draft head (it
+    carries the trunk's header without the trunk's table). The registry caches
+    the parse, so a model warns at its first scan, not at every plan.
+    """
+    if "host_tensor_bytes" in extra or extra.get("missing_shards") or extra.get("mtp_only"):
+        return
+    found = unmatched_lookup_table(kv, arch, tensors)
+    if found is None:
+        return
+    keys, candidates = found
+    log.warning(
+        "gguf.lookup_table_unmatched",
+        file=path.name,
+        architecture=arch,
+        metadata_keys=keys,
+        candidates=candidates,
+        detail=(
+            "the metadata announces a lookup table that llama.cpp may keep in host "
+            "memory, but no tensor is named per_layer_token_embd.weight, so the "
+            "planner charges every tensor to the GPUs. If one of the candidates is "
+            "that table, add its name to gguf.HOST_RESIDENT_TENSOR_NAMES (D73)."
+        ),
+    )
 
 
 def is_mtp_only_tensors(tensors: Sequence[TensorInfo], *, n_layer: int, nextn: int) -> bool:
@@ -1664,6 +1794,7 @@ def meta_from_gguf(
         implied_missing = missing_shard_names(path)
         if implied_missing:
             extra["missing_shards"] = implied_missing
+    _warn_if_table_unmatched(kv, arch, gguf.tensors, extra, path)
 
     image_size, patch_size, n_patch = _vision_geometry(kv)
 

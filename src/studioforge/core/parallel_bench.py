@@ -53,6 +53,7 @@ from studioforge.core import parallel as parallel_mod
 from studioforge.core import placements as placements_mod
 from studioforge.core import throughput
 from studioforge.core.benchmark import acquire_lease_awaiting_vacate, benchmark_lease_priority
+from studioforge.core.planner import device_weight_bytes
 from studioforge.errors import BadRequestError, ModelBusyError, ModelLoadError
 from studioforge.logging import get_logger
 from studioforge.types import InstanceInfo, KvCacheType, LoadPlan, ModelRecord
@@ -884,7 +885,12 @@ class ParallelBenchmarker:
 
         recommended = parallel_mod.recommended_parallel(
             record.meta,
-            weights_bytes=int(record.size_bytes),
+            # The same weights the catalog's recommendation reads (the plan's,
+            # D73): a host table is not part of the bytes a token streams.
+            weights_bytes=device_weight_bytes(
+                record.meta,
+                int(getattr(record.meta, "tensor_bytes", 0) or 0) or int(record.size_bytes),
+            ),
             ctx_per_slot=report.ctx_per_slot,
             kv_cache_type=report.kv_cache_type,
             kv_cache_type_v=report.kv_cache_type_v,

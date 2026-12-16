@@ -15,6 +15,7 @@ from typing import Any
 from studioforge.config import Config
 from studioforge.core import gguf
 from studioforge.core.gguf import (
+    ARRAY,
     STRING,
     UINT32,
     host_tensor_bytes,
@@ -26,7 +27,7 @@ from studioforge.core.gguf import (
 from studioforge.core.hf_meta import _throwaway_record
 from studioforge.core.planner import MB, Planner, compute_basis_bytes, device_weight_bytes
 from studioforge.types import GgufMeta, ModelRecord, ModelSettings
-from tests.unit.test_gguf import KvEntry, TensorSpec, expected_bytes, write_gguf
+from tests.unit.test_gguf import Arr, KvEntry, TensorSpec, expected_bytes, write_gguf
 
 F16 = 1  # ggml type id
 
@@ -206,3 +207,173 @@ def test_a_picker_estimate_for_another_quant_drops_the_siblings_table() -> None:
     same = _throwaway_record("pub/repo/Q4_K_S", _meta(), Q4KS_TOTAL, 0)
     assert same.meta is not None
     assert same.meta.extra["host_tensor_bytes"] == Q4KS_PLE
+
+
+# ---------------------------------------------------------------------------
+# Every other path that sizes weights (D73, amended)
+# ---------------------------------------------------------------------------
+
+
+def _record_for(meta: GgufMeta, model_id: str = "pub/repo/model") -> ModelRecord:
+    return ModelRecord(
+        id=model_id,
+        name=model_id.rsplit("/", 1)[-1],
+        path=Path(f"/models/{model_id}.gguf"),
+        size_bytes=meta.tensor_bytes,
+        architecture=meta.architecture,
+        meta=meta,
+        settings=ModelSettings(),
+    )
+
+
+def test_a_draft_models_table_is_not_charged_to_the_gpus_either() -> None:
+    """The target's table was taken off in D73; a draft's stayed on.
+
+    A draft of the same family (a small qwen4exp or an E-series Gemma) carries
+    its own per-layer table, which llama.cpp keeps in host memory exactly as it
+    does the target's.
+    """
+    config = Config()
+    planner = Planner(config, _NoGpus(), log_plans=False)  # type: ignore[arg-type]
+    draft_meta = _meta(n_layer=4, tensor_bytes=8 * GIB, extra={"host_tensor_bytes": 3 * GIB})
+    estimate = planner.estimate(
+        _record_for(_meta()),
+        ctx_size=8192,
+        parallel=1,
+        kv_cache_type="f16",
+        kv_cache_type_v="f16",
+        n_devices=3,
+        ubatch=512,
+        draft=_record_for(draft_meta, "pub/repo/draft"),
+    )
+    assert estimate.draft_weights_bytes == 5 * GIB
+
+
+async def test_the_parallel_sweeps_slot_rule_reads_the_gpu_weights(monkeypatch: Any) -> None:
+    """The catalog's recommendation reads the plan's weights (the GPU bytes);
+    the sweep's own read the file size, table included, so the two disagreed
+    about the same model's knee whenever no measured level settled it."""
+    from studioforge.core import parallel_bench
+    from tests.unit.test_parallel_bench import make_runner
+
+    runner, _manager, rec, _engine = make_runner(monkeypatch=monkeypatch)
+    report = await runner.run(rec, streams=(1, 2), max_tokens=8)
+    assert rec.meta is not None
+    table = 3 * GIB
+    with_table = rec.model_copy(
+        update={
+            "meta": rec.meta.model_copy(
+                update={"extra": {**rec.meta.extra, "host_tensor_bytes": table}}
+            )
+        }
+    )
+    seen: list[int] = []
+    real = parallel_bench.parallel_mod.recommended_parallel
+
+    def spy(meta: Any, **kwargs: Any) -> dict[str, Any]:
+        seen.append(int(kwargs["weights_bytes"]))
+        return real(meta, **kwargs)
+
+    monkeypatch.setattr(parallel_bench.parallel_mod, "recommended_parallel", spy)
+    runner._finish(with_table, report)
+    assert seen == [rec.meta.tensor_bytes - table]
+
+
+# ---------------------------------------------------------------------------
+# The guard for a table under a name this module has not met
+# ---------------------------------------------------------------------------
+
+
+class _RecordingLog:
+    """The unit suite leaves structlog unconfigured: swap the module logger."""
+
+    def __init__(self) -> None:
+        self.warnings: list[tuple[str, dict[str, Any]]] = []
+
+    def warning(self, event: str, **fields: Any) -> None:
+        self.warnings.append((event, fields))
+
+
+def _ple_kv(arch: str = "qwen4exp", **extra: Any) -> list[KvEntry]:
+    kv = [(k.replace("qwen4exp", arch), t, v) for k, t, v in _kv()]
+    for key, (value_type, value) in extra.items():
+        kv.append((f"{arch}.{key}", value_type, value))
+    return kv
+
+
+_RENAMED_TABLE: list[TensorSpec] = [("ngram_lookup_embd.weight", (16, 4096), F16)]
+
+
+def test_a_table_announced_in_the_metadata_under_a_new_name_is_warned_about(
+    tmp_path: Path, monkeypatch: Any
+) -> None:
+    """A future architecture's table would otherwise be planned as VRAM silently."""
+    recorder = _RecordingLog()
+    monkeypatch.setattr(gguf, "log", recorder)
+    path = write_gguf(
+        tmp_path / "future.gguf",
+        _ple_kv(**{"ple.layers": (ARRAY, Arr(UINT32, [0]))}),
+        _RENAMED_TABLE + _BODY,
+    )
+    meta = read_meta(path)
+    assert "host_tensor_bytes" not in meta.extra  # still charged: the safe side
+    assert len(recorder.warnings) == 1
+    event, fields = recorder.warnings[0]
+    assert event == "gguf.lookup_table_unmatched"
+    assert fields["metadata_keys"] == ["qwen4exp.ple.layers"]
+    assert fields["candidates"][0].startswith("ngram_lookup_embd.weight (")
+    assert not any(c.startswith("token_embd.weight") for c in fields["candidates"])
+
+
+def test_the_per_layer_width_key_also_announces_a_table(tmp_path: Path) -> None:
+    kv = _ple_kv("gemma4", embedding_length_per_layer_input=(UINT32, 256))
+    parsed = read_gguf(write_gguf(tmp_path / "e4b.gguf", kv, _RENAMED_TABLE + _BODY))
+    found = gguf.unmatched_lookup_table(parsed.kv, "gemma4", parsed.tensors)
+    assert found is not None
+    assert found[0] == ["gemma4.embedding_length_per_layer_input"]
+
+
+def test_no_warning_when_the_table_has_the_known_name(tmp_path: Path, monkeypatch: Any) -> None:
+    recorder = _RecordingLog()
+    monkeypatch.setattr(gguf, "log", recorder)
+    kv = _ple_kv(**{"ple.layers": (ARRAY, Arr(UINT32, [0]))})
+    read_meta(write_gguf(tmp_path / "ple.gguf", kv, _PLE + _BODY))
+    assert recorder.warnings == []
+
+
+def test_a_zero_width_is_no_table(tmp_path: Path) -> None:
+    """A gemma4 31B writes embedding_length_per_layer_input = 0 and has no table."""
+    kv = _ple_kv("gemma4", embedding_length_per_layer_input=(UINT32, 0))
+    parsed = read_gguf(write_gguf(tmp_path / "g31.gguf", kv, _BODY))
+    assert gguf.unmatched_lookup_table(parsed.kv, "gemma4", parsed.tensors) is None
+
+
+def test_no_metadata_key_no_warning(tmp_path: Path, monkeypatch: Any) -> None:
+    recorder = _RecordingLog()
+    monkeypatch.setattr(gguf, "log", recorder)
+    read_meta(write_gguf(tmp_path / "plain.gguf", _kv(), _RENAMED_TABLE + _BODY))
+    assert recorder.warnings == []
+
+
+def test_a_header_only_read_cannot_judge_and_says_nothing(tmp_path: Path) -> None:
+    kv = _ple_kv(**{"ple.layers": (ARRAY, Arr(UINT32, [0]))})
+    path = write_gguf(tmp_path / "ple.gguf", kv, _RENAMED_TABLE + _BODY)
+    parsed = read_gguf(path, load_tensors=False)
+    assert gguf.unmatched_lookup_table(parsed.kv, "qwen4exp", parsed.tensors) is None
+
+
+def test_a_split_model_with_the_table_in_another_shard_is_not_warned_about(
+    tmp_path: Path, monkeypatch: Any
+) -> None:
+    recorder = _RecordingLog()
+    monkeypatch.setattr(gguf, "log", recorder)
+    kv = _ple_kv(**{"ple.layers": (ARRAY, Arr(UINT32, [0]))})
+    first = write_gguf(tmp_path / "m-00001-of-00002.gguf", kv, _BODY)
+    write_gguf(tmp_path / "m-00002-of-00002.gguf", kv, _PLE)
+    meta = read_meta(first, shard_paths=shard_paths_for(first))
+    assert meta.extra["host_tensor_bytes"] == _bytes(_PLE)
+    assert recorder.warnings == []
+    # ...and with that shard missing the table may be in it: say nothing.
+    (tmp_path / "m-00002-of-00002.gguf").unlink()
+    read_meta(first, shard_paths=[first, tmp_path / "m-00002-of-00002.gguf"])
+    assert recorder.warnings == []

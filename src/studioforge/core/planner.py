@@ -1433,7 +1433,11 @@ class Planner:
         draft_weights = 0
         draft_kv = 0
         if draft is not None and draft.meta is not None:
-            draft_weights = int(draft.meta.tensor_bytes) or int(draft.size_bytes)
+            # A draft with its own host table (D73) is charged like the target:
+            # the table stays in host memory whichever model it belongs to.
+            draft_weights = device_weight_bytes(
+                draft.meta, int(draft.meta.tensor_bytes) or int(draft.size_bytes)
+            )
             # The draft shares the target's context window in practice; sizing its
             # KV on the same total is the conservative choice. llama-server gives
             # the draft the target's slot layout, a shared pool included (D72).

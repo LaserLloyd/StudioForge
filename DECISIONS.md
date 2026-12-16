@@ -7136,6 +7136,46 @@ missing shard, header-only read), `device_weight_bytes` and its nonsense inputs,
 weights and compute both dropping on the real Q4_K_S numbers, and the picker dropping a sibling's
 count.
 
+**Amended on 2026-12-16** after an audit of every path where a model's size feeds a decision,
+prompted by the Qwen4-35B-A3B family (`qwen4exp`, a 20.27 GiB Q8_0 `per_layer_token_embd` in a
+~60 GB file; the rig's planner already charged it 35.6 GiB of GPU weights).
+
+5. *The set is checked against llama.cpp b13269 and stays one name.* `load_tensors`
+   (`src/llama-model.cpp`) sets `dev_input` to the CPU unconditionally, and
+   `llama_model_loader::create_tensor` (`src/llama-model-loader.cpp`) gives every
+   `LLM_TENSOR_LAYER_INPUT` tensor that buffer list unless it is `token_embd` created
+   `TENSOR_DUPLICATED` as a tied output. The input-layer GET_ROWS tensors in `LLM_TENSOR_INFOS`
+   (`src/llama-arch.cpp`) are `token_embd`, `position_embd`, `token_types`, `value_embd` (limite),
+   `mask_embd` (dspark) and `per_layer_token_embd`; every large table upstream (gemma3n, gemma4
+   E-series, qwen4exp, and hy_v4_flash's Engram hash table, `src/models/*.cpp`) uses the last name.
+   The others are one row per token or a few rows, charged on purpose as `token_embd` is.
+6. *A draft's table is not charged either.* `estimate` sized a draft's weights from its whole file;
+   it now uses `device_weight_bytes` as for the target.
+7. *The parallel sweep's slot rule reads the GPU weights.* `ParallelBenchmarker._finish` passed
+   the file size to `recommended_parallel` where the catalog passes the plan's weights, so the two
+   could name different knees for one model.
+8. *A table under a new name is warned about, not planned silently.* When a parse finds a non-zero
+   `<arch>.embedding_length_per_layer_input`, `<arch>.ple.*` or `<arch>.engram.*` key and no tensor
+   in the set, `read_meta` logs `gguf.lookup_table_unmatched` with the keys and the largest
+   non-block tensors as candidates. Not for a header-only read, a missing shard or an MTP head; the
+   registry caches the parse, so a model warns at its first scan. The plan still charges the whole
+   file (the safe side) until the name is added here.
+
+Audited and left as they were: the fit check and its 507 (the estimate), tensor-split ratios
+and the output-layer shift (the estimate's total), auto slots and context and the KV budget,
+eviction (instances' own plans), `_sum_shard_bytes` (counts every shard, drops the count when one
+is missing), D51's correction (the current formula's weights, D76), the calibration's stored
+formula rows (only the largest need moves the fraction, and a pre-D73 row's inflated total only
+lowers its need), `--n-cpu-moe` (the planner models no offload, so nothing is subtracted twice).
+The pre-download fit verdict and the repo picker still charge the whole file: the remote header
+is read without its tensor table, and the table's quant cannot be inferred from the metadata.
+The throughput estimate's trunk and `models list`'s `size_bytes` are display.
+
+Tests (amendment): `tests/unit/test_planner_host_tensors.py`: a draft's table, the sweep's
+weights, and the guard (a renamed table warned with its candidates, the per-layer width key, the
+known name, a zero width, no key, a header-only read, a split model with the table in the other
+shard and with that shard missing).
+
 ## D74 -- An MTP draft head can be attached by file
 
 **Status.** Landed on 2026-10-04 to run multi-token-prediction drafting for a 177B
