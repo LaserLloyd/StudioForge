@@ -99,6 +99,13 @@ the build implements, and the `build` field on `/health` names the exact commit.
   (`keys create --scope models`, tokens `sf-m-`) is `inference` plus the download queue and nothing
   else `admin` may do (migration 016 widens the key table; existing keys are unchanged).
 
+### Fixed
+
+- **Qwen4 (qwen4exp) loads planned at their real size (D96).** The planner now counts the MTP layer's
+  cache, the indexer key in every cache cell, and the indexer's score buffers, which grow with the total
+  context on every card. 1M context x 8 slots on the 5090 pair was planned at 48.8 GiB and needed about
+  60; it now plans 61.9.
+
 ## 2.4.0
 
 ### Fixed

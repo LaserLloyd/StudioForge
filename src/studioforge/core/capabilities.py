@@ -76,7 +76,7 @@ FEATURE_NOTES: dict[str, str] = {
 #: on instead. **Bump it in the same commit that appends a decision**:
 #: ``tests/unit/test_capabilities_implemented.py`` reads the headings of
 #: ``DECISIONS.md`` and fails until the two agree.
-LATEST_DECISION = 95
+LATEST_DECISION = 96
 
 #: Every decision number this build includes, ``"D1"`` .. ``"D<LATEST_DECISION>"``.
 IMPLEMENTED_DECISIONS: tuple[str, ...] = tuple(f"D{n}" for n in range(1, LATEST_DECISION + 1))
@@ -250,8 +250,12 @@ SERVER_FEATURES: dict[str, str] = {
     # `monitor_issues`.
     "live_monitor": "D95",
     # Looped stacks (inkling2_loop): --tensor-split rescaled to the unrolled
-    # layer count, and the loop kept on one card when it fits.
+    # layer count; the loop on one card only with planner.loop_contained_split.
     "loop_aware_split": "D95",
+    # qwen4exp sizing: attention layers from attention.recurrent_layers (MTP
+    # layer included), the indexer key in the KV cell, and the indexer's
+    # score buffers in compute on every card.
+    "indexer_aware_planner": "D96",
 }
 
 

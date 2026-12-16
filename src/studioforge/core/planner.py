@@ -335,6 +335,9 @@ class KvLayer:
     head_k: int
     head_v: int
     window: int = 0  # swa only
+    #: Extra K-typed elements per cell beyond the heads: the sparse-attention
+    #: indexer key qwen4exp caches next to each attention layer (D96).
+    extra_k: int = 0
 
 
 #: The shared singleton for a layer that caches nothing. Frozen, so one
@@ -401,6 +404,21 @@ def kv_layers(meta: Any) -> list[KvLayer]:
             else:
                 layers.append(KvLayer("full", n_kv, head_k, head_v))
         return layers
+
+    indexer_k = int(extra.get("indexer_key_length") or 0)
+    recurrent = extra.get("recurrent_layers")
+    if isinstance(recurrent, list) and len(recurrent) == n_layer:
+        # D96: the GGUF says which layers attend, MTP layer included (qwen4exp:
+        # 11 of 41, where the interval rule finds 10), and each one caches an
+        # indexer key per cell next to its heads.
+        marked: list[KvLayer] = []
+        for il in range(n_layer):
+            n_kv = heads_at(il)
+            if n_kv <= 0 or recurrent[il]:
+                marked.append(_NO_KV)
+            else:
+                marked.append(KvLayer("full", n_kv, head_k, head_v, extra_k=indexer_k))
+        return marked
 
     interval = int(extra.get("full_attention_interval") or 0)
     if interval > 0:
@@ -576,8 +594,13 @@ def _recurrent_state_bytes(meta: Any, layers: Sequence[KvLayer]) -> int:
     n_group = max(0, int(extra.get("ssm_group_count") or 0))
     if min(d_conv, d_inner, d_state) <= 0 or not layers:
         return 0
-    nextn = max(0, int(extra.get("nextn_predict_layers") or 0))
-    n_recurrent = sum(1 for layer in layers if layer.kind == "none") - nextn
+    recurrent = extra.get("recurrent_layers")
+    if isinstance(recurrent, list) and len(recurrent) == len(layers):
+        # D96: the explicit mask counts the MTP layer as attention, not as "none".
+        n_recurrent = sum(1 for flag in recurrent if flag)
+    else:
+        nextn = max(0, int(extra.get("nextn_predict_layers") or 0))
+        n_recurrent = sum(1 for layer in layers if layer.kind == "none") - nextn
     if n_recurrent <= 0:
         return 0
     n_embd_r = (d_conv - 1) * (d_inner + 2 * n_group * d_state)
@@ -612,7 +635,10 @@ def _alloc_bytes(
             depth = -(-int(cells) // SWA_CELL_ALIGN) * SWA_CELL_ALIGN
         else:
             depth = ctx_total
-        total += depth * layer.n_head_kv * (layer.head_k * bytes_k + layer.head_v * bytes_v)
+        total += depth * (
+            layer.n_head_kv * (layer.head_k * bytes_k + layer.head_v * bytes_v)
+            + layer.extra_k * bytes_k
+        )
     return int(total)
 
 
@@ -696,7 +722,10 @@ def kv_read_bytes_per_slot(meta: Any, *, kv_k: str, kv_v: str, ctx_fill: int) ->
         if layer.kind == "none":
             continue
         depth = min(ctx_fill, layer.window) if layer.kind == "swa" else ctx_fill
-        total += depth * layer.n_head_kv * (layer.head_k * bytes_k + layer.head_v * bytes_v)
+        total += depth * (
+            layer.n_head_kv * (layer.head_k * bytes_k + layer.head_v * bytes_v)
+            + layer.extra_k * bytes_k
+        )
     return int(total) + _recurrent_state_bytes(meta, layers)
 
 
@@ -1168,6 +1197,25 @@ def kq_mask_bytes(ctx_cells: int, ubatch: int) -> int:
     return max(0, int(ctx_cells)) * max(DEFAULT_UBATCH, int(ubatch or 0)) * 2
 
 
+#: Bytes per (total cell x micro-batch token) the sparse-attention indexer's
+#: f32 score buffers take on EVERY device (D96), measured with llama-fit-params
+#: on Swift-Qwen4-35B-A3B Q8_0 (b13342, 2 cards, ub 1024, q8_0 KV): 4.0 for one
+#: slot, 5.5 with more (per-sequence copies). It grows with the TOTAL context,
+#: not the slot's: 11.5 GiB of compute at 1048576 x 8 where the kq-mask
+#: charge said 1.5.
+INDEXER_SCORE_BYTES_ONE_SLOT = 4.0
+INDEXER_SCORE_BYTES_MULTI_SLOT = 5.5
+
+
+def indexer_compute_bytes(meta: Any, *, ctx_total: int, ubatch: int, parallel: int) -> int:
+    """Per-device compute a sparse-attention indexer adds; 0 for other models (D96)."""
+    extra = getattr(meta, "extra", None) or {}
+    if not int(extra.get("indexer_key_length") or 0) or ctx_total <= 0:
+        return 0
+    per = INDEXER_SCORE_BYTES_MULTI_SLOT if parallel > 1 else INDEXER_SCORE_BYTES_ONE_SLOT
+    return int(ctx_total * max(DEFAULT_UBATCH, int(ubatch or 0)) * per)
+
+
 def max_parallel_for(
     *,
     kv_budget_bytes: int,
@@ -1559,18 +1607,24 @@ class Planner:
                 mask_cells = max(1, ctx_size) * (
                     max(1, parallel) if record.settings.kv_unified else 1
                 )
+            per_dev = kq_mask_bytes(mask_cells, micro_batch)
+            indexer = indexer_compute_bytes(
+                meta, ctx_total=ctx_total, ubatch=micro_batch, parallel=parallel
+            )
             compute = (
                 max(
                     planner_cfg.compute_overhead_floor_mb * MB * n_dev,
                     int(basis * planner_cfg.compute_overhead_fraction),
                 )
-                + kq_mask_bytes(mask_cells, micro_batch) * n_dev
+                + max(per_dev, indexer) * n_dev
             )
         else:
             compute = max(
                 planner_cfg.compute_overhead_floor_mb * MB,
                 int(weights * planner_cfg.compute_overhead_fraction),
-            )
+            ) + indexer_compute_bytes(
+                meta, ctx_total=ctx_total, ubatch=micro_batch, parallel=parallel
+            ) * max(1, n_devices)
         compute += ubatch_scratch_bytes(meta, ubatch=micro_batch, n_devices=n_devices)
 
         mmproj_bytes = 0

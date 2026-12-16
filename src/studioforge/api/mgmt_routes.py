@@ -3127,7 +3127,7 @@ async def openclaw_setup(request: Request) -> JSONResponse:
                 "VRAM missing: server_status names every holder; reclaim_orphan_engines "
                 "(watchdog) kills leaked engine processes and nothing else.",
                 "`sfctl mcp` merges the app's 33 management tools with the "
-                "watchdog's 10 recovery tools into one stdio tool list (41).",
+                "watchdog's 10 recovery tools into one stdio tool list (43).",
             ],
         }
     )

@@ -101,7 +101,11 @@ GGUF_MAGIC_SWAPPED: Final = b"FUGG"  # big-endian writers emit the magic reverse
 #:         (``inkling2_loop``) whose repeated layers llama.cpp counts when it
 #:         deals layers out to devices, so ``--tensor-split`` has to be
 #:         rescaled for the split to land where the plan put it (D95).
-META_FORMAT_VERSION: Final = 9
+#: 9 -> 10: recurrent_layers (per-layer bools) and indexer_key_length /
+#:          indexer_head_count -- qwen4exp marks its attention layers
+#:          explicitly (the MTP layer included) and caches one indexer key
+#:          per attention layer per cell (D96).
+META_FORMAT_VERSION: Final = 10
 
 #: Architectures whose sliding-window layer pattern llama.cpp hard-codes
 #: rather than reads (``load_swa_pattern(ml, n_pattern, dense_first)`` in the
@@ -1712,6 +1716,19 @@ def meta_from_gguf(
     interval = _as_int(kv.get(f"{prefix}full_attention_interval"))
     if interval:
         extra["full_attention_interval"] = int(interval)
+    # D96: an explicit per-layer recurrent mask beats the interval rule. qwen4exp
+    # flags 40 trunk layers on a 4-interval AND its MTP layer 40 as attention,
+    # and llama.cpp gives that layer a cache (11 layers, not the rule's 10).
+    recurrent = _array_items(kv.get(f"{prefix}attention.recurrent_layers"))
+    if recurrent and len(recurrent) == n_layer:
+        extra["recurrent_layers"] = [bool(x) for x in recurrent]
+    for suffix, name in (
+        ("attention.indexer.key_length", "indexer_key_length"),
+        ("attention.indexer.head_count", "indexer_head_count"),
+    ):
+        value = _as_int(kv.get(f"{prefix}{suffix}"))
+        if value:
+            extra[name] = int(value)
     for suffix, name in (
         ("ssm.conv_kernel", "ssm_conv_kernel"),
         ("ssm.inner_size", "ssm_inner_size"),

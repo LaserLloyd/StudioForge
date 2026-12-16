@@ -8550,3 +8550,30 @@ for the unrolled-index split). Turn it on once the last card's compute buffer is
 `core/gguf.py`, `core/manager.py`, `api/mgmt_routes.py`, `api/app.py`, `mcp/management.py`,
 `mcp_policy.py`, `config.py` (`monitor.*`), `types.py` (`LoadPlan.tensor_split_space`),
 `error_catalog.py` (`monitor_off`), `capability_registry.py`, `tests/unit/test_monitor.py`.
+
+
+## D96 -- qwen4exp: count the MTP layer's cache, the indexer key and the indexer's compute
+
+**Context.** 2026-12-16. The planner sized Swift-Qwen4-35B-A3B Q8_0 (`qwen4exp`) at 1048576 total
+context x 8 slots on the 5090 pair at 48.8 GiB; `llama-fit-params` (b13342) puts it at about 60 GiB
+(weights 34.2, context 13.8, compute 11.5), so the auto-context x8 choice overshot the cards. Three
+causes, each measured with fit-params across 65536..1048576 total, 1 and 8 slots, ub 1024, q8_0 KV:
+
+1. The interval rule (`full_attention_interval` 4) finds 10 attention layers in 41 blocks. The GGUF's
+   `attention.recurrent_layers` marks 11: the MTP layer 40 attends and llama.cpp gives it a cache.
+2. Each attention layer also caches one sparse-attention indexer key (`attention.indexer.key_length`,
+   128) per cell, in the K cache type: 12672 elements per cell in all, against the planner's 10240.
+3. The indexer's f32 score buffers grow with the TOTAL context times the micro-batch on every card:
+   about 4.0 bytes per (cell x ubatch token) with one slot and 5.5 with more. The planner charged only
+   the kq mask, which grows with the per-slot context.
+
+**Decision.** `gguf.py` reads `recurrent_layers`, `indexer_key_length` and `indexer_head_count`
+(META_FORMAT_VERSION 10). `kv_layers` prefers the explicit mask to the interval rule and carries the
+indexer key as `KvLayer.extra_k`; the recurrent-state count reads the mask. `indexer_compute_bytes`
+charges the score buffers per device in place of the kq mask when larger (MoE and dense branches).
+Planned against fit-params afterwards: KV within 2%, compute within 8%, totals 2-4% high (1048576 x 8:
+61.9 vs about 60.1; 524288 x 8: 49.8 vs about 48.0). Models without these keys are unchanged.
+Capability `indexer_aware_planner`.
+
+**Files.** `core/gguf.py`, `core/planner.py`, `core/capabilities.py`,
+`tests/unit/test_planner_qwen4exp.py`.
