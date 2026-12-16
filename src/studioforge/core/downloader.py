@@ -1387,7 +1387,7 @@ class Downloader:
 
     @staticmethod
     def _still_verified(state: _FileState, info: GgufFileInfo, dest: Path) -> bool:
-        """``state`` is this file, finished here with a sha256 check, and still the same size on disk.
+        """``state`` is this file, finished here with a sha256 check, and the same size now.
 
         The same proof :meth:`_completed_here` accepts: completed with
         ``verified == "sha256"``, same destination, the same published sha256

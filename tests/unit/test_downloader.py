@@ -952,7 +952,9 @@ async def test_requeue_keeps_the_sha256_proof_of_a_finished_large_file(
         fh.write(b"x")
     await again.enqueue(item)
     await wait_group(again, group_id)
-    assert db.list_downloads(group_id=group_id)[0]["verified"] != "sha256" or dest.read_bytes() == data
+    assert (
+        db.list_downloads(group_id=group_id)[0]["verified"] != "sha256" or dest.read_bytes() == data
+    )
     await again.stop()
 
 
