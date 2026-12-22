@@ -252,6 +252,40 @@ def test_redact_never_returns_the_key() -> None:
     assert redact("short") == "***"
     assert redact(None) is None
     assert redact("") is None
+    # Not a character of it, and the server's own form, so the two sides can be compared.
+    from studioforge.config import redact as server_redact
+
+    assert masked == server_redact(key)
+    assert key[:4] not in masked
+
+
+def test_the_api_key_can_come_from_stdin(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("SF_COMPANION_CONFIG", str(tmp_path / "companion.toml"))
+    key = "sf-i-synthetic-key-0123456789"
+    add = ["servers", "add", "rig", "http://127.0.0.1:1234", "--api-key-stdin"]
+    result = CliRunner().invoke(cli_module.app, add, input=key + "\n")
+    assert result.exit_code == 0, result.output
+    assert key not in result.output
+    assert load_companion_config().profile("rig").api_key == key
+    assert CliRunner().invoke(cli_module.app, add, input="\n").exit_code == 2
+    assert CliRunner().invoke(cli_module.app, [*add, "--api-key", key], input=key).exit_code == 2
+
+
+async def test_a_key_about_to_lapse_is_reported_once_on_stderr(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    def reply(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200, json={}, headers={"X-SF-Key-Notice": "this key expires in 5 days"}
+        )
+
+    client = StudioForgeClient(ServerProfile(name="rig", url="http://127.0.0.1:1234"))
+    client._client = httpx.AsyncClient(transport=httpx.MockTransport(reply))
+    async with client.http:
+        await client.request("GET", "status")
+        await client.request("GET", "status")
+    captured = capsys.readouterr()
+    assert captured.err.count("this key expires in 5 days") == 1 and captured.out == ""
 
 
 def test_set_value_dotted(tmp_path: Path) -> None:
