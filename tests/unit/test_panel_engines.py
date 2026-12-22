@@ -130,6 +130,7 @@ async def test_the_list_shows_each_engine_once_with_its_state(ctx: tabs.GuiConte
         assert len(buttons(user, "Details")) == 3 and len(buttons(user, "Make default")) == 2
         assert "activate + reload" not in text, "one list, not three"
         assert "Check for update" in text and "List releases" in text, "the old controls stay"
+        assert len(buttons(user, "Install")) == 1, "one place to install, not two"
         blocked = [b for b in buttons(user, "Remove") if not b.enabled]
         assert len(blocked) == 1, "the default cannot be removed"
 

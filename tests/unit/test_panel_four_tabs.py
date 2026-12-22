@@ -869,7 +869,6 @@ def test_watchdog_page_has_its_settings_and_the_recovery_controls(config: Config
 def test_engines_page_has_restart_engines_and_one_install_card(config: Config) -> None:
     text = fetch(config, _FakeState(config), "/?section=Advanced&page=engines").text
     assert "Restart engines" in text and "Install and update" in text
-    assert text.count('"label":"Install"') == 1, "one place to install, not two"
 
 
 def test_placement_page_has_vram_holders_leases_and_tenants(config: Config) -> None:
