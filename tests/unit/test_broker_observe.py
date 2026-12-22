@@ -700,10 +700,23 @@ def test_a_name_nobody_mapped_is_not_shown_to_others(http: TestClient, app: Any)
     assert "lease.granted" in seen and "private-name" not in seen
 
 
-def test_an_event_never_says_that_something_was_done(app: Any) -> None:
+@pytest.mark.parametrize("silent", [True, False])
+def test_an_event_never_says_that_something_was_done(app: Any, silent: bool) -> None:
+    service = app.state.broker.service
+    if not silent:  # the core does say it: this is what is kept back
+        service._unsaid = frozenset()
     test_it_would_unload_an_idle_chat_model_and_does_not(app, [])
-    types = {e.type for _, _, _, e in app.state.broker.service.events._events}
-    assert not types & broker_runtime.NOT_DONE
+    types = {str(e["type"]) for _, _, _, e in service.events._events}
+    assert silent is not any(t.endswith(tuple(broker_runtime.NOT_DONE)) for t in types)
+
+
+def test_a_call_after_the_database_closed_is_told_so(app: Any) -> None:
+    runtime: BrokerRuntime = app.state.broker
+    runtime._stop()
+    with TestClient(app, client=LOOPBACK) as http:
+        reply = http.get(f"{BASE}/audit")
+        assert (reply.status_code, reply.json()["code"]) == (503, "broker_not_ready")
+        assert reply.headers["retry-after"]
 
 
 def test_notes_and_disk_use_stay_small(app: Any, monkeypatch: pytest.MonkeyPatch) -> None:

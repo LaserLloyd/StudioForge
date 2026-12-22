@@ -27,6 +27,7 @@ from studioforge.broker.keyhook import KeyDirectory
 from studioforge.broker.model import BrokerRefusal, Caller, Lease, Preemption, Request
 from studioforge.broker.policy import read_tenant
 from studioforge.broker.service import BrokerService
+from studioforge.broker.store import StoreError
 from studioforge.broker.views import Views, etag
 
 BASE = "/api/broker/v1"
@@ -157,6 +158,11 @@ class BrokerApi:
             return self._refused(call, refusal)
         except (OverflowError, RecursionError):  # numbers and nesting beyond all reason
             return self._refused(call, wire.wrong("body", "has a value out of range"))
+        except StoreError:  # also while the server ends
+            closed = BrokerRefusal(
+                "broker_not_ready", "The broker's database does not answer.", retry_after_s=30.0
+            )
+            return self._refused(call, closed)
 
     def _refused(self, call: Call, refusal: BrokerRefusal) -> Reply:
         notice = refusal.details.get("preemption")
