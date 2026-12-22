@@ -542,6 +542,15 @@ CAPABILITIES: tuple[Capability, ...] = (
         notes="The key keeps its id, scope and leases (D101).",
     ),
     Capability(
+        "keys.renew",
+        "Extend a key's life; the key itself, its scope and its leases stay the same.",
+        api=("POST", "/api/keys/{key_id}/renew"),
+        sfctl="keys renew",
+        cli="keys renew",
+        panel="Advanced > Accounts & keys: Renew",
+        notes="Works for a lapsed key, not for a revoked one (D101).",
+    ),
+    Capability(
         "keys.update",
         "Rename a key, change its expiry or rate limit, or end a rotation's overlap.",
         api=("PATCH", "/api/keys/{key_id}"),

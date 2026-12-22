@@ -164,7 +164,7 @@ canonical form above, keeping `repo`, `quant` and `model`. The protocol handler'
 | Advanced (Start with Windows, every remaining setting, raw configuration, planner quant affinity, Unload all models) | Config |
 | Watchdog port and bind address (inside Serving and the settings catch-all) | Watchdog & recovery shows the same schema fields, plus restart/unload-all |
 
-Accounts & keys, since D101: each key has **Edit** (name, expiry, limit) and **New secret** (rotate, with a
+Accounts & keys, since D101: each key has **Renew** (extend its life), **Edit** (name, expiry, limit, notices) and **New secret** (rotate, with a
 choice of how long the old one keeps working), a **Check** column that says what needs attention, and
 *Last used* names the address and client. **Locked out** appears while an address is shut out for wrong
 credentials. The audit log can be searched, and filtered by result and period.

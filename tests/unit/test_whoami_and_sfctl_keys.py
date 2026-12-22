@@ -243,6 +243,11 @@ def test_the_life_of_a_key_through_sfctl(app: Any, admin: str, tmp_path: Path) -
     assert "bench" in listed.output and "expires in" in listed.output
     assert token not in listed.output and "root" in listed.output
 
+    renewed = run("keys", "renew", "bench", "--days", "50")
+    assert renewed.exit_code == 0 and "Renewed 'bench'" in renewed.output
+    assert "expires in" not in run("keys", "list").output, "the 14-day warning is gone"
+    assert accounts.authenticate(token, count=False) is not None
+
     assert run("keys", "rename", "bench", "bench-2").exit_code == 0
     assert run("keys", "update", "bench-2", "--never-expires").exit_code == 0
     assert accounts.find_key("bench-2").expires_at is None

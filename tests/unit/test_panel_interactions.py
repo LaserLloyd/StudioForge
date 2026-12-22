@@ -613,3 +613,23 @@ async def test_the_audit_log_is_filtered_in_place(ctx: tabs.GuiContext, state: _
                 break
             await asyncio.sleep(0.05)
         assert "owner:pat" not in all_text(user) and "10.0.0.9" in all_text(user)
+
+
+async def test_renew_from_the_keys_table(
+    ctx: tabs.GuiContext, store: AccountStore, state: _FakeState
+) -> None:
+    record, _token = store.create_key("bench", "inference", expires_in_days=5)
+    async with panel(ctx, users_keys.render) as user:
+        assert "It expires in" in all_text(user), "the 14-day warning"
+        user.find(kind=ui.table).trigger("renew", args=record.id)
+        await user.should_see("Renew 'bench'")
+        next(
+            e
+            for e in user.client.elements.values()
+            if isinstance(e, ui.number) and e.props.get("label") == "Days from now"
+        ).set_value(60)
+        user.find(kind=ui.button, content="Renew").click()
+        await user.should_see("It now lasts 60 days from now")
+        assert "It expires in" not in str(users_keys.key_rows(ctx))
+    [entry] = state.audit.tail(5)  # type: ignore[attr-defined]
+    assert entry["action"] == "panel.key.renew" and " -> " in entry["target"]

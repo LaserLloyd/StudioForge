@@ -90,7 +90,7 @@ entirely — handy in CI.
 | `sfctl mcp` | The stdio MCP server (see below) |
 | `sfctl servers list\|add\|remove\|use` | Local profiles |
 | `sfctl keys test` / `set` / `where` | Whether the key sfctl holds works and what it may do; set or replace it (prompt or `--stdin`); the file it is in |
-| `sfctl keys list\|create\|rename\|update\|rotate\|revoke` | The server's keys (needs an `admin` key). A new secret is shown once, or goes to `--out FILE`, readable by you only |
+| `sfctl keys list\|create\|renew\|rename\|update\|rotate\|revoke` | The server's keys (needs an `admin` key). A new secret is shown once, or goes to `--out FILE`, readable by you only |
 
 Add `--json` to any command for machine-readable output. `--no-color` drops the styling.
 

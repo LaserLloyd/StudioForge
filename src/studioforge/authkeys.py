@@ -56,12 +56,14 @@ __all__ = [
     "host_names_this_server",
     "is_issued_token",
     "is_loopback_host",
+    "iso_time",
     "key_warnings",
     "lapse_notice",
     "looks_like_key",
     "origin_allowed",
     "origin_key",
     "passes_lockout",
+    "renewal_days",
     "owner_marker_exists",
     "scope_at_least",
     "scopes_of",
@@ -372,6 +374,11 @@ class KeyRecord:
     rotated_at: float | None = None
     #: The address of the last recorded use (written with ``last_used_at``).
     last_used_from: str | None = None
+    #: How long the key was made for; a renewal without a length uses it (D101).
+    lifetime_s: float | None = None
+    #: Where its owner is told that it is about to lapse, and what was sent so far.
+    notice_url: str | None = None
+    notice_state: str | None = None
 
     @property
     def revoked(self) -> bool:
@@ -410,12 +417,30 @@ class KeyRecord:
             "expired": self.expired(),
             "rotated_at": self.rotated_at,
             "last_used_from": self.last_used_from,
+            "renewal_days": renewal_days(self),
+            "notice_url": self.notice_url,
             # Null unless an old secret still works; the other two describe that secret.
             "previous_valid_until": self.prev_expires_at if self.previous_active() else None,
             "previous_prefix": self.prev_prefix if self.previous_active() else None,
             "previous_last_used_at": self.prev_last_used_at if self.previous_active() else None,
             "warnings": key_warnings(self),
         }
+
+
+#: The length of a renewal for a key that was made without an expiry.
+DEFAULT_RENEWAL_DAYS = 30.0
+
+
+def renewal_days(record: KeyRecord) -> float:
+    """How long a renewal lasts when nobody says: as long as the key was made for."""
+    if record.lifetime_s and record.lifetime_s > 0:
+        return round(record.lifetime_s / 86400, 4)
+    return DEFAULT_RENEWAL_DAYS
+
+
+def iso_time(when: float | None) -> str:
+    """``2026-12-23T01:00Z`` for an audit line, ``never`` for no expiry."""
+    return "never" if when is None else time.strftime("%Y-%m-%dT%H:%MZ", time.gmtime(when))
 
 
 #: A key is reported as lapsing this long before it does.
@@ -636,19 +661,23 @@ class SnapshotVerifier:
     def __init__(self, data_dir: Path | Any) -> None:
         self._path = snapshot_path(Path(data_dir))
         self._lock = threading.Lock()
-        self._mtime: float | None = None
+        #: What the file looked like when it was read: time, size and file id. The time
+        #: alone missed a revocation written within one tick of the write before it, on a
+        #: drive with coarse timestamps, and the revoked key went on working (D101).
+        self._seen: tuple[int, int, int] | None = None
         self._by_hash: dict[str, dict[str, Any]] = {}
         self._revoked_legacy: frozenset[str] = frozenset()
 
     def _refresh(self) -> None:
         try:
-            mtime = self._path.stat().st_mtime
+            stat = self._path.stat()
+            seen = (stat.st_mtime_ns, stat.st_size, stat.st_ino)
         except OSError:
-            self._mtime = None
+            self._seen = None
             self._by_hash = {}
             self._revoked_legacy = frozenset()
             return
-        if mtime == self._mtime:
+        if seen == self._seen:
             return
         try:
             data = json.loads(self._path.read_text(encoding="utf-8"))
@@ -656,11 +685,11 @@ class SnapshotVerifier:
             self._by_hash = {str(r["hash"]): r for r in rows if isinstance(r, dict) and "hash" in r}
             revoked = data.get("revoked_legacy") or []
             self._revoked_legacy = frozenset(str(h) for h in revoked if isinstance(h, str))
-            self._mtime = mtime
+            self._seen = seen
         except (OSError, ValueError, KeyError, TypeError, AttributeError):
             self._by_hash = {}
             self._revoked_legacy = frozenset()
-            self._mtime = None
+            self._seen = None
 
     def legacy_revoked(self, api_key: str | None) -> bool:
         """Whether the operator revoked the ``legacy`` mirror of this ``server.api_key``."""

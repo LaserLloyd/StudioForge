@@ -30,7 +30,7 @@ words whether the key works and what it may do, `sfctl keys set` replaces it (tr
 the server takes it) and `sfctl keys where` names the file. No `keys` command takes a key as an argument:
 it is typed at a hidden prompt or read from standard input.
 
-With an `admin` key, `sfctl keys list`, `create`, `rename`, `update`, `rotate` and `revoke` manage the
+With an `admin` key, `sfctl keys list`, `create`, `renew`, `rename`, `update`, `rotate` and `revoke` manage the
 server's keys. A new secret is printed once, or written with `--out FILE` to a new file only you can read.
 Rotating the key `sfctl` itself uses, `--update-profile` saves the new one in its place.
 

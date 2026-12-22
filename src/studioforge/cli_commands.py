@@ -29,7 +29,7 @@ from typing import Any
 
 import typer
 
-from studioforge.authkeys import key_warnings
+from studioforge.authkeys import iso_time, key_warnings
 from studioforge.cli_client import CliError, LocalClient
 
 CONFIG_OPTION = typer.Option(None, "--config", "-c", help="Path to config.yaml")
@@ -549,6 +549,7 @@ def _store(config: Any) -> tuple[Any, Any]:
     db.migrate_with_recovery()
     store = AccountStore(db, config.data_dir, min_password_length=config.server.min_password_length)
     store.audit = _audit_log(config)
+    store.notice_hosts = lambda: list(config.tenants.allowed_hosts)
     return db, store
 
 
@@ -727,6 +728,50 @@ def keys_rotate_cmd(
         typer.echo("The old secret no longer works.")
 
 
+@keys_app.command("renew")
+def keys_renew_cmd(
+    key: str = typer.Argument(..., help="Key id (or its name)."),
+    days: float | None = typer.Option(
+        None,
+        "--days",
+        min=0.01,
+        help="How long from now. Default: as long as the key was made for, else 30 days.",
+    ),
+    allow_shorter: bool = typer.Option(
+        False, "--allow-shorter", help="Also when that is sooner than its present expiry."
+    ),
+    json_out: bool = JSON_OPTION,
+    config_path: Path | None = CONFIG_OPTION,
+) -> None:
+    """Extend a key's life. The key itself, its scope and its leases stay the same.
+
+    A key that has already lapsed works again. A revoked one cannot be renewed.
+    """
+    config = _config(config_path, announce=True)
+    db, store = _store(config)
+    try:
+        done = store.renew_key(key, days=days, allow_shorter=allow_shorter)
+        if done.changed:
+            _audit_cli(store, "cli.key.renew", done.audit_target)
+    except Exception as exc:  # noqa: BLE001 - one readable line, not a traceback
+        typer.echo(f"error: {getattr(exc, 'message', exc)}", err=True)
+        raise typer.Exit(1) from exc
+    finally:
+        db.close()
+    if json_out:
+        _emit(
+            {
+                "key": done.key.public(),
+                "previous_expires_at": done.previous_expires_at,
+                "had_lapsed": done.had_lapsed,
+                "changed": done.changed,
+                "message": done.message,
+            }
+        )
+        return
+    typer.echo(f"{'Renewed' if done.changed else 'Not changed:'} '{done.key.name}'. {done.message}")
+
+
 @keys_app.command("update")
 def keys_update_cmd(
     key: str = typer.Argument(..., help="Key id (or its name)."),
@@ -740,10 +785,16 @@ def keys_update_cmd(
     end_overlap: bool = typer.Option(
         False, "--end-overlap", help="After a rotation: stop the old secret now."
     ),
+    notice_url: str | None = typer.Option(
+        None, "--notice-url", help="POST here 14 and 3 days before it lapses, and when it does."
+    ),
+    no_notice_url: bool = typer.Option(False, "--no-notice-url", help="Stop those notices."),
     json_out: bool = JSON_OPTION,
     config_path: Path | None = CONFIG_OPTION,
 ) -> None:
-    """Rename a key, change its expiry or rate limit. Its secret stays the same."""
+    """Rename a key, change its expiry, rate limit or notices. Its secret stays the same."""
+    if notice_url is not None and no_notice_url:
+        raise typer.BadParameter("use --notice-url or --no-notice-url, not both")
     if expires_in_days is not None and never_expires:
         raise typer.BadParameter("use --expires-in-days or --never-expires, not both")
     if rate_limit_rpm is not None and no_rate_limit:
@@ -757,6 +808,8 @@ def keys_update_cmd(
         changes["rate_limit_rpm"] = rate_limit_rpm
     if end_overlap:
         changes["end_overlap"] = True
+    if notice_url is not None or no_notice_url:
+        changes["notice_url"] = notice_url
     if not changes:
         raise typer.BadParameter("nothing to change; see `studioforge keys update --help`")
     config = _config(config_path, announce=True)
@@ -765,6 +818,8 @@ def keys_update_cmd(
         before = store.find_key(key)
         record = store.update_key(key, **changes)
         renamed = f" (was {before.name})" if before and before.name != record.name else ""
+        if before and before.expires_at != record.expires_at:
+            renamed += f" (expires {iso_time(before.expires_at)} -> {iso_time(record.expires_at)})"
         _audit_cli(
             store,
             "cli.key.update",

@@ -41,10 +41,18 @@ answered with an `X-SF-Key-Notice` header that says so (off with `server.identit
 `GET /api/auth/status` has the caller's own standing under `you`: `kind`, `id`, `name`, `scope`,
 `valid_until`, `previous_secret`.
 
+`GET /api/whoami` answers any valid key about itself: `principal` (`kind`, `key_id`, `key_name`,
+`expires_in_s`, `replaced_by_rotation`), `scope`, `scopes`, `expires_at`, `last_used_at`, `rotation`, `may`
+(booleans) with `may_text` and `summary` in words. It is what a "Test key" button should call: no key is
+`401 missing_api_key`, a wrong one `401 invalid_api_key`, others `api_key_revoked` or `api_key_expired`.
+Every other route keeps `invalid_api_key` for both a missing and a wrong key.
+
 Managing keys (`admin`, D101): `POST /api/keys/{id}/rotate` with `{"overlap_hours": 24, "expires_in_days":
 null, "replace_previous": false}` answers the new `token` once and `previous_valid_until`;
-`PATCH /api/keys/{id}` takes any of `name`, `expires_in_days` (`null`: never), `rate_limit_rpm` (`null`: no
-limit) and `end_overlap`. `GET /api/audit` takes `n`, `actor`, `action`, `result`, `surface`, `peer`, `q`,
+`POST /api/keys/{id}/renew` with `{"days": null, "allow_shorter": false}` extends its life and answers
+`previous_expires_at`, `expires_at`, `had_lapsed`, `changed` and a `message`; `PATCH /api/keys/{id}` takes
+any of `name`, `expires_in_days` (`null`: never), `rate_limit_rpm` (`null`: no limit), `end_overlap` and
+`notice_url` (told before the key lapses; `null`: off). `GET /api/audit` takes `n`, `actor`, `action`, `result`, `surface`, `peer`, `q`,
 `since` and `until` (an age such as `24h`, or an ISO time in UTC). `GET /api/auth/lockouts` lists the
 addresses shut out for wrong credentials; `DELETE /api/auth/lockouts/{address}` lets one back in.
 

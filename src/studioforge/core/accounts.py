@@ -46,13 +46,16 @@ from studioforge.authkeys import (
     Principal,
     generate_token,
     hash_token,
+    iso_time,
     looks_like_key,
+    renewal_days,
     write_snapshot,
 )
 from studioforge.config import MIN_PASSWORD_LENGTH_DEFAULT
 from studioforge.db import Database
 from studioforge.errors import AuthError, BadRequestError
 from studioforge.logging import get_logger
+from studioforge.netguard import TenantUrlError, validate_tenant_url
 from studioforge.secret_store import SecretStore
 from studioforge.secure_files import write_private
 
@@ -131,6 +134,9 @@ def _row_to_key(row: dict[str, Any]) -> KeyRecord:
         ),
         rotated_at=None if row["rotated_at"] is None else float(row["rotated_at"]),
         last_used_from=row["last_used_from"],
+        lifetime_s=None if row["lifetime_s"] is None else float(row["lifetime_s"]),
+        notice_url=row["notice_url"],
+        notice_state=row["notice_state"],
     )
 
 
@@ -143,6 +149,26 @@ def _row_to_account(row: dict[str, Any]) -> Account:
         last_login_at=None if row["last_login_at"] is None else float(row["last_login_at"]),
         disabled=bool(row["disabled"]),
     )
+
+
+@dataclass(frozen=True)
+class Renewal:
+    """What :meth:`AccountStore.renew_key` did."""
+
+    key: KeyRecord
+    previous_expires_at: float | None
+    #: The key had expired and works again.
+    had_lapsed: bool
+    changed: bool
+    #: One or two sentences for the person who asked.
+    message: str
+
+    @property
+    def audit_target(self) -> str:
+        return (
+            f"{self.key.name} id={self.key.id}: expires "
+            f"{iso_time(self.previous_expires_at)} -> {iso_time(self.key.expires_at)}"
+        )
 
 
 class AccountStore:
@@ -178,6 +204,8 @@ class AccountStore:
         #: makes on its own (this machine's admin key, the ``legacy`` mirror); a
         #: change somebody asked for is recorded by the surface they asked.
         self.audit: Any = None
+        #: ``tenants.allowed_hosts``, for the address a key's notices go to.
+        self.notice_hosts: Callable[[], list[str]] = list
 
     def _audit_own(self, action: str, record: KeyRecord) -> None:
         if self.audit is None:
@@ -203,6 +231,7 @@ class AccountStore:
         expires_in_days: float | None = None,
         rate_limit_rpm: int | None = None,
         created_by: str | None = None,
+        notice_url: str | None = None,
     ) -> tuple[KeyRecord, str]:
         """Create a key. Returns ``(record, token)``; the token is shown once and not stored."""
         clean = self._check_name(name)
@@ -213,7 +242,17 @@ class AccountStore:
             expires_in_days=expires_in_days,
             rate_limit_rpm=rate_limit_rpm,
             created_by=created_by,
+            notice_url=self._check_notice_url(notice_url),
         )
+
+    def _check_notice_url(self, url: str | None) -> str | None:
+        """The rule for every address a caller has this server call (``netguard``)."""
+        if url is None or not url.strip():
+            return None
+        try:
+            return validate_tenant_url(url, field="notice_url", allowed_hosts=self.notice_hosts())
+        except TenantUrlError as exc:
+            raise BadRequestError(str(exc), code="tenant_url_refused", param="notice_url") from exc
 
     @staticmethod
     def _check_name(name: str) -> str:
@@ -255,6 +294,7 @@ class AccountStore:
         expires_in_days: float | None = None,
         rate_limit_rpm: int | None = None,
         created_by: str | None = None,
+        notice_url: str | None = None,
     ) -> tuple[KeyRecord, str]:
         if scope not in SCOPES:
             raise BadRequestError(
@@ -276,6 +316,8 @@ class AccountStore:
             created_at=now,
             expires_at=expires_at,
             rate_limit_rpm=rate_limit_rpm,
+            lifetime_s=None if expires_at is None else expires_at - now,
+            notice_url=notice_url,
         )
         self._insert(record, created_by=created_by)
         log.info("api key created", key_id=record.id, name=record.name, scope=record.scope)
@@ -284,7 +326,8 @@ class AccountStore:
     def _insert(self, record: KeyRecord, *, created_by: str | None) -> None:
         self.db.execute_write(
             "INSERT INTO api_keys (id, name, scope, key_hash, prefix, created_at, expires_at, "
-            "rate_limit_rpm, created_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "rate_limit_rpm, created_by, lifetime_s, notice_url) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 record.id,
                 record.name,
@@ -295,6 +338,8 @@ class AccountStore:
                 record.expires_at,
                 record.rate_limit_rpm,
                 created_by,
+                record.lifetime_s,
+                record.notice_url,
             ),
         )
         self._invalidate_posture()
@@ -449,8 +494,10 @@ class AccountStore:
         expires_in_days: float | None = _KEEP,
         rate_limit_rpm: int | None = _KEEP,
         end_overlap: bool = False,
+        notice_url: str | None = _KEEP,
     ) -> KeyRecord:
-        """Rename a key, change when it expires or its rate limit, or end a rotation's overlap.
+        """Rename a key, change when it expires, its rate limit or where its owner is told
+        that it is about to lapse, or end a rotation's overlap.
 
         ``None`` for ``expires_in_days`` means never expires, for ``rate_limit_rpm`` no
         limit; left out, each stays as it is. The scope is fixed: a key that needs more
@@ -470,6 +517,10 @@ class AccountStore:
             self._check_rpm(rate_limit_rpm)
             sets.append("rate_limit_rpm = ?")
             values.append(rate_limit_rpm)
+        if notice_url is not _KEEP:
+            sets.append("notice_url = ?")
+            values.append(self._check_notice_url(notice_url))
+            sets.append("notice_state = NULL")
         if end_overlap and key.previous_active(now):
             sets.append("prev_expires_at = ?")
             values.append(now)
@@ -482,6 +533,54 @@ class AccountStore:
             self.sync_snapshot()
             log.info("api key updated", key_id=key.id, name=key.name)
         return self._reread(key.id)
+
+    def renew_key(
+        self, ident: str, *, days: float | None = None, allow_shorter: bool = False
+    ) -> Renewal:
+        """Extend a key's life. Its secret, id, scope, limits and leases stay as they are.
+
+        The new expiry is ``days`` from now, by default as long as the key was made for
+        (30 days if it was made without an end). It never comes sooner than the one the
+        key has, and a key that never expires stays so, unless ``allow_shorter``. A key
+        that lapsed works again; a revoked one is refused, because revoking is final.
+        """
+        key = self._own_key(ident, "renew")
+        now = self._clock()
+        length = renewal_days(key) if days is None else days
+        wanted = self._expiry(length, now)
+        lapsed = key.expired(now)
+        if not allow_shorter and (key.expires_at is None or wanted <= key.expires_at):
+            why = (
+                "It has no expiry, so there is nothing to renew."
+                if key.expires_at is None
+                else f"It already lasts longer than {length:g} days from now, so it was left as "
+                "it is."
+            )
+            return Renewal(key, key.expires_at, False, False, why)
+        # On the expiry it was read with: two renewals at once must not undo each other.
+        changed = self.db.execute_write(
+            "UPDATE api_keys SET expires_at = ? WHERE id = ? AND expires_at IS ? "
+            "AND revoked_at IS NULL",
+            (wanted, key.id, key.expires_at),
+        )
+        if not changed:
+            raise BadRequestError(
+                f"'{key.name}' was changed by someone else just now; nothing was renewed. Look at "
+                "it and try again.",
+                code="invalid_request",
+                status_code=409,
+            )
+        self._invalidate_posture()
+        self.sync_snapshot()
+        log.info("api key renewed", key_id=key.id, name=key.name, days=length)
+        message = f"It now lasts {length:g} days from now. The key itself is the same."
+        if lapsed:
+            message = f"It had lapsed on {iso_time(key.expires_at)} and works again. {message}"
+        return Renewal(self._reread(key.id), key.expires_at, lapsed, True, message)
+
+    def store_notice_state(self, key_id: str, state: str) -> None:
+        """What :mod:`studioforge.core.key_notices` has told the key's owner."""
+        self.db.execute_write("UPDATE api_keys SET notice_state = ? WHERE id = ?", (state, key_id))
 
     def _reread(self, key_id: str) -> KeyRecord:
         return _row_to_key(self.db.query("SELECT * FROM api_keys WHERE id = ?", (key_id,))[0])

@@ -489,11 +489,11 @@ def _check_migrations(report: DoctorReport, config: Config) -> None:
 _KEY_FINDINGS: dict[str, tuple[str, str]] = {
     "expired": (
         "warn",
-        "Renew it with `studioforge keys update <key> --expires-in-days <n>`, or revoke it.",
+        "Renew it with `studioforge keys renew <key>`, or revoke it.",
     ),
     "expires_soon": (
         "warn",
-        "Renew it with `studioforge keys update <key> --expires-in-days <n>`, or give its client "
+        "Renew it with `studioforge keys renew <key>`, or give its client "
         "a new secret with `studioforge keys rotate <key> --expires-in-days <n>`.",
     ),
     "previous_in_use": (

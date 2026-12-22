@@ -26,7 +26,7 @@ from pydantic import ValidationError
 
 from studioforge.api.auth import GUARD, auth_enforced, remote_services
 from studioforge.auditlog import AuditFilter, parse_when
-from studioforge.authkeys import RESERVED_KEY_NAMES
+from studioforge.authkeys import RESERVED_KEY_NAMES, iso_time
 from studioforge.errors import StudioForgeError
 from studioforge.gui.tabs import (
     GuiContext,
@@ -136,6 +136,9 @@ def key_rows(ctx: GuiContext) -> list[dict[str, Any]]:
                 "old_until": fmt_ts(public["previous_valid_until"], empty=""),
                 # The server manages these two itself; they can only be revoked.
                 "managed": record.name in RESERVED_KEY_NAMES,
+                "renewable": public["expires_at"] is not None,
+                "renewal_days": public["renewal_days"],
+                "notice_url": public["notice_url"] or "",
             }
         )
     return rows
@@ -324,6 +327,24 @@ async def update_key(ctx: GuiContext, key_id: str, changes: dict[str, Any]) -> d
         f"{record['name']} id={record['id']}: {', '.join(sorted(changes))}",
     )
     return record
+
+
+async def renew_key(ctx: GuiContext, key_id: str, days: float | None) -> str:
+    """Extend a key's life; returns the sentence that says what happened."""
+    require_local_admin(ctx, "renew an API key", audit=False)
+    from studioforge.api.security_routes import RenewKeyBody
+    from studioforge.api.security_routes import renew_key as route
+
+    payload = await route(api_request(ctx), key_id, RenewKeyBody(days=days))
+    record = payload["key"]
+    if payload["changed"]:
+        audit_panel(
+            ctx,
+            "panel.key.renew",
+            f"{record['name']} id={record['id']}: expires "
+            f"{iso_time(payload['previous_expires_at'])} -> {iso_time(payload['expires_at'])}",
+        )
+    return f"{record['name']}: {payload['message']}"
 
 
 def clear_lockout(ctx: GuiContext, address: str) -> bool:
@@ -563,6 +584,12 @@ def _keys_card(ctx: GuiContext, refresh: Any) -> None:
                 "body-cell-actions",
                 """
                 <q-td :props="props">
+                  <q-btn v-if="props.row.renewable && props.row.state !== 'revoked'
+                               && !props.row.managed"
+                         flat dense
+                         :color="props.row.state === 'expired' ? 'primary' : undefined"
+                         label="Renew" :aria-label="'Renew key ' + props.row.name"
+                         @click="() => $parent.$emit('renew', props.row.id)" />
                   <q-btn v-if="props.row.state !== 'revoked' && !props.row.managed" flat dense
                          label="Edit" :aria-label="'Edit key ' + props.row.name"
                          @click="() => $parent.$emit('edit', props.row.id)" />
@@ -605,6 +632,7 @@ def _keys_card(ctx: GuiContext, refresh: Any) -> None:
 
             table.on("revoke", ask_revoke)
             table.on("rotate", lambda event: open_for(event, rotate_key_dialog))
+            table.on("renew", lambda event: open_for(event, renew_key_dialog))
             table.on("edit", lambda event: open_for(event, edit_key_dialog))
         else:
             ui.label("No keys yet.").classes("text-sm opacity-70")
@@ -660,6 +688,37 @@ def rotate_key_dialog(ctx: GuiContext, row: dict[str, Any], refresh: Any) -> Non
     dialog.open()
 
 
+def renew_key_dialog(ctx: GuiContext, row: dict[str, Any], refresh: Any) -> None:
+    """Ask for how long, then extend the key's life."""
+    with ui.dialog() as dialog, ui.card().classes("min-w-[22rem] max-w-[32rem]"):
+        ui.label(f"Renew '{row['name']}'").classes("font-medium")
+        lapsed = row["state"] == "expired"
+        ui.label(
+            f"It {'lapsed' if lapsed else 'expires'} on {row['expires']}. The key itself does not "
+            "change, so nothing that uses it has to be touched."
+            + (" Programs that still have it get back in." if lapsed else "")
+        ).classes("text-sm opacity-80")
+        days = ui.number(
+            "Days from now", value=round(row["renewal_days"], 2), min=0.01, max=3650
+        ).props("dense outlined")
+
+        async def save() -> None:
+            try:
+                text = await renew_key(ctx, row["id"], float(days.value or 0) or None)
+            except Exception as exc:  # noqa: BLE001
+                notify_error(exc, what="renew key")
+                return
+            ui.notify(text, type="positive", multi_line=True)
+            dialog.close()
+            refresh()
+
+        days.on("keydown.enter", save)
+        with ui.row().classes("w-full justify-end gap-2"):
+            ui.button("Cancel", on_click=dialog.close).props("flat")
+            ui.button("Renew", icon="update", on_click=save).props("color=primary")
+    dialog.open()
+
+
 def edit_key_dialog(ctx: GuiContext, row: dict[str, Any], refresh: Any) -> None:
     """Rename a key, change its expiry or its limit, or stop a rotated key's old secret."""
     with ui.dialog() as dialog, ui.card().classes("min-w-[24rem] max-w-[34rem]"):
@@ -680,6 +739,14 @@ def edit_key_dialog(ctx: GuiContext, row: dict[str, Any], refresh: Any) -> None:
         rpm = ui.number(
             "Requests per minute (empty = no limit)", value=limit, min=0, precision=0
         ).props("dense outlined clearable")
+        notice = ui.input(
+            "Tell its owner before it lapses, at this URL (empty = off)", value=row["notice_url"]
+        ).props('dense outlined autocomplete="off"')
+        ui.label(
+            "A short message is sent there 14 days before, 3 days before and when it lapses. It "
+            "never holds the key. The address must be this computer, the tailnet, or a host in "
+            "tenants.allowed_hosts."
+        ).classes("text-xs opacity-70")
         stop_old = (
             ui.checkbox(f"Stop the old secret now (it works until {row['old_until']})")
             if row["old_until"]
@@ -697,6 +764,8 @@ def edit_key_dialog(ctx: GuiContext, row: dict[str, Any], refresh: Any) -> None:
             wanted = int(rpm.value) if rpm.value else None
             if wanted != limit:
                 changes["rate_limit_rpm"] = wanted
+            if (notice.value or "").strip() != row["notice_url"]:
+                changes["notice_url"] = (notice.value or "").strip() or None
             if stop_old is not None and stop_old.value:
                 changes["end_overlap"] = True
             if changes:
@@ -911,6 +980,7 @@ __all__ = [
     "key_state",
     "posture_lines",
     "render",
+    "renew_key",
     "revoke_key",
     "rotate_key",
     "update_key",

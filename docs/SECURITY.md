@@ -141,6 +141,21 @@ remembered, so rotating again inside the overlap is refused (`409 key_rotation_p
 its rate limit, or ends the overlap early (`--end-overlap`); a key's scope never changes. The same is
 `POST /api/keys/{id}/rotate` and `PATCH /api/keys/{id}`, and **New secret** and **Edit** in the panel.
 
+**Renewing (D101).** `studioforge keys renew <key> [--days N]`, `sfctl keys renew <key>`, **Renew** in the
+panel or `POST /api/keys/{id}/renew` (`{"days": null, "allow_shorter": false}`) extends a key's life. The
+key itself stays the same: secret, id, scope, limits, leases and registrations. The new expiry counts from
+now, by default for as long as the key was made for (30 days for one made without an end), and never comes
+sooner than the present one unless `--allow-shorter`. A key that has already lapsed works again, and the
+answer says that it had; a revoked key is refused, because revoking is final. The audit log has the old and
+the new expiry.
+
+**Telling its owner.** `keys update <key> --notice-url <url>` (also `notice_url` on `POST /api/keys` and
+`PATCH /api/keys/{id}`, and in **Edit**) has StudioForge POST a short JSON body there 14 days before the key
+lapses, 3 days before and when it does: `event`, `key_id`, `key_name`, `expires_at`, `days_left`,
+`how_to_renew`, never the secret or a part of it. Off unless set. The address follows the tenant rule
+(loopback, the tailnet or `tenants.allowed_hosts`, no redirects). Each is sent once, also across restarts;
+a failed one is tried three times, an hour apart.
+
 **Before a key lapses.** A key within 14 days of its expiry, an old secret still in use, a key nobody has
 used for 90 days and an admin key with no expiry are pointed out in `keys list`, the panel's keys table,
 `GET /api/keys` (`warnings`) and `studioforge doctor`; the first two also in the log at start. The program

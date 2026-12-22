@@ -29,9 +29,10 @@ Every command accepts `--help`. Commands that read configuration take `--config 
 | [`studioforge keys`](#studioforge-keys) | API keys: named, scoped, revocable. |
 | [`studioforge keys create`](#studioforge-keys-create) | Create an API key. The token is printed once and cannot be shown again. |
 | [`studioforge keys list`](#studioforge-keys-list) | List keys (never the tokens). |
+| [`studioforge keys renew`](#studioforge-keys-renew) | Extend a key's life. The key itself, its scope and its leases stay the same. |
 | [`studioforge keys revoke`](#studioforge-keys-revoke) | Revoke a key. It stops working immediately. |
 | [`studioforge keys rotate`](#studioforge-keys-rotate) | Give a key a new secret, without downtime. The new token is printed once. |
-| [`studioforge keys update`](#studioforge-keys-update) | Rename a key, change its expiry or rate limit. Its secret stays the same. |
+| [`studioforge keys update`](#studioforge-keys-update) | Rename a key, change its expiry, rate limit or notices. Its secret stays the same. |
 | [`studioforge load`](#studioforge-load) | Load a model. Without options the server picks the context and the cards. |
 | [`studioforge log`](#studioforge-log) | Server logs. |
 | [`studioforge log stream`](#studioforge-log-stream) | Print the server log and keep following it. Ctrl-C exits. |
@@ -382,6 +383,24 @@ studioforge keys list
 | `--json` | flag |  | Print machine-readable JSON. |
 | `--config`, `-c` | path |  | Path to config.yaml |
 
+## studioforge keys renew
+
+Extend a key's life. The key itself, its scope and its leases stay the same.
+
+A key that has already lapsed works again. A revoked one cannot be renewed.
+
+```
+studioforge keys renew
+```
+
+| Option | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `key` | str |  | Key id (or its name). |
+| `--days` | float range |  | How long from now. Default: as long as the key was made for, else 30 days. |
+| `--allow-shorter` | flag |  | Also when that is sooner than its present expiry. |
+| `--json` | flag |  | Print machine-readable JSON. |
+| `--config`, `-c` | path |  | Path to config.yaml |
+
 ## studioforge keys revoke
 
 Revoke a key. It stops working immediately.
@@ -416,7 +435,7 @@ studioforge keys rotate
 
 ## studioforge keys update
 
-Rename a key, change its expiry or rate limit. Its secret stays the same.
+Rename a key, change its expiry, rate limit or notices. Its secret stays the same.
 
 ```
 studioforge keys update
@@ -431,6 +450,8 @@ studioforge keys update
 | `--rate-limit-rpm` | int range |  |  |
 | `--no-rate-limit` | flag |  | Remove the rate limit. |
 | `--end-overlap` | flag |  | After a rotation: stop the old secret now. |
+| `--notice-url` | str |  | POST here 14 and 3 days before it lapses, and when it does. |
+| `--no-notice-url` | flag |  | Stop those notices. |
 | `--json` | flag |  | Print machine-readable JSON. |
 | `--config`, `-c` | path |  | Path to config.yaml |
 

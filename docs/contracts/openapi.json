@@ -829,6 +829,18 @@
             "title": "Name",
             "type": "string"
           },
+          "notice_url": {
+            "anyOf": [
+              {
+                "maxLength": 512,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Notice Url"
+          },
           "rate_limit_rpm": {
             "anyOf": [
               {
@@ -1179,6 +1191,30 @@
         "title": "MonitorSpec",
         "type": "object"
       },
+      "RenewKeyBody": {
+        "properties": {
+          "allow_shorter": {
+            "default": false,
+            "title": "Allow Shorter",
+            "type": "boolean"
+          },
+          "days": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "maximum": 3650.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Days"
+          }
+        },
+        "title": "RenewKeyBody",
+        "type": "object"
+      },
       "RotateKeyBody": {
         "properties": {
           "expires_in_days": {
@@ -1243,6 +1279,18 @@
               }
             ],
             "title": "Name"
+          },
+          "notice_url": {
+            "anyOf": [
+              {
+                "maxLength": 512,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Notice Url"
           },
           "rate_limit_rpm": {
             "anyOf": [
@@ -3147,6 +3195,68 @@
           }
         },
         "summary": "Update Key",
+        "tags": [
+          "security"
+        ]
+      }
+    },
+    "/api/keys/{key_id}/renew": {
+      "post": {
+        "description": "Extend a key's life. The key itself, its scope and everything under it stay.\n\n``changed: false`` when it already lasts longer; ``had_lapsed: true`` when it had\nexpired and works again. A revoked key is refused.",
+        "operationId": "renew_key_api_keys__key_id__renew_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "key_id",
+            "required": true,
+            "schema": {
+              "title": "Key Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/RenewKeyBody"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Renew Key Api Keys  Key Id  Renew Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Renew Key",
         "tags": [
           "security"
         ]
