@@ -200,7 +200,10 @@ class Updater:
         """Release directory names, newest version first."""
         if not self.releases_dir.is_dir():
             return []
-        names = [p.name for p in self.releases_dir.iterdir() if p.is_dir()]
+        # A dot marks an archive still being unpacked, or left so by a crash.
+        names = [
+            p.name for p in self.releases_dir.iterdir() if p.is_dir() and not p.name.startswith(".")
+        ]
         return sorted(names, key=_version_key, reverse=True)
 
     def current_release(self) -> str | None:
@@ -331,8 +334,6 @@ class Updater:
         archive = await self._download_asset(release)
         try:
             await self._verify_checksum(release, archive)
-            if dest.exists():
-                shutil.rmtree(dest, ignore_errors=True)
             await asyncio.to_thread(_extract, archive, dest)
         finally:
             _unlink_quietly(archive)
@@ -507,8 +508,13 @@ class Updater:
             return False
 
         try:
-            result = subprocess.run(["sc", "stop", unit], capture_output=True, timeout=60)
-            started = subprocess.run(["sc", "start", unit], capture_output=True, timeout=60)
+            quiet = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+            result = subprocess.run(
+                ["sc", "stop", unit], capture_output=True, timeout=60, creationflags=quiet
+            )
+            started = subprocess.run(
+                ["sc", "start", unit], capture_output=True, timeout=60, creationflags=quiet
+            )
             if started.returncode == 0:
                 return True
             log.info(
@@ -537,7 +543,9 @@ class Updater:
         try:
             flags = 0
             if os.name == "nt":
-                flags = subprocess.CREATE_NEW_PROCESS_GROUP | 0x00000008  # DETACHED
+                # Not DETACHED_PROCESS: below a venv's launcher the real interpreter
+                # then opens a console window, and closing it ends the server.
+                flags = subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW
             env = dict(os.environ)
             env[ENV_RESPAWN_PARENT_PID] = str(os.getpid())
             env.setdefault(ENV_RESPAWN_WAIT_S, str(self.respawn_wait_s))
@@ -553,6 +561,7 @@ class Updater:
                     "--config",
                     str(self.config.config_path),
                 ],
+                stdin=subprocess.DEVNULL,
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
                 creationflags=flags,
@@ -686,8 +695,11 @@ def _extract(archive: Path, dest: Path) -> None:
     Release archives usually wrap everything in ``project-vX.Y.Z/``; without
     flattening, the installed tree would gain a level and every path derived
     from the release root would be wrong.
+
+    ``dest`` is touched only once the whole archive is unpacked, and removed when
+    moving it there fails: a folder in ``releases/`` counts as installed, and a
+    half-empty one was what the next rollback went to.
     """
-    dest.mkdir(parents=True, exist_ok=True)
     staging = dest.parent / f".{dest.name}.staging"
     if staging.exists():
         shutil.rmtree(staging, ignore_errors=True)
@@ -703,14 +715,21 @@ def _extract(archive: Path, dest: Path) -> None:
 
         entries = list(staging.iterdir())
         root = entries[0] if len(entries) == 1 and entries[0].is_dir() else staging
-        for item in root.iterdir():
-            target = dest / item.name
-            if target.exists():
-                if target.is_dir():
-                    shutil.rmtree(target, ignore_errors=True)
-                else:
-                    target.unlink()
-            shutil.move(str(item), str(target))
+        if dest.exists():
+            shutil.rmtree(dest, ignore_errors=True)
+        dest.mkdir(parents=True, exist_ok=True)
+        try:
+            for item in root.iterdir():
+                target = dest / item.name
+                if target.exists():
+                    if target.is_dir():
+                        shutil.rmtree(target, ignore_errors=True)
+                    else:
+                        target.unlink()
+                shutil.move(str(item), str(target))
+        except BaseException:
+            shutil.rmtree(dest, ignore_errors=True)
+            raise
     finally:
         shutil.rmtree(staging, ignore_errors=True)
 
