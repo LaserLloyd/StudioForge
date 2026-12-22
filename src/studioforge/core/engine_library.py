@@ -325,6 +325,15 @@ def _write_json(path: Path, payload: Any) -> None:
         raise
 
 
+def _read_text(path: Path) -> str:
+    """Read a file another program may be holding for a moment."""
+    for _ in range(3):
+        with contextlib.suppress(PermissionError):
+            return path.read_text(encoding="utf-8-sig")
+        time.sleep(0.03)
+    return path.read_text(encoding="utf-8-sig")
+
+
 def _make_writable(directory: Path) -> None:
     """Clear read-only flags, which Windows copies along and then will not delete past."""
     for path in directory.rglob("*"):
@@ -465,7 +474,6 @@ class EngineLibrary:
         #: load has no process, so the list of running ones does not show it.
         self.loading: Callable[[], Iterable[str]] | None = None
         self._rules: tuple[tuple[int, int] | None, list[EngineRule]] | None = None
-        self._rules_error: str | None = None
         self._requirements: list[dict[str, Any]] | None = None
         #: For archives from a URL; tests put a fake here.
         self.url_client: httpx.AsyncClient | None = None
@@ -546,9 +554,16 @@ class EngineLibrary:
         return {
             "running": sorted({*self.engines._tag_holders(tag), *self._loading_on(tag)}),
             "pinned": sorted([*mine.get("pin", []), *unknown]),
-            "rules": [rule.id for rule in self.rules() if same_tag(rule.engine_tag, tag)],
+            "rules": self._rules_on(tag),
             "automatic": sorted(mine.get("automatic", [])),
         }
+
+    def _rules_on(self, tag: str) -> list[str]:
+        rules, error = self._read_rules()
+        found = [rule.id for rule in rules if same_tag(rule.engine_tag, tag)]
+        if error is not None:  # "cannot tell" is not "none"
+            found.append("(the rules file could not be read)")
+        return found
 
     def _loading_on(self, tag: str) -> list[str]:
         if self.loading is None or self.models is None:
@@ -641,8 +656,8 @@ class EngineLibrary:
         return {
             "state": state,
             "summary": summary,
-            "checked_at": info.smoke_tested_at,
-            "checks": [],
+            "checked_at": about.health.get("checked_at") or info.smoke_tested_at,
+            "checks": list(about.health.get("checks") or []),
         }
 
     def overview(self) -> dict[str, Any]:
@@ -664,7 +679,11 @@ class EngineLibrary:
         return self.engines.engines_dir / RULES_FILE
 
     def rules(self) -> list[EngineRule]:
-        """The owner's rules, first match wins. Re-read when the file changes.
+        """The owner's rules, first match wins."""
+        return self._read_rules()[0]
+
+    def _read_rules(self) -> tuple[list[EngineRule], str | None]:
+        """``(rules, why the file could not be read or None)``. Re-read when it changes.
 
         A file that cannot be read for a moment (a backup or a virus scanner holds
         it) leaves the last good rules in force and is tried again next time: losing
@@ -677,21 +696,19 @@ class EngineLibrary:
             signature = (info.st_mtime_ns, info.st_size)
         cached = self._rules
         if cached is not None and cached[0] == signature:
-            return list(cached[1])
+            return list(cached[1]), None
         rules: list[EngineRule] = []
-        self._rules_error = None
         if signature is not None:
             try:
                 # utf-8-sig: an editor on Windows may have put a byte-order mark there.
-                data = json.loads(path.read_text(encoding="utf-8-sig"))
+                data = json.loads(_read_text(path))
                 rows = data["rules"]
                 if not isinstance(rows, list):
                     raise TypeError("'rules' is not a list")
             except (OSError, ValueError, KeyError, TypeError) as exc:
-                self._rules_error = f"{type(exc).__name__}: {exc}"
                 kept = list(cached[1]) if cached is not None else []
                 log.warning("engine.rules.unreadable", error=str(exc), rules_kept=len(kept))
-                return kept
+                return kept, f"{type(exc).__name__}: {exc}"
             for row in rows:
                 try:
                     rules.append(
@@ -707,15 +724,15 @@ class EngineLibrary:
                 except (KeyError, ValueError, TypeError, AttributeError) as exc:
                     log.warning("engine.rules.bad_row", row=str(row)[:200], error=str(exc))
         self._rules = (signature, rules)
-        return list(rules)
+        return list(rules), None
 
     def _rules_to_change(self) -> list[EngineRule]:
         """The rules, for an edit: refused while the file cannot be read, or the edit
         would write back less than was there."""
-        rules = self.rules()
-        if self._rules_error is not None:
+        rules, error = self._read_rules()
+        if error is not None:
             raise EngineError(
-                f"the engine rules could not be read just now ({self._rules_error}), so nothing "
+                f"the engine rules could not be read just now ({error}), so nothing "
                 f"was changed. Try again; if it stays, look at engines/{RULES_FILE}",
                 status_code=503,
             )
@@ -729,7 +746,9 @@ class EngineLibrary:
     def _save_rules(self, rules: Sequence[EngineRule]) -> None:
         self._rules_path.parent.mkdir(parents=True, exist_ok=True)
         _write_json(self._rules_path, {"schema": 1, "rules": [r.to_dict() for r in rules]})
-        self._rules = None
+        # Kept as the last good copy, under no signature: the next read looks at the
+        # file, and has these to fall back on if it cannot.
+        self._rules = ((-1, -1), list(rules))
 
     def add_rule(
         self, engine_tag: str, *, architecture: str = "", model: str = "", note: str = ""
@@ -1009,9 +1028,48 @@ class EngineLibrary:
     def remove(self, tag: str) -> dict[str, Any]:
         """Delete a build nobody needs. There is no force: every blocker has its own fix."""
         info = self._require(tag)
-        tag = info.tag  # as the folder is spelled: every check below compares text
+        tag = info.tag  # as the folder is spelled: every check compares text
+        self._refuse_removal(tag)
+        freed = _tree_size(info.path)
+        # Renamed first: Windows refuses that as a whole while any file in it is
+        # open, where a delete would stop halfway through a working build.
+        doomed = info.path.with_name(f"_{info.path.name}.removed-{int(time.time())}")
+        # Measuring the folder took a while: ask again, and once more when the build is
+        # out of reach, so that one made the default or pinned meanwhile is put back.
+        self._refuse_removal(tag)
+        try:
+            info.path.rename(doomed)
+        except OSError as exc:
+            raise EngineInUseError(
+                f"engine '{tag}' was not removed: a program is holding a file of it open ({exc})"
+            ) from exc
+        try:
+            self._refuse_removal(tag, gone=True)
+        except EngineInUseError:
+            doomed.rename(info.path)
+            raise
+        gone = _delete_tree(doomed)
+        self._changed(tag, "remove")
+        if not gone:
+            left = _tree_size(doomed)
+            log.warning("engine.remove.leftovers", tag=tag, folder=doomed.name, bytes=left)
+            return {
+                "tag": tag,
+                "removed": True,
+                "freed_bytes": max(0, freed - left),
+                "leftovers": doomed.name,
+            }
+        log.info("engine.removed", tag=tag, freed_bytes=freed)
+        return {"tag": tag, "removed": True, "freed_bytes": freed}
+
+    def _refuse_removal(self, tag: str, *, gone: bool = False) -> None:
+        """409 naming everything that still depends on ``tag``.
+
+        ``gone``: its folder has just been moved away, so what the disk says about
+        the default is read from ``active.json`` alone.
+        """
         blockers: list[str] = []
-        if same_tag(tag, self._default_tag()):
+        if same_tag(tag, self.engines._read_active() if gone else self._default_tag()):
             blockers.append("it is the default engine (set another default first)")
         elif same_tag(tag, self.config.engine.pinned_tag):
             blockers.append("engine.pinned_tag in the configuration names it")
@@ -1033,29 +1091,6 @@ class EngineLibrary:
                 f"engine '{tag}' was not removed: {'; '.join(blockers)}",
                 details={"tag": tag, "used_by": users},
             )
-        freed = _tree_size(info.path)
-        # Renamed first: Windows refuses that as a whole while any file in it is
-        # open, where a delete would stop halfway through a working build.
-        doomed = info.path.with_name(f"_{info.path.name}.removed-{int(time.time())}")
-        try:
-            info.path.rename(doomed)
-        except OSError as exc:
-            raise EngineInUseError(
-                f"engine '{tag}' was not removed: a program is holding a file of it open ({exc})"
-            ) from exc
-        gone = _delete_tree(doomed)
-        self._changed(tag, "remove")
-        if not gone:
-            left = _tree_size(doomed)
-            log.warning("engine.remove.leftovers", tag=tag, folder=doomed.name, bytes=left)
-            return {
-                "tag": tag,
-                "removed": True,
-                "freed_bytes": max(0, freed - left),
-                "leftovers": doomed.name,
-            }
-        log.info("engine.removed", tag=tag, freed_bytes=freed)
-        return {"tag": tag, "removed": True, "freed_bytes": freed}
 
     def _stranded(self, tag: str, automatic: Sequence[str]) -> list[str]:
         """Which of the models that chose ``tag`` by themselves nothing else could load."""
@@ -1180,7 +1215,7 @@ class EngineLibrary:
                 binary, version_line = await self._prove(staging)
                 await asyncio.to_thread(_make_writable, staging)
                 files = await asyncio.to_thread(_hash_tree, staging)
-                variant = guess_variant(staging)
+                variant = guess_variant((staging / binary).parent)
                 info = EngineInfo(
                     tag=tag,
                     path=dest,

@@ -635,6 +635,60 @@ def test_a_build_a_model_runs_on_or_pins_stays_whatever_the_spelling(tmp_path: P
 
 
 @windows_only
+def test_a_pin_with_a_trailing_dot_protects_the_build_it_runs(tmp_path: Path) -> None:
+    lib = library(tmp_path)
+    install(lib, "b200", "qwen35")
+    judge = qwen()
+    judge.settings.engine_tag = "b200."
+    lib.models = lambda: [judge]
+    assert lib.engines.server_binary("b200.") == lib.engines.server_binary("b200")
+    assert lib.choose(judge).tag == "b200"
+    with pytest.raises(EngineInUseError, match=OK):
+        lib.remove("b200")
+
+
+def test_a_rules_file_locked_right_after_an_edit_or_at_the_first_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    lib = library(tmp_path)
+    install(lib, "b200", "qwen35")
+    lib.add_rule("b200", architecture="qwen35")
+    real = Path.read_text
+
+    def locked(self: Path, *args: Any, **kwargs: Any) -> str:
+        if self.name == "rules.json":
+            raise PermissionError(13, "used by another process")
+        return real(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", locked)
+    assert lib.choose(qwen()).source == "rule"
+    fresh = EngineLibrary(EngineManager(lib.config))
+    with pytest.raises(EngineInUseError, match="could not be read"):
+        fresh.remove("b200")
+    assert fresh.prune(1)["removed"] == []
+    monkeypatch.setattr(Path, "read_text", real)
+    assert fresh.choose(qwen()).source == "rule"
+
+
+def test_a_build_made_the_default_during_its_removal_is_put_back(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    lib = library(tmp_path)
+    install(lib, "b200", "qwen35")
+    rename = Path.rename
+
+    def racing(self: Path, target: Any) -> Path:
+        if self.name == "b200":
+            lib.engines.set_active("b200")
+        return rename(self, target)
+
+    monkeypatch.setattr(Path, "rename", racing)
+    with pytest.raises(EngineInUseError, match="default"):
+        lib.remove("b200")
+    assert lib.engines.active().tag == "b200"  # type: ignore[union-attr]
+
+
+@windows_only
 async def test_the_default_is_saved_as_the_folder_is_spelled(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

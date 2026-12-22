@@ -2863,6 +2863,7 @@ class EngineManager:
             return tag
         if os.name != "nt":
             return None
+        tag = tag.rstrip(". ")  # Windows drops these from the end of a name
         return next((name for name in names if same_tag(name, tag)), None)
 
     def get(self, tag: str) -> EngineInfo | None:
@@ -2917,7 +2918,9 @@ class EngineManager:
                     f"(expected under {self.engines_dir})"
                 )
             return info.server_binary
-        directory = self.engine_dir(tag)
+        # The same lookup as every guard uses, or a pin could run a build that the
+        # guards do not know is in use.
+        directory = self.engine_dir(self.real_tag(tag) or tag)
         binary = find_server_binary(directory)
         if binary is None:
             raise EngineError(
@@ -3663,9 +3666,10 @@ class EngineManager:
         except (httpx.HTTPError, OSError) as exc:
             with contextlib.suppress(OSError):
                 tmp.unlink(missing_ok=True)
-            # Without the query: a signed address is a credential, and this text is
-            # served as install_progress. httpx quotes the whole address in its own.
-            reason = str(exc).replace(url, url.split("?", 1)[0])
+            # Without any query: a signed address is a credential, and this text is served
+            # as install_progress. httpx names the address it failed at, which after a
+            # redirect is not the one asked for.
+            reason = re.sub(r"(https?://[^\s'\"?]+)\?[^\s'\"]*", r"\1", str(exc))
             raise EngineError(f"download of {url.split('?', 1)[0]} failed: {reason}") from exc
         if expected_bytes and done != expected_bytes:
             tmp.unlink(missing_ok=True)
@@ -4137,6 +4141,7 @@ class EngineManager:
         else:
             info.smoke_result = "failed"
         self._write_meta(info)
+        self._notify_engine_change(info.tag, "smoke-test")
 
     async def _boot_check(self, tag: str, info: EngineInfo) -> _SmokeResult:
         """The startup verification of an installed engine (see :meth:`ensure_engine`).
