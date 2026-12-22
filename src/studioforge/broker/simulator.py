@@ -899,7 +899,12 @@ class Checker:
             notice = lease.preemption
             if notice is None:
                 continue
-            if notice.resource == "host_memory" and notice.id not in self.notices:
+            told_before = self.before.get(lease.id, (None,))[0] in self.memory_notices
+            if (
+                notice.resource == "host_memory"
+                and notice.id not in self.notices
+                and not told_before  # after a restart the same notice has a new id
+            ):
                 self.need(
                     self.memory_left < self.reading_no,
                     f"{lease.id} is told to end before the last victim's memory was measured",

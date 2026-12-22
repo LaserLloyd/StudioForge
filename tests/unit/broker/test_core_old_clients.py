@@ -77,7 +77,8 @@ def test_a_program_that_gives_its_lease_back_between_two_steps_finds_the_card_ag
     rig.release(lease)
     (block,) = ticket.blocked_by
     assert block["code"] == "reacquire_hold" and block["until_in_s"] == pytest.approx(60)
-    assert bars(rig, "bench", holder="other") == {0: "reacquire_hold"}
+    # For others it is spoken for already, should the old holder not come back.
+    assert bars(rig, "bench", holder="other") == {0: "set_aside"}
     assert bars(rig, "translator", holder="slot-2") == {}, "the same family"
     again = rig.hold("translator", 0, holder="slot-2", **OLD)
     rig.release(again)
@@ -146,6 +147,27 @@ def test_a_request_for_several_cards_still_collects_the_others_during_a_hold():
     rig.release(lease)
     rig.step()
     assert big.set_aside == (1,)
+
+
+def test_a_kept_card_that_was_just_given_out_is_not_given_out_twice():
+    """Found by the random test, seed 133: its old holder got it back, a request that collects
+    cards counted on it all the same, and a third one borrowed it from that one."""
+    rig = Rig(2)
+    lease = rig.hold("translator", 1, **OLD)
+    other = rig.hold("chat-app", 0, expected_duration_s=600)
+    rig.release(lease)
+    # All in one round, as after a reading that was broken for a moment.
+    rig.probe_ok = False
+    rig.step()
+    back = rig.wait("translator", 1)
+    big = rig.wait("video-pipeline", cards=2)
+    short = rig.wait("bench", 1, expected_duration_s=1)
+    rig.probe_ok = True
+    rig.step()
+    assert rig.lease_of(back).devices == (1,)
+    assert big.waiting and short.waiting and other.standing
+    held = [d for x in rig.standing() for d in x.devices]
+    assert len(held) == len(set(held))
 
 
 # -- what else bars a card -----------------------------------------------------------------
@@ -299,7 +321,7 @@ FORCE = {**OLD, "force": True}
 
 def test_force_moves_an_idle_pinned_model_which_comes_back_when_the_lease_has_ended():
     rig = Rig(1)
-    rig.load("p", 0, tenant="chat-app", pinned=True)
+    rig.load("p", 0, tenant="video-pipeline", pinned=True)
     rig.run(300)
     assert case(rig, "bench", 0) == "resident_pinned"
     assert "p" in rig.residents
@@ -321,6 +343,21 @@ def test_force_moves_an_idle_model_of_a_better_class():
     rig.load("m", 0, tenant="video-pipeline", priority=2)
     rig.refused(rig.ask, "bench", 0, **FORCE)
     assert rig.done(UnloadResident)
+
+
+@pytest.mark.parametrize("pinned", [False, True])
+def test_force_leaves_a_chat_model_its_thirty_minutes(pinned):
+    """The owner's decision: before its idle time is up only a strictly better class moves it."""
+    rig = Rig(1)
+    rig.load("chat", 0, tenant="chat-app", priority=1, pinned=pinned)
+    rig.run(1500)
+    rig.refused(rig.ask, "bench", 0, **FORCE)
+    assert "chat" in rig.residents
+    rig.run(360)
+    if pinned:
+        rig.refused(rig.ask, "bench", 0, **FORCE)
+    rig.step()
+    assert "chat" not in rig.residents
 
 
 @pytest.mark.parametrize("in_use", ["busy", "present"])

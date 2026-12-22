@@ -372,7 +372,10 @@ class Checker:
                     assert by < holds, f"class {holds} got a forced notice from class {by}"
                 if notice.resource == "host_memory":
                     self.counts["memory"] += 1
-                    assert self.memory_left < self.reading_no, "condemned on an old reading"
+                    # After a restart the same notice has a new id; nobody new was chosen.
+                    told_before = self.before.get(lease.id, {}).get("memory", False)
+                    fresh = self.memory_left < self.reading_no
+                    assert told_before or fresh, "condemned on an old reading"
                     told = [x.preemption for x in self.broker.leases.values() if x.preemption]
                     assert sum(n.resource == "host_memory" for n in told) == 1, "two at a time"
             else:
@@ -415,6 +418,7 @@ class Checker:
             x.id: {
                 "notice": x.preemption.id if x.preemption else None,
                 "forced": bool(x.preemption and x.preemption.forced),
+                "memory": bool(x.preemption and x.preemption.resource == "host_memory"),
             }
             for x in self.broker.leases.values()
             if x.standing

@@ -4,7 +4,7 @@
 Priorities, a queue and polite preemption for the GPUs of one machine. This page is **normative**: MUST, SHOULD
 and MAY are used as in RFC 2119. It extends [`TENANTS.md`](TENANTS.md) (`vt.1`) and changes nothing in it.
 
-Status: **contract release candidate `vt2-contract-rc3`** ([changes](contracts/broker/CHANGELOG.md)). The contract, the client and the broker core exist; the
+Status: **contract release candidate `vt2-contract-rc4`** ([changes](contracts/broker/CHANGELOG.md)). The contract, the client and the broker core exist; the
 server runs it with `broker.mode: observe` (it watches and decides nothing, D110). `enforce` is not in a build yet; section 1 says how a client can tell.
 
 | File | What |
@@ -67,7 +67,7 @@ kind of data; with `labels` in place, changing from one to the other needs no ch
 case `queued_ahead` or `set_aside`. After a plain release of a `vt.1` lease the same key and holder family come first on its cards for `reacquire_hold_s` (60 s; benchmark role 300 s), so a program
 that gives its lease back between two steps finds it again; only class 1 passes. Waiting tickets then show `blocked_by: reacquire_hold` with `until`.
 
-`force: true` keeps its `vt.1` meaning on a `vt.1` acquire, in every mode: **idle** models that are pinned or of a better class give way on the cards asked for, and are restored afterwards. It never touches a busy model or a lease, and it
+`force: true` keeps its `vt.1` meaning on a `vt.1` acquire, in every mode: **idle** models that are pinned or of a better class give way on the cards asked for, and are restored afterwards. It never touches a busy model or a lease, nor a model whose tenant has an `idle_evict_after` that is not over yet (a chat keeps its 30 minutes, pinned or not), and it
 does not pass a reservation, a pause, or a ticket that ranks ahead. An opted-in request that waits with `resident_pinned` alone may therefore be cancelled and asked once the `vt.1` way.
 
 **Aging** changes the place in the queue, never the right to preempt, and never passes class 1:
@@ -145,7 +145,7 @@ with `Retry-After` and `successor_request`; mid-stream, an SSE error frame with 
 saying `phase: preempted` for 24 h. A client SHOULD NOT count it as a failed attempt.
 
 **What is "under a lease"?** A call that names it (`X-SF-Lease: <id>`, or the id of an instance of it). And a call that names none, when its key **and** label are those of a holder whose lease ended as `preempted`, until that holder has a
-newer lease, its successor ticket has ended, or 24 h have passed. Such a call MUST be answered `503 preempted` and MUST NOT load anything: the model would come back outside any lease, with other settings, on the card that was just
+newer lease, its successor ticket has ended, or 24 h have passed; a holder that left with `?requeue=false` is done, and its later calls are calls like any other. Such a call MUST be answered `503 preempted` and MUST NOT load anything: the model would come back outside any lease, with other settings, on the card that was just
 given away. While a **forced** notice runs, a load under the lease is refused with `503 preempting` and nothing is started (it would eat the grace); requests to a model that is already up go on.
 
 **Calls without any lease** never see a new code. While their model is being moved they get `503 priority_hold` with `Retry-After`; when no card may be used, `507 gpu_leased` if a lease is the reason (with its `kind`), else `503

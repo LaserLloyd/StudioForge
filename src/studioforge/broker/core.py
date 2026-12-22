@@ -511,6 +511,8 @@ class Broker:
         latest = max(mine, key=lambda x: (x.created_at, x.arrival), default=None)
         if latest is None or latest.phase != "preempted":
             return None
+        if latest.preempt_mode == "requeue" and latest.successor_request is None:
+            return None  # the holder left and said that the job is done; what follows is new
         successor = self.requests.get(latest.successor_request or "")
         over = successor is not None and successor.phase in ("cancelled", "expired", "failed")
         return None if over else latest
@@ -1155,6 +1157,7 @@ class Broker:
             stay_until=resident.ready_at + limits.resident_min_stay_s,
             yields_at=None if after is None else last_used + after,
             by_timer=isinstance(own_time, int | float),
+            own_time_until=last_used + own_time if isinstance(own_time, int | float) else None,
             keeps_its_time=priority == INTERACTIVE or not isinstance(own_time, _Unset),
             drain_until=drain.deadline_at if drain else None,
             unloading=resident.id in self._unloading,
@@ -1413,7 +1416,7 @@ class Broker:
             grace_s=grace,
         )
         lease.phase = "preempting"
-        lease.guard_until = None
+        # A guard stays, for whoever may not pass it: this notice may be withdrawn again.
         if notice.resource == "host_memory":
             self._note_memory_use(lease)
         self._count_cut(lease, notice)
