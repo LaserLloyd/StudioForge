@@ -219,6 +219,9 @@ ROUTES: dict[tuple[str, str], str] = {
         POST /api/tenants/{name}/warm
         POST /api/update/install
         POST /api/update/rollback
+        GET /api/notices
+        POST /api/notices/read
+        POST /api/notices/test
         GET /api/usage
         DELETE /api/verify/jobs/{job_id}
         GET /api/users

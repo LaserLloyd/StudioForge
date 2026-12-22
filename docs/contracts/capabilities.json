@@ -110,7 +110,7 @@
         "path": "/api/backup"
       },
       "cli": "backup create",
-      "description": "A zip of config.yaml, per-model settings, virtual models and benchmarks; no secrets.",
+      "description": "A zip of settings: config, per-model settings and notes, engine rules, virtual models.",
       "id": "backup.create",
       "mcp": null,
       "notes": "Deliberately not an MCP tool: what bounds an agent is in these settings.",
@@ -1850,6 +1850,45 @@
       "notes": "",
       "panel": null,
       "sfctl": null
+    },
+    {
+      "api": {
+        "method": "GET",
+        "path": "/api/notices"
+      },
+      "cli": null,
+      "description": "What the server thinks a person should know: drives, disks, keys, failures.",
+      "id": "notices.list",
+      "mcp": null,
+      "notes": "Deliberately not an MCP tool: notices name keys and paths.",
+      "panel": "Status tab: Notices",
+      "sfctl": "notices"
+    },
+    {
+      "api": {
+        "method": "POST",
+        "path": "/api/notices/read"
+      },
+      "cli": null,
+      "description": "Mark notices as read.",
+      "id": "notices.read",
+      "mcp": null,
+      "notes": "",
+      "panel": "Status tab: Notices: Mark all as read",
+      "sfctl": "notices --mark-read"
+    },
+    {
+      "api": {
+        "method": "POST",
+        "path": "/api/notices/test"
+      },
+      "cli": null,
+      "description": "Send one test notice to the webhook and say whether it arrived.",
+      "id": "notices.test",
+      "mcp": null,
+      "notes": "",
+      "panel": "Status tab: Notices: Send a test",
+      "sfctl": "notices --test"
     },
     {
       "api": {

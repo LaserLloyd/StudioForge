@@ -494,13 +494,53 @@ POST /api/backup/restore?mode=merge&confirm=true   (body: the zip) -> applies th
 ```
 
 Without `confirm=true` a restore is a dry run. `mode` is `merge` (default: add and overwrite) or
-`replace` (also remove model settings and virtual models the backup does not have). Both answer
-`{manifest, mode, changes: {config[], model_settings, virtual_models, benchmarks}, warnings[],
+`replace` (also remove model settings, tags and notes, engine rules and virtual models the backup
+does not have). Both answer `{manifest, mode, changes: {config[], model_settings, virtual_models,
+model_notes, engine_rules, benchmarks}, warnings[],
 needs_restart[], needs_reload[], nothing_to_change, applied}` (`auto_backup` after a restore). A file
 that is not a valid backup is `400 invalid_backup`, one from a newer build `400 backup_too_new`, one
 over 32 MiB `413`; a config the server would refuse to save (an exposed bind with no account, say) is
 refused with that error. What is and is not in the zip:
 [`CONFIGURATION.md`](CONFIGURATION.md#backup-and-restore-d102).
+
+## Notices (D104)
+
+What a person would want to hear about without looking. Admin scope (on an install with no keys: from
+the server's own machine).
+
+```http
+GET  /api/notices?unread=false&active=false&limit=100
+POST /api/notices/read    {"ids": [3, 4]}   or {"all": true}
+POST /api/notices/test    -> {"ok": bool, "detail": "..."}
+```
+
+`GET` answers `{notices: [{id, kind, severity, subject, message, action, raised_at, resolved_at,
+active, read}], unread, active, enabled, webhook: {configured, host, last_error}}`, newest change
+first. `severity` is `info`, `warning` or `error`. One row per episode of a condition: it is not repeated
+while the condition lasts, and it gets a `resolved_at` (and turns unread once more) when it ends.
+
+| `kind` | Raised when |
+| --- | --- |
+| `model_gave_up` | a model kept crashing and is no longer restarted |
+| `library_drive` | a model folder cannot be reached |
+| `disk_space` | a model or data drive has less free than `notices.low_disk_gb` |
+| `key_expiry` | an API key lapses within 14 days (`info`), 3 days (`warning`) or has (`error`) |
+| `engine_check` | an installed engine failed its check, or there is no engine |
+| `download_failed` | a download is in the failed state |
+| `backup` | the last settings backup could not be made |
+| `damaged_files` | verification found a model file damaged |
+
+With `notices.webhook_url` set, each `raised`, `updated` (it got worse) and `resolved` is POSTed
+there:
+
+```json
+{"schema": "studioforge.notice/v1", "event": "raised", "id": 12, "kind": "disk_space",
+ "severity": "warning", "subject": "...", "message": "...", "action": "...",
+ "raised_at": "2026-01-31T12:00:00Z", "resolved_at": null, "text": "..."}
+```
+
+The address follows the tenant URL rule (loopback, a tailnet address, or a host in
+`tenants.allowed_hosts`), redirects are not followed, each send has 5 seconds and 3 attempts.
 
 ## The OpenClaw-style flow
 

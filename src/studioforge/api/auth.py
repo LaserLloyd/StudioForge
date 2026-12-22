@@ -255,6 +255,9 @@ _ADMIN_MUTATION_PREFIXES: tuple[str, ...] = (
     # be given a restart-surviving system-prompt backdoor over any base model by
     # anyone who could reach the port. Creation is the box change here.
     "/api/virtual-models",
+    # D104: marking notices read and testing the webhook; saving and applying presets.
+    "/api/notices",
+    "/api/presets",
 )
 #: Deletions of things on disk / in the registry: same rule, DELETE only.
 _ADMIN_DELETE_PREFIXES: tuple[str, ...] = (
@@ -684,6 +687,8 @@ _ADMIN_READ_PREFIXES: tuple[str, ...] = (
     "/api/usage",
     # What this server itself holds: whether each secret is set and where it lives (D101).
     "/api/secrets",
+    # Notices name keys, drive paths and downloads (D104).
+    "/api/notices",
     # Which addresses are locked out, and the button that clears one (D101).
     "/api/auth/lockouts",
     "/api/doctor",
