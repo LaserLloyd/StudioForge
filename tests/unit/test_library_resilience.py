@@ -509,6 +509,33 @@ def test_a_kept_projector_is_named_in_the_disk_figures(
     assert (roots[1] / "pub/away-GGUF/mmproj-away-F16.gguf").is_file()
 
 
+@pytest.mark.parametrize("asked_by", ["disk use", "delete"])
+def test_a_shard_seen_alone_is_not_remembered_as_the_whole_model(
+    config: Config, db: Database, roots: tuple[Path, Path], asked_by: str
+) -> None:
+    """Opening "Disk use" while a split model arrived made the planner place it by the
+    weight of its first shard, also after a restart."""
+
+    class ByShard(Reader):
+        def __call__(self, path: Path, shard_paths: Sequence[Path] | None = None) -> GgufMeta:
+            meta = super().__call__(path, shard_paths)
+            return meta.model_copy(update={"tensor_bytes": 1000 * len(shard_paths or [path])})
+
+    reg = Registry(config, db, meta_reader=ByShard())
+    new = "pub/away-GGUF/away-Q8_0"
+    put(roots[1], f"{new}-00001-of-00002.gguf")
+    reg.scan()
+    if asked_by == "disk use":
+        disk_use(config, reg.all(), reg.adapters(), reg.projector_wanted_by)
+    else:
+        assert reg.delete_model_detailed(AWAY, delete_files=True).ok
+    put(roots[1], f"{new}-00002-of-00002.gguf")
+    for registry in (reg, Registry(config, db, meta_reader=ByShard())):  # and after a restart
+        registry.scan()
+        meta = registry.get(new).meta
+        assert meta is not None and meta.tensor_bytes == 2000
+
+
 def test_what_is_left_of_a_split_model_can_be_deleted(
     reg: Registry, roots: tuple[Path, Path]
 ) -> None:

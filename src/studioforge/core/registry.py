@@ -2058,8 +2058,7 @@ class Registry:
         Another listed model that uses it, or a file beside it that is in no list
         yet: a quant with a shard missing (half moved, or still downloading) would
         come back without its vision. Adapters, MTP heads and listed models that do
-        not use this projector do not count. Reads a header only when a file is not
-        in the metadata cache.
+        not use this projector do not count. Reads the header of each such file.
         """
         mmproj = record.mmproj_path
         if mmproj is None:
@@ -2084,12 +2083,12 @@ class Registry:
             if gguf.looks_like_mmproj(model) or gguf.looks_like_auxiliary_gguf(model.name):
                 continue
             try:
-                # The cache is for finished files; a partial has another header tomorrow.
-                meta = (
-                    self._meta_reader(path, None)
-                    if partial
-                    else self._meta_for(path, [path], force=False)
-                )
+                # Never through the metadata cache: what lies here is in no list because
+                # it is not complete. Shard 1 read alone and cached would count only its
+                # own tensors, and go on doing so once the other shards arrive, since its
+                # own size and time do not change: the planner would then place the whole
+                # model by the weight of its first shard.
+                meta = self._meta_reader(path, None)
             except Exception:  # noqa: BLE001 - unreadable, so it may well be a cut-off model
                 return path.name
             if not (meta.is_adapter or meta.is_mmproj or gguf.is_mtp_draft(meta)):
