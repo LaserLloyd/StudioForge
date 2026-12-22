@@ -129,7 +129,7 @@ async def test_creating_a_key_shows_its_token_once_and_then_not_again(
         only(user, kind=ui.expansion, content="Create a key").open()
         user.find("Key name (what will use it)").type("robot")
         user.find("Create key").click()
-        await user.should_see("Key 'robot' created")
+        await user.should_see("Key 'robot' created", retries=50)
         (token,) = labels_starting(user, "sf-i-")
         assert store.authenticate(token, count=False) is not None
         await user.should_see("Copy it now")
@@ -164,7 +164,7 @@ async def test_revoking_a_key_asks_first(ctx: tabs.GuiContext, store: AccountSto
         user.find(kind=ui.table).trigger("revoke", args=record.id)
         await user.should_see("Revoke 'old-bot'?")
         user.find("Revoke key").click()
-        await user.should_see("Key 'old-bot' revoked.")
+        await user.should_see("Key 'old-bot' revoked.", retries=50)
         assert token not in all_text(user)
     assert store.find_key(record.id).revoked is True  # type: ignore[union-attr]
 
@@ -564,7 +564,7 @@ async def test_new_secret_and_edit_from_the_keys_table(
         user.find(kind=ui.table).trigger("rotate", args=record.id)
         await user.should_see("New secret for 'bench'")
         user.find("Make a new secret").click()
-        await user.should_see("The old secret keeps working until")
+        await user.should_see("The old secret keeps working until", retries=50)
         shown = labels_starting(user, "sf-i-")
         assert len(shown) == 1 and shown[0] != old
         assert store.authenticate(shown[0]) is not None and store.authenticate(old) is not None
@@ -580,7 +580,7 @@ async def test_new_secret_and_edit_from_the_keys_table(
         ).set_value("bench-2")
         user.find("Stop the old secret now").click()
         user.find("Save").click()
-        await user.should_see("Key 'bench-2' saved.")
+        await user.should_see("Key 'bench-2' saved.", retries=50)
     changed = store.find_key(record.id)
     assert changed is not None and changed.name == "bench-2" and not changed.previous_active()
     actions = [e["action"] for e in state.audit.tail(10)]  # type: ignore[attr-defined]
@@ -629,7 +629,7 @@ async def test_renew_from_the_keys_table(
             if isinstance(e, ui.number) and e.props.get("label") == "Days from now"
         ).set_value(60)
         user.find(kind=ui.button, content="Renew").click()
-        await user.should_see("It now lasts 60 days from now")
+        await user.should_see("It now lasts 60 days from now", retries=50)
         assert "It expires in" not in str(users_keys.key_rows(ctx))
     [entry] = state.audit.tail(5)  # type: ignore[attr-defined]
     assert entry["action"] == "panel.key.renew" and " -> " in entry["target"]

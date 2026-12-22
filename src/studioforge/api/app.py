@@ -652,6 +652,25 @@ async def _reclaim_orphaned_engines(state: Any) -> None:
         )
 
 
+#: How often the watchdog's key list is compared with the key table.
+KEY_LIST_CHECK_S = 5.0
+
+
+async def _keep_key_list(accounts: Any) -> None:
+    """Keep ``keys.snapshot.json`` in step with the key table (D101).
+
+    A revocation made with the CLI, a write that failed because the file was in use, an
+    older list that overtook a newer one: whatever happened, the file is right again
+    within seconds.
+    """
+    while True:
+        await asyncio.sleep(KEY_LIST_CHECK_S)
+        try:
+            await asyncio.to_thread(accounts.repair_snapshot)
+        except Exception as exc:  # noqa: BLE001 - the next round may do better
+            log.warning("could not check the watchdog's key list", error=str(exc))
+
+
 class BootStatus:
     """Where startup is, for /health and for the routes that wait on it.
 
@@ -817,6 +836,9 @@ async def _boot(state: Any, *, start_background: bool) -> None:
             if notices is not None:
                 with contextlib.suppress(Exception):
                     notices.start()
+            state.key_list_keeper = asyncio.create_task(
+                _keep_key_list(state.accounts), name="studioforge-key-list"
+            )
             # Resumes anything a crash left half-downloaded. Never fatal --
             # but never silent either: a queue that could not be read stays
             # "running" with no task behind it, and the log is the only place
@@ -1083,6 +1105,11 @@ def create_app(
             if tenants is not None:
                 with contextlib.suppress(Exception):
                     await tenants.stop()
+            keeper = getattr(app.state, "key_list_keeper", None)
+            if keeper is not None:
+                keeper.cancel()
+                with contextlib.suppress(BaseException):
+                    await keeper
             notices = getattr(app.state, "key_notices", None)
             if notices is not None:
                 with contextlib.suppress(Exception):

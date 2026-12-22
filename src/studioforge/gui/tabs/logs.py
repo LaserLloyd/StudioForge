@@ -61,7 +61,7 @@ def failures_for(supervisor: Any, model_id: str | None) -> list[Any]:
 async def _metrics_text(ctx: GuiContext) -> str:
     from studioforge.core.metrics import render_metrics
 
-    return str(await render_metrics(ctx.api_state))
+    return str(await render_metrics(ctx.api_state, per_key=viewer_may_change_box(ctx)))
 
 
 def metrics_panel(ctx: GuiContext) -> None:

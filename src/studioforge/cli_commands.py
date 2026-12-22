@@ -19,6 +19,7 @@ Registered onto the main app by :func:`register`; kept in its own module so
 from __future__ import annotations
 
 import contextlib
+import hmac
 import json
 import os
 import re
@@ -32,6 +33,7 @@ import typer
 
 from studioforge.authkeys import iso_time, key_warnings
 from studioforge.cli_client import CliError, LocalClient
+from studioforge.errors import BadRequestError
 
 CONFIG_OPTION = typer.Option(None, "--config", "-c", help="Path to config.yaml")
 JSON_OPTION = typer.Option(False, "--json", help="Print machine-readable JSON.")
@@ -567,6 +569,14 @@ def _audit_log(config: Any) -> Any:
     )
 
 
+def _warn_not_told(store: Any) -> None:
+    """After a change to a key: the watchdog's list of keys may not have it yet (D101)."""
+    from studioforge.core.accounts import WATCHDOG_NOT_TOLD
+
+    if not store.snapshot_current:
+        typer.echo(f"warning: {WATCHDOG_NOT_TOLD}", err=True)
+
+
 def _audit_cli(store: Any, action: str, target: str, *, result: str = "ok") -> None:
     """One audit line for a change made here. These commands write the database
     themselves, so the server never sees them and cannot record them (D101)."""
@@ -712,6 +722,7 @@ def keys_rotate_cmd(
             "cli.key.rotate",
             f"{record.name} id={record.id} overlap_hours={overlap_hours:g}",
         )
+        _warn_not_told(store)
     except Exception as exc:  # noqa: BLE001 - one readable line, not a traceback
         typer.echo(f"error: {getattr(exc, 'message', exc)}", err=True)
         raise typer.Exit(1) from exc
@@ -852,6 +863,10 @@ def keys_revoke_cmd(
         record = store.revoke_key(key)
         if record is not None:
             _audit_cli(store, "cli.key.revoke", f"{record.name} id={record.id}")
+            _warn_not_told(store)
+    except BadRequestError as exc:
+        typer.echo(f"error: {exc.message}", err=True)
+        raise typer.Exit(1) from exc
     finally:
         db.close()
     if record is None:
@@ -883,6 +898,9 @@ def keys_test_cmd(
     db, store = _store(config)
     try:
         found = store.authenticate(token, count=False)
+        shared = config.server.api_key
+        if found is None and shared and hmac.compare_digest(token.encode(), shared.encode()):
+            found = store.authenticate_legacy(shared, count=False)
         if found is None:
             verdict, works = "The key does NOT work: this server does not know it.", False
         else:

@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import re
 import sys
 from datetime import datetime
 from pathlib import Path
@@ -77,7 +78,16 @@ def _read_key(*, from_stdin: bool, prompt: str) -> str:
     return value
 
 
+_SECRET_SHAPE = re.compile(r"sf-[rima]-[0-9A-Za-z]{12,}", re.IGNORECASE)
+
+
 def _path(key: str, action: str = "") -> str:
+    if _SECRET_SHAPE.search(key):
+        # Not sent: it would stand in the address, and so in logs on the way.
+        raise _fail(
+            "that is a key's secret, not its id. Use the id or name from `sfctl keys list`. It is "
+            "in your shell history now: treat it as leaked and rotate the key."
+        )
     return f"keys/{quote(key, safe='')}{action}"
 
 
@@ -91,8 +101,15 @@ def _check_out(out: Path | None) -> None:
         raise _fail(f"the folder {out.parent} does not exist")
 
 
+def _warn(payload: dict[str, Any]) -> None:
+    """The server's word that its watchdog has not heard of a change yet."""
+    if payload.get("warning"):
+        core.STATE.err.print(f"warning: {payload['warning']}", markup=False, soft_wrap=True)
+
+
 def _deliver(payload: dict[str, Any], out: Path | None, headline: str, json_out: bool) -> None:
     """Hand over a new secret: once, to the screen or to an owner-only file."""
+    _warn(payload)
     token = str(payload.pop("token"))
     written: Path | None = None
     problem = ""
@@ -510,3 +527,4 @@ def keys_revoke(
         core.emit(payload)
         return
     typer.echo(f"Revoked '{payload['key']['name']}' ({payload['key']['id']}).")
+    _warn(payload)

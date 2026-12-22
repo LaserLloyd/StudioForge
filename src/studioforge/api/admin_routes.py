@@ -108,12 +108,11 @@ def _legacy_revoked(accounts: Any, key: str) -> bool:
     if accounts is None:
         return False
     try:
-        accounts.authenticate_legacy(key)
+        return accounts.authenticate_legacy(key, count=False).kind != "legacy"
     except AuthError:
         return True
     except Exception:  # noqa: BLE001 - bookkeeping trouble: keep the historical behaviour
         return False
-    return False
 
 
 def _watchdog_credential(config: Any, accounts: Any = None) -> tuple[str | None, str]:

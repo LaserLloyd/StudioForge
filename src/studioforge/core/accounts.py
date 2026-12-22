@@ -27,11 +27,12 @@ rate limiter and last-used throttle are guarded by their own lock.
 from __future__ import annotations
 
 import contextlib
+import os
 import threading
 import time
 import uuid
 from collections import deque
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -48,10 +49,14 @@ from studioforge.authkeys import (
     hash_token,
     iso_time,
     looks_like_key,
+    mask_tokens,
     renewal_days,
+    snapshot_payload,
+    snapshot_says,
     write_snapshot,
 )
 from studioforge.config import MIN_PASSWORD_LENGTH_DEFAULT
+from studioforge.core.instance_lock import _lock_fd, _unlock_fd
 from studioforge.db import Database
 from studioforge.errors import AuthError, BadRequestError
 from studioforge.key_policy import KeyPolicy
@@ -88,8 +93,25 @@ _TOUCH_INTERVAL_S = 30.0
 DEFAULT_OVERLAP_HOURS = 24.0
 MAX_OVERLAP_HOURS = 24.0 * 90
 
+#: For an UPDATE that moves a key's expiry: the old secret of a rotated key ends when it
+#: would have, at the overlap's end or the expiry before this change, whichever is first
+#: (parameters: that expiry, twice; NULL compares as "no change"). Fixed text.
+_OLD_SECRET_KEEPS_ITS_END = (
+    "prev_expires_at = CASE WHEN prev_expires_at > ? THEN ? ELSE prev_expires_at END"
+)
+
 #: "Leave this field alone" for :meth:`AccountStore.update_key`, where ``None`` is a value.
 _KEEP: Any = object()
+
+#: What a change says when the watchdog's key list could not be rewritten with it.
+WATCHDOG_NOT_TOLD = (
+    "The recovery watchdog could not be told yet: its key list was in use, so it goes by the old "
+    "one. The running server tries again every few seconds."
+)
+
+#: Serialises the writers of ``keys.snapshot.json``, and how long one waits for another.
+SNAPSHOT_LOCK_FILE = "keys.snapshot.lock"
+SNAPSHOT_LOCK_WAIT_S = 3.0
 
 #: How long "are there any active keys?" is remembered between requests.
 _POSTURE_TTL_S = 2.0
@@ -141,6 +163,17 @@ def _row_to_key(row: dict[str, Any]) -> KeyRecord:
     )
 
 
+def refuse_secret_as_id(ident: str) -> None:
+    """A key pasted where its id belongs is refused before it is repeated anywhere (D101)."""
+    if mask_tokens(ident or "") != (ident or ""):
+        raise BadRequestError(
+            "That is a key's secret, not its id. Use the id or the name from the list of keys. "
+            "If it was typed into a command or an address, treat it as leaked and rotate the key.",
+            code="invalid_request",
+            param="key_id",
+        )
+
+
 def _row_to_account(row: dict[str, Any]) -> Account:
     return Account(
         id=str(row["id"]),
@@ -150,6 +183,38 @@ def _row_to_account(row: dict[str, Any]) -> Account:
         last_login_at=None if row["last_login_at"] is None else float(row["last_login_at"]),
         disabled=bool(row["disabled"]),
     )
+
+
+@contextlib.contextmanager
+def _file_lock(path: Path) -> Iterator[None]:
+    """Hold ``path`` against other processes, or go on without after a short wait.
+
+    Going on is the lesser evil: a revocation written out of turn is put right within
+    seconds by a running server, one that is not written at all is not. The system drops
+    the lock when its holder dies.
+    """
+    descriptor = None
+    locked = False
+    try:
+        with contextlib.suppress(OSError):
+            path.parent.mkdir(parents=True, exist_ok=True)
+            descriptor = os.open(path, os.O_RDWR | os.O_CREAT, 0o600)
+        deadline = time.monotonic() + SNAPSHOT_LOCK_WAIT_S
+        while descriptor is not None and not locked:
+            try:
+                _lock_fd(descriptor)
+                locked = True
+            except OSError:
+                if time.monotonic() >= deadline:
+                    break
+                time.sleep(0.02)
+        yield
+    finally:
+        if descriptor is not None:
+            if locked:
+                with contextlib.suppress(OSError):
+                    _unlock_fd(descriptor)
+            os.close(descriptor)
 
 
 @dataclass(frozen=True)
@@ -201,6 +266,10 @@ class AccountStore:
         #: after ``_POSTURE_TTL_S`` for a revoke made by another process (the CLI).
         self._legacy_mirror: dict[str, tuple[float, KeyRecord]] = {}
         self._min_password_length = min_password_length
+        self._snapshot_lock = threading.Lock()
+        self._deferred = threading.local()
+        #: Whether the last write of the watchdog's key list succeeded.
+        self.snapshot_current = True
         #: The audit log, when the process has one. Only for the changes the store
         #: makes on its own (this machine's admin key, the ``legacy`` mirror); a
         #: change somebody asked for is recorded by the surface they asked.
@@ -273,6 +342,7 @@ class AccountStore:
         clean = (name or "").strip()
         if not clean:
             raise BadRequestError("A key needs a name.", code="invalid_request", param="name")
+        refuse_secret_as_id(clean)
         if clean in RESERVED_KEY_NAMES:
             raise BadRequestError(
                 f"'{clean}' is a name the server uses for a key of its own. Choose another.",
@@ -371,6 +441,7 @@ class AccountStore:
         return named[0] if len(named) == 1 else None
 
     def revoke_key(self, ident: str) -> KeyRecord | None:
+        refuse_secret_as_id(ident)
         key = self.find_key(ident)
         if key is None:
             return None
@@ -386,6 +457,7 @@ class AccountStore:
 
     def _own_key(self, ident: str, verb: str) -> KeyRecord:
         """The live key ``ident`` names, for a change its owner may make to it."""
+        refuse_secret_as_id(ident)
         key = self.find_key(ident)
         if key is None:
             named = [k for k in self.list_keys() if k.name == ident and not k.revoked]
@@ -466,6 +538,11 @@ class AccountStore:
                 details={"previous_valid_until": key.prev_expires_at},
             )
         token = generate_token(key.scope)
+        # Never past the end the key had: a later renewal must not bring the old secret
+        # back along with the key.
+        old_ends = now + overlap_hours * 3600.0
+        if expires_at is not None:
+            old_ends = min(old_ends, expires_at)
         # An expired key's old secret is dead already; a new expiry must not revive it.
         overlap = overlap_hours > 0 and not key.expired(now)
         # The WHERE keeps two rotations at once from both reporting success: the
@@ -481,7 +558,7 @@ class AccountStore:
                 now,
                 key.key_hash,
                 key.prefix,
-                now + overlap_hours * 3600.0 if overlap else now,
+                old_ends if overlap else now,
                 key.id,
                 key.key_hash,
             ),
@@ -493,6 +570,11 @@ class AccountStore:
                 code="key_rotation_pending",
                 status_code=409,
             )
+        self.db.execute_write(
+            "INSERT OR IGNORE INTO retired_key_hashes (key_hash, key_id, retired_at) "
+            "VALUES (?, ?, ?)",
+            (key.key_hash, key.id, now),
+        )
         self._invalidate_posture()
         self.sync_snapshot()
         log.info("api key rotated", key_id=key.id, name=key.name, overlap_hours=overlap_hours)
@@ -526,6 +608,9 @@ class AccountStore:
         if expires_in_days is not _KEEP:
             sets.append("expires_at = ?")
             values.append(None if expires_in_days is None else self._expiry(expires_in_days, now))
+            if not end_overlap:
+                sets.append(_OLD_SECRET_KEEPS_ITS_END)
+                values += [key.expires_at, key.expires_at]
         if rate_limit_rpm is not _KEEP:
             self._check_rpm(rate_limit_rpm)
             sets.append("rate_limit_rpm = ?")
@@ -572,9 +657,9 @@ class AccountStore:
             return Renewal(key, key.expires_at, False, False, why)
         # On the expiry it was read with: two renewals at once must not undo each other.
         changed = self.db.execute_write(
-            "UPDATE api_keys SET expires_at = ? WHERE id = ? AND expires_at IS ? "
-            "AND revoked_at IS NULL",
-            (wanted, key.id, key.expires_at),
+            f"UPDATE api_keys SET expires_at = ?, {_OLD_SECRET_KEEPS_ITS_END} "  # noqa: S608
+            "WHERE id = ? AND expires_at IS ? AND revoked_at IS NULL",
+            (wanted, key.expires_at, key.expires_at, key.id, key.expires_at),
         )
         if not changed:
             raise BadRequestError(
@@ -620,7 +705,7 @@ class AccountStore:
             if cached is not None and now - cached[0] < _POSTURE_TTL_S:
                 return cached
         rows = self.list_keys()
-        self.policy.notice_ended(rows, now)
+        self.policy.notice_revoked(rows)
         owner = self.has_owner()
         ever = owner or self._had_owner()
         fresh = (now, any(k.active(now) for k in rows), owner, bool(rows), ever)
@@ -667,19 +752,52 @@ class AccountStore:
             self._posture = None
             self._legacy_mirror.clear()
 
-    def sync_snapshot(self) -> None:
-        """Rewrite ``keys.snapshot.json`` (what the watchdog verifies against)."""
+    def _snapshot_payload(self) -> dict[str, Any]:
+        keys = self.list_keys()
+        refused = [k.key_hash for k in keys if k.revoked and k.name == LEGACY_KEY_NAME]
+        refused += [str(r["key_hash"]) for r in self.db.query("SELECT * FROM retired_key_hashes")]
+        return snapshot_payload([k for k in keys if not k.revoked], revoked_legacy=refused)
+
+    def sync_snapshot(self) -> bool:
+        """Rewrite ``keys.snapshot.json`` (what the watchdog verifies against).
+
+        ``False``: the file could not be changed, so the watchdog still goes by the old
+        one. A running server tries again every few seconds (:meth:`repair_snapshot`).
+
+        The keys are read and the file written under one lock, held against the other
+        threads and the other processes (the CLI writes too): without it two writers can
+        cross, and the older list, with a key in it that was just revoked, wins (D101).
+        """
+        if getattr(self._deferred, "on", False):
+            return False
+        with self._snapshot_lock, _file_lock(self.data_dir / SNAPSHOT_LOCK_FILE):
+            written = write_snapshot(self.data_dir, self._snapshot_payload())
+            self.snapshot_current = written
+        if not written:
+            log.warning("could not write the key snapshot for the watchdog; it keeps the old one")
+        return written
+
+    def repair_snapshot(self) -> bool:
+        """Rewrite the snapshot when it does not say what the key table says.
+
+        That is how a write that failed is made good, and how a change the CLI made
+        straight in the database reaches the watchdog whatever became of the CLI's own
+        write. Cheap when nothing changed: one query and one small file read.
+        """
+        return snapshot_says(self.data_dir, self._snapshot_payload()) or self.sync_snapshot()
+
+    @contextlib.contextmanager
+    def snapshot_later(self) -> Iterator[None]:
+        """Leave the snapshot to the caller, who follows with :meth:`sync_snapshot`.
+
+        For the routes: writing it can take a second and does not belong on the event
+        loop. Only for calls made by this thread inside the block.
+        """
+        self._deferred.on = True
         try:
-            keys = self.list_keys()
-            write_snapshot(
-                self.data_dir,
-                [k for k in keys if not k.revoked],
-                revoked_legacy=[
-                    k.key_hash for k in keys if k.revoked and k.name == LEGACY_KEY_NAME
-                ],
-            )
-        except OSError as exc:
-            log.warning("could not write the key snapshot for the watchdog", error=str(exc))
+            yield
+        finally:
+            self._deferred.on = False
 
     # ------------------------------------------------------------------
     # Keys: authenticate
@@ -814,6 +932,14 @@ class AccountStore:
                 self.revoke_key(key.id)
             return None
         digest = hash_token(api_key)
+        if self.is_retired(digest):
+            log.warning(
+                "server.api_key holds a secret that was replaced by a rotation; it is refused. "
+                "Clear it or set another"
+            )
+            for key in live:
+                self.revoke_key(key.id)
+            return None
         existing = self.db.query("SELECT * FROM api_keys WHERE key_hash = ?", (digest,))
         if existing:
             found = _row_to_key(existing[0])
@@ -860,11 +986,28 @@ class AccountStore:
             log.info("scrubbed the stored prefix of old legacy key rows", rows=changed)
         return int(changed or 0)
 
-    def authenticate_legacy(self, api_key: str) -> Principal | None:
+    def is_retired(self, digest: str) -> bool:
+        """Whether a rotation replaced the secret with this hash, however long ago."""
+        return bool(self.db.query("SELECT 1 FROM retired_key_hashes WHERE key_hash = ?", (digest,)))
+
+    def authenticate_legacy(
+        self, api_key: str, *, count: bool = True, used_from: str | None = None
+    ) -> Principal | None:
         """The principal for a presented ``server.api_key`` that matched the config.
 
-        ``None`` only when the operator revoked the ``legacy`` mirror.
+        A value that was once the secret of an issued key and was rotated out is not an
+        admin credential because it also stands in the config: it is what it is to
+        :meth:`authenticate`, the old secret of that key until its overlap ends (D101).
         """
+        if self.is_retired(hash_token(api_key)):
+            found = self.authenticate(api_key, count=count, used_from=used_from)
+            if found is not None:
+                return found
+            raise AuthError(
+                "server.api_key holds a secret that was replaced by a rotation. Clear it, or "
+                "set another.",
+                code="api_key_revoked",
+            )
         record = self.adopt_legacy_key(api_key)
         if record is None:
             return Principal("legacy", "", LEGACY_KEY_NAME, "admin")

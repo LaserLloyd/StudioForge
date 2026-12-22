@@ -147,7 +147,11 @@ class KeyNotices:
             return 0
         gate = asyncio.Semaphore(_AT_ONCE)
         async with httpx.AsyncClient(
-            timeout=TIMEOUT_S, follow_redirects=False, transport=self._transport
+            timeout=TIMEOUT_S,
+            follow_redirects=False,
+            transport=self._transport,
+            # A proxy from the environment would be handed the notice (as for tenants).
+            trust_env=False,
         ) as client:
 
             async def one(record: KeyRecord, stage: str, attempt: int) -> bool:

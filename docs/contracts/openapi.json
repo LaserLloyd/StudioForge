@@ -3819,7 +3819,7 @@
     },
     "/api/keys/{key_id}": {
       "delete": {
-        "description": "Revoke a key by id (or by name when unambiguous). Idempotent.",
+        "description": "Revoke a key by id (or by name when unambiguous). Idempotent.\n\n``watchdog_updated: false``: it no longer works here, but the recovery watchdog may\ntake it until its key list can be written.",
         "operationId": "revoke_key_api_keys__key_id__delete",
         "parameters": [
           {

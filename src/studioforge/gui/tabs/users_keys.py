@@ -24,7 +24,7 @@ from typing import Any
 from nicegui import ui
 from pydantic import ValidationError
 
-from studioforge.api.auth import GUARD, auth_enforced, remote_services
+from studioforge.api.auth import GUARD, _matches, auth_enforced, remote_services
 from studioforge.auditlog import AuditFilter, parse_when
 from studioforge.authkeys import RESERVED_KEY_NAMES, SCOPE_ADDS, iso_time, scopes_of
 from studioforge.errors import AuthError, StudioForgeError
@@ -41,6 +41,7 @@ from studioforge.gui.tabs import (
     run_blocking,
     usage_panel,
     viewer_actor,
+    viewer_label,
     viewer_may_change_box,
 )
 from studioforge.gui.tabs.widgets import (
@@ -296,6 +297,12 @@ async def create_key(
     return record, str(payload["token"])
 
 
+def _warn_not_told(payload: dict[str, Any]) -> None:
+    """Say so when the watchdog's key list could not be written with the change."""
+    if payload.get("warning"):
+        ui.notify(str(payload["warning"]), type="warning", multi_line=True, close_button=True)
+
+
 async def revoke_key(ctx: GuiContext, key_id: str) -> dict[str, Any]:
     require_local_admin(ctx, "revoke an API key", audit=False)
     from studioforge.api.security_routes import revoke_key as route
@@ -303,6 +310,7 @@ async def revoke_key(ctx: GuiContext, key_id: str) -> dict[str, Any]:
     payload = await route(api_request(ctx), key_id)
     record = dict(payload["key"])
     audit_panel(ctx, "panel.key.revoke", f"{record['name']} id={record['id']}")
+    _warn_not_told(payload)
     return record
 
 
@@ -322,6 +330,7 @@ async def rotate_key(
         "panel.key.rotate",
         f"{record['name']} id={record['id']} overlap_hours={overlap_hours:g}",
     )
+    _warn_not_told(payload)
     return record, str(payload["token"])
 
 
@@ -400,10 +409,25 @@ test_row.__test__ = False  # type: ignore[attr-defined]  # not a pytest test
 def check_token(ctx: GuiContext, token: str) -> tuple[bool, str]:
     """Whether a pasted key works here, and which one it is. Nothing is stored or logged."""
     require_local_admin(ctx, "test a key", audit=False)
+    text = (token or "").strip()
+    config = ctx.config
     try:
-        found = _accounts(ctx).authenticate((token or "").strip(), count=False)
+        found = _accounts(ctx).authenticate(text, count=False)
+        if (
+            found is None
+            and text
+            and config.server.api_key
+            and _matches(text, config.server.api_key)
+        ):
+            _accounts(ctx).authenticate_legacy(text, count=False)
+            return True, (
+                "It works. It is the shared server key (server.api_key), with full admin access. "
+                "It is deprecated: give each program a key of its own."
+            )
     except AuthError as exc:
         return False, f"It does not work. {exc.message}"
+    if found is None and text and config.mcp.pin and _matches(text, str(config.mcp.pin)):
+        return True, "It is the MCP pairing PIN: it opens the MCP tools with admin rights, only."
     if found is None:
         return False, "It does not work: this server does not know it."
     return True, f"It works. It is the key '{found.name}'. {may_do(found.scope)}"
@@ -491,7 +515,7 @@ def posture_card(ctx: GuiContext) -> None:
             with ui.row().classes("w-full items-start gap-2 no-wrap"):
                 ui.icon(icon, color=colour, size="1.1rem").props('aria-hidden="true"')
                 ui.label(text).classes("text-sm")
-        ui.label(f"You are signed in as: {viewer_actor()}").classes("text-xs opacity-70")
+        ui.label(f"You are signed in as: {viewer_label(ctx)}").classes("text-xs opacity-70")
 
 
 def _accounts_card(ctx: GuiContext, refresh: Any) -> None:
@@ -694,7 +718,7 @@ def _keys_card(ctx: GuiContext, refresh: Any) -> None:
                     else ""
                 )
                 + """
-                  <q-btn v-if="props.row.state === 'active'" flat dense color="negative"
+                  <q-btn v-if="props.row.state !== 'revoked'" flat dense color="negative"
                          label="Revoke" :aria-label="'Revoke key ' + props.row.name"
                          @click="() => $parent.$emit('revoke', props.row.id)" />
                 </q-td>
