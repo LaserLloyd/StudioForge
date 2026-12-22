@@ -659,26 +659,6 @@
         "title": "Body_pin_model_api_models__model_id__pin_post",
         "type": "object"
       },
-      "Body_pin_model_engine_api_models__model_id__engine_put": {
-        "properties": {
-          "engine_tag": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Engine Tag"
-          }
-        },
-        "required": [
-          "engine_tag"
-        ],
-        "title": "Body_pin_model_engine_api_models__model_id__engine_put",
-        "type": "object"
-      },
       "Body_register_tenant_api_tenants_register_post": {
         "properties": {
           "capabilities": {
@@ -1367,6 +1347,27 @@
           }
         },
         "title": "MonitorSpec",
+        "type": "object"
+      },
+      "PinEngine": {
+        "additionalProperties": false,
+        "properties": {
+          "engine_tag": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Engine Tag"
+          }
+        },
+        "required": [
+          "engine_tag"
+        ],
+        "title": "PinEngine",
         "type": "object"
       },
       "RotateKeyBody": {
@@ -4952,7 +4953,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/Body_pin_model_engine_api_models__model_id__engine_put"
+                "$ref": "#/components/schemas/PinEngine"
               }
             }
           },

@@ -263,10 +263,16 @@ async def model_engine(model_id: str, request: Request) -> dict[str, Any]:
     return _with_running(state, record, payload)
 
 
+class PinEngine(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    #: An installed tag, or ``null`` to unpin. Required, so that an empty body is
+    #: a mistake and not an unpin.
+    engine_tag: str | None
+
+
 @router.put("/models/{model_id:path}/engine")
-async def pin_model_engine(
-    model_id: str, request: Request, engine_tag: str | None = Body(..., embed=True)
-) -> dict[str, Any]:
+async def pin_model_engine(model_id: str, request: Request, body: PinEngine) -> dict[str, Any]:
     """Pin this model to an installed build, or unpin it with ``null``.
 
     The same field as ``engine_tag`` in the model's settings, but a build that is
@@ -276,6 +282,7 @@ async def pin_model_engine(
     state = request.app.state
     record = _record(state, model_id)
     library = _library(request)
+    engine_tag = (body.engine_tag or "").strip() or None
     if engine_tag is not None:
         library._require(engine_tag)
     settings = record.settings.model_copy(update={"engine_tag": engine_tag})
