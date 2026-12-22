@@ -974,7 +974,9 @@ def _engine_body(ctx: GuiContext, refresh: Any) -> None:
         ).classes("text-xs font-mono opacity-70")
 
     installed = _safe(lambda: [info.model_dump(mode="json") for info in manager.installed()], [])
-    for line, info in zip(st.engine_install_rows(installed), installed, strict=False):
+    # The Installed engines list on the same page has a row and the actions for each (D98).
+    rows = st.engine_install_rows(installed) if ctx.engine_library is None else []
+    for line, info in zip(rows, installed, strict=False):
         with ui.row().classes("items-center gap-2 w-full no-wrap"):
             ui.label(line).classes("text-xs font-mono grow truncate")
             tag = str(info.get("tag") or "")

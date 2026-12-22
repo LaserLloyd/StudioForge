@@ -23,6 +23,7 @@ from studioforge.gui.tabs import (
     api_request,
     busy,
     element_alive,
+    engines,
     notify_error,
     require_local_admin,
     run_blocking,
@@ -605,13 +606,11 @@ def _loaded_card(
                 ui.badge(tier_badge, color="secondary").classes("text-xs").tooltip(
                     st.priority_tooltip(instance.priority)
                 )
-            drift = st.instance_engine_drift(
-                getattr(instance, "resolved_engine_tag", None), active_engine
-            )
+            drift = engines.running_engine_badge(ctx, instance, active_engine)
             if drift:
                 # D50, the per-child half of the D49 pin-vs-active badge: this
                 # one says the activation has not reached *this* process yet.
-                ui.badge(drift[0], color="warning").classes("text-xs").tooltip(drift[1])
+                ui.badge(drift[0], color=drift[1]).classes("text-xs").tooltip(drift[2])
             # D50: lifecycle before activity -- a child mid-spawn has no slots
             # to be busy or idle in, and rendered "Idle" for the whole load.
             chip_label, chip_colour = st.instance_chip(instance, introspection)

@@ -74,12 +74,14 @@ def accounts_page(ctx: GuiContext) -> None:
 
 
 def engines_page(ctx: GuiContext) -> None:
-    from studioforge.gui.tabs import dashboard, server, setup
+    from studioforge.gui.tabs import dashboard, engines, server, setup
 
     async def nothing() -> None:
         return None
 
     with _column():
+        with panel_guard("Installed engines"):
+            engines.library_panel(ctx)
         with ui.card().classes("w-full"):
             ui.label("Restart engines").classes("text-lg font-medium")
             ui.label(st.RESTART_ENGINES_HELP).classes("text-xs opacity-70")

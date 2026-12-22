@@ -454,7 +454,7 @@
         "tool": "update_engine"
       },
       "notes": "",
-      "panel": "Advanced > Engines: activate + reload",
+      "panel": "Advanced > Engines: Make default",
       "sfctl": null
     },
     {

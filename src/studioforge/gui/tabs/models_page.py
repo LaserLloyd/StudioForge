@@ -33,6 +33,7 @@ from studioforge.gui import state as st
 from studioforge.gui.tabs import (
     GuiContext,
     admin_control,
+    engines,
     notify_error,
     panel_guard,
     require_local_admin,
@@ -223,6 +224,7 @@ class ModelsPage:
             "chip": nav.FILTER_ALL,
             "needle": "",
             "tag": None,
+            "default_engine": None,
             "sort": sort_key,
             "desc": descending,
             "fits": {},
@@ -361,6 +363,10 @@ class ModelsPage:
         if manager is None:
             return
         try:
+            from studioforge.gui.tabs.dashboard import _active_engine_tag
+
+            # Read here, off the event loop, rather than once per row.
+            self.view["default_engine"] = await run_blocking(_active_engine_tag, self.ctx)
             payload = await run_blocking(manager.catalog, compact=True)
         except Exception as exc:  # noqa: BLE001 - the hint is a nicety
             log.debug("catalog unavailable for the fits-on column", error=str(exc))
@@ -650,15 +656,19 @@ class ModelsPage:
                 hint.tooltip or hint.text
             )
             with ui.element("div").classes("min-w-0"):
-                self._state_cell(record, state)
+                self._state_cell(record, state, instance)
 
-    def _state_cell(self, record: Any, state: mv.RowState) -> None:
+    def _state_cell(self, record: Any, state: mv.RowState, instance: Any = None) -> None:
         with ui.row().classes("items-center gap-1 flex-wrap"):
             if state.primary == mv.STATE_LOADING:
                 ui.spinner(size="xs").props(f'aria-label="Loading {_attr(record.id)}"')
             ui.badge(state.primary, color=state.colour).classes("text-xs")
             for text, colour, tooltip in state.badges:
                 ui.badge(text, color=colour).classes("text-xs").tooltip(tooltip)
+            if state.primary == mv.STATE_LOADED:
+                own = engines.running_engine_badge(self.ctx, instance, self.view["default_engine"])
+                if own is not None:
+                    ui.badge(own[0], color=own[1]).classes("text-xs").tooltip(own[2])
         if state.primary == mv.STATE_LOADING and state.progress_s is not None:
             ui.label(f"loading · {st.format_duration(state.progress_s)}").classes(
                 "text-xs opacity-70"
@@ -861,6 +871,7 @@ class ModelDrawer:
                 self._state_box = state_box
                 state_box()
                 self._load_section(record)
+                engines.model_section(self.ctx, record, self._engine_changed, self.go)
                 self._manage_section(record)
                 upkeep.files_section(self.ctx, record, self.on_change)
                 self._sampler_section(record)
@@ -893,6 +904,15 @@ class ModelDrawer:
         if base_line:
             ui.label(base_line).classes("text-xs opacity-70")
 
+    def _engine_changed(self) -> None:
+        """Another engine may load what the old one could not: ask again, then repaint."""
+        if self.model_id is not None:
+            self._entries.pop(self.model_id, None)
+        box = getattr(self, "_state_box", None)
+        if box is not None:
+            box.refresh()
+        self.on_change()
+
     # -- state -------------------------------------------------------------------
 
     def _state(self, record: Any) -> None:
@@ -921,9 +941,11 @@ class ModelDrawer:
                     ui.label(state.detail).classes("text-xs opacity-70")
             if instance is not None and instance.plan is not None and state.primary == "loaded":
                 plan = instance.plan
+                engine = getattr(instance, "resolved_engine_tag", None)
                 ui.label(
                     f"{st.device_text(instance)} · context {plan.ctx_size} x {plan.parallel} "
                     f"slot(s) · KV {plan.kv_cache_type} · port {instance.port}"
+                    + (f" · engine {engine}" if engine else "")
                 ).classes("text-xs font-mono opacity-80")
             if state.error is not None:
                 ui.label(f"[{state.error.code}]").classes("text-xs font-mono text-negative")

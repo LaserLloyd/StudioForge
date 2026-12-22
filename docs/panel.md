@@ -47,6 +47,25 @@ The setup guide the panel opens on first run, with its eight optional steps:
   defaults, Virtual models & presets and Aliases follow. "All settings..." opens the original three-tier dialog.
 * Every box-changing control (pin, delete, save defaults, restart) is disabled with the reason for a remote viewer on
   an open install (the D32 rule), exactly like the old table's. Loading and unloading stay open, as before.
+* **Engine** (in the drawer): which llama.cpp engine the model uses and why, and a picker to choose another. Engines
+  that do not include the model's architecture say so in the list. When the current one cannot load the model, the
+  fix is a button: use an installed engine that can, go back to the default, or install the build that is known to
+  work. A running model keeps its engine until it is reloaded; **Reload to apply** appears when that is needed. The
+  full settings dialog has the same picker. A loaded model on an engine of its own shows it as a badge.
+
+## Advanced > Engines
+
+* **Installed engines** lists every llama.cpp build once: name, tag, version, where it came from, health and what
+  uses it. **Make default** says which loaded models follow the default and asks whether to reload them now;
+  **Back to previous** undoes it. **Check** looks at files, options and GPUs without loading a model; **Details** has
+  the files with their sha256, the name and notes, and a check with a test load on a GPU. **Remove** is off, with
+  the reason, while anything uses the engine.
+* **Add custom engine** takes a fork's GitHub release, an archive with its sha256, or a build on the server's own
+  disk. An engine is a program the server runs, so with the default `engine.custom_engines: local` the browser has to
+  be on the server itself; elsewhere the dialog explains that instead of the form.
+* **Rules** give every model of an architecture, or whose id fits a pattern, an engine. The form shows which models
+  match while you type. An engine chosen for one model comes before any rule.
+* Installing official builds, the update check and the engine settings are below the list, as before.
 
 ## Language and accessibility
 
