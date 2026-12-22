@@ -12,6 +12,7 @@ import os
 import subprocess
 import sys
 import threading
+import time
 from pathlib import Path
 from typing import Any
 
@@ -72,6 +73,71 @@ def test_a_call_that_does_not_end_keeps_its_connection(
     assert conn.execute("SELECT 1").fetchone()[0] == 1, "it was closed under the call"
     conn.close()
     assert db.schema_version() > 0, "the database does not open again"
+
+
+def test_a_close_waits_for_the_rows_too(tmp_path: Path) -> None:
+    """``conn.execute(...)`` answered a plain cursor: its fetches held no lock."""
+    db = Database(tmp_path / "r.db")
+    db.migrate()
+    conn = db.connect()
+    conn.execute("CREATE TEMP TABLE t (n INTEGER)")
+    for cursor in (
+        conn.execute("SELECT 1"),
+        conn.executemany("INSERT INTO temp.t VALUES (?)", [(1,), (2,)]),
+        conn.executescript("SELECT 1;"),
+        conn.cursor(),
+    ):
+        assert type(cursor) is db_module._Cursor
+    fetching, rows = threading.Event(), []
+    conn.create_function("slow", 1, lambda n: (fetching.set(), time.sleep(0.002), n)[2])
+    many = "WITH RECURSIVE c(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM c WHERE n < 200) "
+
+    def read() -> None:
+        rows.extend(conn.execute(many + "SELECT slow(n) FROM c").fetchall())
+
+    thread = threading.Thread(target=read)
+    thread.start()
+    assert fetching.wait(5)
+    db.close()
+    thread.join(10)
+    assert len(rows) == 200, "the read was cut off by the close"
+
+
+@pytest.mark.parametrize("fails", [False, True])
+def test_a_with_block_ends_under_the_lock(tmp_path: Path, fails: bool) -> None:
+    """``with conn:`` commits or rolls back in C and calls no overridden method."""
+    db = Database(tmp_path / "r.db")
+    db.migrate()
+    conn = db.connect()
+    conn.execute("CREATE TABLE t (n INTEGER)")
+    conn.isolation_level = "DEFERRED"
+    held, leave, done = threading.Event(), threading.Event(), threading.Event()
+
+    def hold() -> None:
+        assert done.wait(5)
+        with conn.busy:
+            held.set()
+            leave.wait(5)
+
+    thread = threading.Thread(target=hold)
+    thread.start()
+    timer = threading.Timer(0.3, leave.set)
+    started = 0.0
+    try:
+        with conn:
+            conn.execute("INSERT INTO t VALUES (1)")
+            done.set()
+            assert held.wait(5)
+            timer.start()
+            started = time.monotonic()
+            if fails:
+                raise KeyError("x")
+    except KeyError:
+        pass
+    assert time.monotonic() - started > 0.2, "it did not wait for the lock"
+    thread.join(5)
+    assert conn.execute("SELECT count(*) FROM t").fetchone()[0] == (0 if fails else 1)
+    db.close()
 
 
 def test_a_stopped_scan_keeps_what_the_last_one_found(tmp_path: Path) -> None:
