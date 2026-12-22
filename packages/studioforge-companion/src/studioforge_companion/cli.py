@@ -2306,6 +2306,62 @@ def usage(
 
 
 @app.command()
+def notices(
+    unread: bool = typer.Option(False, "--unread", help="Only the ones not marked as read."),
+    active: bool = typer.Option(False, "--active", help="Only conditions that still hold."),
+    limit: int = typer.Option(50, "--limit", min=1, max=500),
+    mark_read: bool = typer.Option(False, "--mark-read", help="Mark everything as read."),
+    test: bool = typer.Option(False, "--test", help="Send a test notice to the webhook."),
+    json_out: bool = JSON_OPTION,
+) -> None:
+    """What the server thinks you should know (admin scope).
+
+    A model given up on, a model drive gone, a disk nearly full, a key about to
+    lapse, a failed engine check, download or backup, damaged files. "*" marks
+    the unread ones.
+    """
+
+    async def work(client: StudioForgeClient) -> Any:
+        if test:
+            return await client.request("POST", "notices/test")
+        if mark_read:
+            return await client.request("POST", "notices/read", json_body={"all": True})
+        params = {"unread": unread, "active": active, "limit": limit}
+        return await client.request("GET", "notices", params=params)
+
+    payload = with_client(work)
+    if want_json(json_out):
+        emit(payload)
+    elif test:
+        STATE.console.print(f"webhook test: {payload.get('detail')}")
+    elif mark_read:
+        STATE.console.print(f"marked {payload.get('marked')} as read")
+    else:
+        _print_notices(payload)
+    if test and not payload.get("ok"):
+        raise typer.Exit(1)
+
+
+def _print_notices(payload: dict[str, Any]) -> None:
+    rows = payload.get("notices") or []
+    if not rows:
+        STATE.console.print("nothing to report")
+    for row in rows:
+        stamp = row.get("resolved_at") or row.get("raised_at") or 0
+        state = "resolved" if row.get("resolved_at") else str(row.get("severity"))
+        mark = " " if row.get("read") else "*"
+        when = time.strftime("%Y-%m-%d %H:%M", time.localtime(stamp))
+        STATE.console.print(
+            f"{mark} {when}  {state:<8} {row.get('message')}", markup=False, soft_wrap=True
+        )
+        if not row.get("resolved_at"):
+            STATE.console.print(f"      {row.get('action')}", markup=False, soft_wrap=True)
+    hook = payload.get("webhook") or {}
+    if hook.get("last_error"):
+        STATE.err.print(f"webhook to {hook.get('host')} failed: {hook['last_error']}", markup=False)
+
+
+@app.command()
 def logs(
     model: str | None = typer.Argument(None, help="Model id for per-model llama-server logs."),
     follow: bool = typer.Option(False, "--follow", "-f", help="Poll and print new lines."),

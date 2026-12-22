@@ -989,6 +989,7 @@ SECRET_CONFIG_PATHS: tuple[tuple[str, str], ...] = (
     ("server", "api_key"),
     ("mcp", "pin"),
     ("hf", "token"),
+    ("notices", "webhook_url"),
 )
 
 
@@ -1226,6 +1227,36 @@ class UsageConfig(BaseModel):
     retention_days: int = Field(default=400, ge=1, le=3650)
 
 
+class NoticesConfig(BaseModel):
+    """Notices about things a person would want to hear of (``core/notices.py``, D104)."""
+
+    #: Keep the inbox and check for new conditions. Off stops both.
+    enabled: bool = True
+    #: One URL every notice is POSTed to, as JSON. Unset sends nothing. Loopback, a
+    #: tailnet address or a host listed in ``tenants.allowed_hosts``. Redirects are
+    #: not followed. Treated as a secret: its path may carry the receiver's own.
+    webhook_url: str | None = None
+    #: Seconds between checks of the conditions.
+    check_interval_s: float = Field(default=60.0, ge=10.0, le=3600.0)
+    #: A library or data drive with less free space than this raises a notice; 0 = never.
+    low_disk_gb: float = Field(default=20.0, ge=0.0)
+
+
+class VerifyConfig(BaseModel):
+    """Re-hashing models on a schedule (``core/verify_schedule.py``, D104). Off by default."""
+
+    #: Check a few models each night, while the server is idle.
+    nightly: bool = False
+    #: Local hour the window opens (0-23).
+    window_start_hour: int = Field(default=2, ge=0, le=23)
+    #: Local hour it closes. Equal to the start means the whole day.
+    window_end_hour: int = Field(default=6, ge=0, le=23)
+    #: Most models checked in one window.
+    models_per_night: int = Field(default=3, ge=1, le=100)
+    #: A model checked this recently is left alone.
+    recheck_days: int = Field(default=7, ge=1, le=365)
+
+
 class HfConfig(BaseModel):
     token: str | None = None
     #: Where parsed remote GGUF headers are cached between runs. Unset = the
@@ -1335,6 +1366,8 @@ class Config(BaseSettings):
     logging: LoggingConfig = Field(default_factory=LoggingConfig)
     update: UpdateConfig = Field(default_factory=UpdateConfig)
     usage: UsageConfig = Field(default_factory=UsageConfig)
+    notices: NoticesConfig = Field(default_factory=NoticesConfig)
+    verify: VerifyConfig = Field(default_factory=VerifyConfig)
 
     # Set when loaded from disk so save() knows where to write back.
     source_path: Path | None = Field(default=None, exclude=True)
@@ -1984,6 +2017,9 @@ LIVE_SECTIONS: tuple[str, ...] = (
     "engine",
     "mcp",
     "usage",
+    # Both read the shared config on every pass (D104).
+    "notices",
+    "verify",
     # Read from the shared config on every monitor pass (core/monitor_runner.py).
     "monitor",
 )

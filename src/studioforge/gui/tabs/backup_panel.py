@@ -35,7 +35,15 @@ REPLACE_LABEL = "Also remove model settings and virtual models that are not in t
 
 async def make_backup(ctx: GuiContext) -> tuple[str, bytes]:
     require_local_admin(ctx, "make a settings backup")
-    payload = await run_blocking(backups.create_backup, ctx.config, ctx.api_state.db)
+    notices = getattr(ctx.api_state, "notices", None)
+    try:
+        payload = await run_blocking(backups.create_backup, ctx.config, ctx.api_state.db)
+    except Exception as exc:
+        if notices is not None:
+            notices.backup_result(exc)
+        raise
+    if notices is not None:
+        notices.backup_result(None)
     audit_panel(ctx, "panel.backup_create", f"{len(payload)} bytes")
     return backups.backup_name(), payload
 

@@ -1854,6 +1854,45 @@
     {
       "api": {
         "method": "GET",
+        "path": "/api/notices"
+      },
+      "cli": null,
+      "description": "What the server thinks a person should know: drives, disks, keys, failures.",
+      "id": "notices.list",
+      "mcp": null,
+      "notes": "Deliberately not an MCP tool: notices name keys and paths.",
+      "panel": "Status tab: Notices",
+      "sfctl": "notices"
+    },
+    {
+      "api": {
+        "method": "POST",
+        "path": "/api/notices/read"
+      },
+      "cli": null,
+      "description": "Mark notices as read.",
+      "id": "notices.read",
+      "mcp": null,
+      "notes": "",
+      "panel": "Status tab: Notices: Mark all as read",
+      "sfctl": "notices --mark-read"
+    },
+    {
+      "api": {
+        "method": "POST",
+        "path": "/api/notices/test"
+      },
+      "cli": null,
+      "description": "Send one test notice to the webhook and say whether it arrived.",
+      "id": "notices.test",
+      "mcp": null,
+      "notes": "",
+      "panel": "Status tab: Notices: Send a test",
+      "sfctl": "notices --test"
+    },
+    {
+      "api": {
+        "method": "GET",
         "path": "/api/openclaw-setup"
       },
       "cli": null,

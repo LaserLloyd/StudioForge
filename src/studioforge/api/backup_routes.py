@@ -101,6 +101,13 @@ async def _flag_warnings(state: Any, plan: backups.Plan) -> list[str]:
     return warnings
 
 
+def _backup_notice(state: Any, error: BaseException | None) -> None:
+    """Tell the inbox a backup failed, or that one has worked again (D104)."""
+    notices = getattr(state, "notices", None)
+    if notices is not None:
+        notices.backup_result(error)
+
+
 async def restore_on(state: Any, plan: backups.Plan) -> dict[str, Any]:
     """Apply ``plan`` to the running server: disk first, then what is in memory."""
     if getattr(state, "instance_role", "primary") != "primary":
@@ -118,7 +125,11 @@ async def restore_on(state: Any, plan: backups.Plan) -> dict[str, Any]:
             code="model_benchmarking",
             status_code=400,
         )
-    result = await asyncio.to_thread(backups.apply_restore, plan, state.config, state.db)
+    try:
+        result = await asyncio.to_thread(backups.apply_restore, plan, state.config, state.db)
+    except OSError as exc:  # the backup taken first, or the write, failed
+        _backup_notice(state, exc)
+        raise
     if not result["applied"]:
         return result
     if plan.updated is not None:
@@ -148,7 +159,12 @@ async def create(request: Request) -> Response:
     benchmark reports, with a manifest. No secret is included."""
     state = request.app.state
     require_operator(request, state.config, "making a settings backup")
-    payload = await asyncio.to_thread(backups.create_backup, state.config, state.db)
+    try:
+        payload = await asyncio.to_thread(backups.create_backup, state.config, state.db)
+    except Exception as exc:
+        _backup_notice(state, exc)
+        raise
+    _backup_notice(state, None)
     name = backups.backup_name()
     request.state.audit_target = f"{len(payload)} bytes"
     return Response(

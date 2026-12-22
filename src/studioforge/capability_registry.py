@@ -728,6 +728,28 @@ CAPABILITIES: tuple[Capability, ...] = (
         notes="Deliberately not an MCP tool: who used what is the operator's to read.",
     ),
     Capability(
+        "notices.list",
+        "What the server thinks a person should know: drives, disks, keys, failures.",
+        api=("GET", "/api/notices"),
+        sfctl="notices",
+        panel="Status tab: Notices",
+        notes="Deliberately not an MCP tool: notices name keys and paths.",
+    ),
+    Capability(
+        "notices.read",
+        "Mark notices as read.",
+        api=("POST", "/api/notices/read"),
+        sfctl="notices --mark-read",
+        panel="Status tab: Notices: Mark all as read",
+    ),
+    Capability(
+        "notices.test",
+        "Send one test notice to the webhook and say whether it arrived.",
+        api=("POST", "/api/notices/test"),
+        sfctl="notices --test",
+        panel="Status tab: Notices: Send a test",
+    ),
+    Capability(
         "backup.create",
         "A zip of config.yaml, per-model settings, virtual models and benchmarks; no secrets.",
         api=("POST", "/api/backup"),

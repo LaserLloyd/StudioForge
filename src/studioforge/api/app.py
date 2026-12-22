@@ -34,6 +34,7 @@ from studioforge.api import (
     mgmt_routes,
     model_files_routes,
     native_routes,
+    notices_routes,
     openai_routes,
     responses_routes,
     security_routes,
@@ -65,6 +66,7 @@ from studioforge.core.key_notices import KeyNotices
 from studioforge.core.leases import LeaseBook, configure_holder_kinds
 from studioforge.core.manager import ModelManager
 from studioforge.core.metrics import GatewayMetrics
+from studioforge.core.notices import NoticeService, NoticeStore
 from studioforge.core.planner import Planner
 from studioforge.core.registry import Registry
 from studioforge.core.supervisor import Supervisor
@@ -810,6 +812,9 @@ async def _boot(state: Any, *, start_background: bool) -> None:
             if notices is not None:
                 with contextlib.suppress(Exception):
                     notices.start()
+            if getattr(state, "notices", None) is not None:
+                with contextlib.suppress(Exception):
+                    state.notices.start()
             # Resumes anything a crash left half-downloaded. Never fatal --
             # but never silent either: a queue that could not be read stays
             # "running" with no task behind it, and the log is the only place
@@ -933,6 +938,8 @@ def build_state(config: Config, *, version: str = __version__) -> Any:
         state.audit,  # type: ignore[attr-defined]
         allowed_hosts=lambda: list(config.tenants.allowed_hosts),
     )
+    # What a person would want to hear about (D104): the inbox and its webhook.
+    state.notices = NoticeService(state, NoticeStore(db))  # type: ignore[attr-defined]
     state.probe = probe  # type: ignore[attr-defined]
     state.engine_manager = engine_manager  # type: ignore[attr-defined]
     state.registry = registry  # type: ignore[attr-defined]
@@ -1071,6 +1078,9 @@ def create_app(
             if notices is not None:
                 with contextlib.suppress(Exception):
                     await notices.stop()
+            if getattr(app.state, "notices", None) is not None:
+                with contextlib.suppress(Exception):
+                    await app.state.notices.stop()
             with contextlib.suppress(Exception):
                 await app.state.manager.stop()
             # After the manager has stopped every model: the supervisor's own
@@ -1194,6 +1204,7 @@ def create_app(
     app.include_router(security_routes.router, prefix="/api", tags=["security"])
     app.include_router(security_routes.metrics_router)
     app.include_router(usage_routes.router, prefix="/api", tags=["management"])
+    app.include_router(notices_routes.router, prefix="/api", tags=["management"])
     app.include_router(backup_routes.router, prefix="/api", tags=["management"])
 
     # Management-plane MCP over streamable HTTP, behind the same API key.

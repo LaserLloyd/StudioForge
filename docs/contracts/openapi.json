@@ -6740,6 +6740,148 @@
         ]
       }
     },
+    "/api/notices": {
+      "get": {
+        "description": "Notices, newest change first, with the unread and active counts.\n\nA notice is one episode of a condition: ``active`` while it holds,\n``resolved_at`` once it ended. ``webhook`` says whether one is set and why the\nlast send failed, naming its host only.",
+        "operationId": "list_notices_api_notices_get",
+        "parameters": [
+          {
+            "description": "Only the ones not marked as read.",
+            "in": "query",
+            "name": "unread",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Only the ones not marked as read.",
+              "title": "Unread",
+              "type": "boolean"
+            }
+          },
+          {
+            "description": "Only conditions that still hold.",
+            "in": "query",
+            "name": "active",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Only conditions that still hold.",
+              "title": "Active",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 100,
+              "maximum": 500,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response List Notices Api Notices Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Notices",
+        "tags": [
+          "management"
+        ]
+      }
+    },
+    "/api/notices/read": {
+      "post": {
+        "description": "Mark notices as read: ``{\"ids\": [3, 4]}`` or ``{\"all\": true}``.",
+        "operationId": "mark_read_api_notices_read_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "title": "Payload",
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Mark Read Api Notices Read Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Mark Read",
+        "tags": [
+          "management"
+        ]
+      }
+    },
+    "/api/notices/test": {
+      "post": {
+        "description": "Send one test notice to ``notices.webhook_url`` now and say what happened.",
+        "operationId": "test_webhook_api_notices_test_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Test Webhook Api Notices Test Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Test Webhook",
+        "tags": [
+          "management"
+        ]
+      }
+    },
     "/api/openclaw-setup": {
       "get": {
         "description": "Everything needed to point OpenClaw at this server.\n\nThree blocks, not two: ``inference`` (the OpenAI-compatible env), ``mcp``\n(the stdio server registration) and ``companion_config`` (what ``sfctl``\nneeds locally).\n\n``next_steps`` rides along because the reader is often the agent itself:\nknowing the URL is not the same as knowing which of the merged tools to call\nfirst, and the answer has been stable since the catalog landed.",

@@ -36,13 +36,15 @@ def _noop(_location: nav.Location) -> None:
 
 
 def render(ctx: GuiContext, go: Go = _noop) -> None:
-    from studioforge.gui.tabs import overview
+    from studioforge.gui.tabs import notices_panel, overview
 
     with ui.column().classes("w-full gap-4 p-2"):
         with panel_guard("The setup banner"):
             overview._setup_banner(ctx)
         with panel_guard("The health summary"):
             _health_card(ctx, go)
+        with panel_guard("The notices"):
+            notices_panel.render(ctx)
         with panel_guard("The GPU cards"):
             _gpu_section(ctx)
         with panel_guard("The loaded models"):

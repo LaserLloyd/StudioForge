@@ -28,6 +28,9 @@ the build implements, and the `build` field on `/health` names the exact commit.
   before a key lapses, `GET /api/whoami`, `sfctl keys`, audit filters, a list of locked-out addresses.
 - **Usage per key, model and day; settings backup and restore (D102).** `GET /api/usage`, `sfctl usage`,
   `studioforge backup create|inspect|restore`.
+- **Notices (D104).** A model given up on, a model drive gone or back, a disk nearly full, a key about to
+  lapse, a failed engine check, download or backup, and damaged files: once each, with what to do, on
+  Status, `sfctl notices` and `GET /api/notices`, and optionally to one webhook (`notices.webhook_url`).
 
 ### Fixed
 

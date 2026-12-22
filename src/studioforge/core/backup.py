@@ -91,7 +91,7 @@ _AUTO_PREFIX = "pre-restore-"
 #: Config sections that are not settings to carry over.
 EXCLUDED_SECTIONS = ("tenants",)
 EXCLUDED = (
-    "server.api_key, mcp.pin, hf.token (secrets)",
+    "server.api_key, mcp.pin, hf.token, notices.webhook_url (secrets)",
     "API keys and accounts (their hashes are secrets)",
     "GPU leases and tenants",
     "model and adapter files, download history, usage totals, planner calibration",
