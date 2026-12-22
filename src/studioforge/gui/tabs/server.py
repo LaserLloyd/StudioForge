@@ -671,7 +671,8 @@ def _engine_panel(ctx: GuiContext) -> Any:
                     f"{active.smoke_tested} · {active.server_binary}"
                 ).classes("text-xs font-mono opacity-70")
             installed = list(manager.installed())
-            for info in installed:
+            # The Installed engines list above has a row and the actions for each (D98).
+            for info in installed if ctx.engine_library is None else ():
                 marker = "★" if info.active else "·"
                 with ui.row().classes("items-center gap-2"):
                     ui.label(f"{marker} {info.tag} ({info.variant})").classes(
@@ -833,8 +834,10 @@ async def smoke_engine(ctx: GuiContext, tag: str) -> None:
         )
 
 
-async def activate_engine(ctx: GuiContext, tag: str, refresh: Any) -> None:
+async def activate_engine(ctx: GuiContext, tag: str, refresh: Any, *, reload: bool = True) -> None:
     """Pin an engine and reload everything that is currently loaded onto it.
+
+    ``reload=False`` (D98, "Only from the next load") leaves the running models alone.
 
     A running child keeps the binary it started with, so switching engines only
     means anything once the models are restarted -- doing it in one action is
@@ -876,7 +879,8 @@ async def activate_engine(ctx: GuiContext, tag: str, refresh: Any) -> None:
     with single_flight("engine.activate", f"engine activation ({tag})") as claimed:
         if not claimed:
             return
-        with busy(message=f"Activating {tag} and reloading models…"):
+        doing = " and reloading models" if reload else ""
+        with busy(message=f"Activating {tag}{doing}…"):
             try:
                 from studioforge.api.admin_routes import restart_backend
                 from studioforge.api.mgmt_routes import engine_activate
@@ -885,14 +889,20 @@ async def activate_engine(ctx: GuiContext, tag: str, refresh: Any) -> None:
                 # Mirrors ``dashboard._restart_engines``: call the handler
                 # in-process so the GUI and the API cannot drift on what
                 # "restart the backend" means.
-                adopted = dict(await restart_backend(api_request(ctx), only_stale_engine=True))
+                adopted = (
+                    dict(await restart_backend(api_request(ctx), only_stale_engine=True))
+                    if reload
+                    else {}
+                )
             except Exception as exc:  # noqa: BLE001
                 notify_error(exc, what="activate engine")
                 return
         # A run with failures is not a green toast: some models are still on
         # the old engine, and the note names which.
         ui.notify(
-            st.engine_adopt_note(tag, adopted),
+            st.engine_adopt_note(tag, adopted)
+            if reload
+            else f"{tag} is now the default engine; loaded models move to it when they reload",
             type="warning" if adopted.get("failed") else "positive",
             multi_line=True,
             close_button=bool(adopted.get("failed")),

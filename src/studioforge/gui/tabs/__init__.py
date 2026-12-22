@@ -69,6 +69,11 @@ class GuiContext:
         return self._part("engine_manager")
 
     @property
+    def engine_library(self) -> Any:
+        """The installed engines and who uses which (D98); ``None`` without one."""
+        return self._part("engine_library")
+
+    @property
     def downloader(self) -> Any:
         """May be ``None``: downloads are an optional subsystem."""
         return self._part("downloader")

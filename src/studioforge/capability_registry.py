@@ -350,7 +350,7 @@ CAPABILITIES: tuple[Capability, ...] = (
         "Make an installed llama.cpp build the active engine.",
         api=("POST", "/api/engine/activate"),
         mcp=_g("update_engine"),
-        panel="Advanced > Engines: activate + reload",
+        panel="Advanced > Engines: Make default",
         cli="engine install --activate",
     ),
     Capability(

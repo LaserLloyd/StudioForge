@@ -19,6 +19,7 @@ paraphrasing them would throw that away.
 
 from __future__ import annotations
 
+import contextlib
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, Final
@@ -30,6 +31,7 @@ from studioforge.gui import state as st
 from studioforge.gui.tabs import (
     GuiContext,
     busy,
+    engines,
     notify_error,
     panel_guard,
     require_local_admin,
@@ -839,6 +841,18 @@ def _delete_dialog(ctx: GuiContext, record: Any, table: Any) -> None:
 # ---------------------------------------------------------------------------
 
 
+def _engine_for_flags(ctx: GuiContext, record: Any, settings: Any) -> str:
+    """The build that will read this model's extra flags: its pin, a rule's or the default."""
+    if settings.engine_tag:
+        return str(settings.engine_tag)
+    # Without an answer: the configured default, which is what it always was.
+    with contextlib.suppress(Exception):
+        chosen = ctx.manager.engine_choice(record.model_copy(update={"settings": settings}))
+        if chosen.resolved:
+            return str(chosen.resolved)
+    return str(ctx.config.engine.pinned_tag)
+
+
 def _settings_dialog(ctx: GuiContext, record: Any, table: Any) -> None:  # noqa: C901
     form = st.form_from_settings(record.settings)
     attached: list[dict[str, Any]] = list(form["adapters"])
@@ -1027,8 +1041,7 @@ def _settings_dialog(ctx: GuiContext, record: Any, table: Any) -> None:  # noqa:
             extra = ui.textarea("Extra flags", value=form["extra_flags"])
             extra.props("dense outlined autogrow").classes("w-full font-mono")
             extra_errors = ui.column().classes("w-full gap-0")
-            engine_tag = ui.input("Engine tag override", value=form["engine_tag"])
-            engine_tag.props("dense outlined").classes("w-48")
+            engine_tag = engines.settings_picker(ctx, record, form["engine_tag"])
 
         # --- live derivations -------------------------------------------
         def collect() -> dict[str, Any]:
@@ -1114,7 +1127,7 @@ def _settings_dialog(ctx: GuiContext, record: Any, table: Any) -> None:  # noqa:
                 notify_error(exc, what="settings")
                 return
             if settings.extra_flags.strip():
-                tag = settings.engine_tag or ctx.config.engine.pinned_tag
+                tag = _engine_for_flags(ctx, record, settings)
                 try:
                     errors = await ctx.engine_manager.validate_extra_flags(
                         tag,
