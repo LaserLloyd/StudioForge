@@ -57,7 +57,7 @@
       "code": "api_key_expired",
       "docs": "errors/api_key_expired",
       "error_type": "invalid_request_error",
-      "fix": "Renew it with `studioforge keys update <key> --expires-in-days <n>` (the client keeps its key), or create a replacement with `studioforge keys create`.",
+      "fix": "Renew it with `studioforge keys renew <key>` (the client keeps its key), or create a replacement with `studioforge keys create`.",
       "http_status": 401,
       "message": "The API key '{name}' expired.",
       "surface": "api"

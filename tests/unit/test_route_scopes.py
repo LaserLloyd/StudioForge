@@ -186,6 +186,7 @@ ROUTES: dict[tuple[str, str], str] = {
         POST /api/engine/install
         POST /api/engine/smoke-test
         POST /api/engines/add
+        POST /api/engines/prune
         POST /api/engines/rollback
         POST /api/engines/rules
         DELETE /api/engines/rules/{rule_id}
@@ -197,6 +198,7 @@ ROUTES: dict[tuple[str, str], str] = {
         POST /api/keys
         DELETE /api/keys/{key_id}
         PATCH /api/keys/{key_id}
+        POST /api/keys/{key_id}/renew
         POST /api/keys/{key_id}/rotate
         DELETE /api/models/{model_id:path}
         PUT /api/models/{model_id:path}/engine

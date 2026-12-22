@@ -592,6 +592,19 @@
     },
     {
       "api": {
+        "method": "POST",
+        "path": "/api/engines/prune"
+      },
+      "cli": null,
+      "description": "Remove old official engines nothing uses, to free disk space.",
+      "id": "engines.prune",
+      "mcp": null,
+      "notes": "",
+      "panel": null,
+      "sfctl": null
+    },
+    {
+      "api": {
         "method": "DELETE",
         "path": "/api/engines/{tag}"
       },
@@ -900,6 +913,19 @@
       "notes": "Deliberately not an MCP tool: an agent must not manage the keys that bound it.",
       "panel": "Advanced > Accounts & keys: keys table",
       "sfctl": "keys list"
+    },
+    {
+      "api": {
+        "method": "POST",
+        "path": "/api/keys/{key_id}/renew"
+      },
+      "cli": "keys renew",
+      "description": "Extend a key's life; the key itself, its scope and its leases stay the same.",
+      "id": "keys.renew",
+      "mcp": null,
+      "notes": "Works for a lapsed key, not for a revoked one (D101).",
+      "panel": "Advanced > Accounts & keys: Renew",
+      "sfctl": "keys renew"
     },
     {
       "api": {

@@ -101,6 +101,10 @@ automatically. Builds installed before this existed have no per-file checksums a
 `sfctl engine remove <tag>` deletes a build and frees its disk space (several hundred MB each). It refuses
 while the build is the default, or a loaded model, a pin or a rule uses it, and says which.
 
+To clear out old builds in one go, `POST /api/engines/prune` lists the official ones that would go
+(`dry_run` is on unless you send `false`). It keeps the newest `engine.keep_versions` (or `keep`), the
+default, the previous default, every custom build and everything in use. Nothing is pruned on its own.
+
 What is stored: `engines/<tag>/about.json` (name, source, checksums, notes, last check),
 `engines/rules.json` (your rules), `previous` in `engines/active.json`. An older StudioForge ignores all
 three, so going back to one is safe: its models use their pin or the default.

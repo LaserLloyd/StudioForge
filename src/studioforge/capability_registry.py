@@ -389,6 +389,11 @@ CAPABILITIES: tuple[Capability, ...] = (
         panel="Advanced > Engines: Remove",
     ),
     Capability(
+        "engines.prune",
+        "Remove old official engines nothing uses, to free disk space.",
+        api=("POST", "/api/engines/prune"),
+    ),
+    Capability(
         "engines.set_default",
         "Make an engine the default for every model without a pin or rule.",
         api=("POST", "/api/engines/{tag}/default"),
@@ -638,6 +643,15 @@ CAPABILITIES: tuple[Capability, ...] = (
         cli="keys rotate",
         panel="Advanced > Accounts & keys: New secret",
         notes="The key keeps its id, scope and leases (D101).",
+    ),
+    Capability(
+        "keys.renew",
+        "Extend a key's life; the key itself, its scope and its leases stay the same.",
+        api=("POST", "/api/keys/{key_id}/renew"),
+        sfctl="keys renew",
+        cli="keys renew",
+        panel="Advanced > Accounts & keys: Renew",
+        notes="Works for a lapsed key, not for a revoked one (D101).",
     ),
     Capability(
         "keys.update",

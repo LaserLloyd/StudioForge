@@ -526,6 +526,24 @@ def test_a_build_in_use_is_not_removed_or_pruned(tmp_path: Path) -> None:
     assert {i.tag for i in lib.engines.installed()} == {"b100", "b200", "b300", "b400"}
 
 
+def test_pruning_says_first_and_keeps_what_is_needed(tmp_path: Path) -> None:
+    lib = library(tmp_path)
+    for tag in ("b200", "b300", "b400", "b500", "b600"):
+        install(lib, tag, "qwen35")
+    install(lib, "fork-1", "qwen35")
+    About(source="fork", name="fork").write(lib.engines.engine_dir("fork-1"))
+    lib.engines.set_active("b200")
+    lib.pinned_by = lambda tag: [OK] if tag == "b300" else []
+    plan = lib.prune(1)
+    assert [row["tag"] for row in plan["removed"]] == ["b500", "b400"]
+    assert len(lib.engines.installed()) == 7, "a dry run removed something"
+    assert lib.prune(1, dry_run=False)["freed_bytes"] > 0
+    left = {info.tag for info in lib.engines.installed()}
+    assert left == {"b100", "b200", "b300", "b600", "fork-1"}
+    with pytest.raises(BadRequestError):
+        lib.prune(0)
+
+
 def test_an_unused_build_is_removed(tmp_path: Path) -> None:
     lib = library(tmp_path)
     install(lib, "b200", "k2-horizon")

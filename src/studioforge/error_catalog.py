@@ -158,7 +158,7 @@ _ENTRIES: tuple[ErrorEntry, ...] = (
         401,
         _INVALID,
         "The API key '{name}' expired.",
-        "Renew it with `studioforge keys update <key> --expires-in-days <n>` (the client keeps "
+        "Renew it with `studioforge keys renew <key>` (the client keeps "
         "its key), or create a replacement with `studioforge keys create`.",
     ),
     _e(

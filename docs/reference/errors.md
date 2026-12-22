@@ -201,7 +201,7 @@
 
 **Message.** The API key '{name}' expired.
 
-**Fix.** Renew it with `studioforge keys update <key> --expires-in-days <n>` (the client keeps its key), or create a replacement with `studioforge keys create`.
+**Fix.** Renew it with `studioforge keys renew <key>` (the client keeps its key), or create a replacement with `studioforge keys create`.
 
 ## api_key_revoked
 

@@ -130,7 +130,7 @@ REQUIRED_FLAGS: Final[tuple[str, ...]] = (
 )
 
 #: Ids that mean something else under ``engines/`` or in the URL space.
-_RESERVED_IDS: Final = frozenset({"stub", "rules", "rollback", "add", "active", "default"})
+_RESERVED_IDS: Final = frozenset({"stub", "rules", "rollback", "add", "prune", "active", "default"})
 
 SourceKind = Literal["official", "source-build", "fork", "url", "local", "unknown"]
 ChoiceSource = Literal["pin", "rule", "default", "automatic"]
@@ -874,6 +874,54 @@ class EngineLibrary:
         self._changed(tag, "remove")
         log.info("engine.removed", tag=tag, freed_bytes=freed)
         return {"tag": tag, "removed": True, "freed_bytes": freed}
+
+    def prune(self, keep: int | None = None, *, dry_run: bool = True) -> dict[str, Any]:
+        """Remove old official builds, keeping the newest ``keep`` and all that is needed.
+
+        Kept whatever their age: the default, the one before it (a rollback needs
+        it), a custom build (nobody can download it again), and anything a model, a
+        rule or a running server uses. ``dry_run`` only says what would go.
+        """
+        limit = self.config.engine.keep_versions if keep is None else keep
+        if limit < 1:
+            raise BadRequestError("keep at least 1 engine", param="keep")
+        previous = self.previous_default()
+        official = [
+            info for info in self.engines.installed() if self.about(info).source == "official"
+        ]
+        official.sort(key=lambda info: build_number(info.tag) or 0, reverse=True)
+        remove: list[dict[str, Any]] = []
+        kept: list[dict[str, str]] = []
+        for index, info in enumerate(official):
+            users = self.users(info.tag)
+            if info.tag in (self._default_tag(), self.config.engine.pinned_tag):
+                why = "the default"
+            elif info.tag == previous:
+                why = "the previous default"
+            elif any(users.values()):
+                why = "in use"
+            elif index < limit:
+                why = f"one of the newest {limit}"
+            else:
+                remove.append({"tag": info.tag, "size_bytes": _tree_size(info.path)})
+                continue
+            kept.append({"tag": info.tag, "why": why})
+        failed: list[dict[str, str]] = []
+        if not dry_run:
+            for row in list(remove):
+                try:
+                    self.remove(row["tag"])
+                except EngineError as exc:  # taken into use meanwhile, or a file held open
+                    remove.remove(row)
+                    failed.append({"tag": row["tag"], "why": exc.message})
+        return {
+            "dry_run": dry_run,
+            "keep": limit,
+            "removed": remove,
+            "freed_bytes": sum(int(row["size_bytes"]) for row in remove),
+            "kept": kept,
+            "failed": failed,
+        }
 
     def _changed(self, tag: str, what: str) -> None:
         self.engines.forget_caches(tag)

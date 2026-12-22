@@ -36,6 +36,7 @@ from studioforge.authkeys import (
     SCOPE_ADDS,
     Principal,
     abilities,
+    iso_time,
     lapse_notice,
     scopes_of,
 )
@@ -78,6 +79,15 @@ class CreateKeyBody(BaseModel):
     scope: Literal["read", "inference", "models", "admin"] = "inference"
     expires_in_days: float | None = Field(default=None, gt=0, le=3650)
     rate_limit_rpm: int | None = Field(default=None, ge=1)
+    #: Told 14 days and 3 days before the key lapses, and when it does. Off when unset.
+    notice_url: str | None = Field(default=None, max_length=512)
+
+
+class RenewKeyBody(BaseModel):
+    #: From now. Left out: as long as the key was made for, else 30 days.
+    days: float | None = Field(default=None, gt=0, le=3650)
+    #: Also when that is sooner than the expiry the key has.
+    allow_shorter: bool = False
 
 
 class RotateKeyBody(BaseModel):
@@ -96,6 +106,7 @@ class UpdateKeyBody(BaseModel):
     expires_in_days: float | None = Field(default=None, gt=0, le=3650)
     rate_limit_rpm: int | None = Field(default=None, ge=1)
     end_overlap: bool = False
+    notice_url: str | None = Field(default=None, max_length=512)
 
 
 class CreateUserBody(BaseModel):
@@ -269,6 +280,7 @@ async def create_key(request: Request, body: CreateKeyBody) -> dict[str, Any]:
         expires_in_days=body.expires_in_days,
         rate_limit_rpm=body.rate_limit_rpm,
         created_by=principal.actor if principal else None,
+        notice_url=body.notice_url,
     )
     _set_audit_target(request, f"{record.name} ({record.scope}) id={record.id}")
     return {
@@ -305,6 +317,28 @@ async def rotate_key(
     }
 
 
+@router.post("/keys/{key_id}/renew")
+async def renew_key(
+    request: Request, key_id: str, body: RenewKeyBody | None = None
+) -> dict[str, Any]:
+    """Extend a key's life. The key itself, its scope and everything under it stay.
+
+    ``changed: false`` when it already lasts longer; ``had_lapsed: true`` when it had
+    expired and works again. A revoked key is refused.
+    """
+    want = body or RenewKeyBody()
+    done = _accounts(request).renew_key(key_id, days=want.days, allow_shorter=want.allow_shorter)
+    _set_audit_target(request, done.audit_target)
+    return {
+        "key": done.key.public(),
+        "previous_expires_at": done.previous_expires_at,
+        "expires_at": done.key.expires_at,
+        "had_lapsed": done.had_lapsed,
+        "changed": done.changed,
+        "message": done.message,
+    }
+
+
 @router.patch("/keys/{key_id}")
 async def update_key(request: Request, key_id: str, body: UpdateKeyBody) -> dict[str, Any]:
     """Rename a key, change its expiry or rate limit, or end a rotation's overlap."""
@@ -312,12 +346,15 @@ async def update_key(request: Request, key_id: str, body: UpdateKeyBody) -> dict
     sent = body.model_dump(exclude_unset=True)
     if not sent:
         raise BadRequestError(
-            "Nothing to change: send name, expires_in_days, rate_limit_rpm or end_overlap.",
+            "Nothing to change: send name, expires_in_days, rate_limit_rpm, end_overlap or "
+            "notice_url.",
             code="invalid_request",
         )
     before = accounts.find_key(key_id)
     record = accounts.update_key(key_id, **sent)
     renamed = f" (was {before.name})" if before and before.name != record.name else ""
+    if before and before.expires_at != record.expires_at:
+        renamed += f" (expires {iso_time(before.expires_at)} -> {iso_time(record.expires_at)})"
     _set_audit_target(request, f"{record.name}{renamed} id={record.id}: {', '.join(sorted(sent))}")
     return {"key": record.public()}
 

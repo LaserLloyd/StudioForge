@@ -61,6 +61,7 @@ from studioforge.core.engine import EngineManager
 from studioforge.core.engine_library import EngineLibrary, protected_tags
 from studioforge.core.gpu import probe_for_config
 from studioforge.core.health import PROBE_MAX_TOKENS, PROBE_TIMEOUT_S, deep_health
+from studioforge.core.key_notices import KeyNotices
 from studioforge.core.leases import LeaseBook, configure_holder_kinds
 from studioforge.core.manager import ModelManager
 from studioforge.core.metrics import GatewayMetrics
@@ -805,6 +806,10 @@ async def _boot(state: Any, *, start_background: bool) -> None:
             if tenants is not None:
                 with contextlib.suppress(Exception):
                     tenants.start()
+            notices = getattr(state, "key_notices", None)
+            if notices is not None:
+                with contextlib.suppress(Exception):
+                    notices.start()
             # Resumes anything a crash left half-downloaded. Never fatal --
             # but never silent either: a queue that could not be read stays
             # "running" with no task behind it, and the log is the only place
@@ -922,6 +927,12 @@ def build_state(config: Config, *, version: str = __version__) -> Any:
         backups=config.logging.audit_file_backups,
     )
     state.accounts.audit = state.audit  # type: ignore[attr-defined]
+    state.accounts.notice_hosts = lambda: list(config.tenants.allowed_hosts)  # type: ignore[attr-defined]
+    state.key_notices = KeyNotices(  # type: ignore[attr-defined]
+        state.accounts,  # type: ignore[attr-defined]
+        state.audit,  # type: ignore[attr-defined]
+        allowed_hosts=lambda: list(config.tenants.allowed_hosts),
+    )
     state.probe = probe  # type: ignore[attr-defined]
     state.engine_manager = engine_manager  # type: ignore[attr-defined]
     state.registry = registry  # type: ignore[attr-defined]
@@ -1056,6 +1067,10 @@ def create_app(
             if tenants is not None:
                 with contextlib.suppress(Exception):
                     await tenants.stop()
+            notices = getattr(app.state, "key_notices", None)
+            if notices is not None:
+                with contextlib.suppress(Exception):
+                    await notices.stop()
             with contextlib.suppress(Exception):
                 await app.state.manager.stop()
             # After the manager has stopped every model: the supervisor's own

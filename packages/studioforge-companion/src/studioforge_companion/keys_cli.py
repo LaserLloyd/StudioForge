@@ -138,8 +138,8 @@ _VERDICTS = {
     "invalid_api_key": "The key does NOT work: the server does not know it. It may be mistyped, or "
     "belong to another server.",
     "api_key_revoked": "The key does NOT work any more: it was revoked or replaced.",
-    "api_key_expired": "The key does NOT work any more: it has expired. An admin key can "
-    "renew it with `sfctl keys update <key> --expires-in-days <n>`.",
+    "api_key_expired": "The key does NOT work any more: it has expired. An admin can renew it with "
+    "`sfctl keys renew <key>`, and then this same key works again.",
     "too_many_credential_attempts": "The server is refusing this computer for a while after "
     "several wrong keys, and this one did not get past that. Try again in a few minutes.",
     "key_rate_limited": "The key works, but it is over its requests-per-minute limit right now.",
@@ -348,6 +348,33 @@ def keys_rename(
     _patch(key, {"name": new_name}, json_out)
 
 
+@keys_app.command("renew")
+def keys_renew(
+    key: str = typer.Argument(..., help="Key id or name."),
+    days: float | None = typer.Option(
+        None,
+        "--days",
+        min=0.01,
+        help="How long from now. Default: as long as the key was made for, else 30 days.",
+    ),
+    allow_shorter: bool = typer.Option(
+        False, "--allow-shorter", help="Also when that is sooner than its present expiry."
+    ),
+    json_out: bool = core.JSON_OPTION,
+) -> None:
+    """Extend a key's life. The key itself, its scope and its leases stay the same.
+
+    A key that has already lapsed works again. A revoked one cannot be renewed.
+    """
+    body = {"days": days, "allow_shorter": allow_shorter}
+    payload = core.with_client(lambda client: client.post(_path(key, "/renew"), json=body))
+    if core.want_json(json_out):
+        core.emit(payload)
+        return
+    verb = "Renewed" if payload.get("changed") else "Not changed:"
+    typer.echo(f"{verb} '{payload['key']['name']}'. {payload.get('message')}")
+
+
 @keys_app.command("update")
 def keys_update(
     key: str = typer.Argument(..., help="Key id or name."),
@@ -361,11 +388,17 @@ def keys_update(
     end_overlap: bool = typer.Option(
         False, "--end-overlap", help="After a rotation: stop the old secret now."
     ),
+    notice_url: str | None = typer.Option(
+        None, "--notice-url", help="POST here 14 and 3 days before it lapses, and when it does."
+    ),
+    no_notice_url: bool = typer.Option(False, "--no-notice-url", help="Stop those notices."),
     json_out: bool = core.JSON_OPTION,
 ) -> None:
     """Change a key's name, expiry or rate limit. Its secret stays the same."""
-    if (expires_in_days is not None and never_expires) or (
-        rate_limit_rpm is not None and no_rate_limit
+    if (
+        (expires_in_days is not None and never_expires)
+        or (rate_limit_rpm is not None and no_rate_limit)
+        or (notice_url is not None and no_notice_url)
     ):
         raise _fail("a value and the option that removes it cannot both be given")
     body: dict[str, Any] = {}
@@ -377,6 +410,8 @@ def keys_update(
         body["rate_limit_rpm"] = rate_limit_rpm
     if end_overlap:
         body["end_overlap"] = True
+    if notice_url is not None or no_notice_url:
+        body["notice_url"] = notice_url
     if not body:
         raise _fail("nothing to change; see `sfctl keys update --help`")
     _patch(key, body, json_out)

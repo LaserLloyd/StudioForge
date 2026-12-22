@@ -9,6 +9,7 @@
 ``POST /engines/{tag}/check``         is it intact, and does it run here?
 ``POST /engines/add``                 install a fork, a URL or a local build
 ``POST /engines/rollback``            back to the previous default
+``POST /engines/prune``               remove old official builds nothing uses
 ``GET|POST /engines/rules``           "models like this use that build"
 ``DELETE /engines/rules/{rule_id}``   remove a rule
 ``GET|PUT /models/{id}/engine``       which build a model uses, and why; pin or unpin
@@ -122,6 +123,25 @@ async def rollback_engine(request: Request) -> dict[str, Any]:
     _audit(request, previous)
     result: dict[str, Any] = await engine_activate(request, tag=previous)
     return result
+
+
+class PruneEngines(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    #: How many of the newest official builds to keep; ``engine.keep_versions`` if left out.
+    keep: int | None = None
+    dry_run: bool = True
+
+
+@router.post("/engines/prune")
+async def prune_engines(request: Request, body: PruneEngines) -> dict[str, Any]:
+    """Free disk space: remove old official builds that nothing uses.
+
+    A dry run unless ``dry_run`` is ``false``. The default, the previous default,
+    custom builds and everything a model, a rule or a running server uses stay.
+    """
+    _audit(request, f"keep={body.keep} dry_run={body.dry_run}")
+    return await asyncio.to_thread(_library(request).prune, body.keep, dry_run=body.dry_run)
 
 
 @router.get("/engines/rules")
