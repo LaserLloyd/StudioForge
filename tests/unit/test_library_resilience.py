@@ -19,6 +19,7 @@ import pytest
 
 from studioforge.config import Config, ModelsConfig
 from studioforge.core.diskspace import clear_cache, disk_report
+from studioforge.core.model_notes import ModelNotes
 from studioforge.core.registry import Registry
 from studioforge.db import Database
 from studioforge.errors import BadRequestError, ModelLoadError
@@ -354,6 +355,165 @@ def test_deleting_a_linked_model_removes_the_link_not_the_weights(
     assert reg.get(HOME) is not None
 
 
+def move(root: Path, other: Path, rel: str) -> Path:
+    """What the script that shuffles models between the drives does."""
+    (other / rel).parent.mkdir(parents=True, exist_ok=True)
+    return Path(shutil.move(root / rel, other / rel))
+
+
+def owned(reg: Registry) -> None:
+    reg.save_settings(HOME, ModelSettings(ctx_size=16384))
+    ModelNotes(reg._db).change(HOME, note="mine")
+    reg.create_virtual_model(id="v/persona", base_model_id=HOME, name=None, adapters=[])
+
+
+def still_owned(reg: Registry) -> None:
+    record = reg.get(HOME)
+    assert record is not None and record.settings.ctx_size == 16384
+    assert ModelNotes(reg._db).get(HOME).note == "mine"
+    assert reg.get("v/persona") is not None
+
+
+def test_a_model_moved_since_the_scan_is_not_deleted(
+    reg: Registry, roots: tuple[Path, Path]
+) -> None:
+    """The unlink "succeeded" on the empty old path, and the settings went."""
+    owned(reg)
+    moved = move(*roots, f"{HOME}.gguf")
+    with pytest.raises(BadRequestError) as caught:
+        reg.delete_model_detailed(HOME, delete_files=True)
+    assert (caught.value.status_code, caught.value.code) == (409, "model_files_moved")
+    assert "Rescan" in caught.value.message
+    still_owned(reg)
+    reg.scan()
+    still_owned(reg)
+    assert reg.get(HOME).path == moved
+
+
+def test_a_half_moved_split_model_is_not_deleted(reg: Registry, roots: tuple[Path, Path]) -> None:
+    move(roots[1], roots[0], f"{SPLIT}-00002-of-00002.gguf")
+    with pytest.raises(BadRequestError) as caught:
+        reg.delete_model_detailed(SPLIT, delete_files=True)
+    assert caught.value.code == "model_files_moved"
+    assert (roots[1] / f"{SPLIT}-00001-of-00002.gguf").is_file()
+
+
+def test_a_file_that_vanishes_during_the_delete_takes_nothing_with_it(
+    reg: Registry, roots: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    owned(reg)
+
+    def gone(self: Path, missing_ok: bool = False) -> None:
+        raise FileNotFoundError(2, "No such file or directory", str(self))
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "unlink", gone)
+        outcome = reg.delete_model_detailed(HOME, delete_files=True)
+    assert outcome.removed == [] and [p.name for p, _ in outcome.failed] == [
+        f"{Path(HOME).name}.gguf"
+    ]
+    still_owned(reg)
+
+
+def test_a_projector_stays_when_the_model_beside_it_could_not_be_deleted(
+    reg: Registry, roots: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    real = Path.unlink
+
+    def locked(self: Path, missing_ok: bool = False) -> None:
+        if self.name.startswith("away"):
+            raise PermissionError(13, "in use", str(self))
+        real(self, missing_ok=missing_ok)
+
+    monkeypatch.setattr(Path, "unlink", locked)
+    outcome = reg.delete_model_detailed(AWAY, delete_files=True)
+    assert outcome.removed == [] and len(outcome.failed) == 1
+    assert (roots[1] / "pub/away-GGUF/mmproj-away-F16.gguf").is_file()
+
+
+def test_settings_stay_for_the_copy_on_the_other_drive(
+    reg: Registry, roots: tuple[Path, Path]
+) -> None:
+    owned(reg)
+    twin = put(roots[1], f"{HOME}.gguf")
+    outcome = reg.delete_model_detailed(HOME, delete_files=True)
+    assert outcome.ok and outcome.other_copy == twin and outcome.copies_removed == []
+    assert twin.is_file() and not (roots[0] / f"{HOME}.gguf").exists()
+    reg.scan()
+    still_owned(reg)
+
+
+def test_settings_stay_for_a_copy_on_a_drive_that_is_away(
+    reg: Registry, roots: tuple[Path, Path], tmp_path: Path
+) -> None:
+    owned(reg)
+    put(roots[1], f"{HOME}.gguf")
+    reg.scan()
+    roots[1].rename(tmp_path / "unplugged")
+    outcome = reg.delete_model_detailed(HOME, delete_files=True)
+    assert outcome.other_copy is not None
+    (tmp_path / "unplugged").rename(roots[1])
+    reg.scan()
+    still_owned(reg)
+
+
+def test_a_projector_an_incomplete_sibling_needs_is_kept(
+    reg: Registry, roots: tuple[Path, Path]
+) -> None:
+    """A split quant with a shard on the other drive is in no index, and lost its vision."""
+    folder = roots[1] / "pub/away-GGUF"
+    shard = put(roots[1], "pub/away-GGUF/away-Q8_0-00001-of-00002.gguf")
+    reg.scan()
+    assert reg.get("pub/away-GGUF/away-Q8_0") is None
+    assert reg.delete_model_detailed(AWAY, delete_files=True).ok
+    assert (folder / "mmproj-away-F16.gguf").is_file() and shard.is_file()
+
+
+def test_the_last_quant_takes_its_projector_along(reg: Registry, roots: tuple[Path, Path]) -> None:
+    put(roots[1], "pub/away-GGUF/mmproj-away-BF16.gguf.part")
+    assert reg.delete_model_detailed(AWAY, delete_files=True).ok
+    assert not (roots[1] / "pub/away-GGUF/mmproj-away-F16.gguf").exists()
+
+
+# ---------------------------------------------------------------------------
+# One model in two library folders
+# ---------------------------------------------------------------------------
+
+
+def real_gguf(root: Path, rel: str) -> Path:
+    from tests.unit.test_gguf import llm_kv, write_gguf
+
+    path = root / rel
+    path.parent.mkdir(parents=True, exist_ok=True)
+    write_gguf(path, llm_kv(), [("blk.0.attn_q.weight", (64, 64), 8)])
+    return path
+
+
+@pytest.mark.parametrize("cut", ["first", "second", "neither"])
+def test_a_copy_that_is_cut_short_does_not_hide_the_good_one(
+    config: Config, db: Database, roots: tuple[Path, Path], cut: str
+) -> None:
+    rel = "pub/real-GGUF/real-Q8_0.gguf"
+    copies = [real_gguf(root, rel) for root in roots]
+    if cut != "neither":
+        torn = copies[0 if cut == "first" else 1]
+        torn.write_bytes(torn.read_bytes()[:-64])
+    registry = Registry(config, db)
+    result = registry.scan()
+    record = registry.get("pub/real-GGUF/real-Q8_0")
+    assert record is not None and record.path == copies[1 if cut == "first" else 0]
+    assert any("duplicate model id" in text for _id, text in result.errors)
+
+
+def test_a_copied_vision_model_keeps_its_projector(reg: Registry, roots: tuple[Path, Path]) -> None:
+    """The second drive's projector replaced the first's, which sits beside the model."""
+    put(roots[0], f"{AWAY}.gguf")
+    beside = put(roots[0], "pub/away-GGUF/mmproj-away-F16.gguf", 777)
+    reg.scan()
+    record = reg.get(AWAY)
+    assert record.path.is_relative_to(roots[0]) and record.mmproj_path == beside
+
+
 # ---------------------------------------------------------------------------
 # DELETE routes: what else uses it
 # ---------------------------------------------------------------------------
@@ -425,6 +585,64 @@ def test_an_adapter_a_virtual_model_uses_is_not_deleted(
         "deleted": True,
     }
     assert not (roots[1] / f"{LORA}.gguf").exists()
+
+
+def test_a_moved_model_is_a_409_over_http(client: Any, roots: tuple[Path, Path]) -> None:
+    old = move(*roots, f"{HOME}.gguf")
+    refused = client.delete(f"/api/models/{HOME}", params=FILES)
+    assert refused.status_code == 409, refused.text
+    assert refused.json()["error"]["code"] == "model_files_moved"
+    assert old.is_file() and client.app.state.registry.get(HOME) is not None
+
+
+def test_the_answer_names_the_copy_on_the_other_drive(
+    client: Any, roots: tuple[Path, Path]
+) -> None:
+    twin = put(roots[1], f"{HOME}.gguf")
+    body = client.delete(f"/api/models/{HOME}", params=FILES).json()
+    assert body["other_copy"] == str(twin) and "virtual_models_removed" not in body
+
+
+async def test_waiting_for_a_verification_does_not_block_the_event_loop(client: Any) -> None:
+    import asyncio
+    import threading
+
+    from studioforge.api.mgmt_routes import delete_model_everywhere
+
+    state = client.app.state
+    let_go = threading.Event()
+
+    class SlowJobs:
+        def release(self, paths: Any) -> None:
+            assert let_go.wait(10), "the event loop never got its turn"
+
+    state.verify_jobs = SlowJobs()
+    record = state.registry.get(HOME)
+    deletion = asyncio.create_task(delete_model_everywhere(state, record, delete_files=True))
+    await asyncio.sleep(0.05)
+    assert not deletion.done()
+    let_go.set()
+    assert (await deletion)["failed"] == []
+
+
+async def test_a_model_loaded_while_the_verification_let_go_is_not_deleted(
+    client: Any, monkeypatch: pytest.MonkeyPatch, roots: tuple[Path, Path]
+) -> None:
+    from types import SimpleNamespace
+
+    from studioforge.api.mgmt_routes import delete_model_everywhere
+
+    state = client.app.state
+
+    class Jobs:
+        def release(self, paths: Any) -> None:
+            monkeypatch.setattr(state.supervisor, "list", lambda: [SimpleNamespace(model_id=HOME)])
+
+    state.verify_jobs = Jobs()
+    with pytest.raises(BadRequestError) as caught:
+        await delete_model_everywhere(state, state.registry.get(HOME), delete_files=True)
+    monkeypatch.undo()
+    assert caught.value.code == "model_loaded" and (roots[0] / f"{HOME}.gguf").is_file()
 
 
 def test_the_delete_answer_names_the_virtual_copies_that_went_with_it(client: Any) -> None:

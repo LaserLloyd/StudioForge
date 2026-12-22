@@ -300,6 +300,10 @@ running returns that job. A virtual model is checked as its base. The `verdict` 
 | `damaged` | a hash differs, or a file is not a complete GGUF |
 | `unavailable` | a file is missing or cannot be read |
 
+A file moved to another library folder keeps its recorded hash: it is found by the same path under the
+other folder and the same size. `GET /api/models` then gives `verified` as `length-only` at most, because
+nobody has hashed the file since the move.
+
 Each file's `status` is `ok`, `mismatch`, `structure_ok`, `structure_bad`, `missing`, `unreadable` or
 `not_checked`, with `detail`, `expected_sha256` and `actual_sha256`.
 `GET /api/models/{id}/verify` gives the last result after a restart too, with `checked_at`,
@@ -350,9 +354,16 @@ Deleting the files of a model that others name as their `draft_model_id` answers
 (`error.studioforge.draft_for`); `force=true` deletes them anyway, unless one of those models is
 loaded (`model_loaded`). `DELETE /api/adapters/{id}` answers `409 adapter_in_use` for an adapter a
 model's saved settings attach (`force=true` overrides) or a loaded model has applied (nothing
-overrides). A model file that is a symlink is unlinked; what it points to stays. When none of a
-model's files could be deleted, its saved settings, note and virtual copies are kept for the next
-scan (D100).
+overrides). A model file that is a symlink is unlinked; what it points to stays.
+
+**When the files move (D100).** A model whose file is not where the last scan found it is refused with
+`409 model_files_moved`, and nothing is changed: rescan (`POST /api/models/scan`) and delete again. When
+none of a model's files could be deleted, the model stays listed as it was, with its saved settings,
+note and virtual copies. When the same file also exists under another library folder, that copy stays;
+the answer names it in `other_copy`, and the settings, note and virtual copies are kept for it. The next
+scan lists it. A projector stays while any other model file is in its folder, also one the scan could not
+use because a shard is missing. A model found in two library folders is read from the first one, unless
+that copy is cut short and the other is not.
 
 **Leftovers.** `GET /api/downloads/leftovers` (admin: it shows absolute paths) lists stale
 `<name>.gguf.part` and `<name>.gguf.corrupt-YYYYmmdd-HHMMSS[-n]` files under the model directories
@@ -418,13 +429,13 @@ for the models that need another. What that means is in [`ENGINES.md`](ENGINES.m
 | `GET /api/engines` | `read` | `default`, `previous_default`, `engines[]` (tag, name, version, source, health, `used_by`, ...), `rules[]` |
 | `GET /api/engines/{tag}` | `read` | The same row with `files` (sha256 each), `size_bytes` and `features` |
 | `PATCH /api/engines/{tag}` | `admin` | `name`, `notes` |
-| `DELETE /api/engines/{tag}` | `admin` | `409 engine_in_use` names what still uses it |
+| `DELETE /api/engines/{tag}` | `admin` | `409 engine_in_use` names what still uses it; `leftovers` names the folder of files that were in use and stayed |
 | `POST /api/engines/{tag}/default` | `admin` | The same as `POST /api/engine/activate` `{"tag"}` |
 | `POST /api/engines/{tag}/check` | `admin` | `{"load_test": false}`: files, start, options, GPUs |
 | `POST /api/engines/add` | `admin`, on this machine unless `engine.custom_engines` says otherwise | `source` (`github`, `url`, `local`), `name`, `version`, and `repo`/`release`/`asset`, `url`/`sha256`, or `path` |
 | `POST /api/engines/rollback` | `admin` | The previous default becomes the default |
 | `POST /api/engines/prune` | `admin` | `{"keep": null, "dry_run": true}`: remove old official builds nothing uses |
-| `GET`, `POST /api/engines/rules`, `DELETE /api/engines/rules/{id}` | `read`, `admin` | `{"engine_tag", "architecture", "model", "note"}`; `affects` lists the models that match now |
+| `GET`, `POST /api/engines/rules`, `DELETE /api/engines/rules/{id}` | `read`, `admin` | `{"engine_tag", "architecture", "model", "note"}`; `affects` lists the models that match now, `cannot_load` those among them the engine cannot load |
 | `GET /api/models/{id}/engine` | `read` | `choice` (`engine_tag`, `source`, `reason`), `suggestion`, `engines[]`, `running`, `reload_needed` |
 | `PUT /api/models/{id}/engine` | `admin` | `{"engine_tag": "b13581"}` pins, `null` unpins |
 

@@ -82,7 +82,12 @@ from studioforge.core.hf_search import (
     safe_filename,
     validate_revision,
 )
-from studioforge.core.model_files import path_key, recorded_hashes, remember_hashes
+from studioforge.core.model_files import (
+    RecordedHashes,
+    path_key,
+    recorded_hashes,
+    remember_hashes,
+)
 from studioforge.core.planner import Planner, kv_alloc_bytes
 from studioforge.core.registry import PART_SUFFIX, model_id_for
 from studioforge.db import Database
@@ -2397,12 +2402,14 @@ def _as_revision(value: Any) -> str | None:
     return value if isinstance(value, str) and (value == "main" or is_commit_sha(value)) else None
 
 
-def completed_download_index(db: Database) -> dict[str, dict[str, Any]]:
+def completed_download_index(
+    db: Database, roots: Iterable[Path | str] = ()
+) -> dict[str, dict[str, Any]]:
     """What the finished downloads recorded, keyed by normalised destination path (D93).
 
     Past the 30 days a download row is kept, from ``file_hashes`` (D100).
     """
-    return recorded_hashes(db)
+    return recorded_hashes(db, roots)
 
 
 def file_integrity(record: Any, index: Mapping[str, Mapping[str, Any]]) -> list[dict[str, Any]]:
@@ -2412,19 +2419,25 @@ def file_integrity(record: Any, index: Mapping[str, Mapping[str, Any]]) -> list[
     ``sha256`` is the checksum the hub published, ``verified`` how the download
     checked it (``"sha256"`` or ``"length-only"``) and ``revision`` the commit
     it came from -- all three from the completed download row of that exact
-    path, and ``null`` for a file this server did not download. Only the file name is
+    path, and ``null`` for a file this server did not download. A file moved to
+    another library folder keeps them (D100), but is at most ``"length-only"``:
+    nobody has hashed it since the move. Only the file name is
     given: the listing is open to anyone who can reach the port (D55).
     """
     out: list[dict[str, Any]] = []
     mmproj = getattr(record, "mmproj_path", None)
     for path in list(getattr(record, "all_files", None) or []):
-        row = index.get(path_key(path)) or {}
+        if isinstance(index, RecordedHashes):
+            row: Mapping[str, Any] = index.find(path)
+        else:
+            row = index.get(path_key(path)) or {}
+        verified = _as_verified(row.get("verified"))
         out.append(
             {
                 "file": Path(path).name,
                 "role": "mmproj" if mmproj is not None and path == mmproj else "model",
                 "sha256": row.get("sha256") or None,
-                "verified": _as_verified(row.get("verified")),
+                "verified": "length-only" if verified and row.get("moved") else verified,
                 "revision": _as_revision(row.get("revision")),
             }
         )

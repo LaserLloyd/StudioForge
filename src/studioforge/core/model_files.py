@@ -25,7 +25,7 @@ import threading
 import time
 import uuid
 from collections import OrderedDict, deque
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Final
@@ -42,7 +42,9 @@ __all__ = [
     "VerifyJob",
     "VerifyJobs",
     "disk_use",
+    "RecordedHashes",
     "forget_files",
+    "former_places",
     "last_check",
     "path_key",
     "recorded_hashes",
@@ -115,10 +117,62 @@ def remember_hashes(db: Database) -> int:
     return count
 
 
-def recorded_hashes(db: Database) -> dict[str, dict[str, Any]]:
+class RecordedHashes(dict[str, dict[str, Any]]):
+    """``{path_key: row}`` that also finds a file moved to another library folder.
+
+    The rows know a file by its full path. Models are moved between library drives
+    while the server runs, and a copy the move damaged then had "no recorded hash"
+    (D100). So a file without a row of its own is judged by the row of the same
+    path under another library folder, when the size is the same too.
+    """
+
+    def __init__(self, rows: Mapping[str, dict[str, Any]], roots: Iterable[Path | str]) -> None:
+        super().__init__(rows)
+        self._roots = _root_keys(roots)
+        self._moved: dict[str, list[dict[str, Any]]] = {}
+        for key, row in rows.items():
+            relative = _relative_key(key, self._roots)
+            if relative is not None:
+                self._moved.setdefault(relative, []).append(row)
+
+    def find(self, path: Path | str) -> dict[str, Any]:
+        """The row for ``path`` (``{}`` for none); ``moved`` is set on one found elsewhere."""
+        key = path_key(path)
+        own = self.get(key)
+        if own is not None:
+            return own
+        relative = _relative_key(key, self._roots)
+        candidates = self._moved.get(relative, []) if relative is not None else []
+        if not candidates:
+            return {}
+        try:
+            size = Path(path).stat().st_size
+        except OSError:
+            return {}
+        same = [row for row in candidates if int(row.get("total_bytes") or 0) == size]
+        if len({str(row.get("sha256") or "").lower() for row in same}) != 1:
+            return {}  # none, or two that disagree: neither may call the file damaged
+        return {**same[0], "moved": True}
+
+
+def _root_keys(roots: Iterable[Path | str]) -> list[str]:
+    """Longest first, so that a library folder inside another one is asked first."""
+    keys = {path_key(root).rstrip("\\/") for root in roots}
+    return sorted(keys, key=len, reverse=True)
+
+
+def _relative_key(key: str, roots: Sequence[str]) -> str | None:
+    for root in roots:
+        if key.startswith(root + os.sep):
+            return key[len(root) + 1 :]
+    return None
+
+
+def recorded_hashes(db: Database, roots: Iterable[Path | str] = ()) -> RecordedHashes:
     """``{path_key: {sha256, verified, revision, repo_id, total_bytes, ...}}``.
 
     The finished download rows, over what was remembered of the pruned ones.
+    ``roots`` are the library folders, for :meth:`RecordedHashes.find`.
     """
     index: dict[str, dict[str, Any]] = {
         str(row["path_key"]): {**row, "total_bytes": row["size_bytes"]}
@@ -127,7 +181,23 @@ def recorded_hashes(db: Database) -> dict[str, dict[str, Any]]:
     for row in db.list_downloads(statuses=["completed"]):
         if row.get("dest_path"):
             index[path_key(row["dest_path"])] = row
-    return index
+    return RecordedHashes(index, roots)
+
+
+def former_places(paths: Iterable[Path], roots: Iterable[Path]) -> list[Path]:
+    """Where files being deleted may have been before a move: the same path under the
+    other library folders, where nothing is now. What is recorded there is about them.
+    """
+    folders = [Path(root) for root in roots if dir_available(Path(root))]
+    keys = _root_keys(roots)
+    out: list[Path] = []
+    for path in paths:
+        relative = _relative_key(path_key(path), keys)
+        if relative is None:
+            continue
+        places = (folder / relative for folder in folders)
+        out += [p for p in places if path_key(p) != path_key(path) and not os.path.lexists(p)]
+    return out
 
 
 def forget_files(db: Database, paths: Iterable[Path | str]) -> None:
@@ -298,8 +368,15 @@ class VerifyJobs:
     :meth:`close` stops it, so a 60 GB file being hashed never holds up a restart.
     """
 
-    def __init__(self, db: Database, *, limit: int = 20) -> None:
+    def __init__(
+        self,
+        db: Database,
+        *,
+        limit: int = 20,
+        roots: Callable[[], Iterable[Path]] = tuple,
+    ) -> None:
         self._db = db
+        self._library_dirs = roots
         self._limit = max(1, limit)
         self._jobs: OrderedDict[str, VerifyJob] = OrderedDict()
         self._queue: deque[VerifyJob] = deque()
@@ -391,11 +468,11 @@ class VerifyJobs:
                 job.started_at = time.time()
             state, error = "completed", None
             try:
-                hashes = recorded_hashes(self._db)
+                hashes = recorded_hashes(self._db, self._library_dirs())
                 for check in job.files:
                     if job.cancel.is_set():
                         break
-                    self._check(job, check, hashes.get(path_key(check.path)) or {})
+                    self._check(job, check, hashes.find(check.path))
             except Exception as exc:  # noqa: BLE001 - the thread outlives a bad job
                 state, error = "failed", f"{type(exc).__name__}: {exc}"
                 log.exception("verify.failed", model_id=job.model_id, job_id=job.job_id)
@@ -424,7 +501,12 @@ class VerifyJobs:
         try:
             stat = check.path.stat()
             check.size_bytes, check.mtime = stat.st_size, stat.st_mtime
-            self._judge(job, check, int(recorded.get("total_bytes") or 0))
+            self._judge(
+                job,
+                check,
+                int(recorded.get("total_bytes") or 0),
+                moved=bool(recorded.get("moved")),
+            )
         except FileNotFoundError:
             check.status, check.detail = FILE_MISSING, "the file is not there"
         except OSError as exc:
@@ -457,7 +539,9 @@ class VerifyJobs:
                 ),
             )
 
-    def _judge(self, job: VerifyJob, check: FileCheck, recorded_size: int) -> None:
+    def _judge(
+        self, job: VerifyJob, check: FileCheck, recorded_size: int, *, moved: bool = False
+    ) -> None:
         """Set ``check.status``; left at ``not_checked`` only when canceled half-way."""
         if check.expected_sha256 is None:
             problem = structural_problem(check.path)
@@ -496,15 +580,17 @@ class VerifyJobs:
         check.detail = "the sha256 is not the one the repository published" + (
             f"; {problem}" if problem else "; the GGUF structure is still readable"
         )
+        if moved:
+            check.detail += " (the file was downloaded to another library folder and moved here)"
 
 
-def last_check(db: Database, record: Any) -> dict[str, Any]:
+def last_check(db: Database, record: Any, roots: Iterable[Path] = ()) -> dict[str, Any]:
     """What is recorded about ``record``'s files and what their last check said.
 
     ``changed_since`` is true when a file's size or modification time is no
     longer what it was when it was checked: that result is about another file.
     """
-    hashes = recorded_hashes(db)
+    hashes = recorded_hashes(db, roots)
     rows = {str(row["path_key"]): row for row in db.query("SELECT * FROM file_checks")}
     files = _files_of(record)
     out: list[dict[str, Any]] = []
@@ -512,7 +598,7 @@ def last_check(db: Database, record: Any) -> dict[str, Any]:
     for check in files:
         key = path_key(check.path)
         row = rows.get(key)
-        recorded = hashes.get(key) or {}
+        recorded = hashes.find(check.path)
         check.expected_sha256 = str(recorded.get("sha256") or "").lower() or None
         file_changed = False
         if row is not None:

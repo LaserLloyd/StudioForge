@@ -156,7 +156,7 @@ def _verify_box(ctx: GuiContext, record: Any) -> None:
     seen: dict[str, Any] = {"active": None}
 
     async def paint_result() -> None:
-        last = await run_blocking(model_files.last_check, ctx.db, target)
+        last = await run_blocking(model_files.last_check, ctx.db, target, ctx.config.model_dirs())
         result.clear()
         with result:
             _draw_result(last)
