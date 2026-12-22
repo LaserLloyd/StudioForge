@@ -43,6 +43,7 @@ def test_a_hung_driver_call_does_not_hold_up_the_other_queries(
     last = GpuInfo(index=0, name="card", total_bytes=24 * GB, free_bytes=20 * GB)
     dead = GpuInfo(index=1, name="dead", total_bytes=24 * GB, free_bytes=20 * GB)
     probe._last_good, probe._lost = {0: last, 1: dead}, {1: "GPU is lost"}
+    probe._retry_at = float("inf")  # a lost card would otherwise have NVML reopened first
     stuck = threading.Thread(target=probe.driver_version, daemon=True)
     stuck.start()
     assert nvml.entered.wait(5)
