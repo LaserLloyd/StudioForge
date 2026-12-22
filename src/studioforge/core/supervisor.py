@@ -90,7 +90,7 @@ from studioforge.core.planner import (
     is_moe,
 )
 from studioforge.errors import ModelLoadError, ModelUnloadError, StudioForgeError
-from studioforge.logfiles import MB, rotate_if_large
+from studioforge.logfiles import MB, backups_of, rotate_if_large
 from studioforge.logging import get_logger
 from studioforge.types import (
     AdapterRecord,
@@ -3887,7 +3887,13 @@ class Supervisor:
         if path is None or not path.is_file():
             return []
         try:
-            return tail_lines(path, n)
+            lines = tail_lines(path, n)
+            if len(lines) < n:
+                # Just rotated: how the previous child ended is in the newest copy.
+                backups = backups_of(path)
+                if backups:
+                    lines = tail_lines(backups[-1], n - len(lines)) + lines
+            return lines
         except OSError:
             return []
 

@@ -430,6 +430,7 @@ async def test_a_large_model_log_is_rotated_before_the_next_start(
     try:
         await supervisor.start(record, make_plan())
         assert "old line" not in path.read_text(encoding="utf-8")
+        assert supervisor.tail_log(record.id, 200)[0] == "old line", "the tail reaches back"
         assert len(list(path.parent.glob(f"{path.stem}.*{path.suffix}"))) == 1
     finally:
         await supervisor.aclose()
