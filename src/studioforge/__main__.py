@@ -1253,6 +1253,11 @@ def config_check_cmd(
     if not result.exists:
         typer.echo("No config.yaml yet: the defaults apply and the first start writes one.")
         return
+    if result.warnings:
+        typer.echo(f"Worth a look ({len(result.warnings)}):")
+        for key, reason in result.warnings:
+            typer.echo(f"  {key}: {reason}")
+        typer.echo("")
     if result.ok:
         typer.echo("OK: config.yaml loads cleanly.")
         return

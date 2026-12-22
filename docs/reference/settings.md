@@ -210,19 +210,19 @@ Settings live in `<data dir>/config.yaml`. The machine-readable form of this pag
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | `hf.token` (secret) | `string \| null` | `null` | - | advanced | no | `SF_HF__TOKEN` | HuggingFace token for gated repos. A secret: it is registered for log redaction, and it does not belong in version control. |
 | `hf.cache_dir` | `path \| null` | `null` | - | advanced | no | `SF_HF__CACHE_DIR` | Where parsed remote GGUF headers are cached; null = <data_dir>/cache/hf_meta. |
-| `hf.max_concurrent_downloads` | `int` | `2` | > 0 | advanced | no | `SF_HF__MAX_CONCURRENT_DOWNLOADS` | Downloads that run at the same time. |
+| `hf.max_concurrent_downloads` | `int` | `2` | > 0 | advanced | yes | `SF_HF__MAX_CONCURRENT_DOWNLOADS` | Downloads that run at the same time. |
 | `hf.chunk_bytes` | `int` | `8388608` | > 0 | advanced | no | `SF_HF__CHUNK_BYTES` | Bytes requested per HTTP range read while downloading. |
 
 ## logging
 
 | Key | Type | Default | Valid values | Level | Restart | Env | Description |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| `logging.level` | `"DEBUG" \| "INFO" \| "WARNING" \| "ERROR" \| "CRITICAL"` | `INFO` | one of `DEBUG`, `INFO`, `WARNING`, `ERROR`, `CRITICAL` | advanced | no | `SF_LOGGING__LEVEL` | Minimum log level: DEBUG, INFO, WARNING or ERROR. |
-| `logging.json` | `bool` | `false` | - | advanced | no | `SF_LOGGING__JSON` | Write logs as JSON lines instead of text. |
+| `logging.level` | `"DEBUG" \| "INFO" \| "WARNING" \| "ERROR" \| "CRITICAL"` | `INFO` | one of `DEBUG`, `INFO`, `WARNING`, `ERROR`, `CRITICAL` | advanced | yes | `SF_LOGGING__LEVEL` | Minimum log level: DEBUG, INFO, WARNING or ERROR. |
+| `logging.json` | `bool` | `false` | - | advanced | yes | `SF_LOGGING__JSON` | Write logs as JSON lines instead of text. |
 | `logging.file_max_mb` | `int` | `20` | >= 0 | advanced | yes | `SF_LOGGING__FILE_MAX_MB` | Log files rotate at this size (MiB) and keep this many copies (D69). 0 never rotates. |
 | `logging.file_backups` | `int` | `5` | >= 1; <= 100 | advanced | yes | `SF_LOGGING__FILE_BACKUPS` | Rotated copies kept per log file, newest first; the oldest is deleted when a new one is made. At least 1. |
-| `logging.audit_file_max_mb` | `int` | `10` | >= 0 | advanced | no | `SF_LOGGING__AUDIT_FILE_MAX_MB` | The audit log (logs/audit.jsonl: every admin mutation and mutating MCP call) rotates at this size (MiB) and keeps this many copies. |
-| `logging.audit_file_backups` | `int` | `10` | >= 1; <= 1000 | advanced | no | `SF_LOGGING__AUDIT_FILE_BACKUPS` | Rotated audit logs kept, newest first. |
+| `logging.audit_file_max_mb` | `int` | `10` | >= 0 | advanced | yes | `SF_LOGGING__AUDIT_FILE_MAX_MB` | The audit log (logs/audit.jsonl: every admin mutation and mutating MCP call) rotates at this size (MiB) and keeps this many copies. |
+| `logging.audit_file_backups` | `int` | `10` | >= 1; <= 1000 | advanced | yes | `SF_LOGGING__AUDIT_FILE_BACKUPS` | Rotated audit logs kept, newest first. |
 
 ## update
 

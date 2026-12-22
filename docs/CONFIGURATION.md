@@ -41,6 +41,25 @@ Ways to change a key:
 Setting meanings, ranges and restart requirements are also published machine-readably in
 [`contracts/settings-schema.json`](contracts/settings-schema.json).
 
+## When a value is wrong (D102)
+
+`serve`, `studioforge config check`, `PATCH /api/config` and the panel give each problem as the key,
+what is wrong, the value found, what is allowed and (for the file) the line:
+
+```
+server.port: Input should be less than or equal to 65535 [got 99999; allowed: int, >= 1, <= 65535; line 3]
+```
+
+Secrets are never repeated. A key nothing reads is ignored with a warning that names the key you
+probably meant (`check` lists these under "Worth a look" and still exits 0), as is a key written
+twice. A section left empty (every key commented out) means the defaults. An update naming an
+unknown key is refused.
+
+Saves are atomic. The previous file is kept as `config.yaml.bak`; if the file being replaced does not
+load (a half-finished hand edit), it is kept as `config.yaml.broken` and `.bak` stays the last good
+one. A section-shaped update (`{"server": {"port": 1235}}`) changes the keys it names and keeps the
+rest, and a change still waiting for a restart survives later saves.
+
 ## Configuration, data directory, accounts, launchers (moved from the README)
 
 Settings live in `config.yaml` in the data directory. Edit them in the panel (Advanced), with `sfctl config set key=value`, or by hand. [`config.example.yaml`](../config.example.yaml) lists every key with its default, and `studioforge config check` validates the file exactly as `serve` will load it. The keys you will touch first are `server.host` (a non-loopback bind needs an owner account or an admin key), `server.tls.mode`, `models.dir`, `models.default_model` and `models.ttl_by_priority`. [`docs/CONFIGURATION.md`](CONFIGURATION.md) has the table.
