@@ -426,7 +426,16 @@ def find_watchdog_pids(config: Config) -> list[int]:
         if "studioforge.watchdog" not in joined and "studioforge-watchdog" not in joined:
             continue
         theirs = _config_flag(cmdline)
-        if theirs is None or not _same_file(theirs, ours):
+        if theirs is None:
+            continue
+        if not Path(theirs).is_absolute():
+            # Relative to the folder it was started in, not to ours: read from here it
+            # would name our file for every install laid out the same way.
+            try:
+                theirs = str(Path(proc.cwd()) / theirs)
+            except (psutil.Error, OSError):
+                continue
+        if not _same_file(theirs, ours):
             continue
         found.append(int(proc.info["pid"]))
     return found
@@ -444,7 +453,16 @@ class WatchdogPresence:
     uptime_s: float | None = None
 
 
-def inspect_running_watchdog(config: Config, *, timeout_s: float = 3.0) -> WatchdogPresence:
+#: How long our watchdog may take to say who it is. Before it answers it looks for the
+#: server and its models, and while the server is down that takes about three seconds on
+#: Windows (a refused connection alone takes two). With three allowed, every other start
+#: after a crash ended in "port 1235 is already in use".
+WATCHDOG_ANSWER_S = 15.0
+
+
+def inspect_running_watchdog(
+    config: Config, *, timeout_s: float = WATCHDOG_ANSWER_S
+) -> WatchdogPresence:
     """Ask whatever holds ``watchdog.port`` whether it is our watchdog.
 
     Identity comes from the watchdog's own ``/health`` body -- which carries the

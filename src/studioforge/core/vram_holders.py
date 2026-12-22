@@ -254,6 +254,10 @@ def _parent_state(pid: int | None, child_create_time: float | None) -> _Parent:
                 cmdline = " ".join(proc.cmdline())
             except (psutil.Error, ValueError):
                 cmdline = ""
+    except psutil.AccessDenied:
+        # It exists and may not be looked at (a server run elevated or as a service).
+        # Only a certain orphan may be killed.
+        return _Parent(alive=True)
     except (psutil.Error, ValueError):
         return _Parent(alive=False)
 

@@ -903,6 +903,7 @@ def run_command(argv: Sequence[str], timeout: float = 20.0) -> tuple[int, str]:
             check=False,
             encoding="utf-8",
             errors="replace",
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
     except FileNotFoundError:
         return 127, ""

@@ -625,11 +625,33 @@ def test_extra_flags_quoting(config: Config, tmp_path: Path) -> None:
     )
     argv = sup(config, make_binary(tmp_path)).build_command(record, make_plan(), port=18100)
     assert argv[-4:] == POLICY_TRAILER
-    if os.name == "nt":
-        # posix=False keeps quotes (and backslash paths) intact on Windows.
-        assert argv[-6:-4] == ["--chat-template-file", '"my template.jinja"']
-    else:
-        assert argv[-6:-4] == ["--chat-template-file", "my template.jinja"]
+    # Without the quotes on either platform: the program takes them for part of the name.
+    assert argv[-6:-4] == ["--chat-template-file", "my template.jinja"]
+
+
+@pytest.mark.skipif(os.name != "nt", reason="the Windows split")
+def test_extra_flags_keep_backslashes_and_json(config: Config, tmp_path: Path) -> None:
+    flags = r"""--log-file "C:\my logs\a.txt" --chat-template-kwargs '{"a": "b c"}' --x {"y":1}"""
+    record = make_record(tmp_path, settings=ModelSettings(extra_flags=flags))
+    argv = sup(config, make_binary(tmp_path)).build_command(record, make_plan(), port=18100)
+    assert argv[-10:-4] == [
+        "--log-file",
+        "C:\\my logs\\a.txt",
+        "--chat-template-kwargs",
+        '{"a": "b c"}',
+        "--x",
+        '{"y":1}',
+    ]
+
+
+@pytest.mark.skipif(os.name != "nt", reason="the Windows split")
+@pytest.mark.parametrize("spelling", ['"--cpu-moe"', "'--cpu-moe'", "'\"--cpu-moe\"'"])
+def test_quotes_do_not_carry_a_refused_flag_past_the_policy(
+    config: Config, tmp_path: Path, spelling: str
+) -> None:
+    record = make_record(tmp_path, settings=ModelSettings(extra_flags=spelling))
+    with pytest.raises(ModelLoadError):
+        sup(config, make_binary(tmp_path)).build_command(record, make_plan(), port=18100)
 
 
 def test_builder_never_emits_cpu_offload_or_partial_gpu(config: Config, tmp_path: Path) -> None:

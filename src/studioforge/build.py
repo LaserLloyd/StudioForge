@@ -54,6 +54,7 @@ def _git(args: list[str], cwd: Path) -> str | None:
             text=True,
             timeout=GIT_TIMEOUT_S,
             check=False,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
     except (OSError, ValueError, subprocess.SubprocessError):
         return None
