@@ -476,6 +476,9 @@ class StudioForgeClient:
     async def engine_remove(self, tag: str) -> Any:
         return await self.delete(f"engines/{_path_segment(tag)}")
 
+    async def engine_prune(self, keep: int | None, *, dry_run: bool) -> Any:
+        return await self.post("engines/prune", {"keep": keep, "dry_run": dry_run})
+
     async def engine_rules(self) -> Any:
         return await self.get("engines/rules")
 

@@ -3844,6 +3844,61 @@ def engine_remove(
     STATE.console.print(f"removed {tag}, {fmt_bytes(result.get('freed_bytes'))} freed")
 
 
+@engine_app.command("prune")
+def engine_prune(
+    keep: int | None = typer.Option(
+        None, "--keep", min=1, help="Newest official builds to keep. Default: engine.keep_versions."
+    ),
+    dry_run: bool = typer.Option(False, "--dry-run", help="Only show what would go."),
+    yes: bool = typer.Option(False, "--yes", help="Skip the confirmation prompt."),
+    json_out: bool = JSON_OPTION,
+) -> None:
+    """Free disk space: remove old official engines nothing uses.
+
+    The default, the one before it, custom engines and everything a model, a
+    rule or a running server uses always stay. Shows the list and asks first.
+    """
+    use_json = want_json(json_out)
+
+    async def ask(client: StudioForgeClient) -> Any:
+        return await client.engine_prune(keep, dry_run=True)
+
+    plan = with_client(ask)
+    doomed = plan.get("removed") or []
+    if not use_json:
+        for row in doomed:
+            STATE.console.print(f"  {row.get('tag')}  {fmt_bytes(row.get('size_bytes'))}")
+        for row in plan.get("kept") or []:
+            STATE.console.print(f"  {row.get('tag')}  stays: {row.get('why')}")
+        STATE.console.print(
+            f"{len(doomed)} engine(s) to remove, {fmt_bytes(plan.get('freed_bytes') or 0)}"
+            if doomed
+            else "nothing to remove"
+        )
+    if dry_run or not doomed:
+        if use_json:
+            emit(plan)
+        return
+    _confirm(f"remove {len(doomed)} old engine(s) from the server?", yes=yes)
+
+    async def work(client: StudioForgeClient) -> Any:
+        return await client.engine_prune(keep, dry_run=False)
+
+    result = with_client(work)
+    failed = result.get("failed") or []
+    if use_json:
+        emit(result)
+    else:
+        STATE.console.print(
+            f"removed {len(result.get('removed') or [])} engine(s), "
+            f"{fmt_bytes(result.get('freed_bytes') or 0)} freed"
+        )
+        for row in failed:
+            STATE.err.print(f"not removed: {row.get('tag')}: {row.get('why')}")
+    if failed:
+        raise typer.Exit(1)
+
+
 @engine_rules_app.command("list")
 def engine_rules_list(json_out: bool = JSON_OPTION) -> None:
     """The rules, in the order they are tried. A model's own pin comes before all of them."""

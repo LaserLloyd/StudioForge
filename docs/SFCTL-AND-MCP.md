@@ -58,6 +58,7 @@ sfctl engine rollback                      # back to the previous default
 | `engine edit TAG` | Change its `--name` or `--notes`; the tag stays |
 | `engine check TAG [--load-test]` | Files unchanged, program runs, options present, GPUs seen; `--load-test` also loads a small model on a GPU. Exits 1 when a check failed |
 | `engine remove TAG` | Delete it; asks first unless `--yes`. Refused while anything uses it, saying what |
+| `engine prune [--keep N]` | Free disk space: remove old official builds nothing uses. Lists them and asks first, unless `--yes`; `--dry-run` only lists |
 | `engine rules list` / `add TAG --arch A --model PATTERN` / `remove ID` | Give every matching model an engine |
 
 `engine add` installs a program the server will run, so by default it only works on the server's own

@@ -392,6 +392,8 @@ CAPABILITIES: tuple[Capability, ...] = (
         "engines.prune",
         "Remove old official engines nothing uses, to free disk space.",
         api=("POST", "/api/engines/prune"),
+        sfctl="engine prune",
+        panel="Advanced > Engines: Clean up old engines",
     ),
     Capability(
         "engines.set_default",

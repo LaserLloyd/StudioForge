@@ -154,6 +154,26 @@ def viewer_actor() -> str:
     return str(actor) if actor else "panel"
 
 
+def viewer_label(ctx: GuiContext) -> str:
+    """:func:`viewer_actor` for a person to read: the key's or the account's name.
+
+    The audit log keeps the id, which stays the same when a key is renamed.
+    """
+    actor = viewer_actor()
+    kind, _, ident = actor.partition(":")
+    if kind == "owner" and ident:
+        return f"{ident} (owner account)"
+    if kind == "key" and ident:
+        accounts = getattr(ctx.api_state, "accounts", None)
+        try:
+            record = accounts.find_key(ident) if accounts is not None else None
+        except Exception:  # noqa: BLE001 - a label is never worth the page
+            record = None
+        return f"the key '{record.name}'" if record is not None else f"the key {ident}"
+    names = {"legacy": "the server.api_key credential", "panel": "nobody (no sign-in is needed)"}
+    return names.get(actor, actor)
+
+
 def viewer_is_local_admin(ctx: GuiContext) -> bool:
     """A viewer on this machine who signed in with an admin credential.
 

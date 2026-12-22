@@ -89,6 +89,7 @@ entirely — handy in CI.
 | `sfctl engine for <model>`, `pin <model> <tag>`, `unpin <model>` | Which engine a model uses and why; choose one for it, or stop |
 | `sfctl engine rules list\|add\|remove` | Engines by architecture or model name |
 | `sfctl engine check <tag> [--load-test]`, `edit <tag>`, `remove <tag> [--yes]` | Check, rename or annotate, delete |
+| `sfctl engine prune [--keep N] [--dry-run] [--yes]` | Remove old official builds nothing uses; lists them first |
 | `sfctl chat <model> [--system TEXT] [--temp F]` | Streaming terminal chat with a running tok/s |
 | `sfctl leases list\|add\|release\|touch` | The GPU lease book: who holds which card, for what, until when |
 | `sfctl tenants list` / `sfctl tenants warm <name>` | The other GPU programs on the box, with live health; ask a module to warm (never start it) |

@@ -15,6 +15,7 @@ from studioforge.core.engine_library import EngineRule
 from studioforge.gui import nav, tabs
 from studioforge.gui.tabs import advanced, engines, models_page
 from studioforge.types import InstanceInfo, LoadPlan
+from tests.unit.test_arch_probe import make_engine
 from tests.unit.test_model_files import record_for
 from tests.unit.test_panel_interactions import all_text, only, panel
 from tests.unit.test_panel_model_files import _press
@@ -128,9 +129,95 @@ async def test_the_list_shows_each_engine_once_with_its_state(ctx: tabs.GuiConte
         assert "Used by: every model without its own choice" in text
         assert len(buttons(user, "Details")) == 3 and len(buttons(user, "Make default")) == 2
         assert "activate + reload" not in text, "one list, not three"
-        assert "llama.cpp engine" in text and "Check for update" in text, "the old controls stay"
+        assert "Check for update" in text and "List releases" in text, "the old controls stay"
+        assert len(buttons(user, "Install")) == 1, "one place to install, not two"
         blocked = [b for b in buttons(user, "Remove") if not b.enabled]
         assert len(blocked) == 1, "the default cannot be removed"
+
+
+def test_a_long_list_folds_what_nobody_uses() -> None:
+    def row(number: int, **over: Any) -> dict[str, Any]:
+        return {"tag": f"b{number}", "installed_at": number, "used_by": {}, **over}
+
+    rows = [row(n) for n in range(1, 30)]
+    rows[4]["is_default"] = True
+    rows[7]["used_by"] = {"pinned": ["m"]}
+    rows[9]["custom"] = True
+    rows[11]["health"] = {"state": "failed"}
+    shown, folded = engines.split_rows(rows, "b3")
+    assert [r["tag"] for r in shown] == ["b5", "b3", "b8", "b10", "b12", "b29"]
+    assert len(folded) == 23
+    assert engines.split_rows(rows[:6], None)[1] == [], "a short list is shown whole"
+
+
+async def test_clean_up_lists_first_and_removes_only_after_the_question(
+    ctx: tabs.GuiContext,
+) -> None:
+    for number in range(20):
+        make_engine(ctx.config.engines_dir, f"b10{number:03d}")
+    before = len(ctx.engine_manager.installed())
+    async with panel(ctx, engines_page) as user:
+        await user.should_see("more that nothing uses", retries=100)
+        user.find("Clean up old engines").click()
+        await user.should_see("19 engines would be removed", retries=100)
+        assert "b12000" in all_text(user) and "one of the newest 3" in all_text(user)
+        only(user, content="Newest official engines to keep").set_value(0)
+        await user.should_see("keep at least 1 engine", retries=100)
+        assert not [b for b in buttons(user, "Remove 19") if b.enabled]
+        only(user, content="Newest official engines to keep").set_value(5)
+        await user.should_see("17 engines would be removed", retries=100)
+        assert len(ctx.engine_manager.installed()) == before, "nothing went yet"
+        _press(user, await shown(user, "Remove 17"))
+        await user.should_see("17 engine(s) removed", retries=200)
+    left = {info.tag for info in ctx.engine_manager.installed()}
+    assert {OLD, NEW, FORK} <= left and len(left) == before - 17
+
+
+async def test_a_listed_release_fills_the_install_box(
+    ctx: tabs.GuiContext, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def releases(_limit: int) -> list[str]:
+        return ["b13000", NEW]
+
+    monkeypatch.setattr(ctx.engine_manager, "list_releases", releases)
+    async with panel(ctx, engines_page) as user:
+        user.find("List releases").click()
+        _press(user, await shown(user, "b13000"))
+        await user.should_see("Build to install")
+        assert only(user, content="Build to install").value == "b13000"
+
+
+def test_the_health_card_tells_the_real_posture(state: Any) -> None:  # noqa: F811
+    """It said "auth disabled (open on the LAN)" on a server whose keys were enforced."""
+    from studioforge.gui.tabs.server import listening_lines
+
+    ctx = tabs.GuiContext(config=state.config, api_state=state)
+    state.config.server.host = state.config.gui.host = state.config.watchdog.host = "127.0.0.1"
+    where, auth = listening_lines(ctx)
+    assert where.startswith("gateway listening on 127.0.0.1:1234 ·")
+    assert auth == "sign-in: not required; only this computer can reach the server"
+    state.config.server.host = "0.0.0.0"
+    where, auth = listening_lines(ctx)
+    assert "127.0.0.1:1234 (0.0.0.0:1234 after a restart)" in where, "saved is not yet bound"
+    assert "NOT required" in auth
+    state.accounts.create_key("bot", "inference")
+    assert listening_lines(ctx)[1] == "sign-in: required (a key or an account)"
+
+
+def test_the_viewer_is_named_by_the_keys_name(
+    state: Any,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    ctx = tabs.GuiContext(config=state.config, api_state=state)
+    record, _token = state.accounts.create_key("laptop", "admin")
+    for actor, shown_as in (
+        (f"key:{record.id}", "the key 'laptop'"),
+        ("key:gone", "the key gone"),
+        ("owner:sam", "sam (owner account)"),
+        ("legacy", "the server.api_key credential"),
+    ):
+        monkeypatch.setattr(tabs, "viewer_actor", lambda actor=actor: actor)
+        assert tabs.viewer_label(ctx) == shown_as
 
 
 async def test_make_default_asks_about_the_loaded_models_and_can_be_undone(

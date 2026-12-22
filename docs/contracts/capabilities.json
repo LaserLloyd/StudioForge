@@ -600,8 +600,8 @@
       "id": "engines.prune",
       "mcp": null,
       "notes": "",
-      "panel": null,
-      "sfctl": null
+      "panel": "Advanced > Engines: Clean up old engines",
+      "sfctl": "engine prune"
     },
     {
       "api": {
