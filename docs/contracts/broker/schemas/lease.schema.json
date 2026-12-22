@@ -222,7 +222,8 @@
         "string",
         "null"
       ],
-      "description": "The request queued in this lease's place, with its original time."
+      "description": "The request queued in this lease's place, with its original time.",
+      "pattern": "^rq_"
     },
     "predecessor_lease": {
       "type": [

@@ -1,0 +1,557 @@
+# SPDX-License-Identifier: MIT-0
+"""The ``vt.2`` contract files agree with themselves and with each other (docs/BROKER.md).
+
+No server is involved: schemas, ``openapi.yaml``, ``errors.json``, the example
+policies and the two normative pages are read from disk and held against one
+another, and against the settings the conformance suite runs a server under.
+"""
+
+from __future__ import annotations
+
+import copy
+import json
+import re
+import sys
+from collections.abc import Iterator
+from pathlib import Path
+from typing import Any
+
+import pytest
+import referencing
+import yaml
+from jsonschema import Draft202012Validator
+from referencing.jsonschema import DRAFT202012
+
+REPO_ROOT = Path(__file__).resolve().parents[3]
+SDK_SRC = REPO_ROOT / "packages" / "studioforge-tenant" / "src"
+if str(SDK_SRC) not in sys.path:
+    sys.path.insert(0, str(SDK_SRC))
+
+from studioforge_tenant.testing import conformance  # noqa: E402
+
+DOCS = REPO_ROOT / "docs"
+CONTRACT = DOCS / "contracts" / "broker"
+SCHEMA_DIR = CONTRACT / "schemas"
+BASE = "https://contract.invalid/"
+
+
+def _load(path: Path) -> Any:
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+SCHEMAS = {p.name.removesuffix(".schema.json"): _load(p) for p in SCHEMA_DIR.glob("*.json")}
+OPENAPI = yaml.safe_load((CONTRACT / "openapi.yaml").read_text(encoding="utf-8"))
+ERRORS = _load(CONTRACT / "errors.json")
+BROKER_MD = (DOCS / "BROKER.md").read_text(encoding="utf-8")
+TENANTS_MD = (DOCS / "TENANTS.md").read_text(encoding="utf-8")
+EXAMPLES = sorted((CONTRACT / "examples").glob("*.json"))
+NEW_FILES = sorted([DOCS / "BROKER.md", *[p for p in CONTRACT.rglob("*") if p.is_file()]])
+
+
+def _resource(doc: Any) -> referencing.Resource:
+    return referencing.Resource.from_contents(doc, default_specification=DRAFT202012)
+
+
+REGISTRY = referencing.Registry().with_resources(
+    [(f"{BASE}schemas/{name}.schema.json", _resource(doc)) for name, doc in SCHEMAS.items()]
+    + [(f"{BASE}openapi.yaml", _resource(OPENAPI))]
+)
+
+
+def _errors(doc: Any, schema: Any) -> list[str]:
+    """Validation errors of ``doc``; ``schema`` is a ref under the contract folder or inline."""
+    if isinstance(schema, str):
+        schema = {"$ref": BASE + schema}
+    elif "$ref" in schema:
+        ref = schema["$ref"]
+        base = f"{BASE}openapi.yaml" if ref.startswith("#") else BASE
+        schema = {**schema, "$ref": base + ref if ref.startswith("#") else BASE + ref}
+    validator = Draft202012Validator(schema, registry=REGISTRY)
+    return [f"{e.json_path}: {e.message}" for e in validator.iter_errors(doc)]
+
+
+def _walk(node: Any) -> Iterator[dict[str, Any]]:
+    if isinstance(node, dict):
+        yield node
+        for value in node.values():
+            yield from _walk(value)
+    elif isinstance(node, list):
+        for value in node:
+            yield from _walk(value)
+
+
+# --------------------------------------------------------------------------- the files
+
+
+@pytest.mark.parametrize("path", NEW_FILES, ids=lambda p: p.name)
+def test_every_new_contract_file_has_an_spdx_marker(path: Path) -> None:
+    head = path.read_text(encoding="utf-8")[:600]
+    assert "SPDX-License-Identifier: MIT-0" in head
+
+
+@pytest.mark.parametrize("name", sorted(SCHEMAS))
+def test_schema_is_valid_draft_2020_12(name: str) -> None:
+    assert SCHEMAS[name]["$schema"] == "https://json-schema.org/draft/2020-12/schema"
+    Draft202012Validator.check_schema(SCHEMAS[name])
+
+
+@pytest.mark.parametrize("name", sorted(SCHEMAS))
+def test_every_ref_in_a_schema_resolves(name: str) -> None:
+    resolver = REGISTRY.resolver(f"{BASE}schemas/{name}.schema.json")
+    for node in _walk(SCHEMAS[name]):
+        if "$ref" in node:
+            resolver.lookup(node["$ref"])
+
+
+def test_every_ref_in_openapi_resolves() -> None:
+    resolver = REGISTRY.resolver(f"{BASE}openapi.yaml")
+    refs = [node["$ref"] for node in _walk(OPENAPI) if "$ref" in node]
+    assert refs
+    for ref in refs:
+        resolver.lookup(ref)
+
+
+@pytest.mark.parametrize("path", EXAMPLES, ids=lambda p: p.name)
+def test_example_policy_validates_and_names_only_declared_tenants(path: Path) -> None:
+    policy = _load(path)
+    assert _errors(policy, "schemas/policy.schema.json") == []
+    declared = {t["name"] for t in policy["tenants"]}
+    for row in policy.get("keys", []):
+        assert row["default_tenant"] in row["tenants"], row["key_id"]
+        assert set(row["tenants"]) <= declared, row["key_id"]
+        assert {r["tenant"] for r in row.get("model_rules", [])} <= declared, row["key_id"]
+    for window in policy.get("windows", []):
+        assert set(window["tenants"]) <= declared
+
+
+def test_there_are_two_example_policies() -> None:
+    assert len(EXAMPLES) == 2
+
+
+# --------------------------------------------------------------------------- errors
+
+
+def test_error_codes_are_unique_and_have_a_legal_status() -> None:
+    codes = [e["code"] for e in ERRORS["errors"] + ERRORS["operation_errors"]]
+    assert len(codes) == len(set(codes))
+    for entry in ERRORS["errors"]:
+        assert re.fullmatch(r"[a-z0-9_]+", entry["code"])
+        assert entry["status"] in {400, 401, 403, 404, 409, 422, 429, 503, 507}, entry["code"]
+        assert isinstance(entry["retryable"], bool)
+        assert entry["meaning"] and entry["client_action"]
+
+
+def test_every_error_code_is_documented_or_older_than_vt2() -> None:
+    undocumented = [
+        e["code"]
+        for e in ERRORS["errors"]
+        if e.get("since") != "vt.1" and not re.search(rf"\b{e['code']}\b", BROKER_MD)
+    ]
+    assert not undocumented, f"in errors.json, not in BROKER.md, not vt.1: {undocumented}"
+
+
+def test_status_and_code_pairs_on_the_page_match_the_catalogue() -> None:
+    catalogue = {e["code"]: e["status"] for e in ERRORS["errors"]}
+    pairs = re.findall(r"`(\d{3})\s+([a-z0-9_]+)`", BROKER_MD)
+    assert pairs
+    for status, code in pairs:
+        assert catalogue.get(code) == int(status), f"{status} {code}"
+
+
+def test_the_table_of_new_codes_matches_the_catalogue() -> None:
+    section = BROKER_MD.split("## 8.", 1)[1].split("\n## ", 1)[0]
+    listed: dict[str, int] = {}
+    for line in section.splitlines():
+        match = re.match(r"^\| (\d{3})[^|]*\|(.*)\|$", line)
+        if match:
+            for code in re.findall(r"`([a-z0-9_]+)`", re.sub(r"\([^)]*\)", "", match[2])):
+                assert code not in listed, code
+                listed[code] = int(match[1])
+    catalogue = {e["code"]: e for e in ERRORS["errors"]}
+    for code, status in listed.items():
+        assert catalogue[code]["status"] == status, code
+    new = {code for code, e in catalogue.items() if e.get("since") == "vt.2"}
+    assert new <= set(listed), new - set(listed)
+
+
+def test_operation_error_codes_match_the_ticket_schema() -> None:
+    enum = SCHEMAS["operation"]["properties"]["error"]["properties"]["code"]["enum"]
+    assert sorted(enum) == sorted(e["code"] for e in ERRORS["operation_errors"])
+
+
+# --------------------------------------------------------------------------- limits
+
+_ROW = re.compile(r"^\|(.+?)\|(.+?)\|.*\|$")
+
+
+def _section_12() -> dict[str, float | bool | None]:
+    """``name -> default`` from the limits table."""
+    text = BROKER_MD.split("## 12.", 1)[1].split("\n## ", 1)[0]
+    limits: dict[str, float | bool | None] = {}
+    words = {"null": None, "true": True, "false": False}
+    for line in text.splitlines():
+        match = _ROW.match(line)
+        if not match:
+            continue
+        names = re.findall(r"`([a-z0-9_]+)`", match[1])
+        values = re.findall(r"null|true|false|\d+", match[2])
+        if names:
+            assert len(names) == len(values), line
+            for name, value in zip(names, values, strict=True):
+                limits[name] = words[value] if value in words else float(value)
+    return limits
+
+
+@pytest.mark.parametrize("speed", [1.0, 100.0])
+def test_the_suite_uses_only_settings_the_page_names(speed: float) -> None:
+    limits = _section_12()
+    used = conformance.suite_settings(speed)
+    assert set(used) <= set(limits), set(used) - set(limits)
+    for name in ("guard_max_s", "clamp_vt1", "vt1_refuse_occupied"):
+        assert used[name] == limits[name], name
+
+
+def test_the_suite_tries_every_credential_name_on_the_page() -> None:
+    section = BROKER_MD.split("## 10.", 1)[1].split("\n## ", 1)[0]
+    listed = re.search(r"query string \(([^)]*)\)", section)
+    assert listed
+    assert set(re.findall(r"`([a-z_]+)`", listed[1])) == set(conformance.CREDENTIAL_NAMES)
+
+
+def test_limits_on_the_page_match_the_schemas() -> None:
+    limits = _section_12()
+    patch = SCHEMAS["lease-patch"]["properties"]
+    request = SCHEMAS["lease-request"]["properties"]
+    grace = request["termination_grace_period_seconds"]
+    assert limits["guard_max_s"] == patch["no_preempt_for_s"]["maximum"] == 4500
+    assert limits["grace_default_s"] == grace["default"]
+    assert (grace["minimum"], grace["maximum"]) == (5, 180)
+    assert "5-180" in BROKER_MD
+
+
+@pytest.mark.parametrize("speed", [1.0, 100.0, 1000.0])
+def test_the_suite_policy_validates(speed: float) -> None:
+    policy = conformance.suite_policy("key-a", "key-b", speed)
+    assert _errors(policy, "schemas/policy.schema.json") == []
+    assert [t["name"] for t in policy["tenants"]] == ["tenant-a", "tenant-b", "bench"]
+
+
+# --------------------------------------------------------------------------- openapi
+
+
+def _operations() -> Iterator[tuple[str, str, dict[str, Any]]]:
+    for path, item in OPENAPI["paths"].items():
+        for method, operation in item.items():
+            if method in {"get", "put", "post", "patch", "delete"}:
+                yield method.upper(), path, operation
+
+
+@pytest.mark.parametrize(
+    "operation", list(_operations()), ids=lambda o: f"{o[0]} {o[1]}" if o else ""
+)
+def test_endpoint_has_a_response_schema(operation: tuple[str, str, dict[str, Any]]) -> None:
+    responses = operation[2]["responses"]
+    success = {code: r for code, r in responses.items() if str(code).startswith("2")}
+    assert success, "no 2xx response"
+    for code, response in success.items():
+        content = response.get("content", {})
+        assert content, f"{code} has no content"
+        assert all("schema" in media for media in content.values()), f"{code} has no schema"
+
+
+def test_every_embedded_example_validates() -> None:
+    found = 0
+    for node in _walk(OPENAPI):
+        if "schema" not in node:
+            continue
+        values = [e["value"] for e in node.get("examples", {}).values()]
+        if "example" in node:
+            values.append(node["example"])
+        for value in values:
+            found += 1
+            assert _errors(value, node["schema"]) == [], value
+    assert found >= 6
+
+
+# --------------------------------------------------------------------------- samples
+
+LEASE = {
+    "id": "ab12cd34ef56",
+    "devices": [0],
+    "holder": "conformance",
+    "priority": 3,
+    "state": "active",
+    "phase": "active",
+    "protocol": "vt.2",
+    "preempt_mode": "requeue",
+    "preemption": None,
+}
+NOTICE = {
+    "id": "pr_1",
+    "reason_code": "higher_priority",
+    "resource": "gpu",
+    "devices": [0],
+    "deadline_at": 1.8e9,
+    "deadline_in_s": 45,
+    "at_deadline": "forced",
+}
+TICKET = {
+    "name": "requests/rq_1",
+    "done": False,
+    "metadata": {
+        "phase": "queued",
+        "tenant": "tenant-a",
+        "priority": 3,
+        "created_at": 1.8e9,
+        "age_s": 0,
+    },
+}
+EVENT = {
+    "specversion": "1.0",
+    "id": "7",
+    "source": "/studioforge/broker",
+    "type": "com.laserlloyd.studioforge.request.queued",
+    "time": "2026-12-22T00:00:00Z",
+    "datacontenttype": "application/json",
+    "data": {"tenant": "tenant-a", "request_id": "rq_1"},
+}
+PROBLEM = {
+    "type": "urn:studioforge:error:unsatisfiable",
+    "title": "Unsatisfiable",
+    "status": 422,
+    "detail": "no",
+    "code": "unsatisfiable",
+}
+POLICY = {
+    "schema": "studioforge.broker.policy/v1",
+    "tenants": [{"name": "tenant-a", "default_priority": 3, "priority_ceiling": 1}],
+    "keys": [{"key_id": "k1", "tenants": ["tenant-a"], "default_tenant": "tenant-a"}],
+}
+STATE = {
+    "schema": "studioforge.broker.state/v1",
+    "generated_at": 1.8e9,
+    "mode": "enforce",
+    "ready": True,
+    "epoch": 1,
+    "devices": [{"index": 0, "status": "free", "total_gib": 24, "lease_ids": [], "occupied": None}],
+    "host_memory": {"level": "ok"},
+    "system_disk": {"level": "ok"},
+    "leases": [],
+    "requests": [],
+    "tenants": [],
+    "residents": [],
+    "unleased": [],
+    "overrides": [],
+    "windows": [],
+}
+WHOAMI = {
+    "schema": "studioforge.broker.whoami/v1",
+    "authenticated": True,
+    "principal": {"kind": "key", "key_id": "k1"},
+    "scope": "inference",
+    "scopes": ["read", "inference"],
+    "tenant": "tenant-a",
+    "tenants": [{"name": "tenant-a", "default_priority": 3, "priority_ceiling": 1}],
+    "default_priority": 3,
+    "priority_ceiling": 1,
+    "server": {"protocols": ["vt.1", "vt.2"], "mode": "enforce"},
+}
+RESERVATION = {"kind": "reserve_devices", "devices": [0], "tenant": "owner", "until": 1.8e9}
+AUDIT = {"at": 1.8e9, "actor": "key:k1", "action": "broker.override_set", "target": "ov_1"}
+
+
+def _with(doc: dict[str, Any], **changes: Any) -> dict[str, Any]:
+    out = copy.deepcopy(doc)
+    out.update(changes)
+    return out
+
+
+def _without(doc: dict[str, Any], name: str) -> dict[str, Any]:
+    out = copy.deepcopy(doc)
+    del out[name]
+    return out
+
+
+#: ref -> (good documents, bad documents)
+SAMPLES: dict[str, tuple[list[Any], list[Any]]] = {
+    "lease-request": (
+        [
+            {},
+            {"protocol": "vt.2", "queue": True, "priority": 1, "devices": [0, 1]},
+            {"queue": True, "usage": {"pids": [4321]}},
+            {"claims": [{"name": "a", "count": 2}, {"name": "b", "optional": True}]},
+        ],
+        [
+            {"priority": 0},
+            {"usage": {"pids": [0]}},
+            {"usage": {"names": ["x"]}},
+            {"claims": []},
+            {"claims": [{"name": "a", "mode": "shared"}]},
+            {"termination_grace_period_seconds": 181},
+            {"client_capabilities": ["teleport"]},
+            {"job_id": "a title with spaces"},
+            {"callback": {"url": "http://127.0.0.1/x"}},
+        ],
+    ),
+    "lease": (
+        [LEASE, _with(LEASE, phase="preempting", preemption=NOTICE)],
+        [
+            _without(LEASE, "preempt_mode"),
+            _with(LEASE, phase="vacating"),
+            _with(LEASE, successor_request="requests/rq_1"),
+            _with(LEASE, preemption=_without(NOTICE, "at_deadline")),
+        ],
+    ),
+    "operation": (
+        [
+            TICKET,
+            _with(TICKET, done=True, response={"lease": LEASE}),
+            _with(TICKET, done=True, error={"code": "request_expired", "message": "no"}),
+        ],
+        [
+            _with(TICKET, name="rq_1"),
+            _with(TICKET, done=True),
+            _with(TICKET, response={"lease": LEASE}),
+            _with(
+                TICKET,
+                done=True,
+                response={"lease": LEASE},
+                error={"code": "request_expired", "message": "no"},
+            ),
+            _with(TICKET, done=True, error={"code": "preempted", "message": "no"}),
+            _with(TICKET, metadata=_without(TICKET["metadata"], "created_at")),
+        ],
+    ),
+    "override": (
+        [
+            RESERVATION,
+            {"kind": "priority", "target": {"tenant": "tenant-a"}, "priority": 1},
+            {"kind": "pause_tenant", "target": {"tenant": "tenant-a"}},
+            _with(RESERVATION, tenant=None),
+        ],
+        [
+            _without(RESERVATION, "tenant"),
+            _without(RESERVATION, "devices"),
+            {"kind": "priority", "target": {"tenant": "tenant-a"}},
+            {"kind": "outrank_all"},
+            {"kind": "outrank_all", "target": {"tenant": "a", "lease_id": "b"}},
+            {"kind": "take_everything"},
+        ],
+    ),
+    "policy": (
+        [POLICY, {"schema": "studioforge.broker.policy/v1", "tenants": []}],
+        [
+            _without(POLICY, "tenants"),
+            _with(POLICY, schema="studioforge.broker.policy/v2"),
+            _with(POLICY, extra=1),
+            _with(POLICY, tenants=[{"name": "Upper Case"}]),
+            _with(POLICY, tenants=[{"name": "a", "idle_evict_after": 1}]),
+            _with(POLICY, keys=[{"key_id": "k", "tenants": [], "default_tenant": "a"}]),
+            _with(POLICY, settings={"claim_s": "soon"}),
+        ],
+    ),
+    "lease-patch": (
+        [{"renew_time": "now"}, {"renew_time": "2026-12-22", "release_devices": [1]}],
+        [{}, {"nonsense": 1}, {"no_preempt_for_s": 4501}, {"usage": {"names": ["x"]}}],
+    ),
+    "request-patch": ([{"priority": 1}], [{}, {"priority": 4}, {"devices": [0]}]),
+    "tenant-patch": (
+        [{"priority_ceiling": 2}, {"idle_evict_after": None}],
+        [{}, {"priority_ceiling": 0}, {"name": "x"}, {"idle_evict_after": 5}],
+    ),
+    "presence": (
+        [{"present": True, "ttl_s": 90}],
+        [{}, {"present": "yes"}, {"present": True, "ttl_s": 5}],
+    ),
+    "preemption-request": (
+        [{"lease_id": "ab12"}],
+        [{}, {"lease_id": "a b"}, {"lease_id": "ab", "force_uncuttable": "yes"}],
+    ),
+    "problem": (
+        [PROBLEM, _with(PROBLEM, successor_request="rq_1", phase="preempted")],
+        [
+            _without(PROBLEM, "code"),
+            _with(PROBLEM, status=200),
+            _with(PROBLEM, type="oops"),
+            _with(PROBLEM, successor_request="requests/rq_1"),
+        ],
+    ),
+    "event": (
+        [EVENT],
+        [_with(EVENT, id="x"), _with(EVENT, type="something.else"), _with(EVENT, extra=1)],
+    ),
+    "state": (
+        [STATE],
+        [
+            _without(STATE, "unleased"),
+            _with(STATE, schema="x"),
+            _with(STATE, devices=[_with(STATE["devices"][0], status="busy")]),
+        ],
+    ),
+    "whoami": (
+        [WHOAMI],
+        [_without(WHOAMI, "server"), _with(WHOAMI, scope="owner"), _with(WHOAMI, scopes=["x"])],
+    ),
+    "audit-entry": (
+        [AUDIT],
+        [_without(AUDIT, "actor"), _with(AUDIT, actor="somebody"), _with(AUDIT, extra=1)],
+    ),
+    "common#/$defs/preemption": ([NOTICE], [_with(NOTICE, reason_code="because")]),
+    "common#/$defs/claim": (
+        [{"name": "a"}, {"name": "a", "mode": "shared", "vram_gib": 8}],
+        [{"name": "A B"}, {"name": "a", "count": 0}, {"name": "a", "surprise": 1}],
+    ),
+}
+
+
+def _schema_ref(ref: str) -> str:
+    name, _, pointer = ref.partition("#")
+    return f"schemas/{name}.schema.json" + (f"#{pointer}" if pointer else "")
+
+
+def test_every_schema_has_samples() -> None:
+    assert {ref.partition("#")[0] for ref in SAMPLES} == set(SCHEMAS)
+    for name in ("lease-request", "operation", "override", "policy"):
+        assert len(SAMPLES[name][1]) >= 3, name
+
+
+@pytest.mark.parametrize(("ref", "doc"), [(r, d) for r, (good, _) in SAMPLES.items() for d in good])
+def test_good_sample_validates(ref: str, doc: Any) -> None:
+    assert _errors(doc, _schema_ref(ref)) == []
+
+
+@pytest.mark.parametrize(("ref", "doc"), [(r, d) for r, (_, bad) in SAMPLES.items() for d in bad])
+def test_bad_sample_is_refused(ref: str, doc: Any) -> None:
+    assert _errors(doc, _schema_ref(ref))
+
+
+# --------------------------------------------------------------------------- vt.1
+
+
+def _tenants_md_acquire() -> dict[str, Any]:
+    section = TENANTS_MD.split("### `POST /api/leases` — acquire", 1)[1]
+    return json.loads(section.split("```json", 1)[1].split("```", 1)[0])
+
+
+VT1_BODIES = [
+    _tenants_md_acquire(),
+    {"devices": [3], "holder": "speechforge"},
+    {"devices": "auto", "holder": "imagegen", "count": 2, "priority": 3, "idle_ttl_s": None},
+    {"holder": "harness-run", "min_free_gib": None, "prefer": None, "vacate_url": None},
+    {
+        "devices": [1],
+        "holder": "bench-judge",
+        "force": True,
+        "exclusive": True,
+        "instances": [{"model": "example/judge", "count": 2, "gpus": [1], "tag": "j"}],
+    },
+]
+
+
+@pytest.mark.parametrize("body", VT1_BODIES)
+def test_old_vt1_lease_request_still_validates(body: dict[str, Any]) -> None:
+    assert _errors(body, "schemas/lease-request.schema.json") == []
+
+
+def test_old_vt1_renew_body_still_validates() -> None:
+    assert _errors({"renew_time": "<anything>"}, "schemas/lease-patch.schema.json") == []

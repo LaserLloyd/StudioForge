@@ -59,6 +59,21 @@
       "$ref": "common.schema.json#/$defs/gib",
       "description": "Commit charge the whole job will need."
     },
+    "usage": {
+      "type": "object",
+      "properties": {
+        "pids": {
+          "type": "array",
+          "maxItems": 64,
+          "items": {
+            "type": "integer",
+            "minimum": 1
+          }
+        }
+      },
+      "additionalProperties": false,
+      "description": "Processes of this program that are already running. Accepted only from the same machine."
+    },
     "expected_duration_s": {
       "$ref": "common.schema.json#/$defs/seconds"
     },

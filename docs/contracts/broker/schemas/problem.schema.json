@@ -53,7 +53,8 @@
       "type": [
         "string",
         "null"
-      ]
+      ],
+      "pattern": "^rq_"
     },
     "phase": {
       "type": "string"

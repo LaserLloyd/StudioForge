@@ -116,7 +116,10 @@ paths:
       operationId: releaseLease
       summary: Release; with requeue=true go back to the queue with the original time
       parameters:
-        - {name: requeue, in: query, schema: {type: boolean, default: false}}
+        - name: requeue
+          in: query
+          description: "Default: true during a notice of a requeue lease, else false."
+          schema: {type: boolean}
         - {name: unload, in: query, schema: {type: boolean, default: true}}
       responses:
         "200":

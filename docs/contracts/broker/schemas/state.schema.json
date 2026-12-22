@@ -12,6 +12,7 @@
     "epoch",
     "devices",
     "host_memory",
+    "system_disk",
     "leases",
     "requests",
     "tenants",
@@ -187,6 +188,36 @@
             "ok",
             "low",
             "short",
+            "critical",
+            "unknown"
+          ]
+        }
+      }
+    },
+    "system_disk": {
+      "description": "The disk this server keeps its data on. Shown, never scheduled.",
+      "type": "object",
+      "required": [
+        "level"
+      ],
+      "properties": {
+        "total_gib": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "free_gib": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "level": {
+          "type": "string",
+          "enum": [
+            "ok",
+            "low",
             "critical",
             "unknown"
           ]

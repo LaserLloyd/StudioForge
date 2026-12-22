@@ -1,6 +1,6 @@
 # studioforge-tenant
 
-The tenant side of StudioForge's **VRAM Tenant Protocol (`vt.1`)**, as one small Python package:
+The tenant side of StudioForge's **VRAM Tenant Protocol (`vt.1`, and `vt.2` below)**, as one small Python package:
 lease a GPU before you allocate on it, keep the lease alive while you work, release it when you
 stop, announce yourself to the registry, and answer a vacate request the way the protocol expects.
 The contract itself is [`docs/TENANTS.md`](../../docs/TENANTS.md) in the StudioForge repository;
@@ -123,6 +123,87 @@ its own policy; the package simply never sends `force`, so `hold_forced` would r
 call if the operator insists on it.
 
 Neither repository is modified by this package existing; adoption is each project's own change.
+
+## `vt.2`: wait for a card instead of being refused
+
+[`docs/BROKER.md`](../../docs/BROKER.md) adds priorities, a queue and polite preemption. `BrokerSession` is its client, for programs that work
+in threads (from asyncio: `await wait_async(request)`). It is safe to adopt today: against a server without the broker it sends exactly the
+`vt.1` calls described above and asks again at the interval the server advises.
+
+```python
+from studioforge_tenant import BrokerSession, KeySource, claim
+
+key = KeySource("<your data folder>/secrets.env")  # or the variable STUDIOFORGE_API_KEY
+
+with BrokerSession("http://127.0.0.1:1234", "video-pipeline", key=key) as broker:
+    request = broker.request(
+        claims=[
+            claim("render", min_free_gib=30, prefer=[1, 0]),
+            claim("helper", min_free_gib=20, prefer=[2, 3], optional=True),
+        ],
+        priority=2,  # 1 a person waits, 2 a person asked, 3 background
+        host_memory_gib=50,
+        expected_duration_s=5400,
+        grace_s=90,
+        on_preempt=leave,  # giving a handler is what makes you preemptible
+        job_id=random_id,
+    )  # opaque: never a title or a file name
+    lease = request.wait(cancel=stop, on_update=lambda w: show(w.message))
+    if not lease:
+        show(lease.message)  # NotGranted: cancelled, expired, refused, down, key
+    else:
+        work(
+            lease.cards("render"), lease.cards("helper")
+        )  # an empty list: the optional card was not granted
+        lease.release()
+
+
+def leave(lease, notice):  # in its own thread; notice.seconds_left()
+    stop_taking_work()
+    save()
+    free_memory()
+    lease.release()  # you are already back in the queue:
+    resume_when(lease.successor)  #   lease.successor.wait()
+```
+
+| | |
+| --- | --- |
+| `lease.guard(minutes=60)`, `lease.checkpoint()` | Not to be preempted for a while (class 2 only); a good moment to stop |
+| `lease.shrink([2])`, `lease.set_priority(1)`, `lease.set_remaining(900)`, `lease.set_pids([...])` | Give back some cards; change class; help the estimates; say which processes are yours |
+| `lease.release(requeue=True)` | Yield early and keep the place |
+| `lease.ended` | `None`, `released`, `yielded`, `preempted` (**not** a failure) or `lost` |
+| `broker.presence(True)`, `broker.reserve(...)`, `broker.clear_reservation(id)`, `broker.set_tenant(...)` | Presence; the owner's settings (admin key) |
+
+Expected trouble is a false value with a `message` for people, never an exception.
+
+### Keys
+
+The key lives in **one place per program**: the line `STUDIOFORGE_API_KEY=...` in that program's secrets file, or the environment variable of that name, which wins. There is no
+parameter for it, it never goes into a URL, and a changed file is noticed without a restart.
+
+- `broker.whoami()` is what a "Test key" button needs: tenant, scopes, default priority, ceiling, and a plain sentence. `KeyProblem.kind` is `missing`, `rejected` or `too_weak`; its message
+  says where to set the key.
+- `KeySource.status()` is what a Keys page needs: set or not, from where, the last four characters. `store()` and `remove()` change the file and keep it private to its owner.
+- From a shell: `python -m studioforge_tenant keys list|set|test|remove --file <secrets file>`; `set` reads the value from a prompt or stdin.
+
+### Testing your program
+
+```python
+from studioforge_tenant.testing import FakeBroker
+
+with FakeBroker(speed=20) as fake:  # loopback, a free port, standard library only
+    held = fake.hold([1])  # someone else has card 1
+    ...  # your program, with fake.url
+    fake.end(held)
+    fake.preempt(lease_id)
+    fake.go_down()
+    fake.come_up()
+    fake.set_occupied(0, gib=8)
+```
+
+`FakeBroker(protocol="vt.1")` is an older server. `python -m studioforge_tenant.testing --port 1289` serves one by hand.
+
+**Vendoring:** copy `src/studioforge_tenant/` whole (MIT-0, `httpx` only). `testing/` may be left out of a release.
 
 ## Licence
 
