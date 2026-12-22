@@ -8004,6 +8004,30 @@
         ]
       }
     },
+    "/api/whoami": {
+      "get": {
+        "description": "Which key this is and what it may do: what a program's \"Test key\" button needs.\n\nAny valid key may ask, about itself only, and no part of the key is in the answer.\n``401 missing_api_key``: none arrived. ``401 invalid_api_key``, ``api_key_revoked``\nor ``api_key_expired``: one did, and that is what is wrong with it. On a server that\nneeds no key, a call without one is answered with ``authenticated: false``.",
+        "operationId": "whoami_api_whoami_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Whoami Api Whoami Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Whoami",
+        "tags": [
+          "security"
+        ]
+      }
+    },
     "/apply-template": {
       "post": {
         "description": "llama-server ``POST /apply-template`` (``messages`` -> ``prompt``), no inference.",

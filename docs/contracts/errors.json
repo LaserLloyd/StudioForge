@@ -275,7 +275,7 @@
       "error_type": "server_error",
       "fix": "Add the build under another version, then remove the old one with `sfctl engine remove`.",
       "http_status": 409,
-      "message": "An engine or an engine rule like that exists already; engines are never replaced in place.",
+      "message": "An engine or a rule like that exists already; engines are never replaced in place.",
       "surface": "api"
     },
     {
@@ -672,6 +672,15 @@
       "fix": "Use the method the endpoint documents (see the Allow header and docs/contracts/openapi.json).",
       "http_status": 405,
       "message": "That endpoint does not accept this HTTP method.",
+      "surface": "api"
+    },
+    {
+      "code": "missing_api_key",
+      "docs": "errors/missing_api_key",
+      "error_type": "invalid_request_error",
+      "fix": "Send the key as 'Authorization: Bearer <key>' (or 'X-API-Key'). Create one with `studioforge keys create`, or in the panel under Accounts & keys. Only GET /api/whoami tells a missing key from a wrong one; other routes answer invalid_api_key for both.",
+      "http_status": 401,
+      "message": "No API key was sent.",
       "surface": "api"
     },
     {

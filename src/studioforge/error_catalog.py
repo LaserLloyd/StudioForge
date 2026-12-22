@@ -145,6 +145,15 @@ _ENTRIES: tuple[ErrorEntry, ...] = (
         "Keys, and update the client.",
     ),
     _e(
+        "missing_api_key",
+        401,
+        _INVALID,
+        "No API key was sent.",
+        "Send the key as 'Authorization: Bearer <key>' (or 'X-API-Key'). Create one with "
+        "`studioforge keys create`, or in the panel under Accounts & keys. Only GET /api/whoami "
+        "tells a missing key from a wrong one; other routes answer invalid_api_key for both.",
+    ),
+    _e(
         "api_key_expired",
         401,
         _INVALID,

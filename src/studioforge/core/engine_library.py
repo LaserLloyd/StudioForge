@@ -339,9 +339,7 @@ def engine_id(name: str, version: str) -> str:
 
 #: StudioForge's own records in an engine folder. They change over time, and one
 #: copied along with a build would describe the build it came from.
-_OUR_FILES: Final = frozenset(
-    {ABOUT_FILE, "engine.json", "features.json", "flags.txt", "help.txt"}
-)
+_OUR_FILES: Final = frozenset({ABOUT_FILE, "engine.json", "features.json", "flags.txt", "help.txt"})
 
 
 def _hash_tree(directory: Path) -> dict[str, str]:

@@ -37,9 +37,11 @@ from studioforge.authkeys import (
     Principal,
     cross_site_origin,
     host_names_this_server,
+    is_issued_token,
     looks_like_key,
     origin_allowed,
     origin_key,
+    passes_lockout,
 )
 from studioforge.config import (
     SECRET_CONFIG_PATHS,
@@ -98,6 +100,9 @@ def is_public_brief_capabilities(path: str, query: Any, config: Any) -> bool:
         return False
     return raw in {"1", "true", "yes", "on"}
 
+
+#: "Which key am I, and what may I do?": any valid key may ask (D101).
+WHOAMI_PATH = "/api/whoami"
 
 #: Query values meaning "false" for the /health ``deep`` flag. Anything else
 #: (including junk) fails closed: ``/health?deep=true`` runs a real completion
@@ -945,6 +950,25 @@ def resolve_principal(
     return None
 
 
+def key_during_lockout(
+    provided: str | None, accounts: Any, *, used_from: str | None = None, count: bool = True
+) -> Principal | None:
+    """The scoped key a locked-out address presented, when it is a good one (D101).
+
+    ``None`` for everything else, a revoked or expired key included: the caller then
+    answers with the lockout. A key over its own rate limit raises that refusal.
+    """
+    if accounts is None or not is_issued_token(provided):
+        return None
+    try:
+        found = accounts.authenticate(provided, count=count, used_from=used_from)
+    except AuthError as exc:
+        if exc.code == "key_rate_limited":
+            raise
+        return None
+    return found if passes_lockout(provided, found) else None
+
+
 def key_owner_of(request: Any) -> str | None:
     """The ownership tag a lease or tenant row is stamped with.
 
@@ -1069,31 +1093,34 @@ def check_request(request: Request, config: Config, accounts: Any = None) -> Non
     # product depends on), and counting those would let a chatty poller lock
     # the operator's own address out of a server neither of them was attacking.
     client = _client_of(request) if (provided or header_pin) else None
-    if client is not None:
-        throttled = _throttled(client)
-        if throttled is not None:
-            # Refused before any comparison, so a correct guess that lands
-            # during a lockout still buys nothing.
-            raise throttled
-
+    throttled = _throttled(client) if client is not None else None
     try:
-        principal = resolve_principal(
-            provided,
-            header_pin,
-            config,
-            accounts,
-            on_mcp=on_mcp,
-            count=True,
-            used_from=_used_from(request),
-        )
+        if throttled is not None:
+            # Nothing that can be guessed is compared, so a correct guess that lands
+            # during a lockout still buys nothing. A scoped key cannot be guessed and
+            # is let through (D101).
+            principal = key_during_lockout(provided, accounts, used_from=_used_from(request))
+            if principal is None:
+                raise throttled
+        else:
+            principal = resolve_principal(
+                provided,
+                header_pin,
+                config,
+                accounts,
+                on_mcp=on_mcp,
+                count=True,
+                used_from=_used_from(request),
+            )
     except AuthError as exc:
         # A revoked or expired key is a wrong credential for lockout purposes;
-        # a rate-limited one is a right credential used too fast.
-        if exc.code != "key_rate_limited":
+        # a rate-limited one is a right credential used too fast. An attempt made
+        # during a lockout does not lengthen it.
+        if throttled is None and exc.code != "key_rate_limited":
             GUARD.record_failure(client)
         raise
     if principal is not None:
-        if principal.allows("admin"):
+        if throttled is None and principal.allows("admin"):
             # Only a credential as strong as the ones being guessed (the PIN,
             # the owner password: both admin) forgives earlier failures. A
             # read or inference key clearing the record would let its holder
@@ -1178,6 +1205,11 @@ def check_request(request: Request, config: Config, accounts: Any = None) -> Non
         # caller could walk the 8-digit PIN space through the header without
         # ever tripping the per-address lockout (only the bearer form counted).
         GUARD.record_failure(client)
+    if path == WHOAMI_PATH and not (provided or header_pin):
+        # The one route a program calls to find out what is wrong with its key, so "none
+        # arrived" and "that one is wrong" are different codes here. Every other route
+        # keeps ``invalid_api_key`` for both, which clients match on.
+        raise missing_key()
     if provided and looks_like_key(provided):
         message = "Incorrect API key provided."
     else:
@@ -1185,6 +1217,13 @@ def check_request(request: Request, config: Config, accounts: Any = None) -> Non
     raise AuthError(
         message + " Send it as 'Authorization: Bearer <key>' (or 'X-API-Key'). Create one with "
         "`studioforge keys create`, or in the panel under Users & Keys."
+    )
+
+
+def missing_key() -> AuthError:
+    return AuthError(
+        "No API key was sent. Send it as 'Authorization: Bearer <key>' (or 'X-API-Key').",
+        code="missing_api_key",
     )
 
 

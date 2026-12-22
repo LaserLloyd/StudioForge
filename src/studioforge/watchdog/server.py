@@ -88,6 +88,7 @@ from studioforge.authkeys import (
     host_names_this_server,
     origin_allowed,
     owner_marker_exists,
+    passes_lockout,
 )
 from studioforge.config import (
     RESTART_REQUIRED_KEYS,
@@ -2680,7 +2681,11 @@ def wrap_asgi(
             # in front of them is an eight-digit PIN. Separate process, so
             # separate counter -- neither door can lock the other.
             wait = _CREDENTIAL_GUARD.retry_after(peer)
-            if wait > 0:
+            scoped = verifier.verify(provided) if (verifier is not None and provided) else None
+            # A valid scoped key cannot be a guess and is let through (D101, as on the
+            # gateway); the key and the PIN below are not even compared.
+            unguessable = wait > 0 and passes_lockout(provided, scoped)
+            if wait > 0 and not unguessable:
                 seconds = max(1, math.ceil(wait))
                 _audit(
                     f"watchdog.{method} {path}",
@@ -2707,7 +2712,8 @@ def wrap_asgi(
                 )
                 return
             key_ok = (
-                expected_key is not None
+                not unguessable
+                and expected_key is not None
                 and provided is not None
                 and _constant_time_eq(provided, expected_key)
                 # `keys revoke legacy` disables the config key here too.
@@ -2717,7 +2723,6 @@ def wrap_asgi(
                 candidate is not None and _constant_time_eq(candidate, expected_pin)
                 for candidate in (provided, pin_carrier)
             )
-            scoped = verifier.verify(provided) if (verifier is not None and provided) else None
             if key_ok:
                 principal = Principal("legacy", "", "legacy", "admin")
             elif scoped is not None:
@@ -2725,7 +2730,7 @@ def wrap_asgi(
             elif pin_ok:
                 principal = Principal("pin", "", "mcp-pin", "admin")
             if principal is not None:
-                if principal.allows("admin"):
+                if principal.allows("admin") and not unguessable:
                     # Same rule as the gateway: a read/inference key must not
                     # reset the lockout that protects the (admin) PIN.
                     _CREDENTIAL_GUARD.record_success(peer)

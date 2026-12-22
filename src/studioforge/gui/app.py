@@ -53,7 +53,7 @@ from nicegui import ui
 from starlette.datastructures import Headers
 
 from studioforge import __version__
-from studioforge.api.auth import GUARD, panel_sign_in_required
+from studioforge.api.auth import GUARD, key_during_lockout, panel_sign_in_required
 from studioforge.authkeys import looks_like_key, scope_at_least
 from studioforge.config import Config
 from studioforge.credential_guard import client_key
@@ -860,7 +860,15 @@ def _install_auth_routes(app: FastAPI, config: Config, api_state: Any = None) ->
         peer = request.client.host if request.client else None
         client = client_key(peer)
         wait = GUARD.retry_after(client)
-        if wait > 0:
+        # A valid scoped key is not a guess (D101): the owner can still sign in with an
+        # admin key while some program on the same computer keeps the address locked.
+        typed = (credential or api_key).strip()
+        by_key = (
+            wait > 0
+            and not username.strip()
+            and key_during_lockout(typed, store, count=False) is not None
+        )
+        if wait > 0 and not by_key:
             seconds = max(1, math.ceil(wait))
             audit("anonymous", "denied", peer, "too_many_credential_attempts")
             return HTMLResponse(
@@ -897,7 +905,8 @@ def _install_auth_routes(app: FastAPI, config: Config, api_state: Any = None) ->
             actor, why = _admin_key_actor(store, presented)
             record = _key_record(store, actor.split(":", 1)[1]) if actor else None
             if actor and record is not None:
-                GUARD.record_success(client)
+                if not by_key:
+                    GUARD.record_success(client)
                 audit(actor, "ok", peer)
                 log.info("gui login accepted", kind="key")
                 value = make_session_cookie(

@@ -44,22 +44,27 @@ __all__ = [
     "OWNER_EVER_FILE",
     "RESERVED_KEY_NAMES",
     "SCOPES",
+    "SCOPE_ADDS",
     "SCOPE_LETTER",
     "KeyRecord",
     "Principal",
     "SnapshotVerifier",
+    "abilities",
     "cross_site_origin",
     "generate_token",
     "hash_token",
     "host_names_this_server",
+    "is_issued_token",
     "is_loopback_host",
     "key_warnings",
     "lapse_notice",
     "looks_like_key",
     "origin_allowed",
     "origin_key",
+    "passes_lockout",
     "owner_marker_exists",
     "scope_at_least",
+    "scopes_of",
     "snapshot_path",
     "write_snapshot",
 ]
@@ -118,6 +123,63 @@ def looks_like_key(value: str | None) -> bool:
         bool(value)
         and str(value).startswith(KEY_PREFIX)
         and str(value)[3:5] in {f"{letter}-" for letter in SCOPE_LETTER.values()}
+    )
+
+
+#: What a scope adds to the one before it, in the words shown to people: the panel,
+#: ``GET /api/whoami`` and ``sfctl keys test`` all say the same.
+SCOPE_ADDS: dict[str, tuple[str, ...]] = {
+    "read": ("see the server's status, models, settings (without secrets) and logs",),
+    "inference": (
+        "chat with models and use embeddings",
+        "load, test and unload models",
+        "reserve GPUs for itself and release them",
+    ),
+    "models": ("download models and cancel downloads",),
+    "admin": (
+        "change settings and install updates and engines",
+        "delete models",
+        "create, change and revoke keys and accounts, and read the audit log",
+    ),
+}
+
+
+def scopes_of(scope: str) -> list[str]:
+    """Every scope ``scope`` includes, weakest first; ``[]`` for an unknown one."""
+    return list(SCOPES[: SCOPES.index(scope) + 1]) if scope in SCOPES else []
+
+
+def abilities(scope: str) -> dict[str, bool]:
+    """What ``scope`` may do, as switches a program can test.
+
+    ``read_state``, ``take_leases`` and ``change_policy`` are the broker contract's names
+    (``docs/contracts/broker/schemas/whoami.schema.json``) for the same three things.
+    """
+    use = scope_at_least(scope, "inference")
+    admin = scope_at_least(scope, "admin")
+    return {
+        "read_state": scope_at_least(scope, "read"),
+        "run_models": use,
+        "load_models": use,
+        "take_leases": use,
+        "download_models": scope_at_least(scope, "models"),
+        "delete_models": admin,
+        "change_settings": admin,
+        "manage_keys": admin,
+        "change_policy": admin,
+    }
+
+
+def is_issued_token(value: str | None) -> bool:
+    """Whether ``value`` has the exact shape :func:`generate_token` gives: 43 random
+    base62 characters. Such a key cannot be guessed, which is what lets a valid one past
+    a lockout (D101); a hand-written ``server.api_key`` that merely starts alike has not
+    this shape or is caught by its reserved name (:func:`passes_lockout`)."""
+    text = str(value or "")
+    return (
+        looks_like_key(text)
+        and len(text) == len(KEY_PREFIX) + 2 + _TOKEN_LENGTH
+        and all(ch in _BASE62 for ch in text[len(KEY_PREFIX) + 2 :])
     )
 
 
@@ -379,6 +441,25 @@ def _in_days(seconds: float) -> str:
     return f"{hours // 24} days"
 
 
+def passes_lockout(token: str | None, principal: Principal | None) -> bool:
+    """Whether a credential that proved to be ``principal`` is let in while its address
+    is locked out (D101).
+
+    Only a scoped key this server generated. The lockout exists because an eight-digit
+    PIN, a password or a hand-picked ``server.api_key`` can be guessed; those stay
+    refused, right or wrong, until the wait ends. One program with a stale key must not
+    shut out every other program of its machine, whose keys nobody is guessing. The
+    caller must not clear the address's record for such a request: the guesses it
+    counts are somebody else's.
+    """
+    return (
+        principal is not None
+        and principal.kind == "key"
+        and principal.name != LEGACY_KEY_NAME
+        and is_issued_token(token)
+    )
+
+
 def lapse_notice(principal: Principal, now: float | None = None) -> str | None:
     """What to tell a client whose own secret is about to stop working, else ``None``."""
     if principal.valid_until is None:
@@ -468,6 +549,8 @@ class Principal:
     valid_until: float | None = None
     #: The old secret of a rotated key was presented (D101).
     previous_secret: bool = False
+    #: When the key was last used before this request (written at most twice a minute).
+    last_used_at: float | None = None
 
     @property
     def actor(self) -> str:

@@ -93,6 +93,19 @@
     },
     {
       "api": {
+        "method": "GET",
+        "path": "/api/whoami"
+      },
+      "cli": null,
+      "description": "Which key am I, what may it do, and when does it stop working? Any valid key may ask.",
+      "id": "auth.whoami",
+      "mcp": null,
+      "notes": "401 missing_api_key and invalid_api_key tell a missing key from a wrong one.",
+      "panel": null,
+      "sfctl": "keys test"
+    },
+    {
+      "api": {
         "method": "POST",
         "path": "/api/backup"
       },
@@ -873,7 +886,7 @@
       "mcp": null,
       "notes": "",
       "panel": "Advanced > Accounts & keys: Create key",
-      "sfctl": null
+      "sfctl": "keys create"
     },
     {
       "api": {
@@ -886,7 +899,7 @@
       "mcp": null,
       "notes": "Deliberately not an MCP tool: an agent must not manage the keys that bound it.",
       "panel": "Advanced > Accounts & keys: keys table",
-      "sfctl": null
+      "sfctl": "keys list"
     },
     {
       "api": {
@@ -899,7 +912,7 @@
       "mcp": null,
       "notes": "",
       "panel": "Advanced > Accounts & keys: Revoke",
-      "sfctl": null
+      "sfctl": "keys revoke"
     },
     {
       "api": {
@@ -912,7 +925,7 @@
       "mcp": null,
       "notes": "The key keeps its id, scope and leases (D101).",
       "panel": "Advanced > Accounts & keys: New secret",
-      "sfctl": null
+      "sfctl": "keys rotate"
     },
     {
       "api": {
@@ -925,7 +938,7 @@
       "mcp": null,
       "notes": "",
       "panel": "Advanced > Accounts & keys: Edit",
-      "sfctl": null
+      "sfctl": "keys update"
     },
     {
       "api": {
