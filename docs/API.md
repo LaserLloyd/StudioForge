@@ -254,6 +254,9 @@ each progress row's, is the commit the repository listing named; files are fetch
 **Disk floor (D93).** A queue is refused with `400 insufficient_disk` when the free space left after
 everything queued would fall below the larger of 10 GiB and `models.download_min_free_gb`;
 `error.studioforge` carries `free_bytes`, `queued_bytes`, `min_free_bytes` and `short_bytes`.
+Counted are this download and everything else queued or running, not paused downloads. A refused resume
+leaves the download as it was. A forced download counts the files it replaces as free, and deletes them
+only after this check.
 
 **Files in a repo folder** are stored flat in `<models.dir>/<publisher>/<repo>/` under their
 basename. Allowed: a single file, or one complete shard set whose parts share a folder (a projector
