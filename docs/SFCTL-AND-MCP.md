@@ -18,13 +18,21 @@ network, accounts and keys, engines, watchdog, integrations, logs, config and di
 ```bash
 uv build --wheel -o dist                                              # in packages/studioforge-companion
 uv tool install ./dist/studioforge_companion-<version>-py3-none-any.whl
-sfctl servers add rig http://<studioforge-host>:1234 --api-key <key> --use
+sfctl servers add rig http://<studioforge-host>:1234 --api-key-stdin --use
+sfctl keys test
 sfctl status
 ```
 
 `--api-key-stdin` instead of `--api-key` reads the key from standard input, so it stays out of the shell
 history. The key is kept in `companion.toml` in your user profile (mode `0600` on Linux and macOS); when
-the server says it is about to lapse, `sfctl` prints that once on stderr.
+the server says it is about to lapse, `sfctl` prints that once on stderr. `sfctl keys test` says in plain
+words whether the key works and what it may do, `sfctl keys set` replaces it (tried first, saved only if
+the server takes it) and `sfctl keys where` names the file. No `keys` command takes a key as an argument:
+it is typed at a hidden prompt or read from standard input.
+
+With an `admin` key, `sfctl keys list`, `create`, `rename`, `update`, `rotate` and `revoke` manage the
+server's keys. A new secret is printed once, or written with `--out FILE` to a new file only you can read.
+Rotating the key `sfctl` itself uses, `--update-profile` saves the new one in its place.
 
 `sfctl status` shows VRAM per GPU, loaded models, standing leases and the engine. `sfctl models` loads, unloads, pins and plans; `sfctl models load-recommended <model> --ctx N` loads at exactly that context or refuses. `sfctl search` and `sfctl models repo` find a GGUF and give a fit verdict before you download. `sfctl leases` and `sfctl tenants` show the lease book and the other GPU programs. `sfctl recover` talks to the watchdog when the server is wedged. Exit code 4 means the server is unreachable and 5 means the key was refused.
 

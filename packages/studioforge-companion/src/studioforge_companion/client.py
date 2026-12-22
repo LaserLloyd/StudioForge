@@ -108,9 +108,13 @@ class ServerUnreachable(CompanionError):
 
 
 class AuthFailed(CompanionError):
-    """The server answered 401."""
+    """The server answered 401 or 403."""
 
     exit_code = EXIT_AUTH
+
+    def __init__(self, message: str, *, code: str | None = None) -> None:
+        super().__init__(message)
+        self.code = code
 
 
 class ApiError(CompanionError):
@@ -297,8 +301,9 @@ class StudioForgeClient:
         if response.status_code in (401, 403):
             return AuthFailed(
                 f"{message}\n  (server: {response.request.url.host}; "
-                f"set the key locally with 'sfctl servers add <name> <url> --api-key <key>' "
-                f"or 'sfctl config-local set', or set SF_API_KEY in the environment)"
+                f"set the key with 'sfctl keys set', or SF_API_KEY in the environment; "
+                f"'sfctl keys test' says what it may do)",
+                code=str(code) if code else None,
             )
         return ApiError(
             message,

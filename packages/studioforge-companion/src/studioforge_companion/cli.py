@@ -3401,9 +3401,18 @@ def config_local(
     STATE.console.print(f"updated {', '.join(key for key, _ in items)} in {config_path()}")
 
 
+if __name__ != "__main__":
+    # Last, because it builds on everything above.
+    from studioforge_companion.keys_cli import keys_app
+
+    app.add_typer(keys_app, name="keys")
+
+
 def main() -> None:
     app()
 
 
 if __name__ == "__main__":
-    main()
+    from studioforge_companion.cli import main as _main  # the importable module, commands and all
+
+    _main()
