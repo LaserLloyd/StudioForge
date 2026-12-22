@@ -157,16 +157,51 @@ async def chat_events(upstream: AsyncIterator[bytes]) -> AsyncIterator[ChatEvent
 async def _chat_events(
     frames: AsyncIterator[Frame], started_tools: set[int]
 ) -> AsyncIterator[ChatEvent]:
+    # Both targets write one block at a time and name a tool when its block opens.
+    # So a call waits here until its name has come, and text that arrives while a
+    # call's arguments are half-way waits for the rest of them: it used to close the
+    # call's block, and what followed of the arguments was dropped.
+    arguments_of: dict[int, str] = {}
+    nameless: dict[int, tuple[str, str]] = {}  # index -> (call id, arguments so far)
+    held: list[ChatEvent] = []
+
+    def start(index: int, call_id: str, name: str, arguments: str) -> list[ChatEvent]:
+        started_tools.add(index)
+        arguments_of[index] = arguments
+        events = [ChatEvent("tool_start", index=index, call_id=call_id or new_call_id(), name=name)]
+        if arguments:
+            events.append(ChatEvent("tool_args", index=index, text=arguments))
+        return events
+
+    def release() -> list[ChatEvent]:
+        """Everything that waited, for a stream with no more tool arguments to come."""
+        events: list[ChatEvent] = []
+        for index, (call_id, arguments) in nameless.items():
+            events += start(index, call_id, "", arguments)
+        events += held
+        nameless.clear()
+        held.clear()
+        return events
+
+    def spoken(event: ChatEvent) -> list[ChatEvent]:
+        held.append(event)
+        if nameless or not all(arguments_complete(text) for text in arguments_of.values()):
+            return []
+        return release()
+
     async for frame in frames:
         if frame.kind == "comment":
             yield ChatEvent("ping", text=frame.text)
             continue
         if frame.kind == "done":
+            for event in release():
+                yield event
             yield ChatEvent("done")
             return
         data = frame.data or {}
-        if isinstance(data.get("error"), dict):
-            yield ChatEvent("error", error=data["error"])
+        error = data.get("error")
+        if error:
+            yield ChatEvent("error", error=error if isinstance(error, dict) else {"message": error})
             continue
         usage = data.get("usage")
         if isinstance(usage, dict):
@@ -185,10 +220,12 @@ async def _chat_events(
             if isinstance(delta, dict):
                 reasoning = delta.get("reasoning_content") or delta.get("reasoning")
                 if isinstance(reasoning, str) and reasoning:
-                    yield ChatEvent("reasoning", text=reasoning)
+                    for event in spoken(ChatEvent("reasoning", text=reasoning)):
+                        yield event
                 content = delta.get("content")
                 if isinstance(content, str) and content:
-                    yield ChatEvent("text", text=content)
+                    for event in spoken(ChatEvent("text", text=content)):
+                        yield event
                 for call in delta.get("tool_calls") or []:
                     if not isinstance(call, dict):
                         continue
@@ -196,19 +233,25 @@ async def _chat_events(
                     index = index if isinstance(index, int) else 0
                     function = call.get("function")
                     function = function if isinstance(function, dict) else {}
-                    if index not in started_tools:
-                        started_tools.add(index)
-                        yield ChatEvent(
-                            "tool_start",
-                            index=index,
-                            call_id=str(call.get("id") or new_call_id()),
-                            name=str(function.get("name") or ""),
-                        )
                     arguments = function.get("arguments")
-                    if isinstance(arguments, str) and arguments:
-                        yield ChatEvent("tool_args", index=index, text=arguments)
+                    arguments = arguments if isinstance(arguments, str) else ""
+                    if index in started_tools:
+                        if arguments:
+                            arguments_of[index] += arguments
+                            yield ChatEvent("tool_args", index=index, text=arguments)
+                        continue
+                    call_id, earlier = nameless.pop(index, ("", ""))
+                    call_id = call_id or str(call.get("id") or "")
+                    name = str(function.get("name") or "")
+                    if not name:
+                        nameless[index] = (call_id, earlier + arguments)
+                        continue
+                    for event in start(index, call_id, name, earlier + arguments):
+                        yield event
             reason = choice.get("finish_reason")
             if reason:
+                for event in release():
+                    yield event
                 word = choice.get("stopping_word") or data.get("stopping_word")
                 yield ChatEvent(
                     "finish",

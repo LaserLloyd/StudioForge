@@ -39,6 +39,7 @@ from the shared middleware and keep the OpenAI envelope; both SDKs read
 from __future__ import annotations
 
 import json
+import time
 import uuid
 from collections.abc import AsyncIterator
 from typing import Any
@@ -68,6 +69,9 @@ from studioforge.errors import BadRequestError, StudioForgeError
 router = APIRouter()
 
 ROUTE = "/v1/messages"
+
+#: Seconds between pings while the model thinks and the client did not ask to see it.
+PING_INTERVAL_S = 5.0
 
 #: HTTP status -> Anthropic error ``type``.
 _ERROR_TYPES = {
@@ -385,10 +389,12 @@ def stop_reason(
     stop_sequences: list[str] | None = None,
 ) -> tuple[str, str | None]:
     """``(stop_reason, stop_sequence)`` for an OpenAI ``finish_reason``."""
-    if has_tool or finish == "tool_calls":
-        return "tool_use", None
+    # First: a call cut off by the token limit has half its arguments, and
+    # ``tool_use`` tells the client to run it.
     if finish == "length":
         return "max_tokens", None
+    if has_tool or finish == "tool_calls":
+        return "tool_use", None
     if stopping_word and stopping_word in (stop_sequences or []):
         return "stop_sequence", stopping_word
     return "end_turn", None
@@ -411,7 +417,9 @@ def chat_to_anthropic(
     if context.get("thinking") and isinstance(reasoning, str) and reasoning:
         blocks.append({"type": "thinking", "thinking": reasoning, "signature": ""})
     content = message.get("content")
-    if isinstance(content, str) and content:
+    # Equal when gateway.merge_reasoning_into_content filled an empty content: the
+    # thinking block above has said it already.
+    if isinstance(content, str) and content and not (blocks and content == reasoning):
         blocks.append({"type": "text", "text": content})
     tool_calls = [c for c in (message.get("tool_calls") or []) if isinstance(c, dict)]
     for call in tool_calls:
@@ -485,6 +493,7 @@ async def anthropic_stream(
     prompt_tokens: int | None = None
     completion_tokens: int | None = None
     deltas = 0
+    pinged = time.monotonic()
 
     def stop_block() -> list[bytes]:
         nonlocal open_kind, open_tool
@@ -546,6 +555,10 @@ async def anthropic_stream(
                 yield sse_event("ping", {"type": "ping"})
             elif event.kind == "reasoning":
                 if not context.get("thinking"):
+                    # Not shown, but minutes of it must not look like a dead connection.
+                    if time.monotonic() - pinged >= PING_INTERVAL_S:
+                        pinged = time.monotonic()
+                        yield sse_event("ping", {"type": "ping"})
                     continue
                 deltas += 1
                 for frame in flush_pending():
@@ -591,10 +604,8 @@ async def anthropic_stream(
             elif event.kind == "error":
                 err = event.error
                 code = err.get("code") if isinstance(err.get("code"), str) else None
-                for frame in flush_pending():
-                    yield frame
-                for frame in stop_block():
-                    yield frame
+                # The open block stays open: closing it says that it is complete, and
+                # a client would run a tool call of which half has arrived.
                 yield sse_event(
                     "error",
                     error_body(str(err.get("message") or "upstream error"), 502, code),
