@@ -605,6 +605,14 @@
       "items": {
         "$ref": "policy.schema.json#/$defs/window"
       }
+    },
+    "unmatched_labels": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "maxLength": 64
+      },
+      "description": "Admins only: X-SF-Client values seen since the start that matched no tenant and count as a default."
     }
   }
 }

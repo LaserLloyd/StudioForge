@@ -2611,6 +2611,48 @@ def _privacy(s: Suite) -> None:
         require("cfsecretreason" not in text, "the state shows a vt.1 reason")
 
 
+@check("privacy.old_callers", "13")
+def _old_callers(s: Suite) -> None:
+    """Old callers see all vt.1 fields of others' leases; vt.2 ones a row that says it is cut."""
+    models, holder, reason = ["example/one"], "cf-other-holder", "cf-reason"
+    body = s.vt1_body([s.cards[0]], model_ids=models, holder=holder, reason=reason)
+    lease = s.expect(s.post(s.a, body, problem=False), 200)
+
+    def row(headers: dict[str, str] | None = None) -> dict[str, Any]:
+        found = s.call("GET", "/api/leases", s.b, headers=headers, problem=False)
+        rows = s.expect(found, 200)["leases"]
+        return dict(next(x for x in rows if x["id"] == lease["id"]))
+
+    old = row()
+    for name, value in (("model_ids", models), ("holder", holder), ("reason", reason)):
+        require(old.get(name) == value, f"an old caller sees {name} = {old.get(name)!r}")
+    refused = s.post(s.b, s.vt1_body([s.cards[0]], priority=3), problem=False)
+    details = s.expect(refused, 409, "lease_conflict")["error"].get("studioforge", {})
+    for other in details.get("leases") or []:
+        require(other.get("model_ids") == models, "the lease in the 409 has other model_ids")
+    new = row({"X-SF-Protocol": "vt.2"})
+    require(new.get("filtered") is True, "the vt.2 row does not say that it is filtered")
+    for name in ("model_ids", "reason"):
+        require(name not in new, f"{name} is sent, not left out: {new.get(name)!r}")
+    require(new.get("holder") != holder, "the vt.2 row shows the holder")
+
+
+@check("overrides.enforced", "11")
+def _enforced(s: Suite) -> None:
+    """An override says whether it is enforced."""
+    doc = s.expect(s.pause([TENANT_A], [s.cards[0]]), 201)
+    require(doc.get("enforced") is True, f"enforced is {doc.get('enforced')!r} in enforce mode")
+
+
+@check("state.unmatched_labels", "2")
+def _unmatched(s: Suite) -> None:
+    """An admin sees which labels no tenant answers to; nobody else does."""
+    label = "cf-nobody-knows-me"
+    s.call("GET", f"{BROKER}/whoami", s.a, client=label)
+    require(label in (s.state(s.admin).get("unmatched_labels") or []), "the label is not listed")
+    require("unmatched_labels" not in s.state(s.a), "shown below admin")
+
+
 @check("privacy.label_is_an_id", "13")
 def _label_opaque(s: Suite) -> None:
     """label is an opaque id, not free text (review E8)."""

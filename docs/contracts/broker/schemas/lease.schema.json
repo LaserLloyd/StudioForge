@@ -25,10 +25,15 @@
       "$ref": "common.schema.json#/$defs/devices"
     },
     "holder": {
-      "type": "string"
+      "type": "string",
+      "description": "The tenant's name when the view is filtered."
     },
     "holder_family": {
       "type": "string"
+    },
+    "filtered": {
+      "type": "boolean",
+      "description": "true: another holder's lease as a vt.2 caller below admin sees it. holder is the tenant's name; model_ids, reason, instances, job_id and the ids of what came before and after are LEFT OUT, never emptied."
     },
     "kind": {
       "type": "string",

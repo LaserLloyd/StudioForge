@@ -116,6 +116,11 @@
       "type": "boolean",
       "readOnly": true
     },
+    "enforced": {
+      "type": "boolean",
+      "readOnly": true,
+      "description": "false: the broker only observes; this is noted and shown, and keeps nobody off any card."
+    },
     "waiting_for": {
       "type": "array",
       "readOnly": true,

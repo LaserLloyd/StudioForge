@@ -4,7 +4,7 @@
 Priorities, a queue and polite preemption for the GPUs of one machine. This page is **normative**: MUST, SHOULD
 and MAY are used as in RFC 2119. It extends [`TENANTS.md`](TENANTS.md) (`vt.1`) and changes nothing in it.
 
-Status: **contract release candidate `vt2-contract-rc2`** ([changes](contracts/broker/CHANGELOG.md)). The contract, the client and the broker core exist; the
+Status: **contract release candidate `vt2-contract-rc3`** ([changes](contracts/broker/CHANGELOG.md)). The contract, the client and the broker core exist; the
 server's live routes do not serve it yet. A server that does advertises the features of section 1.
 
 | File | What |
@@ -55,7 +55,7 @@ Too good a priority is lowered, never refused. The reply has `priority_requested
 
 **Which tenant?** `X-SF-Client` chooses among the tenants the key allows: first an exact tenant name, then the first match among the tenants' `labels` patterns, in the order of the
 key's list. Anything else counts as the key's `default_tenant`, which should be a neutral row (class 3, no role): a label nobody mapped must not become a benchmark. A label can never raise
-anything beyond the tenant it names. `tenant_matched_by` (`name`, `label`, `rule`, `default`) is in whoami, every ticket and every lease, so that a wrong mapping can be seen.
+anything beyond the tenant it names. A server MUST warn in its log, at start and when it first sees one, about every label that matched no tenant, and list them to admins (`unmatched_labels` in the state). `tenant_matched_by` (`name`, `label`, `rule`, `default`) is in whoami, every ticket and every lease, so that a wrong mapping can be seen.
 
 For inference and load calls **not** made under a lease, the key's `model_rules` are tried first: the first rule whose pattern matches the model id decides the tenant, the default and the
 ceiling, and replaces the key's cap. Model rules are never used for lease requests, so naming a model cannot raise a lease. One shared key with rules and one key per group of callers are the same
@@ -66,6 +66,9 @@ kind of data; with `labels` in place, changing from one to the other needs no ch
 **`vt.1` calls among tickets.** A `vt.1` acquire is ranked like a ticket of its class at that instant. If a waiting ticket ranks before it for those cards it gets `409 lease_conflict` with the
 case `queued_ahead` or `set_aside`. After a plain release of a `vt.1` lease the same key and holder family come first on its cards for `reacquire_hold_s` (60 s; benchmark role 300 s), so a program
 that gives its lease back between two steps finds it again; only class 1 passes. Waiting tickets then show `blocked_by: reacquire_hold` with `until`.
+
+`force: true` keeps its `vt.1` meaning on a `vt.1` acquire, in every mode: **idle** models that are pinned or of a better class give way on the cards asked for, and are restored afterwards. It never touches a busy model or a lease, and it
+does not pass a reservation, a pause, or a ticket that ranks ahead. An opted-in request that waits with `resident_pinned` alone may therefore be cancelled and asked once the `vt.1` way.
 
 **Aging** changes the place in the queue, never the right to preempt, and never passes class 1:
 
@@ -154,7 +157,7 @@ notice is in that same reply. In one call the checkpoint counts first and then t
 number) is ignored.
 
 **Leaving in time.** Stop taking work, save, free the memory, then `DELETE` the lease. During a notice of a `requeue` lease that `DELETE` ends it as `preempted`
-and queues the successor by itself, if the holder itself sent it (section 10); a `DELETE` by an admin or in another holder's name queues none. `?requeue=false` says the job needs no successor. A repeated `DELETE` answers
+and queues the successor by itself, if the holder itself sent it (section 10; a call without any label counts as the holder's when the key is right); a `DELETE` by an admin or in another holder's name queues none. `?requeue=false` says the job needs no successor. A repeated `DELETE` answers
 `404 lease_not_found` with the same `successor_request`, for 24 h. Outside a notice the default is a plain release, and `?requeue=true`
 means "I yield early": the lease ends as `yielded` and a successor with the original time is queued.
 
@@ -184,8 +187,8 @@ POST /api/leases (Prefer: respond-async)
 - **Headers.** A `202` MUST have `Preference-Applied: respond-async`. `Prefer: wait=N` holds the first answer for at most N seconds.
 - **Claiming.** A granted lease is `pending_claim`; the first `PATCH` claims it. A lease answered directly with `200` is already
   claimed.
-- **Staying alive.** A ticket lives while its owner polls it, streams events with its key, or left a callback; otherwise it expires after `keepalive_s` (15 min; a class 3 request may ask for up to 2 h).
-  After a second unclaimed grant in a row it becomes `dormant`: it keeps its place and is passed over until its owner asks again. A lease lives by renewal, within `renew_within_s`: a quarter of `idle_ttl_s`, and at most 20 s while no
+- **Staying alive.** A ticket lives while its owner polls it, streams events with its key, or left a callback; otherwise it expires after `keepalive_s` (15 min; a class 3 request may ask for up to 2 h, any other gets `400 invalid_request_error`).
+  The successor of a second unclaimed grant in a row is `dormant`: it keeps the place and is passed over until its owner asks again. A lease lives by renewal, within `renew_within_s`: a quarter of `idle_ttl_s`, and at most 20 s while no
   event stream is open.
 - **An override that ends** does nothing to a lease that was granted under it.
 - **Ended.** Leases stay readable for 24 h, tickets for 7 days. `GET /api/leases` lists standing leases only.
@@ -328,7 +331,9 @@ A key below `admin` can never raise its own ceiling or a tenant's. `PATCH /tenan
 {"kind": "pause_tenant", "target": {"tenants": ["bench", "bench-judge"]}, "devices": [0, 1], "for_s": 7200, "preempt": true, "client_ref": "lend-7f3a"}
 ```
 
-Without `devices` it counts everywhere. An `inference` key may pause the tenants of its own stored row, and nobody else.
+Without `devices` it counts everywhere. An `inference` key may pause the tenants of its own stored row, and nobody else (`403 permission_denied`).
+
+Outside `enforce` an override is accepted and shown, but changes nothing: the reply says `enforced: false`. A script that relies on it MUST look.
 
 **A reservation** keeps cards *for* somebody: a tenant's name, `"owner"` (the person at the machine, whose programs hold no lease), or `null` for nobody. While it stands the broker gives those cards to no one else, whatever their class, and does
 not restore models onto them.
@@ -377,7 +382,9 @@ not restore models onto them.
   field; `job_id` and `label` are random ids. `reason` on an opted-in request is dropped, and the state never shows one.
 - An audit line has a closed set of actions, targets and fields: never a model id, a holder's text or a key's name. Every cut is in it (`broker.preempted`), so "why was my run cut last night?" has an answer after the lease is forgotten.
 - A pause of several tenants writes one audit line for each of them.
-- In the state, in tickets and in events a caller below `admin` sees other tenants as tenant, kind, priority and resources: no `holder`, `job_id`, `label`, model id or process name. (`GET /api/leases` keeps showing the `vt.1` fields it always showed.)
+- In the state, in tickets and in events a caller below `admin` sees other tenants as tenant, kind, priority and resources: no `holder`, `job_id`, `label`, model id or process name.
+- **Old callers see what they always saw.** `GET /api/leases` and the leases inside a `409` or `507` keep every `vt.1` field with its real value, `model_ids` and `reason` included: an emptied `model_ids` would read as "nothing may load here". Only a caller that sends
+  `X-SF-Protocol: vt.2` gets others' leases filtered; then those fields are **left out**, and the row says `filtered: true`. `GET /api/leases/{id}` always answers a caller below `admin` that way about another holder's `vt.2` lease.
 - Broker routes answer only loopback, a private overlay network (100.64.0.0/10) or TLS; anything else is `403 insecure_transport`.
 - Secrets (callback secret, vacate token) are never returned, logged or put in an event.
 - Kept: events 24 h (at most 10 000), ended leases 24 h, ended tickets 7 days, `broker.*` audit lines 180 days. No telemetry, and no outbound call except to allowed callbacks.

@@ -1,6 +1,17 @@
 <!-- SPDX-License-Identifier: MIT-0 -->
 # Changes of the `vt.2` contract
 
+## rc2 → rc3 (2026-12-23)
+
+Small, after a trial of rc2 with real clients. **In your program:** nothing breaks; re-vendor when convenient. The client sends `X-SF-Protocol: vt.2`.
+
+- **Others' leases are never emptied, only filtered, and only for `vt.2` callers.** `GET /api/leases` and the leases inside a refusal keep all `vt.1` fields for old callers. With `X-SF-Protocol: vt.2` a row of another holder leaves out `model_ids`, `reason` and
+  `instances` and says `filtered: true`. rc2's fake sent `model_ids: []`, which old clients read as "nothing may load".
+- An override says `enforced`: `false` while the broker only observes.
+- `force: true` on a `vt.1` acquire keeps its meaning in `enforce` mode, now in writing: idle pinned models give way and are restored.
+- A server warns about labels that match no tenant, and lists them to admins (`unmatched_labels`).
+- Settled wording: which ticket is `dormant`; a `DELETE` without a label; `keepalive_s` over 15 min for class 1 or 2; `507 gpu_leased` is in the catalogue.
+
 ## rc1 → rc2 (2026-12-23)
 
 From a line-by-line review by the people who run the benchmark, translation and interactive callers, and from building the core and the simulator.

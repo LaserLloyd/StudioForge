@@ -319,8 +319,10 @@ class BrokerSession:
         """One call. Raises :class:`Down` when nothing sensible came back."""
         sent = {"Accept": "application/json" if vt1 else f"application/json, {_PROBLEM}"}
         sent |= {"X-SF-Client": self.tenant, **(headers or {})}
-        if job and not vt1:
-            sent["X-SF-Job"] = job
+        if not vt1:
+            sent["X-SF-Protocol"] = BROKER_PROTOCOL
+            if job:
+                sent["X-SF-Job"] = job
         value = self.key.read()
         if value:
             sent["Authorization"] = f"Bearer {value}"

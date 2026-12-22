@@ -182,7 +182,8 @@ class Client:
     def check_lease(self, lease: dict[str, Any]) -> None:
         if self.fake.protocol == "vt.2":
             valid(lease, "lease.schema.json")
-            assert set(lease) >= VT1_LEASE
+            left_out = {"model_ids", "reason", "instances"} if lease.get("filtered") else set()
+            assert set(lease) >= VT1_LEASE - left_out and not set(lease) & left_out
         else:
             assert set(lease) - {"vacate_url", "placement"} == VT1_LEASE
         assert lease["state"] in ("active", "idle", "expiring", "vacating")
@@ -848,7 +849,7 @@ def test_keys_missing_invalid_too_weak_and_not_yours() -> None:
         assert b.renew(old["id"], 403)["error"]["code"] == "permission_denied"
         assert b.renew(new["id"], 403)["error"]["code"] == "not_your_lease"
         theirs = b.get(f"/api/leases/{new['id']}")
-        assert theirs["job_id"] is None and theirs["tenant"] == "tenant-a"
+        assert "job_id" not in theirs and theirs["tenant"] == theirs["holder"] == "tenant-a"
         rows = b.broker("GET", "state")["leases"]
         assert all(not r["mine"] and r["job_id"] is None and r["label"] is None for r in rows)
         fake.hold([2, 3])

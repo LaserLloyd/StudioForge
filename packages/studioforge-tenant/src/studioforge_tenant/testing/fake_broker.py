@@ -308,6 +308,8 @@ class _Principal:
     #: ``X-SF-Client`` and ``X-SF-Job`` of this call.
     client: str = ""
     job: str | None = None
+    #: ``X-SF-Protocol: vt.2``: leases of others come filtered.
+    vt2: bool = False
 
     def allows(self, need: str) -> bool:
         return _SCOPES.index(self.scope) >= _SCOPES.index(need)
@@ -865,6 +867,8 @@ class FakeBroker:
         self._calls: list[Call] = []
         #: Tracebacks of bugs in the fake itself (each one was answered with a 500).
         self.errors: list[str] = []
+        #: Labels that no tenant answers to, in the order they were seen (a dict used as a set).
+        self._unmatched_labels: dict[str, None] = {}
 
         self._down = False
         self._closed = False
@@ -1257,6 +1261,8 @@ class FakeBroker:
                 if any(fnmatch.fnmatchcase(label, p.lower()) for p in patterns):
                     return name, "label"
         row = self._key_row(who.key_id)
+        if label and self.protocol == "vt.2":
+            self._unmatched_labels.setdefault(who.client[:64], None)
         if row is not None:
             return row["default_tenant"], "default"
         for name in (label, holder.strip().lower()):
@@ -1780,14 +1786,21 @@ class FakeBroker:
         return "idle" if idle >= (cap if ttl is None else min(cap, ttl * 0.5)) else "active"
 
     def _view(
-        self, lease: _Lease, who: _Principal, *, extended: bool | None = None, reveal: bool = False
+        self,
+        lease: _Lease,
+        who: _Principal,
+        *,
+        extended: bool | None = None,
+        reveal: bool = False,
+        filtered: bool | None = None,
     ) -> dict[str, Any]:
         """The vt.1 record; on a vt.2 server (or ``extended``) with the added fields."""
         extended = self.protocol == "vt.2" if extended is None else extended
         spec = lease.spec
         now = self._now()
         mine = who.admin or self._is_holder(who, spec, lease)
-        hidden = extended and not mine
+        # Old callers see what they always saw; an emptied field would tell them something false.
+        hidden = extended and not mine and (who.vt2 if filtered is None else filtered)
         expires = lease.expires_at
         left = None if expires is None or not lease.standing else max(0.0, expires - now)
         retry = None
@@ -1796,9 +1809,9 @@ class FakeBroker:
         view: dict[str, Any] = {
             "id": lease.id,
             "devices": list(lease.devices),
-            "holder": spec.holder,
-            "model_ids": [] if hidden else list(spec.model_ids),
-            "reason": "" if hidden else spec.reason,
+            "holder": spec.tenant if hidden else spec.holder,
+            "model_ids": list(spec.model_ids),
+            "reason": spec.reason,
             "priority": lease.priority,
             "created_at": lease.created_at,
             "last_activity_at": lease.renewed_at,
@@ -1858,15 +1871,23 @@ class FakeBroker:
             term_ends_in_s=None
             if self._term_left(lease) is None
             else round(self._term_left(lease) or 0.0, 3),
-            job_id=None if hidden else spec.job_id,
+            job_id=spec.job_id if mine else None,
             usage_mismatch=False,
             ended_at=lease.ended_at,
             end_reason=lease.end_reason,
-            successor_request=lease.successor,
-            predecessor_lease=lease.predecessor,
+            successor_request=lease.successor if mine else None,
+            predecessor_lease=lease.predecessor if mine else None,
             epoch=self._epoch,
             warnings=list(spec.warnings),
+            filtered=hidden,
         )
+        if hidden:
+            for name in ("model_ids", "reason", "instances", "job_id"):
+                view.pop(name, None)
+            for name in ("successor_request", "predecessor_lease"):
+                view.pop(name, None)
+            view["holder_identity"] = spec.tenant
+            view["holder_family"] = _family(spec.tenant)
         return view
 
     def _notice_view(self, notice: _Notice) -> dict[str, Any]:
@@ -2651,8 +2672,9 @@ class FakeBroker:
     def _authenticate(self, headers: Mapping[str, str], need: str) -> _Principal:
         client = (headers.get("x-sf-client") or "").strip()
         job = headers.get("x-sf-job") or None
+        vt2 = headers.get("x-sf-protocol", "").strip().lower() == "vt.2"
         if self._keys is None:
-            return _Principal("local", None, "admin", client=client, job=job)
+            return _Principal("local", None, "admin", client, job, vt2)
         presented = headers.get("x-api-key", "")
         scheme, _, value = headers.get("authorization", "").partition(" ")
         if scheme.lower() == "bearer" and value.strip():
@@ -2663,7 +2685,7 @@ class FakeBroker:
         key = self._keys.get(hashlib.sha256(presented.encode(errors="replace")).digest())
         if key is None:
             raise _Refuse(401, "invalid_api_key", "Incorrect API key provided.")
-        who = _Principal("key", key.id, key.scope, client, job)
+        who = _Principal("key", key.id, key.scope, client, job, vt2)
         if not who.allows(need):
             raise _Refuse(
                 403,
@@ -3075,7 +3097,8 @@ class FakeBroker:
         if method == "GET":
             if lease is None:
                 raise self._no_lease(lease_id)
-            return _Reply(200, self._view(lease, who, reveal=who.admin))
+            vt2_lease = True if lease.spec.protocol == "vt.2" else None
+            return _Reply(200, self._view(lease, who, reveal=who.admin, filtered=vt2_lease))
         if method == "PATCH":
             self._check_patch(body)
         if lease is None:
@@ -3925,7 +3948,7 @@ class FakeBroker:
                 "acquire_time expires_in_s no_preempt_until preempt_mode preemption "
                 "usage_mismatch job_id kind term_ends_in_s"
             )
-            row = {name: view[name] for name in names.split()}
+            row = {name: view.get(name) for name in names.split()}
             row.update(mode="exclusive", mine=mine)
             row["label"] = lease.spec.label if who.admin or mine else None
             if who.admin or mine:
@@ -3982,6 +4005,7 @@ class FakeBroker:
             "unleased": unleased,
             "overrides": [self._override_view(o, who) for o in self._overrides.values()],
             "windows": copy.deepcopy(self._policy.get("windows", [])),
+            **({"unmatched_labels": list(self._unmatched_labels)} if who.admin else {}),
         }
 
     def _whoami(self, who: _Principal, headers: Mapping[str, str]) -> dict[str, Any]:
@@ -4116,6 +4140,7 @@ class FakeBroker:
             "until_in_s": self._left(doc.get("until")),
             "mine": self._same_principal(override.key_id, who.key_id),
             "waiting_for": [x.id for x in self._standing_leases() if self._leaving(override, x)],
+            "enforced": self._enforcing,
         }
         if who.admin:
             view["set_by"] = override.set_by

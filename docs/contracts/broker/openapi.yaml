@@ -2,7 +2,7 @@
 openapi: 3.1.0
 info:
   title: StudioForge broker (vt.2)
-  version: "1.0.0-rc2"
+  version: "1.0.0-rc3"
   summary: Priorities, a queue and polite preemption for the GPUs of one machine.
   description: >-
     The normative text is docs/BROKER.md. Leases stay at /api/leases; everything new is under /api/broker/v1.
@@ -22,7 +22,8 @@ paths:
     get:
       tags: [leases]
       operationId: listLeases
-      summary: Standing leases (vt.1 list, unchanged). Ended leases are not listed.
+      summary: Standing leases. The vt.1 list, unchanged, unless X-SF-Protocol says vt.2; ended leases are not listed.
+      parameters: [{$ref: "#/components/parameters/Protocol"}, {$ref: "#/components/parameters/Client"}]
       responses:
         "200":
           description: The book
@@ -487,9 +488,14 @@ components:
     IdempotencyKey:
       name: Idempotency-Key
       in: header
-      description: "A quoted string, kept 24 h per API key and route. Same key and body: same answer."
+      description: "A quoted string, kept 24 h per API key, tenant and route. Same key and body: done once, and the answer is the present state."
       schema: {type: string, maxLength: 255}
       example: '"7c1f0e5e-2b0b-4c55-9b53-3f6f0a8f9a11"'
+    Protocol:
+      name: X-SF-Protocol
+      in: header
+      description: "vt.2: leases of others come filtered, and say so. Without it, every vt.1 field is as it always was."
+      schema: {type: string, enum: [vt.1, vt.2]}
     Job:
       name: X-SF-Job
       in: header
