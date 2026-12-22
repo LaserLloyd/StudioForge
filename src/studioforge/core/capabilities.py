@@ -76,7 +76,7 @@ FEATURE_NOTES: dict[str, str] = {
 #: on instead. **Bump it in the same commit that appends a decision**:
 #: ``tests/unit/test_capabilities_implemented.py`` reads the headings of
 #: ``DECISIONS.md`` and fails until the two agree.
-LATEST_DECISION = 102
+LATEST_DECISION = 104
 
 #: Every decision number this build includes, ``"D1"`` .. ``"D<LATEST_DECISION>"``.
 IMPLEMENTED_DECISIONS: tuple[str, ...] = tuple(f"D{n}" for n in range(1, LATEST_DECISION + 1))
@@ -282,6 +282,7 @@ SERVER_FEATURES: dict[str, str] = {
     "whoami": "D101",
     "usage_per_key": "D102",
     "settings_backup": "D102",
+    "notices": "D104",
 }
 
 

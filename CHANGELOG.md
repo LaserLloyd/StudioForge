@@ -26,6 +26,12 @@ the build implements, and the `build` field on `/health` names the exact commit.
 - **Verify, tags and notes, disk use (D100).** `sfctl models verify|tag|note|disk` and the model's details.
 - **Keys you can replace without breaking a client (D101).** Rotate with an overlap, renew, rename, a notice
   before a key lapses, `GET /api/whoami`, `sfctl keys`, audit filters, a list of locked-out addresses.
+- **Notices (D104).** An inbox on the Status page, `GET /api/notices` and `sfctl notices` for things nobody would
+  otherwise see in time: a model given up on, a drive gone, low disk space, a key about to lapse, a failed
+  check, download or backup. Optionally one webhook.
+- **The Keys page (D101)** tests, renews, rotates and revokes, and lists the secrets the server itself holds with
+  where they live. `studioforge secrets`, `sfctl keys`.
+- **Clean up old engines (D98)** from the panel or with `sfctl engine prune`; it shows first what would go.
 - **Usage per key, model and day; settings backup and restore (D102).** `GET /api/usage`, `sfctl usage`,
   `studioforge backup create|inspect|restore`.
 - **Notices (D104).** A model given up on, a model drive gone or back, a disk nearly full, a key about to
@@ -43,6 +49,10 @@ the build implements, and the `build` field on `/health` names the exact commit.
 - Removing an engine compares tags the way Windows does, so `B100` cannot delete the default `b100` (D98).
 - Engines are no longer given the credentials in the server's environment (D98).
 - A library drive that disappeared emptied the whole model list (D100).
+- Deleting a model whose file had just moved to another library drive reported success and dropped its settings;
+  it is now refused with `409 model_files_moved` (D100).
+- A forced download could delete the old file and then refuse for lack of space (D100).
+- The watchdog's `/health` told a right MCP PIN from a wrong one without a lockout (D101).
 - The audit log's readers stopped at the first rotation, and several changes left no line (D101).
 - Three ways of saving the configuration lost settings (D102).
 - "No GPU" was decided once per process; model logs never rotated; an unload during a load waited for the
