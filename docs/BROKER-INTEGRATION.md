@@ -65,7 +65,8 @@ Observe at once, too, when a load starts outside a lease (`residents`, `busy=Tru
    - before `manager.grant_lease`: `broker.vt1_bars(caller, spec)` gives the barred cards with their case. Named cards: refuse `409 lease_conflict` with `error.studioforge.code` = the case. `devices: "auto"`: add them to `avoid`;
    - an `Idempotency-Key` counts here too: run the acquire inside `service.once(...)`;
    - after every change of the book (grant, release, expiry, the server's own benchmarks): `observe_foreign_lease(lease)` / `foreign_lease_gone(id)`. At start-up, once for each lease in the book that the broker does not know.
-   `force` goes on to `manager.grant_lease` as today: idle pinned models give way. `vt1_bars` does not look at models, so nothing of the broker is in the way; the pin reconciler must not reload a pinned model onto a card that is leased, reserved, set aside or held for a
+   `force` goes on to `manager.grant_lease` as today: idle pinned models give way. `vt1_bars` does not look at models, so nothing of the broker is in the way, with one exception to add: an idle
+   model of a tenant whose `idle_evict_after` is not over (`Broker.model_times`) must refuse as `resident_outranks`, `force` or not; the pin reconciler must not reload a pinned model onto a card that is leased, reserved, set aside or held for a
    returning holder.
 2. `GET`, `PATCH`, `DELETE /api/leases/{id}`, `/touch`: `if api.knows(lease_id)` → `BrokerApi`. Else today's code. `GET /api/leases/{id}` is new for `vt.1` leases, too.
 3. `GET /api/leases` and `/api/status` stay as they are; broker leases are in the book, so they are listed. Pass `lease_base=lambda lease: lease_view(book.get(lease.id), ...)` so that every `vt.1` field is on a broker lease with today's meaning. Run each row of the list through

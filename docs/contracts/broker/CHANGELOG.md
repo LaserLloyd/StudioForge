@@ -1,6 +1,13 @@
 <!-- SPDX-License-Identifier: MIT-0 -->
 # Changes of the `vt.2` contract
 
+## rc3 → rc4 (2026-12-23)
+
+Two sentences in `BROKER.md`; no schema, code or client changed. **Nothing to re-vendor.**
+
+- `force: true` on a `vt.1` acquire does not move a chat model before its own idle time (`idle_evict_after`, 30 min) is over, pinned or not: the owner's decision about chat models has no exception.
+- A holder that left a notice with `?requeue=false` is done; its later plain calls are not refused as `preempted`.
+
 ## rc2 → rc3 (2026-12-23)
 
 Small, after a trial of rc2 with real clients. **In your program:** nothing breaks; re-vendor when convenient. The client sends `X-SF-Protocol: vt.2`.

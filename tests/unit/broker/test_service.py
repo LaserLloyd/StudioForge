@@ -367,6 +367,15 @@ def test_after_a_cut_a_plain_call_of_that_holder_loads_nothing() -> None:
     assert code(rig.api.check_call(ANN)) is None, "a newer lease ends it"
 
 
+def test_a_holder_that_left_for_good_may_call_like_anybody() -> None:
+    """``?requeue=false`` says that the job is done; what comes later is not that job."""
+    rig, lease = cut_rig()
+    left = rig.send(ANN, "DELETE", f"{LEASES}/{lease}", query={"requeue": "false"})
+    assert left.body["released"]["phase"] == "preempted"
+    assert left.body["successor_request"] is None
+    assert code(rig.api.check_call(ANN)) is None
+
+
 def test_no_load_starts_while_a_forced_notice_runs() -> None:
     """(review A12) A load cannot be broken off and would eat the grace."""
     rig, lease = cut_rig()

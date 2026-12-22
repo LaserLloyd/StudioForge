@@ -188,6 +188,18 @@ def test_no_card_is_promised_twice_in_one_round():
     assert [verdicts[f"r{i}"].outcome for i in range(5)] == ["grant", "grant", *["wait"] * 3]
 
 
+def test_who_may_borrow_a_set_aside_card_does_not_collect_it_for_itself():
+    """The first request keeps its mark on the card, though the second could use it for now."""
+    holders = (holder("busy", 1, mode="ask", done_at=5000.0), holder("long", 2, mode="ask"))
+    cards = [card(0), card(1, "busy"), card(2, "long", size=16.0)]
+    first = want("first", Claim(devices=(0, 1)), priority=2)
+    second = want("second", Claim(devices=(0, 2)), at=1.0, spec={"expected_duration_s": 60.0})
+    found = decide(view(cards, first, second, holders=holders))
+    assert found.holds[0].request_id == "first"
+    assert found.verdicts["first"].set_aside == (0,)
+    assert found.verdicts["second"].set_aside == ()
+
+
 def test_among_equal_victims_the_one_with_the_fewest_cards_too_many_goes():
     holders = (holder("wide", 0, 1, 2), holder("narrow", 3))
     cards = [card(i, "wide") for i in range(3)] + [card(3, "narrow")]

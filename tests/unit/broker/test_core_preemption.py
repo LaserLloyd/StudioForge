@@ -320,6 +320,20 @@ def test_the_guard_of_background_work_holds_against_class_2_and_not_against_clas
     assert lease.preemption is not None and lease.preemption.forced
 
 
+def test_a_guard_outlives_a_notice_that_passed_it_and_was_withdrawn():
+    """Found by the random test, seeds 150 and 280: the owner's notice took the guard with it, so
+    the next one to ask could cut a lease that was still guarded."""
+    rig = Rig(1)
+    lease = rig.hold("translator", notice=True)
+    rig.run(150)
+    rig.renew(lease, no_preempt_for_s=600)
+    person = rig.wait("chat-app")
+    assert lease.preemption is not None
+    rig.broker.cancel(as_tenant("chat-app"), person.id)
+    requested = rig.wait("video-pipeline")
+    assert lease.preemption is None and rig.codes(requested) == {"guarded"}
+
+
 def test_a_checkpoint_that_was_overtaken_is_ignored():
     """It left the client before the guard was set, and arrives after it."""
     rig = Rig(1)

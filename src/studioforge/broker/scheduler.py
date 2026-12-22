@@ -224,6 +224,9 @@ class Model:
     drain_until: float | None = None
     unloading: bool = False
     commit_gib: float = 0.0
+    #: Its tenant's own idle time (``idle_evict_after``) runs until then, pinned or not. Before that
+    #: only a strictly better class moves it, ``force`` included.
+    own_time_until: float | None = None
     gib: Mapping[int, float] = field(default_factory=dict)
     outranks: bool = False
     window: frozenset[str] | None = None
@@ -650,7 +653,9 @@ def reach_model(view: View, want: Want, model: Model) -> Occupant:
 
     if model.unloading:
         return found(Step.LEAVING, "memory_not_free")
-    if _forces(want) and not model.busy and not model.present:
+    its_own_time = model.own_time_until is not None and view.now < model.own_time_until
+    kept = its_own_time and not strictly_better(want, model)
+    if _forces(want) and not (model.busy or model.present or kept):
         return found(Step.IDLE_MODEL, "memory_not_free", on_demand=True)
     outranked = strictly_better(want, model) and not model.pinned
     if view.now < model.stay_until and class_against(want, model) > INTERACTIVE:
@@ -735,16 +740,29 @@ def reach_card(
         return _never(card, Block("probe_unhealthy", (d,)))
     barred = bar(view, want, card, holds)
     if barred is None:
-        return _reach_free_to_ask(view, want, card, turn, known)
-    if barred.code == "reacquire_hold":
-        # Whoever collects cards may still count on this one: it is a matter of minutes.
-        return Reach(card, Step.HELD, block=barred)
-    hold = holds.get(d)
-    if barred.code == "set_aside" and hold is not None and _ends_in_time(view, want, hold):
         found = _reach_free_to_ask(view, want, card, turn, known)
-        if found.step == Step.FREE:
-            return found  # borrowing is fine; making somebody leave for it is not
-    return _never(card, barred)
+    elif barred.code == "reacquire_hold":
+        # Whoever collects cards may still count on this one: it is a matter of minutes.
+        found = Reach(card, Step.HELD, block=barred)
+    else:
+        return _never(card, barred)
+    hold = _hold_against(want, d, holds)
+    if hold is not None and found.step != Step.FREE:
+        # It may borrow a card that is set aside, but neither make somebody leave for it nor
+        # collect it for itself.
+        return _never(card, _spoken_for(d, hold))
+    return found
+
+
+def _hold_against(want: Want, device: int, holds: Mapping[int, Hold]) -> Hold | None:
+    hold = holds.get(device)
+    return hold if hold is not None and hold.request_id != want.id else None
+
+
+def _spoken_for(device: int, hold: Hold) -> Block:
+    if hold.kind == "set_aside":
+        return Block("set_aside", (device,), hold.tenant, hold.priority, hold.starts_at)
+    return Block("ahead_in_queue", (device,), hold.tenant, hold.priority)
 
 
 def bar(view: View, want: Want, card: CardView, holds: Mapping[int, Hold]) -> Block | None:
@@ -760,14 +778,13 @@ def bar(view: View, want: Want, card: CardView, holds: Mapping[int, Hold]) -> Bl
     for pause in view.pauses:
         if pause.covers(want.tenant, d):
             return Block("tenant_paused", (d,), want.tenant, until=pause.until)
+    # Before everything that is only a matter of time: this round may have given it out already.
+    hold = _hold_against(want, d, holds)
+    if hold is not None and not _ends_in_time(view, want, hold):
+        return _spoken_for(d, hold)
     best = want.outranks or want.priority == INTERACTIVE
     if card.kept_until is not None and d not in want.kept and not best:
         return Block("reacquire_hold", (d,), until=card.kept_until)
-    hold = holds.get(d)
-    if hold is not None and hold.request_id != want.id:
-        if hold.kind == "set_aside":
-            return Block("set_aside", (d,), hold.tenant, hold.priority, hold.starts_at)
-        return Block("ahead_in_queue", (d,), hold.tenant, hold.priority)
     known_use = d in view.occupancy.occupied or d in view.occupancy.unreleased
     if known_use and not _old_ways(view, want) and view.occupancy.blocks(d, want.spec.pids):
         return Block("occupied", (d,))
@@ -1040,11 +1057,8 @@ class _Sweep:
             if d in want.kept and d in self.bars_seen:
                 continue
             self.bars_seen.add(d)
-            holds = self._holds_against(want)
-            found = bar(self.view, want, self.view.cards[d], holds)
-            hold = holds.get(d)
-            borrows = hold is not None and _ends_in_time(self.view, want, hold)
-            if found is not None and not (found.code == "set_aside" and borrows):
+            found = bar(self.view, want, self.view.cards[d], self._holds_against(want))
+            if found is not None:
                 self.bars[d] = found
 
     # -- one request -------------------------------------------------------------------
@@ -1340,6 +1354,8 @@ class _Sweep:
         starts_at: float | None = None,
     ) -> None:
         for d in cards:
+            if kind != "granted" and _hold_against(want, d, self.holds) is not None:
+                continue  # it could borrow this card now, not collect it: it is set aside already
             self.holds[d] = Hold(want.id, want.tenant, want.priority, kind, starts_at)
 
     def _drop_holds(self, want: Want) -> None:
