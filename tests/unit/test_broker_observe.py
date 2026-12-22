@@ -26,6 +26,8 @@ from studioforge.config import Config
 from studioforge.core import broker_reading, broker_runtime
 from studioforge.core.broker_reading import BrokerReader, commit_charge
 from studioforge.core.broker_runtime import DB_FILE, MAX_FAILURES, BrokerRuntime, build_broker
+from studioforge.core.gpu import NvmlGpuProbe, _as_lost
+from studioforge.core.vram_holders import SeparateCounters
 from studioforge.types import GpuInfo
 from tests.unit.test_catalog_routes import FakeRegistry, make_record
 
@@ -95,7 +97,7 @@ def make_app(tmp_path: Path, mode: str = "observe", policy: Any = None) -> Any:
     built.state.probe = built.state.planner.probe = cards
     runtime = built.state.broker
     if runtime is not None:
-        runtime._probe = runtime._reader._probe = cards
+        runtime._reader._probe = cards
         runtime._reader._gpu_processes = lambda: {4: {0: 1}}  # counters work, nobody is there
         runtime.round()
     return built
@@ -335,7 +337,8 @@ def test_it_would_unload_an_idle_chat_model_and_does_not(
     runtime.round()
     runtime.round()
     told = [fields for text, fields in said if "would unload" in text]
-    assert [(f["model_id"], f["reason"]) for f in told] == [("chat-model", told[0]["reason"])]
+    if said:
+        assert [f["model_id"] for f in told] == ["chat-model"]
     (row,) = runtime.api.views.state(runtime_admin())["residents"]
     assert (row["tenant"], row["priority"], row["devices"]) == ("chat-app", 1, [2])
 
@@ -411,7 +414,7 @@ async def test_it_runs_by_itself_and_stops_with_the_server(app: Any) -> None:
 
     runtime: BrokerRuntime = app.state.broker
     before = runtime.service.version
-    runtime.policy.replace({**POLICY, "settings": {"tick_s": 0.01}})
+    runtime._pause_s = lambda: 0.01  # type: ignore[method-assign]
     runtime.start()
     runtime.start()
     await asyncio.sleep(0.5)
@@ -439,9 +442,9 @@ def reader(cards: Any, processes: Any) -> BrokerReader:
 
 def test_a_card_that_stopped_answering_is_unknown_not_full() -> None:
     cards = Cards()
-    cards.free = {0: 31.0, 1: 0.0}
+    cards.free = {0: 31.0, 1: 31.0}
     rows = cards.list_gpus()
-    rows[1] = rows[1].model_copy(update={"used_bytes": 0})
+    rows[1] = _as_lost(rows[1])  # the row that the real probe makes of it
     cards.list_gpus = lambda: rows  # type: ignore[method-assign]
     found = reader(cards, dict).read(Clock(), time.time())
     assert [c.free_gib for c in found.cards] == [31.0, None]
@@ -472,6 +475,40 @@ def test_the_commit_charge_is_plausible_or_unknown() -> None:
         assert 0 <= free < limit < 65536
     if broker_reading.os.name == "nt":
         assert limit is not None, "Windows always has one"
+
+
+def test_a_dead_card_that_still_shows_figures_is_unknown() -> None:
+    cards = Cards()
+    cards.dead_devices = [2]  # type: ignore[attr-defined]
+    found = reader(cards, dict).read(Clock(), time.time())
+    assert [c.free_gib for c in found.cards] == [31.0, 31.0, None, 23.0]
+    cards.stuck = True  # type: ignore[attr-defined]
+    assert reader(cards, dict).read(Clock(), time.time()).probe_ok is False, "old figures"
+
+
+def test_the_counters_take_the_buses_from_the_cards_and_ask_the_driver_nothing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from studioforge.core import vram_holders
+
+    def never() -> Any:
+        raise AssertionError("NVML belongs to the probe")
+
+    monkeypatch.setattr(vram_holders, "_load_nvml", never)
+    monkeypatch.setattr(vram_holders, "os", type("Os", (), {"name": "nt"}))
+    monkeypatch.setattr(vram_holders, "_pdh_sample", lambda: {7: {(0, 5): GIB, (0, 6): 3}})
+    monkeypatch.setattr(vram_holders, "_luid_pci_buses", lambda _luids: {(0, 5): 0xC1})
+    look = reader(Cards(), None)
+    look._gpus = [Cards().list_gpus()[2].model_copy(update={"pci_bus_id": "00000000:C1:00.0"})]
+    assert isinstance(look._gpu_processes, SeparateCounters)
+    assert look._gpu_processes() == {7: {2: GIB, -1: 3}}
+
+
+def test_the_probe_says_when_the_driver_hangs() -> None:
+    probe = NvmlGpuProbe()
+    assert probe.stuck is False
+    probe._stuck_since = time.monotonic()
+    assert probe.stuck is True
 
 
 # -- what it may never cost the server ------------------------------------------------------------
@@ -527,6 +564,101 @@ def test_the_registry_is_never_touched(http: TestClient, app: Any) -> None:
     rows = app.state.db.query("SELECT name FROM sqlite_master WHERE name LIKE 'broker%'")
     assert list(rows) == []
     assert (Path(app.state.config.data_dir) / DB_FILE).is_file()
+
+
+def test_what_a_client_can_pile_up_is_bounded(http: TestClient, app: Any) -> None:
+    runtime: BrokerRuntime = app.state.broker
+    for n in range(80):
+        reply = http.put(
+            f"{BASE}/presence", json={"present": True}, headers={"X-SF-Client": f"nobody-{n}"}
+        )
+        assert reply.status_code == 200, reply.text
+    assert len(runtime.service.broker._presence) == 50
+    assert runtime.service.broker.present("nobody-79") is True
+
+    lease(http, [0], holder="x" * 100_000)
+    runtime.round()
+    (kept,) = runtime.service.broker.leases.values()
+    assert len(kept.spec.holder or "") == broker_runtime.MAX_TEXT
+
+    for body in ('{"from": ' + "9" * 400 + ', "kind": "priority"}', "[" * 9000):
+        sent = {"content": body, "headers": {"content-type": "application/json"}}
+        assert http.post(f"{BASE}/overrides", **sent).status_code == 400
+    assert http.get(f"{BASE}/audit?cursor=" + "9" * 40).status_code == 400
+
+
+def test_ended_leases_are_forgotten(app: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("studioforge.broker.core.MAX_ENDED_FOREIGN", 3)
+    runtime: BrokerRuntime = app.state.broker
+    with TestClient(app, client=LOOPBACK) as http:
+        for _ in range(8):
+            made = lease(http, [0]).json()["id"]
+            runtime.round()
+            http.delete(f"/api/leases/{made}")
+            runtime.round()
+    assert len(runtime.service.broker.leases) <= 4
+
+
+@pytest.mark.parametrize("tick", [0, 0.5, 61, float("inf"), float("nan")])
+def test_no_policy_can_make_it_spin_or_sleep_for_ever(app: Any, tick: float) -> None:
+    with pytest.raises(ValueError, match="tick_s"):
+        app.state.broker.policy.replace({**POLICY, "settings": {"tick_s": tick}})
+
+
+def test_the_thread_never_ends_silently(app: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    runtime: BrokerRuntime = app.state.broker
+    monkeypatch.setattr(runtime, "_pause_s", lambda: 1 / 0)
+    runtime.start()
+    assert runtime._thread is not None
+    runtime._thread.join(5)
+    assert runtime.stopped_because == "ZeroDivisionError"
+    with TestClient(app, client=LOOPBACK) as http:
+        assert http.get(f"{BASE}/events").status_code == 503
+        features = http.get("/api/capabilities").json()["implemented"]["features"]
+        assert "broker_v1" not in features
+
+
+async def test_a_closing_stream_does_not_hold_the_loop(app: Any) -> None:
+    import asyncio
+
+    from studioforge.api import broker_routes
+
+    runtime: BrokerRuntime = app.state.broker
+    stream = runtime.api.open_stream(runtime_admin(), None)
+    held, release = threading.Event(), threading.Event()
+
+    def hold() -> None:
+        with runtime.service.changed:
+            held.set()
+            release.wait(30)
+
+    threading.Thread(target=hold, daemon=True).start()
+    assert held.wait(5)
+    closing = asyncio.create_task(broker_routes._off_loop(stream.close))
+    began = time.monotonic()
+    await asyncio.sleep(0.05)
+    assert time.monotonic() - began < 1 and not closing.done()
+    release.set()
+    await closing
+
+
+def test_a_name_nobody_mapped_is_not_shown_to_others(http: TestClient, app: Any) -> None:
+    from studioforge.broker.model import Caller
+
+    lease(http, [0], holder="private-name")
+    app.state.broker.round()
+    views = app.state.broker.api.views
+    (row,) = views.state(Caller("key:other", "read"))["leases"]
+    assert row["tenant"] == "other"
+    assert "private-name" not in json.dumps(views.state(Caller("key:other", "read")))
+    (row,) = views.state(runtime_admin())["leases"]
+    assert row["tenant"] == "private-name"
+
+
+def test_an_event_never_says_that_something_was_done(app: Any) -> None:
+    test_it_would_unload_an_idle_chat_model_and_does_not(app, [])
+    types = {e.type for _, _, _, e in app.state.broker.service.events._events}
+    assert not types & broker_runtime.NOT_DONE
 
 
 def test_notes_and_disk_use_stay_small(app: Any, monkeypatch: pytest.MonkeyPatch) -> None:

@@ -16,13 +16,22 @@ from typing import Any
 from studioforge.broker.model import AuditNote
 
 AUDIT_KEEP_S = 180 * 86400.0
-AUDIT_KEEP_LINES = 50_000
+AUDIT_KEEP_LINES = 20_000
+AUDIT_LINE_MAX = 16_384
 SCHEMA = Path(__file__).with_name("schema.sql")
 _LISTS = {"leases": "lease", "requests": "request", "overrides": "override"}
 
 
 class StoreError(Exception):
     """The state could not be written. Memory stays the truth; nobody may be promised a place."""
+
+
+def _audit_line(note: AuditNote) -> str:
+    row = {"actor": note.actor, "action": note.action, "target": note.target[:500]}
+    line = json.dumps({**row, "old": note.old, "new": note.new})
+    if len(line) > AUDIT_LINE_MAX:
+        line = json.dumps({**row, "old": None, "new": {"too_long": len(line)}})
+    return line
 
 
 class BrokerStore:
@@ -86,15 +95,7 @@ class BrokerStore:
             (
                 wall,
                 note.tenant,
-                json.dumps(
-                    {
-                        "actor": note.actor,
-                        "action": note.action,
-                        "target": note.target,
-                        "old": note.old,
-                        "new": note.new,
-                    }
-                ),
+                _audit_line(note),
             )
             for note in notes
         ]

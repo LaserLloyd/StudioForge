@@ -156,6 +156,10 @@ class Limits:
                     raise ValueError(f"settings.{name} must be a number")
             elif isinstance(value, bool) or not isinstance(value, int | float) or not value >= 0:
                 raise ValueError(f"settings.{name} must be a number, 0 or more")
+            elif value > 1e9:
+                raise ValueError(f"settings.{name} must be at most 1e9")
+            elif name == "tick_s" and not 1 <= value <= 60:
+                raise ValueError("settings.tick_s must be 1 to 60")
             values[name] = value
         return cls(**values)
 

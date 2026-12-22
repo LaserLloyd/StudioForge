@@ -154,6 +154,8 @@ class BrokerApi:
                 return self._route(call)
         except BrokerRefusal as refusal:
             return self._refused(call, refusal)
+        except (OverflowError, RecursionError):  # numbers and nesting beyond all reason
+            return self._refused(call, wire.wrong("body", "has a value out of range"))
 
     def _refused(self, call: Call, refusal: BrokerRefusal) -> Reply:
         notice = refusal.details.get("preemption")
@@ -483,6 +485,7 @@ class BrokerApi:
         if not call.caller.is_admin:
             for row in rows:
                 row.pop("callback_hosts", None)
+                row.pop("labels", None)
         return Reply(200, {"tenants": rows, "count": len(rows)})
 
     def _patch_tenant(self, call: Call, name: str) -> Reply:

@@ -8,6 +8,7 @@ probe, performance counters and supervisor. It only looks. Anything it cannot re
 
 from __future__ import annotations
 
+import contextlib
 import ctypes
 import os
 import shutil
@@ -20,6 +21,7 @@ import psutil
 
 from studioforge.broker.model import Card, Clock, Process, Reading, Resident
 from studioforge.core.leases import card_class_key
+from studioforge.core.vram_holders import SeparateCounters
 from studioforge.logging import get_logger
 
 log = get_logger(__name__)
@@ -56,7 +58,7 @@ class BrokerReader:
         whose: Callable[[Any], tuple[str | None, int]],
         data_dir: Path,
         models_dir: Callable[[], Path | None],
-        gpu_processes: Callable[[], Mapping[int, Mapping[int, int]]],
+        gpu_processes: Callable[[], Mapping[int, Mapping[int, int]]] | None = None,
     ) -> None:
         self._probe = probe
         self._instances = instances
@@ -64,8 +66,9 @@ class BrokerReader:
         self._whose = whose
         self._data_dir = data_dir
         self._models_dir = models_dir
-        self._gpu_processes = gpu_processes
+        self._gpu_processes = gpu_processes or SeparateCounters(self.buses)
         self._known: dict[int, _Known] = {}
+        self._gpus: list[Any] = []
 
     def read(self, clock: Clock, wall: float) -> Reading:
         cards, probe_ok = self._cards()
@@ -87,19 +90,35 @@ class BrokerReader:
             process_commit_gib=self._commit(int(i.pid) for i in instances if i.pid),
         )
 
+    def uuids(self) -> dict[int, str | None]:
+        """Of the cards as last read."""
+        return {int(g.index): getattr(g, "uuid", None) for g in self._gpus}
+
+    def buses(self) -> dict[int, int]:
+        """``{PCI bus: card}`` of the cards as last read."""
+        out: dict[int, int] = {}
+        for gpu in self._gpus:
+            parts = str(getattr(gpu, "pci_bus_id", None) or "").split(":")
+            with contextlib.suppress(ValueError, IndexError):  # "00000000:C1:00.0"
+                out.setdefault(int(parts[-2], 16), int(gpu.index))
+        return out
+
     def _cards(self) -> tuple[tuple[Card, ...], bool]:
         try:
-            gpus = list(self._probe.list_gpus())
+            gpus = self._gpus = list(self._probe.list_gpus())
+            if getattr(self._probe, "stuck", False):
+                return (), False  # the driver hangs; these are old figures
+            dead = set(getattr(self._probe, "dead_devices", None) or ())
         except Exception as exc:  # noqa: BLE001 - a sick probe is a fact to report, not a crash
             log.debug("broker reading: the GPU probe failed", error=type(exc).__name__)
             return (), False
         cards = []
         for gpu in gpus:
             total = int(gpu.total_bytes)
-            free, used = int(gpu.free_bytes), int(getattr(gpu, "used_bytes", 0) or 0)
-            # A card that stopped answering keeps its row with nothing in it (D99). No working
-            # card has neither free nor used memory.
-            lost = total > 0 and free == 0 and used == 0
+            free = int(gpu.free_bytes)
+            # A card that stopped answering keeps its row, with nothing free (D99). A working
+            # one always has some bytes left, however full it is.
+            lost = int(gpu.index) in dead or free <= 0
             cards.append(
                 Card(
                     int(gpu.index),

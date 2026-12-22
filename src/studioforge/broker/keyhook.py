@@ -80,10 +80,14 @@ class KeyPolicyHook:
         return new
 
     def key_rotated(self, old_id: str, new_id: str) -> None:
+        """A new secret for the same id (this server's rotation) moves nothing."""
+        if old_id == new_id:
+            return
         self._policy.key_rotated(old_id, new_id)
         self._changed("broker", f"keys/{new_id}", {"continues": None}, {"continues": old_id})
 
     def key_revoked(self, key_id: str) -> None:
+        """Revoked for good, and perhaps told before. Not called for a key that only expired."""
         old = self._policy.key_document(key_id)
         self._policy.key_revoked(key_id)
         if old is not None:

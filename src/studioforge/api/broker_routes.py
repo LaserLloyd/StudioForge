@@ -17,6 +17,7 @@ import time
 from collections.abc import AsyncIterator, Callable
 from typing import Any
 
+import anyio
 import anyio.to_thread
 from fastapi import APIRouter, Request, Response
 from fastapi.responses import StreamingResponse
@@ -29,7 +30,8 @@ from studioforge.broker.wire import read_prefer
 
 router = APIRouter()
 _TAILNET = ipaddress.ip_network("100.64.0.0/10")
-_MAX_BODY = 256 * 1024
+_MAX_BODY = 16 * 1024
+_MAX_POLICY = 256 * 1024  # an admin's; everything else is small, and some of it is kept
 _COMMENT_EVERY_S = 15.0
 _POLL_EVERY_S = 0.25
 _THREADS = 4
@@ -72,15 +74,20 @@ def _send(reply: Reply) -> Response:
     return Response(content, reply.status, reply.headers, reply.content_type)
 
 
-async def _body(request: Request) -> Any:
+def _stopped() -> Response:
+    refusal = BrokerRefusal("broker_not_ready", "The broker has stopped; see the log.")
+    return _send(Reply(503, problem(refusal), {"Retry-After": "60"}, PROBLEM))
+
+
+async def _body(request: Request, most: int = _MAX_BODY) -> Any:
     raw = await request.body()
     if not raw:
         return None
-    if len(raw) > _MAX_BODY:
+    if len(raw) > most:
         raise BrokerRefusal("invalid_request_error", "The body is too large.")
     try:
         return json.loads(raw)
-    except ValueError:
+    except (ValueError, RecursionError):
         raise BrokerRefusal("invalid_request_error", "The body is not JSON.") from None
 
 
@@ -105,6 +112,8 @@ async def acquire_beside(request: Request, runtime: Any) -> Response | Callable[
 async def events(request: Request) -> Response:
     """Server-sent events. The stream is polled once a second and never blocks a thread."""
     runtime = request.app.state.broker
+    if runtime.stopped_because is not None:
+        return _stopped()
     call = Call("GET", f"{BASE}/state", broker_caller(request), network=network_of(request))
     allowed = await _off_loop(runtime.api.handle, call)
     if allowed.status != 200:  # the same rules on where from and what in the URL
@@ -118,7 +127,7 @@ async def events(request: Request) -> Response:
     async def frames() -> AsyncIterator[str]:
         try:
             quiet_since = time.monotonic()
-            while not await request.is_disconnected():
+            while runtime.stopped_because is None and not await request.is_disconnected():
                 found = await _off_loop(stream.take)
                 for frame in found:
                     yield frame
@@ -129,7 +138,9 @@ async def events(request: Request) -> Response:
                     yield ": keep\n\n"
                 await asyncio.sleep(1.0)
         finally:
-            stream.close()
+            # It waits for the broker's lock: off the loop, also when this task is cancelled.
+            with anyio.CancelScope(shield=True):
+                await _off_loop(stream.close)
 
     return StreamingResponse(frames(), media_type="text/event-stream")
 
@@ -142,16 +153,16 @@ async def events(request: Request) -> Response:
 async def broker_route(rest: str, request: Request) -> Response:
     runtime = request.app.state.broker
     if runtime.stopped_because is not None:
-        refusal = BrokerRefusal("broker_not_ready", "The broker has stopped; see the log.")
-        return _send(Reply(503, problem(refusal), {"Retry-After": "60"}, PROBLEM))
+        return _stopped()
+    caller = broker_caller(request)
     try:
-        body = await _body(request)
+        body = await _body(request, _MAX_POLICY if caller.is_admin else _MAX_BODY)
     except BrokerRefusal as refusal:
         return _send(Reply(400, problem(refusal), {}, PROBLEM))
     call = Call(
         request.method,
         request.url.path,
-        broker_caller(request),
+        caller,
         dict(request.query_params),
         {name.lower(): value for name, value in request.headers.items()},
         body,

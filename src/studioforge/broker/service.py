@@ -68,8 +68,11 @@ class BrokerService:
         store: BrokerStore | None = None,
         *,
         new_id: Callable[[str], str] | None = None,
+        unsaid: frozenset[str] = frozenset(),
     ) -> None:
+        """``unsaid``: event types not to publish (a broker that only observes does nothing)."""
         self.policy = policy
+        self._unsaid = unsaid
         self._hands = hands
         self._store = store
         self._lock = threading.RLock()
@@ -251,7 +254,7 @@ class BrokerService:
                 self._store.add_audit(audit, self.clock.wall())
             except StoreError as exc:
                 log.error("%d audit lines could not be saved (%s)", len(audit), exc)
-        notes = self.broker.take_events()
+        notes = [n for n in self.broker.take_events() if n.type not in self._unsaid]
         fresh = [(self.events.append(note, self.clock.wall()), note.tenant) for note in notes]
         self._save()
         self.version += 1

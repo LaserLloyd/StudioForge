@@ -4,7 +4,7 @@
 Priorities, a queue and polite preemption for the GPUs of one machine. This page is **normative**: MUST, SHOULD
 and MAY are used as in RFC 2119. It extends [`TENANTS.md`](TENANTS.md) (`vt.1`) and changes nothing in it.
 
-Status: **contract release candidate `vt2-contract-rc4`** ([changes](contracts/broker/CHANGELOG.md)). The contract, the client and the broker core exist; the
+Status: **contract release candidate `vt2-contract-rc5`** ([changes](contracts/broker/CHANGELOG.md)). The contract, the client and the broker core exist; the
 server runs it with `broker.mode: observe` (it watches and decides nothing, D110). `enforce` is not in a build yet; section 1 says how a client can tell.
 
 | File | What |
@@ -349,7 +349,7 @@ not restore models onto them.
 
 | Name | Default | |
 | --- | --- | --- |
-| `tick_s` | 5 | Scheduler and measurement interval |
+| `tick_s` | 5 | Scheduler and measurement interval, 1 to 60 |
 | `claim_s` | 60 | To claim a grant |
 | `request_keepalive_s` | 900 | A ticket nobody asks about |
 | `aged_after_s` / `reserved_after_s` | 14400 / 43200 | Aging |

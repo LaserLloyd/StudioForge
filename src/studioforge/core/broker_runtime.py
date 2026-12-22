@@ -4,8 +4,9 @@
 It measures, shows (``/api/broker/v1``) and writes down **what it would do**. It decides nothing: no
 lease, load or unload goes through it, and whatever goes wrong in here stays in here:
 
-* It measures on a thread of its own, with a probe and counters of its own, so a driver call that
-  hangs takes no lock and no worker thread from a request.
+* It measures on a thread of its own, with counters of its own. The cards it asks through the
+  server's probe, the only one that may talk to the driver: should that call hang, everybody else
+  gets the last figures after a short wait (D99), and no worker thread is taken from a request.
 * It keeps its state in a file of its own, ``broker.sqlite3``; it never opens the registry.
 * The one entrance from the live server (:meth:`BrokerRuntime.note_acquire`) puts a note in a short
   list and returns. It waits for nothing and never raises.
@@ -46,9 +47,7 @@ from studioforge.broker.store import BrokerStore
 from studioforge.broker.wire import read_acquire
 from studioforge.core.attribution import client_label
 from studioforge.core.broker_reading import BrokerReader
-from studioforge.core.gpu import separate_probe
-from studioforge.core.leases import gpu_uuid_map, lease_view
-from studioforge.core.vram_holders import SeparateCounters
+from studioforge.core.leases import lease_view
 from studioforge.logging import get_logger
 
 log = get_logger(__name__)
@@ -58,8 +57,18 @@ MAX_FAILURES = 5
 SUMMARY_EVERY_S = 3600.0
 #: The broker's own database, next to the registry. Delete it and it starts afresh.
 DB_FILE = "broker.sqlite3"
+#: Events that say that something was done. Nothing is done in ``observe`` mode.
+NOT_DONE = frozenset(
+    {
+        *("resident.evict_notice", "resident.evicted"),
+        *("lease.preempt_notice", "lease.preempted", "lease.grown"),
+    }
+)
 #: Answered acquires waiting to be compared; the oldest are dropped.
 MAX_NOTES = 200
+#: What is kept of the names a lease holder sends.
+MAX_TEXT = 200
+MAX_MODELS = 50
 #: How long the end of the server waits for a round to finish.
 STOP_WAIT_S = 3.0
 
@@ -76,12 +85,13 @@ class _Watcher:
 
     def act(self, effect: Effect) -> None:
         kind = type(effect).__name__
-        self._seen[f"would:{kind}"] += 1
         if isinstance(effect, UnloadResident):
             key = (effect.resident_id, effect.reason)
             if key in self._told:
                 return
             self._told.add(key)
+        self._seen[f"would:{kind}"] += 1
+        if isinstance(effect, UnloadResident):
             log.info(
                 "broker observe: would unload an idle model",
                 model_id=effect.resident_id,
@@ -139,7 +149,9 @@ class BrokerRuntime:
         store = BrokerStore(self._db)
         store.create()
         self.policy = _load_policy(store, config.broker.policy_file)
-        self.service = BrokerService(self.policy, lambda at: Clock(start=at), self._watcher, store)
+        self.service = BrokerService(
+            self.policy, lambda at: Clock(start=at), self._watcher, store, unsaid=NOT_DONE
+        )
         self.api = BrokerApi(
             self.service,
             mode=self.mode,
@@ -147,16 +159,13 @@ class BrokerRuntime:
             lease_base=self._lease_base,
             version=state.version,
         )
-        self._probe = separate_probe(config, state.probe)
-        self._uuids: dict[int, str | None] = {}
         self._reader = reader or BrokerReader(
-            self._probe,
+            state.probe,
             state.supervisor.list,
             self._book.all,
             whose=self._whose,
             data_dir=config.data_dir,
             models_dir=lambda: config.models.dir,
-            gpu_processes=SeparateCounters(),
         )
         self._failures = 0
         self.stopped_because: str | None = None
@@ -193,19 +202,25 @@ class BrokerRuntime:
             self._db.close()
 
     def _run(self) -> None:
-        while not self._ending and self.stopped_because is None:
-            self.round()
-            next_at = time.monotonic() + self.policy.limits.tick_s
-            while not self._ending and (left := next_at - time.monotonic()) > 0:
-                self._wake.wait(left)
-                self._wake.clear()
-                self.compare_noted()
+        try:
+            while not self._ending and self.stopped_because is None:
+                self.round()
+                next_at = time.monotonic() + self._pause_s()
+                while not self._ending and (left := next_at - time.monotonic()) > 0:
+                    self._wake.wait(left)
+                    self._wake.clear()
+                    self.compare_noted()
+        except Exception as exc:  # noqa: BLE001 - a silent end would look like a quiet machine
+            self.stopped_because = type(exc).__name__
+            log.error("broker observe: stopped; the server goes on", error=type(exc).__name__)
+
+    def _pause_s(self) -> float:
+        return self.policy.limits.tick_s
 
     def round(self) -> None:
         """Look once. A failure is logged and counted; it never leaves this method."""
         try:
             wall = time.time()
-            self._uuids = gpu_uuid_map(self._probe)
             reading = self._reader.read(self.service.clock, wall)
             used = {r.id: r.last_used_at for r in reading.residents}
             changed = {i for i, at in self._last_used.items() if abs(used.get(i, -1.0) - at) > 1.0}
@@ -260,9 +275,10 @@ class BrokerRuntime:
             return self.service.clock.now() - max(0.0, wall - stamp)
 
         actor = lease.holder_key or "local"
-        caller = Caller(actor, label=lease.holder_label or lease.holder)
+        holder = str(lease.holder)[:MAX_TEXT]
+        caller = Caller(actor, label=str(lease.holder_label or holder)[:MAX_TEXT])
         self.service.note_label(caller)
-        tenant, matched_by = self.policy.match(caller, lease.holder)
+        tenant, matched_by = self.policy.match(caller, holder)
         return Lease(
             id=lease.id,
             # No vacate_url: in observe mode the broker must not even think of asking.
@@ -270,8 +286,8 @@ class BrokerRuntime:
                 priority=lease.priority,
                 ttl_s=lease.idle_ttl_s,
                 vt2=False,
-                holder=lease.holder,
-                model_ids=tuple(lease.model_ids),
+                holder=holder,
+                model_ids=tuple(str(m)[:MAX_TEXT] for m in lease.model_ids[:MAX_MODELS]),
             ),
             actor=actor,
             tenant=tenant,
@@ -282,7 +298,7 @@ class BrokerRuntime:
             created_at=at(lease.created_at),
             renewed_at=at(lease.last_activity_at),
             requested_at=at(lease.created_at),
-            owner_label=lease.holder_label,
+            owner_label=str(lease.holder_label)[:MAX_TEXT] if lease.holder_label else None,
             matched_by=matched_by,
         )
 
@@ -290,7 +306,7 @@ class BrokerRuntime:
         found = self._book.get(lease.id)
         if found is None:
             return {}
-        return lease_view(found, gpu_uuids=self._uuids)
+        return lease_view(found, gpu_uuids=self._reader.uuids())
 
     def _whose(self, instance: Any) -> tuple[str | None, int]:
         """The tenant a loaded model counts as, by the label of whoever loaded or uses it."""

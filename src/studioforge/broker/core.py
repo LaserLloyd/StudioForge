@@ -84,6 +84,10 @@ RETRY_AFTER_S = 5.0
 QUEUE_RETRY_AFTER_S = 30.0
 #: Standing overrides of everybody together: far more than anyone needs, and a bound on the state.
 MAX_OVERRIDES = 200
+#: Tenants that no policy describes: how many may have a presence.
+MAX_GUESSED = 50
+#: Ended leases of the ``vt.1`` book that are remembered.
+MAX_ENDED_FOREIGN = 200
 #: Reasons of the scheduler as the cases of ``lease_conflict`` (``errors.json``), first ones first.
 VT1_CASES = {
     "reserved": "reserved",
@@ -554,6 +558,9 @@ class Broker:
         now = self._begin()
         tenant = self._policy.identify(caller)
         known = self._presence.get(tenant)
+        guessed = [t for t in self._presence if not self._policy.has_row(t)]
+        if known is None and not self._policy.has_row(tenant) and len(guessed) >= MAX_GUESSED:
+            del self._presence[guessed[0]]  # the oldest
         if present:
             self._presence[tenant] = _Presence(now, ttl_s)
         elif known is None:
@@ -1818,6 +1825,9 @@ class Broker:
                 and now - lease.ended_at > self._limits.ended_lease_keep_s
             ):
                 del self.leases[lease.id]
+        over = [x for x in self.leases.values() if x.foreign and x.ended_at is not None]
+        for lease in sorted(over, key=lambda x: x.ended_at or 0.0)[:-MAX_ENDED_FOREIGN]:
+            del self.leases[lease.id]
         waiting = {r.id for r in self._waiting()}
         self._possible = {i: ok for i, ok in self._possible.items() if i in waiting}
         for request in list(self.requests.values()):

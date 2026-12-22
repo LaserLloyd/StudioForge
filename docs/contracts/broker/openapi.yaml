@@ -2,7 +2,7 @@
 openapi: 3.1.0
 info:
   title: StudioForge broker (vt.2)
-  version: "1.0.0-rc4"
+  version: "1.0.0-rc5"
   summary: Priorities, a queue and polite preemption for the GPUs of one machine.
   description: >-
     The normative text is docs/BROKER.md. Leases stay at /api/leases; everything new is under /api/broker/v1.

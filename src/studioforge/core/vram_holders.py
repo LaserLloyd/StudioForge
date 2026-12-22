@@ -39,7 +39,7 @@ import ctypes
 import os
 import threading
 import time
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -880,11 +880,13 @@ def pdh_process_gpu_bytes(*, ttl_s: float = PDH_CACHE_TTL_S) -> dict[int, dict[i
 class SeparateCounters:
     """:func:`pdh_process_gpu_bytes` without the shared caches and their locks (D110).
 
-    For one background thread: a counter or driver call that hangs there holds up
-    nobody else. Raises what the counters raise.
+    For one background thread: a counter that hangs there holds up nobody else. It
+    makes no NVML call of its own (NVML is one session per process, which the probe
+    owns): ``buses`` says which PCI bus each card is on. Raises what the counters raise.
     """
 
-    def __init__(self) -> None:
+    def __init__(self, buses: Callable[[], dict[int, int]]) -> None:
+        self._buses = buses
         self._map: dict[LuidKey, int] = {}
         self._tried: set[LuidKey] = set()
         self._mapped_at = 0.0
@@ -899,7 +901,7 @@ class SeparateCounters:
             self._tried |= luids
             self._mapped_at = now
             buses = _luid_pci_buses(self._tried)
-            by_bus = _nvml_bus_to_index() if buses else {}
+            by_bus = self._buses()
             self._map = {luid: by_bus[bus] for luid, bus in buses.items() if bus in by_bus}
         out: dict[int, dict[int, int]] = {}
         for pid, buckets in sample.items():
