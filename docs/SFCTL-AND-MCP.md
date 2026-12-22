@@ -28,6 +28,35 @@ the server says it is about to lapse, `sfctl` prints that once on stderr.
 
 `sfctl status` shows VRAM per GPU, loaded models, standing leases and the engine. `sfctl models` loads, unloads, pins and plans; `sfctl models load-recommended <model> --ctx N` loads at exactly that context or refuses. `sfctl search` and `sfctl models repo` find a GGUF and give a fit verdict before you download. `sfctl leases` and `sfctl tenants` show the lease book and the other GPU programs. `sfctl recover` talks to the watchdog when the server is wedged. Exit code 4 means the server is unreachable and 5 means the key was refused.
 
+### Engines from `sfctl`
+
+A server can keep several llama.cpp engines side by side and use a different one per model
+([Engines](ENGINES.md)). `sfctl engine` does all of it:
+
+```bash
+sfctl engine list                          # * marks the default; who uses what, and its health
+sfctl engine releases                      # official builds this server could install
+sfctl engine install b13400                # beside the others; the default does not change
+sfctl engine for <model>                   # which engine, why, and which others can load it
+sfctl engine pin <model> b13400            # only this model; undo with: sfctl engine unpin <model>
+sfctl engine default b13400                # every model without a pin or a rule
+sfctl engine rollback                      # back to the previous default
+```
+
+| Command | What it does |
+| --- | --- |
+| `engine show TAG` | One engine in full: origin, checksum, size, abilities, health checks, who uses it |
+| `engine add` | A build that is not an official release: `--github owner/name --release TAG [--asset NAME]`, `--url URL --sha256 HEX`, or `--path PATH` (a path on the server); `--name`, `--version` and `--notes` describe it |
+| `engine edit TAG` | Change its `--name` or `--notes`; the tag stays |
+| `engine check TAG [--load-test]` | Files unchanged, program runs, options present, GPUs seen; `--load-test` also loads a small model on a GPU. Exits 1 when a check failed |
+| `engine remove TAG` | Delete it; asks first unless `--yes`. Refused while anything uses it, saying what |
+| `engine rules list` / `add TAG --arch A --model PATTERN` / `remove ID` | Give every matching model an engine |
+
+`engine add` installs a program the server will run, so by default it only works on the server's own
+machine (`engine.custom_engines`). `install` and `add` show the server's progress and wait up to an
+hour. A loaded model keeps its engine until it is reloaded; the commands say when that is needed.
+Every command has `--json`.
+
 ## MCP tools
 
 `/mcp` on the gateway offers 33 management tools; the watchdog on `:1235` offers 10 recovery tools.

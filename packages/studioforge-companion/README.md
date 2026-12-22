@@ -81,6 +81,13 @@ entirely — handy in CI.
 | `sfctl config get [key]` / `sfctl config set k=v ...` | **Server-side** config; secrets redacted |
 | `sfctl config-local set k=v` / `sfctl config-local path` | The **local** companion config |
 | `sfctl update [--engine TAG] [--check]` | Engine install / self-update; `--check` only reports |
+| `sfctl engine list\|show\|releases` | The installed llama.cpp engines, one in full, and the official builds that could be installed |
+| `sfctl engine install <tag> [--default] [--force]` | Install an official build beside the others, with progress |
+| `sfctl engine add --github R --release T \| --url U --sha256 H \| --path P` | Add a fork's build, an archive or a local build (by default only from the server's own machine) |
+| `sfctl engine default <tag>`, `sfctl engine rollback` | Change the default engine, or go back to the previous one |
+| `sfctl engine for <model>`, `pin <model> <tag>`, `unpin <model>` | Which engine a model uses and why; choose one for it, or stop |
+| `sfctl engine rules list\|add\|remove` | Engines by architecture or model name |
+| `sfctl engine check <tag> [--load-test]`, `edit <tag>`, `remove <tag> [--yes]` | Check, rename or annotate, delete |
 | `sfctl chat <model> [--system TEXT] [--temp F]` | Streaming terminal chat with a running tok/s |
 | `sfctl leases list\|add\|release\|touch` | The GPU lease book: who holds which card, for what, until when |
 | `sfctl tenants list` / `sfctl tenants warm <name>` | The other GPU programs on the box, with live health; ask a module to warm (never start it) |

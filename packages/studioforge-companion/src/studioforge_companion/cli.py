@@ -14,8 +14,10 @@ Two commands deliberately bypass the main server:
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import os
+import re
 import sys
 import time
 from collections.abc import Awaitable, Callable, Iterable, Sequence
@@ -24,6 +26,7 @@ from datetime import datetime
 from typing import Any
 
 import typer
+from rich import box
 from rich.console import Console
 from rich.panel import Panel
 from rich.progress import (
@@ -3399,6 +3402,585 @@ def config_local(
         emit({"updated": [key for key, _ in items], "config_path": str(config_path())})
         return
     STATE.console.print(f"updated {', '.join(key for key, _ in items)} in {config_path()}")
+
+
+# ---------------------------------------------------------------------------
+# engines (several llama.cpp builds side by side, D98)
+# ---------------------------------------------------------------------------
+
+engine_app = typer.Typer(
+    help="The llama.cpp engines on the server: install several, and choose which model uses which.",
+    no_args_is_help=True,
+)
+engine_rules_app = typer.Typer(
+    help="Rules that give every matching model an engine.", no_args_is_help=True
+)
+app.add_typer(engine_app, name="engine")
+engine_app.add_typer(engine_rules_app, name="rules")
+
+_ENGINE_POLL_S = 1.0
+
+
+def _engine_uses(used_by: Any) -> str:
+    """``{"running": [...], "pinned": [...], "rules": [...]}`` as ``2 pinned, 1 rule``."""
+    used = used_by if isinstance(used_by, dict) else {}
+    counts = [
+        (len(used.get("running") or []), "running"),
+        (len(used.get("pinned") or []), "pinned"),
+        (len(used.get("rules") or []), "rule" if len(used.get("rules") or []) == 1 else "rules"),
+    ]
+    return ", ".join(f"{count} {word}" for count, word in counts if count)
+
+
+def _engine_table(*columns: str, title: str | None = None) -> Table:
+    """Light rules and tight padding: seven columns have to fit an ordinary terminal."""
+    table = Table(
+        title=title, header_style="bold", box=box.SIMPLE_HEAD, pad_edge=False, padding=(0, 1, 0, 0)
+    )
+    for column in columns:
+        # A tag or an id is there to be copied into the next command: never broken in two.
+        table.add_column(column, overflow="fold", no_wrap=column in ("", "Engine", "Rule"))
+    return table
+
+
+def _engine_name(row: dict[str, Any]) -> str:
+    """The display name without the tag that stands beside it (``llama.cpp b13400``)."""
+    name, tag = str(row.get("name") or "-"), str(row.get("tag") or "")
+    return name.removesuffix(f" {tag}") if name != tag else "-"
+
+
+def _print_health(health: Any) -> None:
+    checks = (health or {}).get("checks") or []
+    if checks:
+        table = _engine_table("Check", "Result", "Found")
+        for entry in checks:
+            table.add_row(
+                str(entry.get("check")), str(entry.get("state")), str(entry.get("text") or "-")
+            )
+        STATE.console.print(table)
+    STATE.console.print(
+        f"health: {(health or {}).get('state') or 'unknown'}"
+        f" ({(health or {}).get('summary') or 'not checked yet'})"
+    )
+
+
+async def _with_engine_progress(
+    client: StudioForgeClient, call: Awaitable[Any], *, quiet: bool
+) -> Any:
+    """Await a long install, drawing the server's ``install_progress`` while it runs.
+
+    The server keeps one such snapshot, the latest install's, so whatever was in
+    it before this call started is remembered and not shown as this one's. A poll
+    that fails is skipped: the call itself is what decides the outcome.
+    """
+    if quiet:
+        return await call
+    before: Any = None
+    with contextlib.suppress(CompanionError):
+        before = ((await client.engine()).get("install_progress") or {}).get("updated_at")
+    task = asyncio.ensure_future(call)
+    with Progress(
+        SpinnerColumn(),
+        TextColumn("[progress.description]{task.description}"),
+        BarColumn(),
+        TextColumn("{task.percentage:>3.0f}%"),
+        console=STATE.err,
+        transient=True,
+    ) as progress:
+        row = progress.add_task("starting", total=1.0)
+        while not task.done():
+            await asyncio.wait({task}, timeout=_ENGINE_POLL_S)
+            if task.done():
+                break
+            with contextlib.suppress(CompanionError):
+                seen = (await client.engine()).get("install_progress") or {}
+                if seen and seen.get("updated_at") != before and not seen.get("done"):
+                    progress.update(
+                        row,
+                        description=f"{seen.get('tag')}: {seen.get('phase')}",
+                        completed=float(seen.get("fraction") or 0.0),
+                    )
+    return await task
+
+
+def _print_new_default(result: dict[str, Any]) -> None:
+    console = STATE.console
+    previous = result.get("previous")
+    console.print(
+        f"default engine: {result.get('tag')}" + (f" (was {previous})" if previous else "")
+    )
+    for entry in result.get("offenders") or []:
+        STATE.err.print(
+            f"warning: {entry.get('model_id')}: its extra flags do not fit this engine: "
+            f"{'; '.join(str(e) for e in entry.get('errors') or [])}"
+        )
+    console.print("Loaded models stay on the engine they started with until they are reloaded.")
+
+
+@engine_app.command("list")
+def engine_list(json_out: bool = JSON_OPTION) -> None:
+    """Every installed engine; * marks the default."""
+
+    async def work(client: StudioForgeClient) -> Any:
+        return await client.engines()
+
+    payload = with_client(work)
+    if want_json(json_out):
+        emit(payload)
+        return
+    rows = payload.get("engines") or []
+    console = STATE.console
+    if not rows:
+        console.print("no engine is installed; see: sfctl engine releases")
+        return
+    table = _engine_table("", "Engine", "Name", "Version", "Source", "Backend", "Health", "Used by")
+    for row in rows:
+        table.add_row(
+            "*" if row.get("is_default") else "",
+            str(row.get("tag")),
+            _engine_name(row),
+            str(row.get("version") or "-"),
+            str(row.get("source") or "-"),
+            str(row.get("backend") or "-"),
+            str((row.get("health") or {}).get("state") or "unknown"),
+            _engine_uses(row.get("used_by")) or ("the default" if row.get("is_default") else "-"),
+        )
+    console.print(table)
+    for row in rows:
+        health = row.get("health") or {}
+        if health.get("state") in ("warning", "failed"):
+            console.print(f"{row.get('tag')}: {health['state']}: {health.get('summary')}")
+    if payload.get("previous_default"):
+        console.print(f"previous default: {payload['previous_default']} (sfctl engine rollback)")
+    if payload.get("rules"):
+        console.print(f"{len(payload['rules'])} rule(s): sfctl engine rules list")
+
+
+@engine_app.command("show")
+def engine_show(tag: str, json_out: bool = JSON_OPTION) -> None:
+    """One engine in full: where it came from, its health, what it can do, who uses it."""
+
+    async def work(client: StudioForgeClient) -> Any:
+        return await client.engine_detail(tag)
+
+    row = with_client(work)
+    if want_json(json_out):
+        emit(row)
+        return
+    abilities = row.get("capabilities") or {}
+    facts = _engine_table("Field", "Value", title=str(row.get("tag")))
+    for label, value in (
+        ("default", "yes" if row.get("is_default") else "no"),
+        ("name", row.get("name")),
+        ("version", row.get("version")),
+        ("reports itself as", row.get("version_string")),
+        ("source", row.get("source")),
+        ("from", row.get("origin")),
+        ("backend", row.get("backend")),
+        ("variant", row.get("variant")),
+        ("checksum", _engine_checksum(row)),
+        ("size", f"{fmt_bytes(row.get('size_bytes'))} in {len(row.get('files') or {})} file(s)"),
+        ("speculative decoding", ", ".join(abilities.get("spec_types") or [])),
+        ("split modes", ", ".join(abilities.get("split_modes") or [])),
+        ("notes", row.get("notes")),
+    ):
+        if value:
+            facts.add_row(label, str(value))
+    used = row.get("used_by") or {}
+    for key, label in (("running", "running now"), ("pinned", "pinned by"), ("rules", "rules")):
+        if used.get(key):
+            facts.add_row(label, "\n".join(str(item) for item in used[key]))
+    STATE.console.print(facts)
+    for warning in row.get("warnings") or []:
+        STATE.console.print(f"warning: {warning}")
+    _print_health(row.get("health"))
+
+
+def _engine_checksum(row: dict[str, Any]) -> str:
+    if row.get("verified"):
+        return f"verified ({row.get('verified_by') or 'published checksum'})"
+    if row.get("verified") is False:
+        return "not verified: nothing was published or given to compare with"
+    return "not recorded"
+
+
+@engine_app.command("releases")
+def engine_releases_list(
+    limit: int = typer.Option(20, "--limit", min=1, help="How many to list."),
+    json_out: bool = JSON_OPTION,
+) -> None:
+    """The official llama.cpp builds this server could install, newest first."""
+
+    async def work(client: StudioForgeClient) -> Any:
+        listing = await client.engine_releases(limit)
+        try:
+            installed = [str(r.get("tag")) for r in (await client.engines()).get("engines") or []]
+        except CompanionError:
+            installed = []
+        return {"releases": _release_tags(listing), "installed": installed}
+
+    result = with_client(work)
+    if want_json(json_out):
+        emit(result)
+        return
+    if not result["releases"]:
+        STATE.console.print("no release has a build for this server's system and GPU backend")
+        return
+    for tag in result["releases"]:
+        STATE.console.print(f"{tag}{'  installed' if tag in result['installed'] else ''}")
+    STATE.console.print("install one beside the others: sfctl engine install <tag>")
+
+
+@engine_app.command("install")
+def engine_install(
+    tag: str,
+    default: bool = typer.Option(False, "--default", help="Also make it the default engine."),
+    force: bool = typer.Option(False, "--force", help="Download it again if it is installed."),
+    json_out: bool = JSON_OPTION,
+) -> None:
+    """Install an official llama.cpp build beside the others. The default does not change."""
+    use_json = want_json(json_out)
+
+    async def work(client: StudioForgeClient) -> Any:
+        info = await _with_engine_progress(
+            client, client.engine_install(tag, force=force), quiet=use_json
+        )
+        if not default:
+            return {"installed": info}
+        return {"installed": info, "default": await client.engine_default(tag)}
+
+    result = with_client(work)
+    if use_json:
+        emit(result)
+        return
+    STATE.console.print(f"installed {tag}")
+    if default:
+        _print_new_default(result["default"])
+        return
+    STATE.console.print(
+        f"use it for one model: sfctl engine pin <model> {tag}\n"
+        f"or for all of them:   sfctl engine default {tag}"
+    )
+
+
+def _engine_name_from(github: str | None, url: str | None, path: str | None) -> str:
+    """A display name when none is given: the fork's owner, or the archive or folder name."""
+    if github:
+        return github.split("/", 1)[0]
+    text = (url or "").split("?", 1)[0] or str(path or "")
+    parts = [part for part in re.split(r"[\\/]+", text) if part]
+    last = parts[-1] if parts else ""
+    if last.lower() in ("llama-server", "llama-server.exe") and len(parts) > 1:
+        last = parts[-2]  # the program itself: its folder says more
+    return re.sub(r"(\.tar)?\.(zip|gz|tgz|xz)$", "", last, flags=re.IGNORECASE)
+
+
+@engine_app.command("add")
+def engine_add(
+    github: str | None = typer.Option(None, "--github", help="A fork's repository: owner/name."),
+    release: str | None = typer.Option(None, "--release", help="With --github: the release tag."),
+    asset: str | None = typer.Option(
+        None, "--asset", help="With --github: which archive, when the release has several."
+    ),
+    url: str | None = typer.Option(None, "--url", help="An https archive; needs --sha256."),
+    sha256: str | None = typer.Option(
+        None, "--sha256", help="The archive's checksum. Required with --url."
+    ),
+    path: str | None = typer.Option(
+        None, "--path", help="On the server's disk: llama-server, its folder, or an archive."
+    ),
+    name: str | None = typer.Option(
+        None, "--name", help="What to call it. Default: the fork's owner, or the file name."
+    ),
+    version: str = typer.Option("", "--version", help="Default: the release tag, or today."),
+    notes: str = typer.Option("", "--notes", help="Why it is here."),
+    json_out: bool = JSON_OPTION,
+) -> None:
+    """Add an engine that is not an official release: a fork, an archive, or your own build.
+
+    It is a program the server will run, so by default this only works on the
+    server's own machine. It is copied, checked and kept beside the others; it
+    never becomes the default and no model uses it until you say so.
+
+    \b
+      sfctl engine add --github owner/llama.cpp --release v1.2
+      sfctl engine add --url https://example.com/build.zip --sha256 <hex>
+      sfctl engine add --path /opt/llama.cpp/build/bin --name mine
+    """
+    if sum(1 for value in (github, url, path) if value) != 1:
+        raise typer.BadParameter("give exactly one of --github, --url and --path")
+    if github and not release:
+        raise typer.BadParameter("--github needs --release, the tag of the release to install")
+    if (release or asset) and not github:
+        raise typer.BadParameter("--release and --asset go with --github")
+    if url and not sha256:
+        raise typer.BadParameter("--url needs --sha256: an unknown archive is never run")
+    body: dict[str, Any] = {
+        "source": "github" if github else "url" if url else "local",
+        "name": name or _engine_name_from(github, url, path),
+        "version": version,
+        "notes": notes,
+    }
+    for key, value in (
+        ("repo", github),
+        ("release", release),
+        ("asset", asset),
+        ("url", url),
+        ("sha256", sha256),
+        ("path", path),
+    ):
+        if value:
+            body[key] = value
+    use_json = want_json(json_out)
+
+    async def work(client: StudioForgeClient) -> Any:
+        return await _with_engine_progress(client, client.engine_add(body), quiet=use_json)
+
+    row = with_client(work)
+    if use_json:
+        emit(row)
+        return
+    STATE.console.print(f"added {row.get('tag')} ({row.get('name')} {row.get('version')})")
+    for warning in row.get("warnings") or []:
+        STATE.console.print(f"warning: {warning}")
+    _print_health(row.get("health"))
+    STATE.console.print(f"use it for a model: sfctl engine pin <model> {row.get('tag')}")
+
+
+@engine_app.command("edit")
+def engine_edit(
+    tag: str,
+    name: str | None = typer.Option(None, "--name", help="The new display name."),
+    notes: str | None = typer.Option(None, "--notes", help='The new note; "" clears it.'),
+    json_out: bool = JSON_OPTION,
+) -> None:
+    """Rename an engine or write a note on it. Its tag stays the same."""
+    changes = {k: v for k, v in (("name", name), ("notes", notes)) if v is not None}
+    if not changes:
+        raise typer.BadParameter("give --name, --notes or both")
+
+    async def work(client: StudioForgeClient) -> Any:
+        return await client.engine_describe(tag, changes)
+
+    row = with_client(work)
+    if want_json(json_out):
+        emit(row)
+        return
+    STATE.console.print(f"{row.get('tag')}: {row.get('name')}")
+    if row.get("notes"):
+        STATE.console.print(str(row["notes"]))
+
+
+@engine_app.command("default")
+def engine_default(tag: str, json_out: bool = JSON_OPTION) -> None:
+    """Make an installed engine the default: every model without a pin or rule uses it."""
+
+    async def work(client: StudioForgeClient) -> Any:
+        return await client.engine_default(tag)
+
+    result = with_client(work)
+    if want_json(json_out):
+        emit(result)
+        return
+    _print_new_default(result)
+
+
+@engine_app.command("rollback")
+def engine_rollback(json_out: bool = JSON_OPTION) -> None:
+    """Go back to the previous default engine. Doing it twice returns to this one."""
+
+    async def work(client: StudioForgeClient) -> Any:
+        return await client.engine_rollback()
+
+    result = with_client(work)
+    if want_json(json_out):
+        emit(result)
+        return
+    _print_new_default(result)
+
+
+@engine_app.command("check")
+def engine_check(
+    tag: str,
+    load_test: bool = typer.Option(
+        False, "--load-test", help="Also load a small model on a GPU for a few seconds."
+    ),
+    json_out: bool = JSON_OPTION,
+) -> None:
+    """Is an engine intact, and does it run here? Exits 1 when it failed a check."""
+    use_json = want_json(json_out)
+
+    async def work(client: StudioForgeClient) -> Any:
+        if use_json:
+            return await client.engine_check(tag, load_test=load_test)
+        with STATE.console.status(f"checking {tag}...", spinner="dots"):
+            return await client.engine_check(tag, load_test=load_test)
+
+    result = with_client(work)
+    if use_json:
+        emit(result)
+    else:
+        _print_health(result.get("health"))
+    if (result.get("health") or {}).get("state") == "failed":
+        raise typer.Exit(1)
+
+
+@engine_app.command("remove")
+def engine_remove(
+    tag: str,
+    yes: bool = typer.Option(False, "--yes", help="Skip the confirmation prompt."),
+    json_out: bool = JSON_OPTION,
+) -> None:
+    """Delete an installed engine. Refused while it is the default or anything uses it."""
+    _confirm(f"delete engine '{tag}' from the server?", yes=yes)
+
+    async def work(client: StudioForgeClient) -> Any:
+        return await client.engine_remove(tag)
+
+    result = with_client(work)
+    if want_json(json_out):
+        emit(result)
+        return
+    STATE.console.print(f"removed {tag}, {fmt_bytes(result.get('freed_bytes'))} freed")
+
+
+@engine_rules_app.command("list")
+def engine_rules_list(json_out: bool = JSON_OPTION) -> None:
+    """The rules, in the order they are tried. A model's own pin comes before all of them."""
+
+    async def work(client: StudioForgeClient) -> Any:
+        return await client.engine_rules()
+
+    payload = with_client(work)
+    if want_json(json_out):
+        emit(payload)
+        return
+    rules = payload.get("rules") or []
+    if not rules:
+        STATE.console.print("no rules: models use the default engine unless they are pinned")
+        return
+    table = _engine_table("Rule", "Architecture", "Model name", "Engine", "Note")
+    for rule in rules:
+        table.add_row(
+            str(rule.get("id")),
+            str(rule.get("architecture") or "any"),
+            str(rule.get("model") or "any"),
+            str(rule.get("engine_tag"))
+            + ("" if rule.get("engine_installed") else " (not installed: rule is skipped)"),
+            str(rule.get("note") or "-"),
+        )
+    STATE.console.print(table)
+
+
+@engine_rules_app.command("add")
+def engine_rules_add(
+    tag: str = typer.Argument(..., help="The engine those models should use."),
+    architecture: str = typer.Option("", "--arch", help="Exact GGUF architecture, e.g. qwen3."),
+    model: str = typer.Option("", "--model", help="Model id pattern, e.g. 'publisher/Name-*'."),
+    note: str = typer.Option("", "--note", help="Why."),
+    json_out: bool = JSON_OPTION,
+) -> None:
+    """Give every model of an architecture, or whose id fits a pattern, an engine."""
+    if not architecture and not model:
+        raise typer.BadParameter("give --arch, --model or both")
+
+    async def work(client: StudioForgeClient) -> Any:
+        return await client.engine_rule_add(
+            {"engine_tag": tag, "architecture": architecture, "model": model, "note": note}
+        )
+
+    rule = with_client(work)
+    if want_json(json_out):
+        emit(rule)
+        return
+    affects = rule.get("affects") or []
+    STATE.console.print(f"rule {rule.get('id')} added; {len(affects)} model(s) match now")
+    for model_id in affects:
+        STATE.console.print(f"  {model_id}")
+    if affects:
+        STATE.console.print("They use it from their next load.")
+
+
+@engine_rules_app.command("remove")
+def engine_rules_remove(rule_id: str, json_out: bool = JSON_OPTION) -> None:
+    """Remove a rule; its models use the default engine from their next load."""
+
+    async def work(client: StudioForgeClient) -> Any:
+        return await client.engine_rule_remove(rule_id)
+
+    result = with_client(work)
+    if want_json(json_out):
+        emit(result)
+        return
+    STATE.console.print(f"removed rule {rule_id}")
+
+
+def _print_model_engine(payload: dict[str, Any]) -> None:
+    """Which engine, why, and what is left to do."""
+    console = STATE.console
+    choice = payload.get("choice") or {}
+    console.print(
+        f"{payload.get('model_id')} uses {choice.get('engine_tag') or 'no engine'}: "
+        f"{choice.get('reason') or 'no reason given'}"
+    )
+    if payload.get("reload_needed"):
+        console.print(
+            f"it is running on {payload.get('running')} now; reload it to apply: "
+            f"sfctl models load {payload.get('model_id')} --force"
+        )
+    suggestion = payload.get("suggestion") or {}
+    if suggestion.get("text"):
+        console.print(f"this engine cannot load it. {suggestion['text']}")
+
+
+@engine_app.command("for")
+def engine_for(model: str, json_out: bool = JSON_OPTION) -> None:
+    """Which engine a model uses, why, and which others could load it."""
+
+    async def work(client: StudioForgeClient) -> Any:
+        return await client.model_engine(model)
+
+    payload = with_client(work)
+    if want_json(json_out):
+        emit(payload)
+        return
+    _print_model_engine(payload)
+    chosen = (payload.get("choice") or {}).get("engine_tag")
+    architecture = payload.get("architecture") or "this architecture"
+    table = _engine_table("", "Engine", "Name", "Health", f"Includes {architecture}")
+    for row in payload.get("engines") or []:
+        includes = row.get("includes_architecture")
+        table.add_row(
+            ">" if row.get("tag") == chosen else "",
+            str(row.get("tag")) + (" (default)" if row.get("is_default") else ""),
+            _engine_name(row),
+            str(row.get("health") or "unknown"),
+            "cannot tell" if includes is None else "yes" if includes else "no",
+        )
+    STATE.console.print(table)
+
+
+@engine_app.command("pin")
+def engine_pin(model: str, tag: str, json_out: bool = JSON_OPTION) -> None:
+    """Make one model use one engine, whatever the default is."""
+    _set_model_engine(model, tag, json_out)
+
+
+@engine_app.command("unpin")
+def engine_unpin(model: str, json_out: bool = JSON_OPTION) -> None:
+    """Let a model use the default engine (or a rule's) again."""
+    _set_model_engine(model, None, json_out)
+
+
+def _set_model_engine(model: str, tag: str | None, json_out: bool) -> None:
+    async def work(client: StudioForgeClient) -> Any:
+        return await client.pin_model_engine(model, tag)
+
+    payload = with_client(work)
+    if want_json(json_out):
+        emit(payload)
+        return
+    _print_model_engine(payload)
 
 
 def main() -> None:
