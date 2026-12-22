@@ -60,6 +60,11 @@ log = get_logger(__name__)
 _ENV_PROBE = "SF_GPU_PROBE"
 _ENV_FAKE_GPUS = "SF_FAKE_GPUS"
 
+#: How long a probe that found no GPU, or lost one, waits before it looks again
+#: (D99). Detection used to be decided once per process, so a server started
+#: before the driver was up reported "no GPU" until somebody restarted it.
+GPU_RETRY_S = 60.0
+
 
 def _load_nvml() -> Any:
     """Import the NVML bindings.
@@ -137,7 +142,11 @@ class NvmlGpuProbe:
 
     NVML init happens lazily on first query. If the import or ``nvmlInit``
     fails, a warning is logged once and the probe behaves like
-    :class:`NullGpuProbe` from then on.
+    :class:`NullGpuProbe` until :data:`GPU_RETRY_S` later, when the next query
+    tries again (D99). The same goes for a card that stops answering: its row
+    keeps its name and size with no free memory, so nothing is planned onto it,
+    :attr:`problems` says so, and NVML is reopened to see whether it is back --
+    a driver reset or update leaves the old handles dead for good.
     """
 
     def __init__(self) -> None:
@@ -151,26 +160,69 @@ class NvmlGpuProbe:
         #: Why NVML is unusable (import/init failure or zero devices); ``None``
         #: while it works. Read by :class:`AutoGpuProbe` to explain a skip.
         self.failure_reason: str | None = None
+        #: When a failed or partly failed NVML may be opened again.
+        self._retry_at = 0.0
+        #: The failure already logged at WARNING; repeats are DEBUG.
+        self._logged_reason: str | None = None
+        #: Index -> why that card does not answer right now.
+        self._lost: dict[int, str] = {}
+        #: The last complete reading per index, for the row of a lost card.
+        self._last_good: dict[int, GpuInfo] = {}
+        #: The most cards this process has seen, to notice one that vanished.
+        self._most_seen = 0
 
     @property
     def backend(self) -> str:
         return "cuda"
 
+    @property
+    def dead_devices(self) -> list[int]:
+        """Indices of cards that are listed but do not answer."""
+        return sorted(self._lost)
+
+    @property
+    def problems(self) -> list[str]:
+        """What is wrong with the cards right now, one sentence each."""
+        out = []
+        for index, why in sorted(self._lost.items()):
+            known = self._last_good.get(index)
+            name = f" ({known.name})" if known is not None else ""
+            out.append(f"CUDA {index}{name} is not answering: {why}.")
+        if self._initialized and len(self._handles) < self._most_seen:
+            out.append(
+                f"The driver lists {len(self._handles)} GPU(s); it listed {self._most_seen} "
+                "earlier, and the CUDA numbers may have moved."
+            )
+        return out
+
+    @property
+    def notes(self) -> list[str]:
+        return self.problems
+
     # -- lifecycle ------------------------------------------------------
 
     def _ensure_init(self) -> bool:
         with self._lock:
+            degraded = self._failed or (
+                self._initialized
+                and (not self._handles or self._lost or len(self._handles) < self._most_seen)
+            )
+            if degraded and time.monotonic() >= self._retry_at:
+                self._close()
             if self._initialized:
                 return True
             if self._failed:
                 return False
+            self._retry_at = time.monotonic() + GPU_RETRY_S
             try:
                 nvml = _load_nvml()
                 nvml.nvmlInit()
             except Exception as exc:
                 self._failed = True
                 self.failure_reason = f"NVML unavailable: {exc}"
-                log.warning(
+                emit = log.debug if self._logged_reason == self.failure_reason else log.warning
+                self._logged_reason = self.failure_reason
+                emit(
                     "nvml_unavailable",
                     error=str(exc),
                     hint="No NVIDIA driver/NVML found; reporting zero GPUs.",
@@ -179,7 +231,25 @@ class NvmlGpuProbe:
             self._nvml = nvml
             try:
                 count = int(nvml.nvmlDeviceGetCount())
-                self._handles = [nvml.nvmlDeviceGetHandleByIndex(i) for i in range(count)]
+                # One dead card must not take the healthy ones with it: its
+                # place is kept (the indices are CUDA ordinals) and marked.
+                self._handles = []
+                for index in range(count):
+                    try:
+                        self._handles.append(nvml.nvmlDeviceGetHandleByIndex(index))
+                    except Exception as exc:
+                        self._handles.append(None)
+                        self._mark_lost(index, exc)
+                if count and all(handle is None for handle in self._handles):
+                    self._handles = []
+                    raise RuntimeError(next(iter(self._lost.values()), "no device answers"))
+                if count < self._most_seen:
+                    # The ones left are renumbered, so nothing remembered by
+                    # index still belongs to the card at that index.
+                    log.warning("gpu_count_changed", before=self._most_seen, now=count)
+                    self._last_good = {}
+                    self._lost = {i: why for i, why in self._lost.items() if i < count}
+                self._most_seen = max(self._most_seen, count)
             except Exception as exc:
                 log.warning("nvml_enumeration_failed", error=str(exc))
                 self._handles = []
@@ -187,21 +257,38 @@ class NvmlGpuProbe:
             if not self._handles and self.failure_reason is None:
                 self.failure_reason = "NVML initialised but reported 0 devices"
             self._initialized = True
+            if self._handles and self._logged_reason is not None:
+                log.info("nvml_recovered", gpus=len(self._handles))
+                self._logged_reason = None
             return True
+
+    def _mark_lost(self, index: int, exc: Exception) -> None:
+        """Remember a card that does not answer; one WARNING per episode."""
+        why = str(exc) or type(exc).__name__
+        if index not in self._lost:
+            log.warning("gpu_not_answering", index=index, error=why)
+        self._lost[index] = why
+
+    def _close(self) -> None:
+        """Forget NVML so the next query opens it afresh (lock held)."""
+        if self._initialized and self._nvml is not None:
+            try:
+                self._nvml.nvmlShutdown()
+            except Exception as exc:  # pragma: no cover - NVML teardown quirk
+                log.debug("nvml_shutdown_failed", error=str(exc))
+        self._nvml = None
+        self._handles = []
+        self._static = {}
+        self._initialized = False
+        self._failed = False
+        self.failure_reason = None
 
     def shutdown(self) -> None:
         with self._lock:
-            if self._initialized and self._nvml is not None:
-                try:
-                    self._nvml.nvmlShutdown()
-                except Exception as exc:  # pragma: no cover - NVML teardown quirk
-                    log.warning("nvml_shutdown_failed", error=str(exc))
-            self._nvml = None
-            self._handles = []
-            self._static = {}
-            self._initialized = False
-            self._failed = False
-            self.failure_reason = None
+            self._close()
+            self._lost = {}
+            self._last_good = {}
+            self._most_seen = 0
 
     # -- queries --------------------------------------------------------
 
@@ -211,14 +298,42 @@ class NvmlGpuProbe:
     def list_gpus(self) -> list[GpuInfo]:
         if not self._ensure_init():
             return []
-        return [self._read_gpu(i, h) for i, h in enumerate(self._handles)]
+        rows = [self._read_or_last(i, h) for i, h in enumerate(self._handles)]
+        return [row for row in rows if row is not None]
 
     def get_gpu(self, index: int) -> GpuInfo | None:
         if not self._ensure_init():
             return None
         if 0 <= index < len(self._handles):
-            return self._read_gpu(index, self._handles[index])
+            return self._read_or_last(index, self._handles[index])
         return None
+
+    def _read_or_last(self, index: int, handle: Any) -> GpuInfo | None:
+        """The card's reading, or the row of a card that stopped answering.
+
+        That row is the last good one with no free memory, so a listing still
+        names the card and a plan never lands on it. ``None`` for a card that
+        cannot even be opened and never could: only :attr:`problems` has it.
+        """
+        row = None
+        if handle is not None:
+            row = self._read_gpu(index, handle)
+            if row.total_bytes > 0:
+                self._last_good[index] = row
+                if self._lost.pop(index, None) is not None:
+                    log.info("gpu_answers_again", index=index, name=row.name)
+                return row
+        last = self._last_good.get(index)
+        if last is None:
+            return row
+        return last.model_copy(
+            update={
+                "free_bytes": 0,
+                "used_bytes": last.total_bytes,
+                "utilization_pct": None,
+                "temperature_c": None,
+            }
+        )
 
     def driver_version(self) -> str | None:
         if not self._ensure_init():
@@ -328,7 +443,8 @@ class NvmlGpuProbe:
             mem = nvml.nvmlDeviceGetMemoryInfo(handle)
             total, free, used = int(mem.total), int(mem.free), int(mem.used)
         except Exception as exc:
-            log.warning("nvml_field_failed", field="memory", index=index, error=str(exc))
+            # The one field nothing works without: no memory figure is no card.
+            self._mark_lost(index, exc)
 
         utilization: float | None = None
         try:
@@ -1060,8 +1176,9 @@ def _nvml_blocked_reason(nvml_reason: str) -> str:
     return (
         f"{head}. The active llama.cpp engine is a CUDA build, which cannot drive a "
         "Vulkan or ROCm device, so no other GPU backend was tried. Fix: make "
-        "`nvidia-smi` list the cards (reload or reinstall the NVIDIA driver, or reboot), "
-        "then restart StudioForge; or install a Vulkan engine build to use that backend."
+        "`nvidia-smi` list the cards (reload or reinstall the NVIDIA driver, or reboot); "
+        "StudioForge looks again every minute, no restart needed. Or install a Vulkan engine "
+        "build to use that backend."
     )
 
 
@@ -1093,7 +1210,10 @@ class AutoGpuProbe:
     ``--device Vulkan0``, which it cannot honour. The probe reports no GPUs and
     :attr:`blocked_reason` says why and how to fix it.
 
-    Resolution is lazy and sticky until :meth:`shutdown`. :attr:`attempts`
+    Resolution is lazy. A backend that lists a GPU is kept until
+    :meth:`shutdown`; "no GPU" is looked at again every :data:`GPU_RETRY_S`, on a
+    thread of its own so no caller waits for a vendor tool (D99): a server that
+    started before its driver finds the cards without a restart. :attr:`attempts`
     records every backend tried and why the failures failed, which is what
     ``/api/gpus`` and the setup wizard should show.
     """
@@ -1115,6 +1235,10 @@ class AutoGpuProbe:
         self._lock = threading.Lock()
         self._selected: GpuProbe | None = None
         self._resolved = False
+        self._retry_at = 0.0
+        self._retrying = False
+        #: Bumped by shutdown(), so a retry still running publishes nothing.
+        self._generation = 0
         self._engine_backend = engine_backend
         self.attempts: list[ProbeAttempt] = []
         #: Why detection stopped at NVML instead of trying the other backends
@@ -1141,36 +1265,91 @@ class AutoGpuProbe:
     def _resolve(self) -> GpuProbe | None:
         with self._lock:
             if self._resolved:
+                if (
+                    self._selected is None
+                    and not self._retrying
+                    and time.monotonic() >= self._retry_at
+                ):
+                    self._retrying = True
+                    threading.Thread(
+                        target=self._redetect,
+                        args=(self._generation,),
+                        name="gpu-probe-retry",
+                        daemon=True,
+                    ).start()
                 return self._selected
-            attempts: list[ProbeAttempt] = []
-            selected: GpuProbe | None = None
-            blocked: str | None = None
+            self._publish(*self._detect(), first=True)
+            return self._selected
+
+    def _detect(self) -> tuple[list[ProbeAttempt], GpuProbe | None, str | None]:
+        """Ask each backend in order; ``(attempts, selected, blocked_reason)``."""
+        attempts: list[ProbeAttempt] = []
+        for probe in self._candidates:
+            reason = ""
+            try:
+                count = len(probe.list_gpus())
+            except Exception as exc:  # noqa: BLE001 - a probe must never break detection
+                count = 0
+                reason = f"error: {exc}"
+            if not count and not reason:
+                reason = getattr(probe, "failure_reason", None) or "no GPUs listed"
+            attempts.append(ProbeAttempt(probe.backend, count > 0, reason, count))
+            if count > 0:
+                return attempts, probe, None
+            if probe.backend == "cuda" and self._engine_is_cuda():
+                return attempts, None, _nvml_blocked_reason(reason)
+        return attempts, None, None
+
+    def _publish(
+        self,
+        attempts: list[ProbeAttempt],
+        selected: GpuProbe | None,
+        blocked: str | None,
+        *,
+        first: bool,
+    ) -> None:
+        """Keep a detection's result (lock held); log it when it says something new."""
+        changed = first or selected is not None or blocked != self.blocked_reason
+        self.attempts, self._selected, self._resolved = attempts, selected, True
+        self.blocked_reason = blocked
+        self._retry_at = time.monotonic() + GPU_RETRY_S
+        if blocked is not None and changed:
+            log.warning("gpu_probe_nvml_blocked", reason=blocked)
+        (log.info if changed else log.debug)(
+            "gpu_probe_auto",
+            selected=selected.backend if selected else None,
+            attempts=[{"backend": a.backend, "ok": a.ok, "reason": a.reason} for a in attempts],
+            retried=not first,
+        )
+
+    def _redetect(self, generation: int) -> None:
+        """One more detection after "no GPU", on its own thread (D99)."""
+        try:
             for probe in self._candidates:
-                reason = ""
-                try:
-                    count = len(probe.list_gpus())
-                except Exception as exc:  # noqa: BLE001 - a probe must never break detection
-                    count = 0
-                    reason = f"error: {exc}"
-                if not count and not reason:
-                    reason = getattr(probe, "failure_reason", None) or "no GPUs listed"
-                attempts.append(ProbeAttempt(probe.backend, count > 0, reason, count))
-                if count > 0:
-                    selected = probe
-                    break
-                if probe.backend == "cuda" and self._engine_is_cuda():
-                    blocked = _nvml_blocked_reason(reason)
-                    break
-            self.attempts, self._selected, self._resolved = attempts, selected, True
-            self.blocked_reason = blocked
-            if blocked is not None:
-                log.warning("gpu_probe_nvml_blocked", reason=blocked)
-            log.info(
-                "gpu_probe_auto",
-                selected=selected.backend if selected else None,
-                attempts=[{"backend": a.backend, "ok": a.ok, "reason": a.reason} for a in attempts],
-            )
-            return selected
+                if probe.backend == "cuda":
+                    # Its own retry clock would answer "still failed".
+                    with contextlib.suppress(Exception):
+                        probe.shutdown()
+            result = self._detect()
+        except Exception as exc:  # noqa: BLE001 - a thread nobody joins must not die silently
+            log.warning("gpu_probe_retry_failed", error=str(exc))
+            with self._lock:
+                self._retrying = False
+                self._retry_at = time.monotonic() + GPU_RETRY_S
+            return
+        with self._lock:
+            self._retrying = False
+            if self._generation == generation:
+                self._publish(*result, first=False)
+
+    @property
+    def problems(self) -> list[str]:
+        """The selected backend's own complaints about its cards (D99)."""
+        return list(getattr(self._resolve(), "problems", None) or [])
+
+    @property
+    def dead_devices(self) -> list[int]:
+        return list(getattr(self._resolve(), "dead_devices", None) or [])
 
     @property
     def backend(self) -> str:
@@ -1227,6 +1406,7 @@ class AutoGpuProbe:
                     probe.shutdown()
             self._selected, self._resolved, self.attempts = None, False, []
             self.blocked_reason = None
+            self._generation += 1
 
 
 # ---------------------------------------------------------------------------

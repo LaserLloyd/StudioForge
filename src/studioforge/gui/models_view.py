@@ -18,6 +18,7 @@ from dataclasses import dataclass
 from typing import Any, Final
 from urllib.parse import parse_qs, unquote, urlparse
 
+from studioforge.core.load_failure import short_failure_text
 from studioforge.gui import nav
 from studioforge.gui import state as st
 
@@ -319,7 +320,8 @@ def row_state(
         failure = error
         if failure is None:
             failure = LoadError(
-                "load_failed", str(getattr(instance, "last_error", "") or "The model failed.")
+                "load_failed",
+                short_failure_text(getattr(instance, "last_error", "")) or "The model failed.",
             )
         return RowState(
             STATE_ERROR, _STATE_COLOUR[STATE_ERROR], failure.code, tuple(badges), failure

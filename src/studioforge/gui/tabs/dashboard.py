@@ -15,6 +15,7 @@ from typing import Any
 
 from nicegui import ui
 
+from studioforge.core.load_failure import short_failure_text
 from studioforge.gui import state as st
 from studioforge.gui.tabs import (
     GuiContext,
@@ -657,7 +658,9 @@ def _loaded_card(
             for slot in slots:
                 ui.label(st.slot_line(slot)).classes("text-xs font-mono opacity-70 pl-2")
         if instance.last_error:
-            ui.label(instance.last_error[:400]).classes("text-xs text-negative whitespace-pre-wrap")
+            ui.label(short_failure_text(instance.last_error)[:900]).classes(
+                "text-xs text-negative whitespace-pre-wrap"
+            )
 
 
 # ---------------------------------------------------------------------------

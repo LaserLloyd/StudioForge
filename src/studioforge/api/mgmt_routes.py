@@ -242,7 +242,8 @@ async def health(request: Request) -> dict[str, Any]:
         "version": __version__,
         "build": build_id(),
         "uptime_s": round(time.time() - state.started_at, 1),
-        "loaded_models": [i.model_id for i in state.supervisor.list()],
+        # Not a model that crashed for good: it is listed as failed, not served (D99).
+        "loaded_models": [i.model_id for i in state.supervisor.list() if i.state != "failed"],
         "busy": state.manager.busy_snapshot(),
         "draining": state.manager.draining,
         # Monitored runs whose last check raised an issue (D95); in memory only.
@@ -3082,20 +3083,35 @@ async def get_model_log(
     are reduced to basenames for a caller who is not an admin. The route stays
     open because "why did my load fail" is a question any client on an open
     install is entitled to ask -- it is the *layout* that was never theirs.
+
+    ``last_failure`` (D99, ``null`` when there was none since the server
+    started) is the answer in one piece: ``summary`` (what happened, the usual
+    cause, what to do next), ``exit_code`` / ``exit_reason``, the ``output``
+    lines that carry the reason, ``retried``, and ``recovered_at`` once a later
+    launch worked. Its paths follow the same rule.
     """
     state = _state(request)
     record = state.registry.resolve(model_id)
     resolved = record.id if record else model_id
-    # tail_log reads the whole log file (it can be tens of MB after a long
-    # session); keep that off the event loop.
+    # File I/O: keep it off the event loop.
     lines = await asyncio.to_thread(state.supervisor.tail_log, resolved, n)
     path = str(state.supervisor.log_path(resolved) or "")
+    finder = getattr(state.supervisor, "last_failure", None)
+    failure = finder(resolved) if finder is not None else None
+    last_failure = failure.to_dict() if failure is not None else None
     if is_admin_caller(request, state.config):
-        return {"model_id": resolved, "path": path, "lines": lines, "redacted": False}
+        return {
+            "model_id": resolved,
+            "path": path,
+            "lines": lines,
+            "last_failure": last_failure,
+            "redacted": False,
+        }
     return {
         "model_id": resolved,
         "path": _redact_paths(path),
         "lines": [_redact_paths(line) for line in lines],
+        "last_failure": _redact_log_entry(last_failure),
         "redacted": True,
     }
 

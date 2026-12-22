@@ -44,8 +44,10 @@ from pydantic import BaseModel, ConfigDict
 from studioforge.api.auth import is_admin_caller, require_admin_action
 from studioforge.api.identity import autoload_requested, enforce_autoload, note_serving
 from studioforge.api.openai_routes import (
+    CRASH_RETRY_AFTER_S,
     SSE_HEADERS,
     _exc_text,
+    _interruption,
     _json_body,
     _note_client,
     _require_model,
@@ -204,7 +206,9 @@ def _passthrough(response: httpx.Response) -> Response:
     )
 
 
-def _upstream_failure(state: Any, serving: ModelRecord, exc: httpx.HTTPError) -> UpstreamError:
+async def _upstream_failure(
+    state: Any, serving: ModelRecord, exc: httpx.HTTPError
+) -> UpstreamError:
     if isinstance(exc, httpx.ReadTimeout):
         return UpstreamError(
             f"llama-server for '{serving.id}' did not answer within "
@@ -213,9 +217,11 @@ def _upstream_failure(state: Any, serving: ModelRecord, exc: httpx.HTTPError) ->
             code="upstream_timeout",
             status_code=504,
         )
+    gone = await _interruption(state, serving.id)
     return UpstreamError(
         f"llama-server for '{serving.id}' failed: {_exc_text(exc)}. "
-        f"{_stderr_hint(state, serving.id)}"
+        f"{gone or ''}{_stderr_hint(state, serving.id)}",
+        details={"retry_after_s": CRASH_RETRY_AFTER_S} if gone else None,
     )
 
 
@@ -253,7 +259,7 @@ async def _forward_post(
                 timeout=httpx.Timeout(state.config.server.request_timeout_s, connect=10.0),
             )
         except httpx.HTTPError as exc:
-            raise _upstream_failure(state, serving, exc) from exc
+            raise await _upstream_failure(state, serving, exc) from exc
     finally:
         state.supervisor.mark_request_end(serving.id, request_id=request_id)
     return _passthrough(response)
@@ -279,7 +285,7 @@ async def _forward_stream(
     try:
         upstream = await manager.__aenter__()
     except httpx.HTTPError as exc:
-        raise _upstream_failure(state, serving, exc) from exc
+        raise await _upstream_failure(state, serving, exc) from exc
     content_type = upstream.headers.get("content-type") or "text/event-stream"
     if upstream.status_code >= 400:
         try:
@@ -405,7 +411,7 @@ async def _proxy_get(
             timeout=httpx.Timeout(min(60.0, state.config.server.request_timeout_s), connect=10.0),
         )
     except httpx.HTTPError as exc:
-        raise _upstream_failure(state, serving, exc) from exc
+        raise await _upstream_failure(state, serving, exc) from exc
     return response, record, serving
 
 

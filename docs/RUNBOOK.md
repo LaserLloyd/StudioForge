@@ -15,7 +15,8 @@ curl -s http://127.0.0.1:1234/health
 | --- | --- |
 | connection refused | the process is not up, or is still binding: see *It will not start* |
 | `boot.ready: false`, `boot.phase: ...` | the port is up and the slow half of startup is running (`scanning models`, `installing engine ...`, `starting model manager`). Wait; every other request queues behind the scan (D33) |
-| `can_serve: false`, `cannot_serve_reason: ...` | up, but cannot load a model; the reason names the fix (engine, GPU/driver, `models.dir`) |
+| `can_serve: false`, `cannot_serve_reason: ...` | up, but cannot load a model; the reason names the fix (engine, GPU/driver, `models.dir`). It clears by itself once the cause is gone: GPUs are looked for again every minute, an installed engine counts at once (D99) |
+| `gpu_problems: [...]` | a card that was there stopped answering; nothing new is placed on it |
 | `instance: secondary`, `instance_holder_pid` | another StudioForge owns this data directory; this one runs no downloads/TTL/auto-load (D24). Stop one of them |
 | `draining: true` | a shutdown or restart is in progress |
 | `restart_failed: {...}` | a restart was asked for and did not happen; the reason is in the object |
@@ -62,9 +63,26 @@ The watchdog has its own open `/health` on `:1235` that keeps answering when the
   `max_ctx_that_fits`, `max_parallel_that_fits`, `suggestions` and `vram_holders` (who has the
   memory, ComfyUI by name). Take the first suggestion; the offered context/slot count is one the
   next load accepts (D30).
-* **502 `model_load_failed`** with a stderr tail — `logs/models/<model>.log` has the child's
-  whole output. `unknown argument` = a per-model `extra_flags`/setting the engine does not know
-  (never retried); `CUDA error: out of memory` is retried once after evicting the LRU idle model.
+* **502 `model_load_failed`** — the first line of the message says what happened, the usual cause
+  and what to do next; under it are the engine's last lines. To find it again later: the panel's
+  **Logs** page (failures are listed above the log), `sfctl logs <model>`, or
+  `GET /api/logs/models/{id}` (`last_failure`). In `studioforge.log`, search for
+  `model did not load`; `logs/models/<model>.log` has the engine's whole output, with the time
+  each child started and the code it ended with.
+  * `unknown argument` = a per-model `extra_flags`/setting the engine does not know (never
+    retried). `CUDA error: out of memory` is retried once after evicting the LRU idle model.
+  * A **crash** (`0xC0000409`, `SIGSEGV`, a failed `GGML_ASSERT`) is retried once by itself with
+    the same settings and nothing evicted (D99); "StudioForge tried twice" means that failed too.
+    `0xC0000409` is any `abort()` of the engine, not a buffer overrun.
+  * `GGML_ASSERT(sched->context_buffer != NULL)`, `bad_alloc` or `0xC000012D` point at the
+    computer's own memory (RAM plus page file), not the card: close something large, or make the
+    page file bigger.
+* **A model that was working stopped** — a crash while serving is restarted up to
+  `gateway.max_restarts` times in a row, waiting 2, 4, 8 s; ten minutes of normal running starts
+  the count again. Requests in flight get `upstream_error` saying the process crashed; requests
+  that arrive meanwhile wait for the restart. After the last try the model shows as **failed** with
+  the reason: send it a request, or press Load, and it starts fresh.
+* **Unloading a model that is still loading** ends the load at once.
 * **A forced reload was refused** — the model that was serving is still serving; nothing was
   unloaded (D30).
 * **`no llama-server engine is installed`** — Advanced > Engines → Install, or `studioforge engine
@@ -336,7 +354,7 @@ No code change was needed.
 ## Where the logs are
 
 `<data dir>/logs/studioforge.log` (server), `logs/models/<model>.log` (each child's stdout/stderr,
-the place a load failure is legible), `logs/watchdog.log`, `logs/tray-server.log` (a tray-launched
+the engine's own words), `logs/watchdog.log`, `logs/tray-server.log` (a tray-launched
 server's console). `GET /api/logs?n=500` tails the in-memory ring buffer; the watchdog's
 `tail_logs` reads the files even when the server is down. Secrets (`server.api_key`, `hf.token`,
 `mcp.pin`) are redacted in every log line and every config dump.
@@ -348,5 +366,6 @@ MCP server append a record at a time to `studioforge.log` and never hold it open
 `tray-server.log` only when it starts a server, because the running child writes it through an
 inherited handle. On Windows, a file another process holds cannot be renamed. The rotation then waits
 (`log rotation deferred ...` in the file itself, retried every 5 min), and nothing is lost.
+A model's log follows the same two settings, but rotates only when the model is next started (D99).
 `tail_logs` reaches into the newest copy when the live file is short. `file_max_mb: 0` never
 rotates. Both keys take effect at the next restart.

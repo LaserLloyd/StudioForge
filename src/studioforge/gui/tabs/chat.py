@@ -34,6 +34,7 @@ from typing import Any
 import httpx
 from nicegui import ui
 
+from studioforge.core.load_failure import short_failure_text
 from studioforge.gui import models_view as mv
 from studioforge.gui import nav
 from studioforge.gui import state as st
@@ -572,7 +573,8 @@ def render(  # noqa: C901, PLR0915 - one screen, one flow
         why_not = unloadable(record) if (unloadable and record is not None) else None
         warning = why_not or ""
         if not warning and pick.state == "failed" and instance is not None:
-            warning = f"Last start failed: {(instance.last_error or 'no detail')[:400]}"
+            reason = short_failure_text(instance.last_error)[:900] or "no detail"
+            warning = f"Last start failed: {reason}"
         warn_label.set_text(warning)
         warn_label.set_visibility(bool(warning))
 

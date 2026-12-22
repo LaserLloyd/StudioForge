@@ -92,6 +92,9 @@ class ModelLoadError(StudioForgeError):
     status_code = 502
     error_type = "server_error"
     code = "model_load_failed"
+    #: The supervisor's :class:`~studioforge.core.load_failure.LoadFailure`, when a child
+    #: was there to fail (D99). Not serialised; its words are already in the message.
+    failure: Any = None
 
 
 class UnsupportedArchitectureError(StudioForgeError):

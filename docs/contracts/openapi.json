@@ -3421,7 +3421,7 @@
     },
     "/api/logs/models/{model_id}": {
       "get": {
-        "description": "Per-model llama-server stderr, which is where load failures explain\nthemselves.\n\nSame rule as ``GET /api/logs`` (D55): the lines and the log's own ``path``\nare reduced to basenames for a caller who is not an admin. The route stays\nopen because \"why did my load fail\" is a question any client on an open\ninstall is entitled to ask -- it is the *layout* that was never theirs.",
+        "description": "Per-model llama-server stderr, which is where load failures explain\nthemselves.\n\nSame rule as ``GET /api/logs`` (D55): the lines and the log's own ``path``\nare reduced to basenames for a caller who is not an admin. The route stays\nopen because \"why did my load fail\" is a question any client on an open\ninstall is entitled to ask -- it is the *layout* that was never theirs.\n\n``last_failure`` (D99, ``null`` when there was none since the server\nstarted) is the answer in one piece: ``summary`` (what happened, the usual\ncause, what to do next), ``exit_code`` / ``exit_reason``, the ``output``\nlines that carry the reason, ``retried``, and ``recovered_at`` once a later\nlaunch worked. Its paths follow the same rule.",
         "operationId": "get_model_log_api_logs_models__model_id__get",
         "parameters": [
           {
