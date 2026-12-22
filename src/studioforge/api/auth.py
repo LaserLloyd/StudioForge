@@ -775,6 +775,10 @@ def required_scope(
         return "read"
     if is_tenant_protocol(verb, path):
         return "inference"
+    if path.startswith("/api/broker/v1/"):
+        # The broker asks for ``admin`` itself where docs/BROKER.md section 10 says so; what an
+        # ``inference`` key may do there depends on whose it is, not on the path.
+        return "inference"
     if _is_models_path(path):
         return "models"
     if is_admin_mutation(verb, path):

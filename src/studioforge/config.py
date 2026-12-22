@@ -1092,6 +1092,19 @@ class LeasesConfig(BaseModel):
         return out
 
 
+class BrokerConfig(BaseModel):
+    """The GPU broker (docs/BROKER.md): priorities, a queue and polite preemption."""
+
+    #: ``off``: it does not exist. ``observe``: it runs beside today's lease logic, decides
+    #: nothing, shows what it sees under ``/api/broker/v1`` and logs what it would do. There is no
+    #: ``enforce`` in this build. Read at start.
+    mode: Literal["off", "observe"] = "off"
+    #: A policy document (docs/contracts/broker/schemas/policy.schema.json) to import when the
+    #: broker has none stored yet: tenants, their labels, classes and ceilings. Once stored it is
+    #: changed through ``PUT /api/broker/v1/policy``. Empty: every tenant is unknown. Read at start.
+    policy_file: Path | None = None
+
+
 #: The two shapes a tenant takes in the registry (D77). A ``module`` is an
 #: optional add-on this server shows in its GUI and may ASK to warm; a
 #: ``tenant`` is any other program that leases cards here. Neither is ever
@@ -1330,6 +1343,7 @@ class Config(BaseSettings):
     gateway: GatewayConfig = Field(default_factory=GatewayConfig)
     leases: LeasesConfig = Field(default_factory=LeasesConfig)
     tenants: TenantsConfig = Field(default_factory=TenantsConfig)
+    broker: BrokerConfig = Field(default_factory=BrokerConfig)
     benchmark: BenchmarkConfig = Field(default_factory=BenchmarkConfig)
     hf: HfConfig = Field(default_factory=HfConfig)
     logging: LoggingConfig = Field(default_factory=LoggingConfig)
@@ -2279,5 +2293,8 @@ RESTART_REQUIRED_KEYS = frozenset(
         "hf.max_concurrent_downloads",
         # Installed into the lease module when the app is built (D84).
         "leases.holder_kinds",
+        # The broker is composed with the app, or not at all (D110).
+        "broker.mode",
+        "broker.policy_file",
     }
 )

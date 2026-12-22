@@ -76,10 +76,14 @@ FEATURE_NOTES: dict[str, str] = {
 #: on instead. **Bump it in the same commit that appends a decision**:
 #: ``tests/unit/test_capabilities_implemented.py`` reads the headings of
 #: ``DECISIONS.md`` and fails until the two agree.
-LATEST_DECISION = 102
+LATEST_DECISION = 110
+#: Numbers kept free for work on another branch; none of them is in this build.
+RESERVED_DECISIONS = frozenset(range(103, 110))
 
 #: Every decision number this build includes, ``"D1"`` .. ``"D<LATEST_DECISION>"``.
-IMPLEMENTED_DECISIONS: tuple[str, ...] = tuple(f"D{n}" for n in range(1, LATEST_DECISION + 1))
+IMPLEMENTED_DECISIONS: tuple[str, ...] = tuple(
+    f"D{n}" for n in range(1, LATEST_DECISION + 1) if n not in RESERVED_DECISIONS
+)
 
 #: Named, client-visible behaviours a client may feature-gate on, each with the
 #: decision that introduced it (D64, CR-2). Additive only: an identifier is never

@@ -13,6 +13,11 @@ the build implements, and the `build` field on `/health` names the exact commit.
 
 ### Added
 
+- **A GPU broker, first only watching (D110).** `broker.mode: observe` runs it beside today's lease logic: it decides nothing,
+  shows cards (also memory no lease explains), leases, idle models, commit memory and disks under `/api/broker/v1`, and logs what it
+  would have done. Off by default. `docs/BROKER.md` is the contract (`vt.2`: priorities, a queue, notices with grace, reservations), with
+  OpenAPI, schemas, a fake broker and a conformance suite; `packages/studioforge-tenant` has its client, `BrokerSession`, which
+  speaks today's protocol to a server without it.
 - **Monitor catches a run that slowed before it attached; `restart` fix (D97).** On attach the monitor
   reads the run's lifetime speed from llama.cpp (`pre_monitor`, `history_tps`) and raises
   `slow_generation` when a stream runs under half of it with no more streams busy than before. Each

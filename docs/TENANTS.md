@@ -1,5 +1,7 @@
 # The VRAM Tenant Protocol (`vt.1`)
 
+> A successor with priorities, a queue and polite preemption is specified in [`BROKER.md`](BROKER.md) (`vt.2`). Everything on this page stays valid.
+
 How several GPU programs share one box without stepping on each other's memory. StudioForge is
 the **arbiter**: it owns the lease book (D43), asks a holder to leave on a better class's behalf
 (D56), remembers the book across its own restarts (D61), and — since D77 — keeps a **registry** of

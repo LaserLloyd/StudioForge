@@ -12,7 +12,7 @@ import contextlib
 import os
 import re
 import time
-from typing import Any
+from typing import Any, cast
 
 from fastapi import APIRouter, Body, Query, Request, Response
 from fastapi.concurrency import run_in_threadpool
@@ -747,32 +747,55 @@ async def create_lease(
     # The registering peer is the holder's proof on the open unload routes
     # (D55, ``may_unload_lease_held``): stored on the lease, never shown.
     peer = str(getattr(getattr(request, "client", None), "host", None) or "") or None
-    grant = await state.manager.grant_lease(
-        devices,
-        holder=(holder or "").strip() or client_label or "api",
-        model_ids=model_ids or [],
-        reason=reason,
-        idle_ttl_s=idle_ttl_s,
-        force=force,
-        priority=priority,
-        vacate_url=vacate_url,
-        vacate_token=vacate_token,
-        holder_peer=peer,
-        # 2.0.1: the key that took the lease is the only non-admin key that may
-        # renew or release it (``require_owner``).
-        holder_key=key_owner_of(request),
-        min_free_gib=min_free_gib,
-        prefer=prefer or [],
-        avoid=avoid or [],
-        count=count,
-        instances=instances,
-        # D91: the exact label this holder sends, which then vouches for it even
-        # when it differs from the holder name (``openclaw`` / ``openclaw-main``).
-        # Stored in the form every later request is compared in (whitespace
-        # collapsed, parentheses dropped, capped), never the raw header.
-        holder_label=clean_client_label(request.headers.get("x-sf-client")),
-    )
+    beside = await _broker_beside(request, state)
+    if isinstance(beside, Response):
+        return cast("dict[str, Any]", beside)  # it asked to queue, and there is no queue here
+    try:
+        grant = await state.manager.grant_lease(
+            devices,
+            holder=(holder or "").strip() or client_label or "api",
+            model_ids=model_ids or [],
+            reason=reason,
+            idle_ttl_s=idle_ttl_s,
+            force=force,
+            priority=priority,
+            vacate_url=vacate_url,
+            vacate_token=vacate_token,
+            holder_peer=peer,
+            # 2.0.1: the key that took the lease is the only non-admin key that may
+            # renew or release it (``require_owner``).
+            holder_key=key_owner_of(request),
+            min_free_gib=min_free_gib,
+            prefer=prefer or [],
+            avoid=avoid or [],
+            count=count,
+            instances=instances,
+            # D91: the exact label this holder sends, which then vouches for it even
+            # when it differs from the holder name (``openclaw`` / ``openclaw-main``).
+            # Stored in the form every later request is compared in (whitespace
+            # collapsed, parentheses dropped, capped), never the raw header.
+            holder_label=clean_client_label(request.headers.get("x-sf-client")),
+        )
+    except StudioForgeError as exc:
+        beside(exc.code or "refused")
+        raise
+    beside("granted")
     return lease_grant_reply(grant, gpu_uuids=_lease_uuids(state), live=_live(state, grant.lease))
+
+
+async def _broker_beside(request: Request, state: Any) -> Any:
+    """The broker next to this acquire (D110): a function that is told how it ended.
+
+    While the broker observes, today's code decides and the broker only compares, after the fact
+    and off this request. The one exception is a caller that asks to be queued: it is told that
+    there is no queue (docs/BROKER.md section 1) rather than given an answer it did not ask for.
+    """
+    runtime = getattr(state, "broker", None)
+    if runtime is None:
+        return lambda _outcome: None
+    from studioforge.api.broker_routes import acquire_beside
+
+    return await acquire_beside(request, runtime)
 
 
 def lease_grant_reply(grant: Any, *, gpu_uuids: Any = None, live: Any = None) -> dict[str, Any]:

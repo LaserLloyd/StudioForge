@@ -41,14 +41,14 @@ def test_the_broker_needs_nothing_of_the_server_and_no_package(path: Path) -> No
             assert top in sys.stdlib_module_names, f"{path.name} imports {name}"
 
 
-def test_nothing_of_the_live_server_uses_the_broker_yet() -> None:
-    """Wiring it in is a step of its own (docs/BROKER-INTEGRATION.md). Remove this test then."""
-    users = [
-        path
+def test_the_server_meets_the_broker_in_three_places_only() -> None:
+    """Measuring, running, routing. Whatever else needs it goes through those."""
+    users = {
+        path.name
         for path in (ROOT / "src" / "studioforge").rglob("*.py")
         if BROKER not in path.parents and "studioforge.broker" in path.read_text(encoding="utf-8")
-    ]
-    assert users == []
+    }
+    assert users == {"broker_reading.py", "broker_runtime.py", "broker_routes.py"}
 
 
 @pytest.mark.parametrize("path", [*FILES, BROKER / "schema.sql"], ids=lambda p: p.name)

@@ -1,9 +1,21 @@
 <!-- SPDX-License-Identifier: MIT-0 -->
-# Wiring the broker into the server (package C)
+# Wiring the broker into the server
 
-The core (`src/studioforge/broker/`) is finished and **not used by any live route**: `tests/unit/broker/test_isolation.py` fails as soon as something outside the
-package imports it. Remove that one test in the commit that wires it in. What the core does is in [`BROKER.md`](BROKER.md); how to call it, in
-[`broker-core-interface-notes.md`](broker-core-interface-notes.md). A working example of everything below, on a pretend machine, is `tests/unit/broker/core_server.py`.
+**State: `observe` is wired (D110), `enforce` is not.** What the core does is in [`BROKER.md`](BROKER.md); how to call it, in
+[`broker-core-interface-notes.md`](broker-core-interface-notes.md). `tests/unit/broker/core_server.py` shows every seam of `enforce` on a pretend machine.
+
+| Done for `observe` | Where |
+| --- | --- |
+| Measuring: cards, processes, models, commit charge, disks | `core/broker_reading.py` |
+| Rounds, following the lease book, "would have" lines, stopping itself after five failures | `core/broker_runtime.py` |
+| `/api/broker/v1`, and telling a caller that asks to be queued that there is no queue | `api/broker_routes.py` |
+| The comparison beside `POST /api/leases` | `api/mgmt_routes.py`, `_broker_beside` |
+| Migration 030, `broker.mode`, `broker.policy_file`, the feature `broker_v1` | `migrations/`, `config.py`, `api/admin_routes.py` |
+
+**Left for `enforce`:** the real `Hands` (lease book, unload, drain, vacate, restore), `vt1_bars` before `grant_lease`, routing `/api/leases/{id}` of broker leases to `BrokerApi`, skipping them in the idle sweep, `check_call` before
+inference and loads, JIT placement around barred cards, the pin reconciler, `KeyPolicyHook`, webhooks, `401 missing_api_key`, `sfctl` verbs, the panel card, and ending tickets when it is switched off. The rest of this page is the plan for that.
+
+What to look for in the log while it observes: `broker observe: acquire` (`would_refuse` with its cases, `could_queue`), `broker observe: would unload an idle model`, `broker observe: the last hour`, and labels that match no tenant.
 
 ## The pieces and what you write
 
@@ -15,7 +27,7 @@ package imports it. Remove that one test in the commit that wires it in. What th
  measuring loop: YOU write this ──> service.tick(Reading)
 ```
 
-| You write | Against | Notes |
+| For `enforce` | Against | Notes |
 | --- | --- | --- |
 | `api/broker_routes.py` | `BrokerApi.handle`, `open_stream`, `check_call` | One catch-all under `/api/broker/v1`, plus the hooks in the lease routes. Fill `Call` from the request: `Caller(actor, scope, label)`, `network`, lower-case headers |
 | `core/broker_hands.py` | `service.Hands` | See "Effects" |

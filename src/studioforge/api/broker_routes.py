@@ -1,0 +1,160 @@
+# SPDX-License-Identifier: MIT-0
+"""``/api/broker/v1``: the broker's own routes (docs/BROKER.md), mounted when it is switched on.
+
+A thin shell around :class:`~studioforge.broker.api.BrokerApi`, which knows every endpoint, checks
+scopes beyond ``read``/``inference`` and words every refusal.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import ipaddress
+import json
+import time
+from collections.abc import AsyncIterator, Callable
+from typing import Any
+
+from fastapi import APIRouter, Request, Response
+from fastapi.responses import StreamingResponse
+from starlette.concurrency import run_in_threadpool
+
+from studioforge.api.auth import principal_of
+from studioforge.broker.api import BASE, LEASES, PROBLEM, Call, Reply, as_json
+from studioforge.broker.errors import problem
+from studioforge.broker.model import BrokerRefusal, Caller
+from studioforge.broker.wire import read_prefer
+
+router = APIRouter()
+_TAILNET = ipaddress.ip_network("100.64.0.0/10")
+_MAX_BODY = 256 * 1024
+_COMMENT_EVERY_S = 15.0
+
+
+def network_of(request: Request) -> str:
+    """How the caller got here: ``loopback``, ``tailnet``, ``lan-tls`` or ``lan``."""
+    host = request.client.host if request.client else ""
+    try:
+        address = ipaddress.ip_address(host)
+    except ValueError:
+        return "lan"
+    address = getattr(address, "ipv4_mapped", None) or address
+    if address.is_loopback:
+        return "loopback"
+    if address.version == 4 and address in _TAILNET:
+        return "tailnet"
+    return "lan-tls" if request.url.scheme == "https" else "lan"
+
+
+def broker_caller(request: Request) -> Caller:
+    """The authenticated caller in the broker's words."""
+    found = principal_of(request)
+    label = request.headers.get("x-sf-client")
+    if found is None:
+        return Caller("local", "read", label)
+    actor = found.actor if found.kind == "key" and found.id else "local"
+    if found.kind == "owner":
+        actor = "owner"
+    return Caller(actor, found.scope, label)  # type: ignore[arg-type]
+
+
+def _send(reply: Reply) -> Response:
+    content = b"" if reply.body is None else as_json(reply.body)
+    return Response(content, reply.status, reply.headers, reply.content_type)
+
+
+async def _body(request: Request) -> Any:
+    raw = await request.body()
+    if not raw:
+        return None
+    if len(raw) > _MAX_BODY:
+        raise BrokerRefusal("invalid_request_error", "The body is too large.")
+    try:
+        return json.loads(raw)
+    except ValueError:
+        raise BrokerRefusal("invalid_request_error", "The body is not JSON.") from None
+
+
+async def acquire_beside(request: Request, runtime: Any) -> Response | Callable[[str], None]:
+    """For ``POST /api/leases``: see ``mgmt_routes._broker_beside``. Never raises."""
+    try:
+        body = await _body(request)
+        caller = broker_caller(request)
+        prefer = request.headers.get("prefer")
+        if not isinstance(body, dict):
+            return lambda _outcome: None
+        if read_prefer(prefer)[0] or body.get("queue") is True:
+            headers = {name.lower(): value for name, value in request.headers.items()}
+            call = Call("POST", LEASES, caller, {}, headers, body, network_of(request))
+            return _send(await run_in_threadpool(runtime.api.handle, call))
+    except Exception:  # noqa: BLE001 - today's code answers, whatever is wrong beside it
+        return lambda _outcome: None
+    return lambda outcome: runtime.note_acquire(body, caller, outcome)
+
+
+@router.get(f"{BASE}/events", include_in_schema=False)
+async def events(request: Request) -> Response:
+    """Server-sent events. The stream is polled once a second and never blocks a thread."""
+    runtime = request.app.state.broker
+    call = Call("GET", f"{BASE}/state", broker_caller(request), network=network_of(request))
+    allowed = await run_in_threadpool(runtime.api.handle, call)
+    if allowed.status != 200:  # the same rules on where from and what in the URL
+        return _send(allowed)
+    try:
+        last = request.headers.get("last-event-id")
+        stream = await run_in_threadpool(runtime.api.open_stream, call.caller, last)
+    except BrokerRefusal as refusal:
+        return _send(Reply(429, problem(refusal), {"Retry-After": "30"}, PROBLEM))
+
+    async def frames() -> AsyncIterator[str]:
+        try:
+            quiet_since = time.monotonic()
+            while not await request.is_disconnected():
+                found = await run_in_threadpool(stream.take)
+                for frame in found:
+                    yield frame
+                if found:
+                    quiet_since = time.monotonic()
+                elif time.monotonic() - quiet_since >= _COMMENT_EVERY_S:
+                    quiet_since = time.monotonic()
+                    yield ": keep\n\n"
+                await asyncio.sleep(1.0)
+        finally:
+            stream.close()
+
+    return StreamingResponse(frames(), media_type="text/event-stream")
+
+
+@router.api_route(
+    BASE + "/{rest:path}",
+    methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
+    include_in_schema=False,
+)
+async def broker_route(rest: str, request: Request) -> Response:
+    runtime = request.app.state.broker
+    if runtime.stopped_because is not None:
+        refusal = BrokerRefusal("broker_not_ready", "The broker has stopped; see the log.")
+        return _send(Reply(503, problem(refusal), {"Retry-After": "60"}, PROBLEM))
+    try:
+        body = await _body(request)
+    except BrokerRefusal as refusal:
+        return _send(Reply(400, problem(refusal), {}, PROBLEM))
+    call = Call(
+        request.method,
+        request.url.path,
+        broker_caller(request),
+        dict(request.query_params),
+        {name.lower(): value for name, value in request.headers.items()},
+        body,
+        network_of(request),
+    )
+    reply: Reply = await run_in_threadpool(runtime.api.handle, call)
+    if reply.hold is not None:
+        hold, changed = reply.hold, runtime.service.changed
+
+        def wait() -> None:
+            with changed:
+                changed.wait_for(hold.done, hold.seconds)
+
+        await run_in_threadpool(wait)
+        reply = await run_in_threadpool(reply.hold.finish)
+    return _send(reply)

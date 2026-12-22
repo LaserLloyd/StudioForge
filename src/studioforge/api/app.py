@@ -28,6 +28,7 @@ from studioforge.api import (
     admin_routes,
     anthropic_routes,
     backup_routes,
+    broker_routes,
     engines_routes,
     health_routes,
     lmstudio_routes,
@@ -56,6 +57,7 @@ from studioforge.authkeys import key_warnings, lapse_notice
 from studioforge.build import build_id
 from studioforge.config import Config, load_config
 from studioforge.core.accounts import AccountStore
+from studioforge.core.broker_runtime import build_broker
 from studioforge.core.downloader import Downloader
 from studioforge.core.engine import EngineManager
 from studioforge.core.engine_library import EngineLibrary, protected_tags
@@ -806,6 +808,11 @@ async def _boot(state: Any, *, start_background: bool) -> None:
             if tenants is not None:
                 with contextlib.suppress(Exception):
                     tenants.start()
+            # After the lease book is back (D61), so that the first look sees every lease.
+            broker = getattr(state, "broker", None)
+            if broker is not None:
+                with contextlib.suppress(Exception):
+                    broker.start()
             notices = getattr(state, "key_notices", None)
             if notices is not None:
                 with contextlib.suppress(Exception):
@@ -959,6 +966,8 @@ def build_state(config: Config, *, version: str = __version__) -> Any:
     # that will actually run the background workers -- see _claim_data_dir.
     state.instance_lock = None  # type: ignore[attr-defined]
     state.instance_role = "primary"  # type: ignore[attr-defined]
+    # The GPU broker beside today's lease logic (D110); ``None`` unless broker.mode says so.
+    state.broker = build_broker(state)  # type: ignore[attr-defined]
     return state
 
 
@@ -1089,6 +1098,9 @@ def create_app(
                 await app.state.engine_manager.aclose()
             with contextlib.suppress(Exception):
                 await app.state.updater.aclose()
+            if getattr(app.state, "broker", None) is not None:
+                with contextlib.suppress(Exception):
+                    await app.state.broker.stop()
             # The last usage totals, before the database closes (D102).
             with contextlib.suppress(Exception):
                 await app.state.usage.stop()
@@ -1195,6 +1207,8 @@ def create_app(
     app.include_router(security_routes.metrics_router)
     app.include_router(usage_routes.router, prefix="/api", tags=["management"])
     app.include_router(backup_routes.router, prefix="/api", tags=["management"])
+    if getattr(app.state, "broker", None) is not None:
+        app.include_router(broker_routes.router)
 
     # Management-plane MCP over streamable HTTP, behind the same API key.
     # Failure here must not stop the server from serving inference.

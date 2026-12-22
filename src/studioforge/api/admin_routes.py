@@ -604,7 +604,12 @@ async def capabilities(
         probe=state.probe,
     )
     payload = report.to_dict()
-    payload["implemented"] = implemented_report()
+    payload["implemented"] = implemented = implemented_report()
+    if getattr(request.app.state, "broker", None) is not None:
+        # Only while it runs (docs/BROKER.md section 1). Queueing and preemption are not
+        # announced in observe mode: nothing enforces them.
+        implemented["features"] = sorted([*implemented["features"], "broker_v1"])
+        implemented["feature_decisions"] = {**implemented["feature_decisions"], "broker_v1": "D110"}
 
     payload["update"] = {"checked": False}
     if check_update:

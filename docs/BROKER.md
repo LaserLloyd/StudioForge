@@ -5,7 +5,7 @@ Priorities, a queue and polite preemption for the GPUs of one machine. This page
 and MAY are used as in RFC 2119. It extends [`TENANTS.md`](TENANTS.md) (`vt.1`) and changes nothing in it.
 
 Status: **contract release candidate `vt2-contract-rc3`** ([changes](contracts/broker/CHANGELOG.md)). The contract, the client and the broker core exist; the
-server's live routes do not serve it yet. A server that does advertises the features of section 1.
+server runs it with `broker.mode: observe` (it watches and decides nothing, D110). `enforce` is not in a build yet; section 1 says how a client can tell.
 
 | File | What |
 | --- | --- |

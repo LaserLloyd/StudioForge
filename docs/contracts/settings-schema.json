@@ -1,5 +1,5 @@
 {
-  "count": 141,
+  "count": 143,
   "env_nested_delimiter": "__",
   "env_prefix": "SF_",
   "levels": [
@@ -1972,6 +1972,37 @@
       "secret": false,
       "section": "tenants",
       "type": "list[string]"
+    },
+    {
+      "choices": [
+        "off",
+        "observe"
+      ],
+      "constraints": {},
+      "default": "off",
+      "description": "The GPU broker (docs/BROKER.md): off | observe. `observe` runs it beside today's lease logic: it decides nothing, shows what it sees under /api/broker/v1 and logs what it would do. Read at start.",
+      "env": "SF_BROKER__MODE",
+      "key": "broker.mode",
+      "label": "Mode",
+      "level": "advanced",
+      "restart_required": true,
+      "secret": false,
+      "section": "broker",
+      "type": "\"off\" | \"observe\""
+    },
+    {
+      "choices": null,
+      "constraints": {},
+      "default": null,
+      "description": "A policy document (JSON) to import the first time: tenants, labels, classes. docs/contracts/broker/examples has two. Later changes go over the API.",
+      "env": "SF_BROKER__POLICY_FILE",
+      "key": "broker.policy_file",
+      "label": "Policy file",
+      "level": "advanced",
+      "restart_required": true,
+      "secret": false,
+      "section": "broker",
+      "type": "path | null"
     },
     {
       "choices": null,

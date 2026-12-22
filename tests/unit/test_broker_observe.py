@@ -1,0 +1,478 @@
+# SPDX-License-Identifier: MIT-0
+"""The broker beside the live server, in ``observe`` mode (D110).
+
+What must hold: old clients cannot tell whether it runs; it sees the real lease book, cards and
+models; it says what it would have done; and nothing that goes wrong in it reaches a client.
+No GPU, no engine, no port.
+"""
+
+from __future__ import annotations
+
+import json
+import time
+from collections.abc import Iterator
+from pathlib import Path
+from typing import Any
+
+import pytest
+from fastapi.testclient import TestClient
+
+from studioforge.api.app import build_state, create_app
+from studioforge.broker.model import Clock, Reading
+from studioforge.config import Config
+from studioforge.core import broker_reading, broker_runtime
+from studioforge.core.broker_reading import BrokerReader, commit_charge
+from studioforge.core.broker_runtime import MAX_FAILURES, BrokerRuntime
+from studioforge.db import Database
+from studioforge.types import GpuInfo
+from tests.unit.test_catalog_routes import FakeRegistry, make_record
+
+GIB = 1024**3
+BASE = "/api/broker/v1"
+LOOPBACK = ("127.0.0.1", 50000)
+ROOT = Path(__file__).resolve().parents[2]
+SCHEMAS = ROOT / "docs" / "contracts" / "broker" / "schemas"
+POLICY = {
+    "schema": "studioforge.broker.policy/v1",
+    "tenants": [
+        {"name": "bench", "labels": ["bench-*"], "role": "benchmark", "priority_ceiling": 2},
+        {"name": "chat-app", "role": "interactive_chat", "priority_ceiling": 1},
+    ],
+}
+RESERVE = {"kind": "reserve_devices", "devices": [3], "tenant": "owner", "for_s": 600}
+
+
+class Cards:
+    """Four quiet cards."""
+
+    def __init__(self) -> None:
+        self.free = {0: 31.0, 1: 31.0, 2: 23.0, 3: 23.0}
+        self.broken = False
+
+    def list_gpus(self) -> list[GpuInfo]:
+        if self.broken:
+            raise RuntimeError("no driver")
+        return [
+            GpuInfo(
+                index=i,
+                name="card",
+                total_bytes=(32 if i < 2 else 24) * GIB,
+                free_bytes=int(free * GIB),
+                used_bytes=int(((32 if i < 2 else 24) - free) * GIB),
+                compute_capability=(12, 0) if i < 2 else (8, 6),
+            )
+            for i, free in self.free.items()
+        ]
+
+    def processes(self) -> list[Any]:
+        return []
+
+
+def make_app(tmp_path: Path, mode: str = "observe", policy: Any = None) -> Any:
+    tmp_path.mkdir(parents=True, exist_ok=True)
+    file = None
+    if policy is not None:
+        file = tmp_path / "policy.json"
+        file.write_text(policy if isinstance(policy, str) else json.dumps(policy), "utf-8")
+    config = Config(
+        data_dir=tmp_path / "data",
+        server={"host": "127.0.0.1", "port": 1234},
+        models={"dir": tmp_path / "models"},
+        gui={"enabled": False},
+        watchdog={"enabled": False},
+        logging={"level": "ERROR"},
+        broker={"mode": mode, "policy_file": file},
+    )
+    built = create_app(config, state=build_state(config), start_background=False)
+    cards = Cards()
+    built.state.registry = FakeRegistry([make_record()])
+    built.state.manager.registry = built.state.registry
+    built.state.probe = built.state.planner.probe = cards
+    runtime = built.state.broker
+    if runtime is not None:
+        runtime._reader._probe = cards
+        runtime._reader._gpu_processes = lambda: {4: {0: 1}}  # counters work, nobody is there
+        runtime.round()
+    return built
+
+
+@pytest.fixture
+def app(tmp_path: Path) -> Any:
+    return make_app(tmp_path, policy=POLICY)
+
+
+@pytest.fixture
+def http(app: Any) -> Iterator[TestClient]:
+    with TestClient(app, client=LOOPBACK) as client:
+        yield client
+
+
+@pytest.fixture
+def said(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, dict[str, Any]]]:
+    lines: list[tuple[str, dict[str, Any]]] = []
+
+    class Log:
+        def __getattr__(self, _level: str) -> Any:
+            return lambda text, **fields: lines.append((text, fields))
+
+    monkeypatch.setattr(broker_runtime, "log", Log())
+    return lines
+
+
+def lease(http: TestClient, devices: list[int], holder: str = "bench-one", **body: Any) -> Any:
+    return http.post("/api/leases", json={"devices": devices, "holder": holder, **body})
+
+
+def valid(name: str, document: Any) -> list[str]:
+    from jsonschema import Draft202012Validator
+    from referencing import Registry, Resource
+
+    docs = {p.name: json.loads(p.read_text("utf-8")) for p in SCHEMAS.glob("*.json")}
+    registry: Registry[Any] = Registry().with_resources(
+        [(n, Resource.from_contents(d)) for n, d in docs.items()]
+    )
+    check = Draft202012Validator(docs[f"{name}.schema.json"], registry=registry)
+    return [f"{e.json_path}: {e.message}" for e in check.iter_errors(document)]
+
+
+# -- off, and old clients ----------------------------------------------------------------------
+
+
+def test_off_means_that_it_does_not_exist(tmp_path: Path) -> None:
+    app = make_app(tmp_path, mode="off")
+    assert app.state.broker is None
+    with TestClient(app, client=LOOPBACK) as http:
+        assert http.get(f"{BASE}/state").status_code == 404
+        features = http.get("/api/capabilities").json()["implemented"]["features"]
+        assert not {"broker_v1", "lease_queue"} & set(features)
+
+
+def _old_client(http: TestClient) -> list[tuple[int, Any]]:
+    """Every call an old client makes around a lease, with what differs per run taken out."""
+    ids: dict[str, str] = {}
+    out: list[tuple[int, Any]] = []
+
+    def clean(value: Any) -> Any:
+        if isinstance(value, dict):
+            return {
+                k: clean(v)
+                for k, v in value.items()
+                if not k.endswith(("_at", "_time")) and k not in ("idle_s", "expires_in_s")
+            }
+        if isinstance(value, list):
+            return [clean(v) for v in value]
+        for name, lease_id in ids.items():
+            if isinstance(value, str):
+                value = value.replace(lease_id, name)
+        return value
+
+    def call(method: str, path: str, **kw: Any) -> Any:
+        reply = http.request(method, path, **kw)
+        body = reply.json()
+        if method == "POST" and reply.status_code == 200 and "id" in body:
+            ids[f"lease-{len(ids)}"] = body["id"]
+        kept = {k: v for k, v in reply.headers.items() if k in ("retry-after", "content-type")}
+        out.append((reply.status_code, clean(body), kept))  # type: ignore[arg-type]
+        return body
+
+    a, b = {"X-SF-Client": "bench-one"}, {"X-SF-Client": "somebody"}
+    body = {"devices": [0, 1], "holder": "bench-one", "priority": 2, "reason": "run", "force": True}
+    first = call("POST", "/api/leases", json=body, headers=a)["id"]
+    call("POST", "/api/leases", json={"devices": [1], "holder": "somebody"}, headers=b)
+    call("POST", "/api/leases", json={"devices": [1], "priority": 1, "force": True}, headers=b)
+    call("POST", "/api/leases", json={"devices": "auto", "count": 2, "min_free_gib": 8}, headers=b)
+    call("POST", "/api/leases", json={"devices": "auto", "count": 2}, headers=b)
+    call("POST", "/api/leases", json={"devices": [9]}, headers=b)
+    call("POST", "/api/leases", json={"devices": [3], "exclusive": False}, headers=b)
+    call("PATCH", f"/api/leases/{first}", json={"renew_time": "now"}, headers=a)
+    call("PATCH", f"/api/leases/{first}", json={"priority": 1}, headers=a)
+    call("POST", f"/api/leases/{first}/touch", headers=a)
+    call("GET", "/api/leases")
+    call("DELETE", f"/api/leases/{first}", headers=a)
+    call("DELETE", f"/api/leases/{first}", headers=a)
+    call("GET", "/api/leases")
+    return out
+
+
+def test_an_old_client_gets_the_same_answers_with_and_without_the_broker(tmp_path: Path) -> None:
+    with TestClient(make_app(tmp_path / "a", mode="off"), client=LOOPBACK) as http:
+        without = _old_client(http)
+    with TestClient(make_app(tmp_path / "b", policy=POLICY), client=LOOPBACK) as http:
+        beside = _old_client(http)
+    assert [row[0] for row in without][:3] == [200, 409, 409]
+    assert beside == without
+
+
+def test_who_asks_for_a_queue_is_told_that_there_is_none(http: TestClient, app: Any) -> None:
+    for kw in ({"headers": {"Prefer": "respond-async"}}, {}):
+        body = {"devices": [0], **({} if kw else {"queue": True})}
+        reply = http.post("/api/leases", json=body, **kw)
+        assert (reply.status_code, reply.json()["error"]["code"]) == (409, "broker_disabled")
+    assert len(app.state.leases) == 0
+
+
+# -- what it sees ------------------------------------------------------------------------------
+
+
+def test_the_features_say_that_it_watches_and_no_more(http: TestClient) -> None:
+    features = http.get("/api/capabilities").json()["implemented"]["features"]
+    assert "broker_v1" in features
+    assert not {"lease_queue", "lease_preempt"} & set(features)
+
+
+def test_the_state_shows_the_real_lease_book(http: TestClient, app: Any) -> None:
+    held = lease(http, [0, 1]).json()["id"]
+    app.state.broker.round()
+    state = http.get(f"{BASE}/state").json()
+    assert valid("state", state) == []
+    assert (state["mode"], state["ready"]) == ("observe", True)
+    assert [d["status"] for d in state["devices"]] == ["leased", "leased", "free", "free"]
+    (row,) = state["leases"]
+    assert (row["id"], row["tenant"], row["protocol"], row["kind"]) == (
+        held,
+        "bench",
+        "vt.1",
+        "benchmark",
+    )
+    http.delete(f"/api/leases/{held}")
+    app.state.broker.round()
+    assert http.get(f"{BASE}/state").json()["leases"] == []
+
+
+def test_whoami_and_the_owners_pages_answer(http: TestClient) -> None:
+    who = http.get(f"{BASE}/whoami", headers={"X-SF-Client": "bench-7"}).json()
+    assert valid("whoami", who) == []
+    assert (who["tenant"], who["tenant_matched_by"], who["server"]["mode"]) == (
+        "bench",
+        "label",
+        "observe",
+    )
+    assert http.get(f"{BASE}/tenants").json()["count"] == 2
+    assert http.get(f"{BASE}/requests").json() == {"requests": [], "count": 0}
+    assert http.get(f"{BASE}/nothing").status_code == 404
+    made = http.post(f"{BASE}/overrides", json=RESERVE)
+    assert made.status_code == 201 and made.json()["enforced"] is False
+    assert lease(http, [3]).status_code == 200, "it is noted, and keeps nobody off the card"
+
+
+@pytest.mark.parametrize("address", ["192.168.1.5", "203.0.113.9"])
+def test_an_unprotected_way_in_gets_nothing(app: Any, address: str) -> None:
+    with TestClient(app, client=(address, 5)) as http:
+        assert http.get(f"{BASE}/state").status_code in (401, 403)
+        assert http.get(f"{BASE}/events").status_code in (401, 403)
+
+
+def test_a_reader_from_the_overlay_network_may_look_and_not_change(app: Any) -> None:
+    with TestClient(app, client=("100.64.0.9", 5)) as http:
+        assert http.get(f"{BASE}/state").status_code == 200
+        assert http.put(f"{BASE}/policy", json=POLICY).status_code in (401, 403)
+
+
+def test_the_policy_file_is_imported_once_and_then_changed_over_the_api(tmp_path: Path) -> None:
+    app = make_app(tmp_path, policy=POLICY)
+    with TestClient(app, client=LOOPBACK) as http:
+        change = {"default_priority": 2}
+        assert http.patch(f"{BASE}/tenants/bench", json=change).status_code == 200
+    again = make_app(tmp_path, policy=POLICY)
+    assert again.state.broker.policy.tenant("bench").default_priority == 2
+
+
+@pytest.mark.parametrize("broken", ["not json", '{"schema": "x"}', {**POLICY, "tenants": [{}]}])
+def test_a_broken_policy_file_is_told_and_the_server_starts(
+    tmp_path: Path, broken: Any, said: list[Any]
+) -> None:
+    app = make_app(tmp_path, policy=broken)
+    assert app.state.broker.policy.tenants == {}
+    assert "broker policy file not used" in [text for text, _ in said]
+
+
+# -- what it would do --------------------------------------------------------------------------
+
+
+def test_it_writes_down_what_it_would_have_answered(
+    http: TestClient, app: Any, said: list[tuple[str, dict[str, Any]]]
+) -> None:
+    runtime: BrokerRuntime = app.state.broker
+    http.post(f"{BASE}/overrides", json=RESERVE)
+    lease(http, [0]), lease(http, [3], "other"), lease(http, [0], "other")
+
+    def compared() -> list[dict[str, Any]]:
+        return [fields for text, fields in said if text == "broker observe: acquire"]
+
+    end = time.monotonic() + 5
+    while len(compared()) < 2 and time.monotonic() < end:
+        http.get("/health")  # lets the loop run
+    found = {(f["today"], f["broker"], tuple(f["cases"])) for f in compared()}
+    assert found == {
+        ("granted", "would_refuse", ("reserved",)),
+        ("lease_conflict", "could_queue", ()),
+    }
+    assert runtime._seen["acquire:same"] == 1
+    text = json.dumps(said, default=str)
+    assert "reason" not in {k for f in compared() for k in f} and "bench-one" not in text
+
+
+def test_it_would_unload_an_idle_chat_model_and_does_not(
+    app: Any, said: list[tuple[str, dict[str, Any]]]
+) -> None:
+    now = time.time()
+    runtime: BrokerRuntime = app.state.broker
+
+    class Instance:
+        model_id, state, pid, ttl_s = "chat-model", "ready", None, None
+        active_requests, priority, loaded_by_client = 0, 1, "chat-app"
+        started_at, last_activity_at = now - 7200, now - 1900
+
+        class plan:  # noqa: N801 - a stand-in for LoadPlan
+            devices = (2,)
+            per_gpu_bytes = {2: 8 * GIB}
+
+    runtime._reader._instances = lambda: [Instance()]
+    runtime.round()
+    runtime.round()
+    told = [fields for text, fields in said if "would unload" in text]
+    assert [(f["model_id"], f["reason"]) for f in told] == [("chat-model", told[0]["reason"])]
+    (row,) = runtime.api.views.state(runtime_admin())["residents"]
+    assert (row["tenant"], row["priority"], row["devices"]) == ("chat-app", 1, [2])
+
+
+def runtime_admin() -> Any:
+    from studioforge.broker.model import Caller
+
+    return Caller("local", "admin")
+
+
+# -- when something is wrong with it -------------------------------------------------------------
+
+
+def test_a_broker_that_fails_stops_itself_and_the_server_goes_on(
+    http: TestClient, app: Any, said: list[Any]
+) -> None:
+    runtime: BrokerRuntime = app.state.broker
+
+    def broken(*_: Any) -> Reading:
+        raise RuntimeError("a bug")
+
+    runtime._reader.read = broken  # type: ignore[method-assign]
+    for _ in range(MAX_FAILURES):
+        runtime.round()
+    assert runtime.stopped_because == "RuntimeError"
+    assert http.get(f"{BASE}/state").status_code == 503
+    assert lease(http, [0]).status_code == 200
+    assert lease(http, [0], "other").status_code == 409
+
+
+def test_a_failing_comparison_never_reaches_the_caller(
+    http: TestClient, app: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def broken(*_: Any, **__: Any) -> Any:
+        raise RuntimeError("a bug")
+
+    monkeypatch.setattr(app.state.broker.service.broker, "vt1_bars", broken)
+    assert lease(http, [0]).status_code == 200
+    monkeypatch.setattr("studioforge.api.broker_routes.broker_caller", broken)
+    assert lease(http, [1]).status_code == 200
+
+
+def test_without_its_tables_there_is_no_broker_and_a_server(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    real = Database.migrate_with_recovery
+
+    def without(self: Database) -> bool:
+        out = real(self)
+        self.execute_write("DROP TABLE broker_policy")
+        return out
+
+    monkeypatch.setattr(Database, "migrate_with_recovery", without)
+    app = make_app(tmp_path)
+    assert app.state.broker is None
+    with TestClient(app, client=LOOPBACK) as http:
+        assert lease(http, [0]).status_code == 200
+
+
+def test_a_broken_probe_is_shown_as_unknown_cards(http: TestClient, app: Any) -> None:
+    app.state.probe.broken = True
+    app.state.broker.round()
+    state = http.get(f"{BASE}/state").json()
+    assert (state["ready"], state["not_ready_reason"]) == (False, "probe_unhealthy")
+    assert app.state.broker.stopped_because is None, "a sick driver is no bug of the broker"
+
+
+async def test_it_runs_by_itself_and_stops_with_the_server(app: Any) -> None:
+    import asyncio
+
+    runtime: BrokerRuntime = app.state.broker
+    before = runtime.service.version
+    runtime.policy.replace({**POLICY, "settings": {"tick_s": 0.01}})
+    runtime.start()
+    runtime.start()
+    await asyncio.sleep(0.5)
+    assert runtime.service.version > before + 2
+    await runtime.stop()
+    after = runtime.service.version
+    await asyncio.sleep(0.1)
+    assert runtime.service.version == after
+
+
+# -- measuring ---------------------------------------------------------------------------------
+
+
+def reader(cards: Any, processes: Any) -> BrokerReader:
+    return BrokerReader(
+        cards,
+        list,
+        list,
+        whose=lambda _i: (None, 3),
+        data_dir=ROOT,
+        models_dir=lambda: ROOT / "there-is-no-such-drive-or-folder",
+        gpu_processes=processes,
+    )
+
+
+def test_a_card_that_stopped_answering_is_unknown_not_full() -> None:
+    cards = Cards()
+    cards.free = {0: 31.0, 1: 0.0}
+    rows = cards.list_gpus()
+    rows[1] = rows[1].model_copy(update={"used_bytes": 0})
+    cards.list_gpus = lambda: rows  # type: ignore[method-assign]
+    found = reader(cards, dict).read(Clock(), time.time())
+    assert [c.free_gib for c in found.cards] == [31.0, None]
+    assert found.processes is None, "no counters is not the same as no processes"
+    assert found.disk_free_gib and found.model_disk_free_gib is None
+
+
+def test_a_process_is_named_with_its_start_and_parents() -> None:
+    import os
+
+    found = reader(Cards(), lambda: {os.getpid(): {0: 2 * GIB, -1: GIB}, 0: {1: 1}}).read(
+        Clock(), time.time()
+    )
+    (process,) = found.processes or ()
+    assert (process.pid, process.device, process.gib, process.kind) == (
+        os.getpid(),
+        0,
+        2.0,
+        "other",
+    )
+    assert process.started > 0 and os.getppid() in process.parents
+
+
+def test_the_commit_charge_is_plausible_or_unknown() -> None:
+    limit, free = commit_charge()
+    assert (limit is None) == (free is None)
+    if limit is not None and free is not None:
+        assert 0 <= free < limit < 65536
+    if broker_reading.os.name == "nt":
+        assert limit is not None, "Windows always has one"
+
+
+def test_the_migration_is_the_brokers_own_schema() -> None:
+    def statements(path: Path) -> list[str]:
+        text = "\n".join(line.split("--")[0] for line in path.read_text("utf-8").splitlines())
+        return [" ".join(s.split()) for s in text.split(";") if s.strip()]
+
+    package = ROOT / "src" / "studioforge"
+    assert statements(package / "migrations" / "030_broker.sql") == statements(
+        package / "broker" / "schema.sql"
+    )

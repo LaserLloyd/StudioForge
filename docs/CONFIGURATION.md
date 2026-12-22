@@ -36,6 +36,7 @@ Ways to change a key:
 | `leases.vacate_timeout_s` | `180` | How long a lease holder has to release after a vacate request |
 | `leases.vacate_retry_after_s` | `15` | Re-ask interval handed to the requester while a holder is vacating |
 | `tenants.registry` | `[]` | Declare other GPU programs so they appear with live health ([`TENANTS.md`](TENANTS.md)) |
+| `broker.mode` | `off` | `observe` runs the GPU broker beside the lease logic: it decides nothing and shows what it sees ([`BROKER.md`](BROKER.md)) |
 | `gateway.child_port_start`, `gateway.child_port_end` | `18100`, `18200` | Internal ports for the `llama-server` children |
 
 Setting meanings, ranges and restart requirements are also published machine-readably in

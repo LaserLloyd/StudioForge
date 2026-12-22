@@ -8780,3 +8780,26 @@ section-shaped PATCH reset the keys it did not name, and an empty file overwrote
 **Files.** `core/usage.py`, `core/backup.py`, `config_explain.py`, `config.py`, `api/usage_routes.py`,
 `api/backup_routes.py`, `core/metrics.py`, migration 018, `gui/tabs/usage_panel.py`,
 `gui/tabs/backup_panel.py`, `cli_commands.py`, the companion.
+
+## D110 -- A GPU broker beside the lease book, first only watching
+
+(D103 to D109 are reserved for work on another branch.)
+
+**Context.** The lease book (D43) says who has a card. It has no queue: a refused client polls, whoever asks at the right
+moment wins, a holder without a `vacate_url` cannot be asked to leave, an idle model can block a whole card, and programs that
+use a card without a lease are invisible. On 2026-12-22 the machine this is built on also ran out of commit memory and of disk space
+in one evening, with RAM free.
+
+**Decision.**
+
+1. A broker with priorities, a queue, notices with grace, reservations, night windows and a view of what is really on the cards: `docs/BROKER.md` is
+   the contract (`vt.2`), `studioforge/broker/` the core. The core is pure; it knows no model, no HTTP and does no I/O.
+2. **It is switched on in steps.** `broker.mode` is `off` (default: no object, no route, no feature flag) or `observe`: it runs beside today's lease
+   logic, decides nothing, shows what it sees under `/api/broker/v1` and logs what it would have done. `enforce` is not in this build.
+3. Nothing of it can cost the server anything: rounds run in the thread pool, a failing round is counted and after five the broker stops itself, a broken
+   policy or database means "no broker", and the acquire route tells it about an answer after the fact.
+4. Old clients see no difference in either mode. Only a request that asks to be queued is told `409 broker_disabled`.
+5. The broker has tables of its own (migration 030, additive). The lease book stays the only record of who has a card.
+
+**Files.** `broker/`, `core/broker_reading.py`, `core/broker_runtime.py`, `api/broker_routes.py`, `api/mgmt_routes.py` (`_broker_beside`), `config.py` (`BrokerConfig`),
+migration 030, `packages/studioforge-tenant`, `scripts/broker_sim.py`, `docs/BROKER.md`, `docs/BROKER-INTEGRATION.md`, `tests/unit/broker/`, `tests/unit/test_broker_observe.py`.
