@@ -192,6 +192,20 @@ def test_remove_asks_and_a_failed_check_exits_1(sfctl: Run, state: Any) -> None:
     assert state.engine_manager.get(FORK) is None
 
 
+def test_prune_shows_asks_and_removes(sfctl: Run, state: Any) -> None:
+    for number in range(6):
+        make_engine(state.config.engines_dir, f"b10{number:03d}")
+    asked = sfctl("prune", "--keep", "2")
+    assert asked.exit_code == cli.EXIT_CONFIRM and "b11000  stays: the default" in asked.stdout
+    assert "6 engine(s) to remove" in asked.stdout and len(state.engine_manager.installed()) == 9
+    assert as_json(sfctl("prune", "--dry-run", "--json"))["dry_run"] is True
+    assert len(state.engine_manager.installed()) == 9
+    done = as_json(sfctl("prune", "--keep", "2", "--yes", "--json"))
+    assert len(done["removed"]) == 6 and done["dry_run"] is False
+    assert "nothing to remove" in sfctl("prune", "--keep", "2").stdout
+    assert {OLD, NEW, FORK} <= {info.tag for info in state.engine_manager.installed()}
+
+
 @pytest.mark.parametrize(
     "args",
     [

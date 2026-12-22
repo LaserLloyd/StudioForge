@@ -13,7 +13,7 @@ client out, so a secret field is only included in the update when
 :func:`studioforge.gui.state.masked_secret_changed` says it really changed.
 
 **Shared with the Setup tab.** The engine actions (:func:`install_engine`,
-:func:`smoke_engine`, :func:`activate_engine`), the update-row painter
+:func:`list_releases`, :func:`activate_engine`), the update-row painter
 (:func:`paint_engine_update`) and the OpenClaw snippet builders
 (:func:`openclaw_payload`, :func:`snippets`, :func:`snippet_block`) are public
 because :mod:`studioforge.gui.tabs.setup` renders the same controls. There is
@@ -35,12 +35,10 @@ from studioforge.gui.tabs import (
     admin_control,
     api_request,
     apply_config_updates,
-    badge,
     busy,
     element_alive,
     notify_error,
     panel_guard,
-    remote_viewer_banner,
     require_local_admin,
     run_blocking,
     single_flight,
@@ -55,20 +53,12 @@ def render(ctx: GuiContext) -> None:
         _openclaw_panel(ctx)
         _health_panel(ctx)
         _config_panel(ctx)
-        # The capabilities panel's update banner installs engines, so it is
-        # handed the Engine panel's own refresh: painting an install into a
-        # stale engine list was the no-op refresh of D49-9.
-        engine_refresh = _engine_panel(ctx)
-        _capabilities_panel(ctx, engine_refresh)
+        _capabilities_panel(ctx)
 
 
 def engine_panels(ctx: GuiContext) -> None:
-    """The engine controls and what this build can run (Engines)."""
-    # The capabilities panel's update banner installs engines, so it is handed
-    # the Engine panel's own refresh: painting an install into a stale engine
-    # list was the no-op refresh of D49-9.
-    engine_refresh = _engine_panel(ctx)
-    _capabilities_panel(ctx, engine_refresh)
+    """What the default engine can run on this machine (Engines)."""
+    _capabilities_panel(ctx)
 
 
 def integration_panels(ctx: GuiContext) -> None:
@@ -437,6 +427,31 @@ def copy_text(text: str) -> None:
 # ---------------------------------------------------------------------------
 
 
+def listening_lines(ctx: GuiContext) -> list[str]:
+    """Where the gateway really listens and whether it asks for a credential.
+
+    The address is the one this process started with: a saved change waits for a
+    restart, and is said as that. "Asks" is the API's own rule
+    (:func:`~studioforge.api.auth.auth_enforced`); this line used to look at the
+    deprecated ``server.api_key`` alone and called a server with keys open.
+    """
+    from studioforge.api.auth import auth_enforced, remote_services
+
+    config = ctx.config
+    saved = f"{config.server.host}:{config.server.port}"
+    bound = str(getattr(ctx.api_state, "bound_address", None) or saved)
+    where = f"gateway listening on {bound}"
+    if bound != saved:
+        where += f" ({saved} after a restart)"
+    if auth_enforced(config, getattr(ctx.api_state, "accounts", None)):
+        auth = "sign-in: required (a key or an account)"
+    elif remote_services(config):
+        auth = "sign-in: NOT required, and other computers can reach this server"
+    else:
+        auth = "sign-in: not required; only this computer can reach the server"
+    return [f"{where} · panel on port {config.gui.port}", auth]
+
+
 def _health_panel(ctx: GuiContext) -> None:
     ui.label("Health").classes("text-lg font-medium")
     body = ui.label("").classes("text-xs font-mono opacity-80 whitespace-pre-wrap")
@@ -451,9 +466,7 @@ def _health_panel(ctx: GuiContext) -> None:
             draining = getattr(ctx.manager, "draining", False)
             lines = [
                 f"version {__version__} · uptime {uptime} · draining {draining}",
-                f"gateway bound to {ctx.config.server.host}:{ctx.config.server.port}"
-                f" · panel on port {ctx.config.gui.port}",
-                f"auth {'enabled' if ctx.config.server.api_key else 'disabled (open on the LAN)'}",
+                *listening_lines(ctx),
                 f"config file {ctx.config.config_path}",
                 f"loaded: {', '.join(i.model_id for i in loaded) or 'none'}",
             ]
@@ -625,106 +638,6 @@ async def _unload_all(ctx: GuiContext) -> None:
 # ---------------------------------------------------------------------------
 
 
-def _engine_panel(ctx: GuiContext) -> Any:
-    """The Server tab's engine controls; returns its own refresh callable.
-
-    The refresh goes back to :func:`render` because the capabilities panel's
-    update banner installs engines too, and an install that repaints nothing is
-    how a working install came to look like a failed one (D49-9).
-    """
-    ui.label("Engine").classes("text-lg font-medium")
-    body = ui.column().classes("w-full gap-1")
-    releases_box = ui.column().classes("w-full gap-1")
-    # D49-9: one verdict for the whole panel, taken from the viewer looking at
-    # it. Every control below changes the box.
-    may_change = viewer_may_change_box(ctx)
-
-    def refresh() -> None:
-        # D50: held by the install/activate handlers and by the capabilities
-        # panel's ``after_install``, all of which call it after an await.
-        if not element_alive(body):
-            return
-        body.clear()
-        with body, panel_guard("Engine"):
-            manager = ctx.engine_manager
-            if manager is None:
-                ui.label("engine manager unavailable").classes("text-xs opacity-60")
-                return
-            if not may_change:
-                remote_viewer_banner()
-            active = manager.active()
-            if active is None:
-                ui.label(
-                    f"No engine installed. Pinned tag is {ctx.config.engine.pinned_tag}; "
-                    "install it below."
-                ).classes("text-sm text-warning")
-            else:
-                with ui.row().classes("items-center gap-2"):
-                    ui.label(f"active: {active.tag} ({active.variant})").classes(
-                        "text-sm font-medium"
-                    )
-                    drift = st.engine_drift_badge(ctx.config.engine.pinned_tag, active.tag)
-                    if drift:
-                        badge(drift, colour="warning").tooltip(st.ENGINE_DRIFT_NOTE)
-                ui.label(
-                    f"{active.version_string or st.UNKNOWN} · smoke tested "
-                    f"{active.smoke_tested} · {active.server_binary}"
-                ).classes("text-xs font-mono opacity-70")
-            installed = list(manager.installed())
-            # The Installed engines list above has a row and the actions for each (D98).
-            for info in installed if ctx.engine_library is None else ():
-                marker = "★" if info.active else "·"
-                with ui.row().classes("items-center gap-2"):
-                    ui.label(f"{marker} {info.tag} ({info.variant})").classes(
-                        "text-xs font-mono grow"
-                    )
-                    admin_control(
-                        ui.button(
-                            "smoke test", on_click=lambda t=info.tag: smoke_engine(ctx, t)
-                        ).props("flat dense"),
-                        may_change=may_change,
-                        what="engine smoke test",
-                    )
-                    admin_control(
-                        ui.button(
-                            "activate + reload",
-                            on_click=lambda t=info.tag: activate_engine(ctx, t, refresh),
-                        ).props("flat dense"),
-                        may_change=may_change,
-                        what="activate engine",
-                    )
-            overage = st.engine_keep_versions_note(
-                len(installed), int(ctx.config.engine.keep_versions)
-            )
-            if overage:
-                ui.label(overage).classes("text-xs text-warning")
-
-    refresh()
-
-    with ui.row().classes("items-center gap-2"):
-        tag_input = ui.input("tag to install", value=ctx.config.engine.pinned_tag)
-        tag_input.props("dense outlined").classes("w-40")
-        admin_control(
-            ui.button(
-                "Install",
-                icon="download",
-                on_click=lambda: install_engine(ctx, tag_input.value, refresh),
-            ).props("outline dense"),
-            may_change=may_change,
-            what="engine install",
-            tooltip=(
-                "Downloads the build. It does not become the active engine until you "
-                "activate it (D49-4)."
-            ),
-        )
-        # Reading GitHub changes nothing, so it stays open to every viewer.
-        ui.button(
-            "List releases", icon="list", on_click=lambda: _releases(ctx, releases_box)
-        ).props("outline dense")
-
-    return refresh
-
-
 async def install_engine(
     ctx: GuiContext, tag: Any, refresh: Any, *, activate: bool = False
 ) -> None:
@@ -797,41 +710,6 @@ async def install_engine(
             message += f". {st.ENGINE_UPDATE_NOTE}"
         ui.notify(message, type="positive", multi_line=True, close_button=not activate)
         refresh()
-
-
-async def smoke_engine(ctx: GuiContext, tag: str) -> None:
-    """Load a tiny model on the GPU with ``tag``'s binary and unload it.
-
-    Gated (D49-9). It reads like a read, but it spawns the engine and takes
-    VRAM on a live rig, and the REST twin has been D32-gated all along: the
-    panel being the more permissive of the two was the drift worth closing.
-
-    Single-flighted (D50) for the same reason it is gated: it takes VRAM, and
-    two of them at once take it twice while models are trying to load.
-    """
-    try:
-        require_local_admin(ctx, "engine smoke test", tag)
-    except Exception as exc:  # noqa: BLE001
-        notify_error(exc, what="smoke test")
-        return
-    with single_flight("engine.smoke", f"engine smoke test ({tag})") as claimed:
-        if not claimed:
-            return
-        with busy(message=f"Smoke testing {tag}…"):
-            try:
-                ok, smoke_result, detail = await ctx.engine_manager.smoke_check(tag)
-            except Exception as exc:  # noqa: BLE001
-                notify_error(exc, what="smoke test")
-                return
-        verdict = (
-            "FAIL" if not ok else ("PASS" if smoke_result == "passed" else "PASS (binary-only)")
-        )
-        ui.notify(
-            f"{tag}: {verdict}\n{detail[:400]}",
-            type="positive" if ok else "negative",
-            multi_line=True,
-            close_button=True,
-        )
 
 
 async def activate_engine(ctx: GuiContext, tag: str, refresh: Any, *, reload: bool = True) -> None:
@@ -915,20 +793,33 @@ async def activate_engine(ctx: GuiContext, tag: str, refresh: Any, *, reload: bo
         refresh()
 
 
-async def _releases(ctx: GuiContext, box: Any) -> None:
+async def list_releases(ctx: GuiContext, box: Any, pick: Any) -> None:
+    """The builds this server could install, newest first; a click calls ``pick`` with the tag."""
     with busy(message="Fetching llama.cpp releases…"):
         try:
-            releases = list(await ctx.engine_manager.list_releases(20))
+            releases = [str(tag) for tag in await ctx.engine_manager.list_releases(20)]
+            installed = await run_blocking(
+                lambda: {info.tag for info in ctx.engine_manager.installed()}
+            )
         except Exception as exc:  # noqa: BLE001
             notify_error(exc, what="list releases")
             return
         # D49-3: the filter's reasons now reach the dialog instead of dying in
         # log.debug. The scan belongs to the call that just ran.
         scan = getattr(ctx.engine_manager, "last_release_scan", None)
+    if not element_alive(box):
+        return
     box.clear()
     with box:
-        ui.label("available releases").classes("text-xs font-medium")
-        ui.label(", ".join(releases) or "none").classes("text-xs font-mono opacity-70")
+        ui.label("Available builds, newest first. Pick one, then Install.").classes("text-xs")
+        with ui.row().classes("gap-1 flex-wrap"):
+            for tag in releases:
+                button = ui.button(tag, on_click=lambda _=None, t=tag: pick(t))
+                button.props("outline dense no-caps size=sm")
+                if tag in installed:
+                    button.props("icon=check").tooltip("Installed already")
+        if not releases:
+            ui.label("none").classes("text-xs opacity-70")
         counts = st.release_filter_line(scan)
         if counts:
             # An empty list and a list every entry was thrown out of read the
@@ -944,7 +835,7 @@ async def _releases(ctx: GuiContext, box: Any) -> None:
 # ---------------------------------------------------------------------------
 
 
-def _capabilities_panel(ctx: GuiContext, engine_refresh: Any = None) -> None:
+def _capabilities_panel(ctx: GuiContext) -> None:
     """What this backend supports, cross-referenced against *this* library.
 
     Ordered by what the question actually was. The user's complaint was "I can't
@@ -960,9 +851,7 @@ def _capabilities_panel(ctx: GuiContext, engine_refresh: Any = None) -> None:
     """
     ui.label("Backend & what you can run").classes("text-lg font-medium")
     body = ui.column().classes("w-full gap-2")
-    update_row = ui.row().classes("w-full items-center gap-2")
     report_holder: dict[str, Any] = {"report": None}
-    may_change = viewer_may_change_box(ctx)
 
     async def load() -> None:
         # D50: the report is built off the event loop, so the panel this paints
@@ -989,46 +878,8 @@ def _capabilities_panel(ctx: GuiContext, engine_refresh: Any = None) -> None:
         with body, panel_guard("Backend capabilities"):
             _capabilities_body(ctx, report)
 
-    def after_install() -> None:
-        """Repaint the Engine panel *and* this one after an install (D49-9).
-
-        The banner used to be handed ``lambda: None``: the install ran, the
-        engine list above went on showing what was there before it, and the
-        only way to see the new build was a page reload.
-
-        D50: an install is minutes long, so by the time this runs the page may
-        have been rebuilt underneath it. ``ui.timer`` would then be created
-        against a dead slot, which is the error this whole guard exists for --
-        and the fresh panel is already painting itself anyway.
-        """
-        if not element_alive(body):
-            return
-        if engine_refresh is not None:
-            engine_refresh()
-        ui.timer(0.1, load, once=True)
-
-    async def check_update() -> None:
-        update_row.clear()
-        with update_row:
-            ui.spinner(size="sm")
-            ui.label("checking GitHub for a newer engine…").classes("text-xs opacity-60")
-        payload: dict[str, Any]
-        try:
-            # One authority for "is there a newer engine": it verifies the tag
-            # has an asset this driver can run before offering an Install
-            # button, which is what the raw release list could not do.
-            payload = await ctx.engine_manager.check_update(limit=5)
-        except Exception as exc:  # noqa: BLE001
-            payload = {"checked": True, "error": str(exc)}
-        paint_engine_update(ctx, update_row, payload, after_install, may_change=may_change)
-
-    paint_engine_update(ctx, update_row, None, after_install, may_change=may_change)
     ui.timer(0.1, load, once=True)
-    with ui.row().classes("items-center gap-2"):
-        ui.button("Refresh", icon="refresh", on_click=load).props("outline dense")
-        ui.button("Check for engine update", icon="cloud_download", on_click=check_update).props(
-            "outline dense"
-        )
+    ui.button("Refresh", icon="refresh", on_click=load).props("outline dense")
 
 
 def _build_capability_report(ctx: GuiContext) -> dict[str, Any]:

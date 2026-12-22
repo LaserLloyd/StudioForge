@@ -59,13 +59,16 @@ The setup guide the panel opens on first run, with its eight optional steps:
   uses it. **Make default** says which loaded models follow the default and asks whether to reload them now;
   **Back to previous** undoes it. **Check** looks at files, options and GPUs without loading a model; **Details** has
   the files with their sha256, the name and notes, and a check with a test load on a GPU. **Remove** is off, with
-  the reason, while anything uses the engine.
+  the reason, while anything uses the engine. In a long list, builds nothing uses are folded away.
+* **Clean up old engines** removes old official builds. It first lists what would go, the space that frees, and what
+  stays and why; the default, the one before it, custom engines and anything in use always stay.
 * **Add custom engine** takes a fork's GitHub release, an archive with its sha256, or a build on the server's own
   disk. An engine is a program the server runs, so with the default `engine.custom_engines: local` the browser has to
   be on the server itself; elsewhere the dialog explains that instead of the form.
 * **Rules** give every model of an architecture, or whose id fits a pattern, an engine. The form shows which models
   match while you type. An engine chosen for one model comes before any rule.
-* Installing official builds, the update check and the engine settings are below the list, as before.
+* **Install and update** takes a build tag, or one picked from the list of releases, and checks for a newer build.
+  The engine settings are folded into the same card.
 
 ## Language and accessibility
 

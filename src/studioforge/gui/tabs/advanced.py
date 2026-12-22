@@ -80,8 +80,10 @@ def engines_page(ctx: GuiContext) -> None:
         return None
 
     with _column():
+        refresh_list = None
         with panel_guard("Installed engines"):
-            engines.library_panel(ctx)
+            refresh_list = engines.library_panel(ctx)
+        setup.engine_cards(ctx, refresh_list)
         with ui.card().classes("w-full"):
             ui.label("Restart engines").classes("text-lg font-medium")
             ui.label(st.RESTART_ENGINES_HELP).classes("text-xs opacity-70")
@@ -95,7 +97,6 @@ def engines_page(ctx: GuiContext) -> None:
                 what="restart engines",
                 tooltip=st.RESTART_ENGINES_HELP,
             )
-        setup.engine_cards(ctx)
         server.engine_panels(ctx)
 
 

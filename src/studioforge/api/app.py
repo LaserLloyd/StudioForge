@@ -953,6 +953,9 @@ def build_state(config: Config, *, version: str = __version__) -> Any:
     state.downloader = downloader  # type: ignore[attr-defined]
     state.updater = Updater(config)  # type: ignore[attr-defined]
     state.started_at = time.time()  # type: ignore[attr-defined]
+    # What this process listens on. The live config moves when a new address is
+    # saved, long before the restart that applies it.
+    state.bound_address = f"{config.server.host}:{config.server.port}"  # type: ignore[attr-defined]
     state.version = version  # type: ignore[attr-defined]
     # Defaults, so every composed state answers the question even when nobody
     # asked for the lock. `create_app` overwrites these when it is the process

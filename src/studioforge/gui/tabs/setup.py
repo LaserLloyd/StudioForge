@@ -44,20 +44,19 @@ from studioforge.gui.tabs import (
     apply_config_updates,
     badge,
     busy,
+    element_alive,
     notify_error,
     panel_guard,
-    remote_viewer_banner,
     require_local_admin,
     run_blocking,
     viewer_may_change_box,
 )
 from studioforge.gui.tabs.server import (
-    activate_engine,
     copy_text,
     install_engine,
+    list_releases,
     openclaw_payload,
     paint_engine_update,
-    smoke_engine,
     snippets,
 )
 
@@ -129,9 +128,12 @@ def library_cards(ctx: GuiContext) -> None:
     _downloads_card(ctx)
 
 
-def engine_cards(ctx: GuiContext) -> None:
-    """Which llama.cpp build serves, and how to change it (Engines)."""
-    _engine_card(ctx)
+def engine_cards(ctx: GuiContext, on_change: Any = None) -> None:
+    """Installing official llama.cpp builds, and the engine settings (Engines).
+
+    ``on_change`` repaints what else shows the engines: the Installed engines list.
+    """
+    _engine_card(ctx, on_change)
 
 
 def placement_cards(ctx: GuiContext) -> None:
@@ -930,21 +932,28 @@ def _holder_dicts(ctx: GuiContext) -> list[dict[str, Any]]:
 # ---------------------------------------------------------------------------
 
 
-def _engine_card(ctx: GuiContext) -> None:
+def _engine_card(ctx: GuiContext, on_change: Any = None) -> None:
     card = ui.card().classes("w-full")
 
     def refresh() -> None:
+        # An install takes minutes; the page may be gone by the time it is done (D50).
+        if not element_alive(card):
+            return
         card.clear()
         with card, panel_guard("Engine"):
             _engine_body(ctx, refresh)
+            if on_change is not None:
+                ui.timer(0.05, on_change, once=True)
 
     refresh()
 
 
 def _engine_body(ctx: GuiContext, refresh: Any) -> None:
+    """The one place to install an official build (D98: it used to be two cards)."""
     _section(
-        "llama.cpp engine",
-        "Versioned artifacts under engines/<tag>/, never whatever happens to be on PATH.",
+        "Install and update",
+        "Official llama.cpp engine builds. Installing one puts it beside the others in the list "
+        "above; the default stays what it is until you change it there.",
     )
     manager = ctx.engine_manager
     if manager is None:
@@ -952,69 +961,19 @@ def _engine_body(ctx: GuiContext, refresh: Any) -> None:
         return
     # D49-9: one verdict for the card. Everything below it changes the box.
     may_change = viewer_may_change_box(ctx)
-    if not may_change:
-        remote_viewer_banner()
-
     active = _safe(manager.active, None)
     if active is None:
         ui.label(
-            f"No engine installed. The pinned tag is {ctx.config.engine.pinned_tag} — install it."
+            f"No engine is installed yet. The configured one is {ctx.config.engine.pinned_tag}: "
+            "install it."
         ).classes("text-sm text-warning")
     else:
-        with ui.row().classes("items-center gap-2"):
-            ui.label(f"active: {active.tag} ({active.variant})").classes("text-sm font-medium")
-            # D49-5: the pin is the field two rows down, and it is the one that
-            # does nothing when they disagree. Say so where both are visible.
-            drift = st.engine_drift_badge(ctx.config.engine.pinned_tag, active.tag)
-            if drift:
-                badge(drift, colour="warning").tooltip(st.ENGINE_DRIFT_NOTE)
-        ui.label(
-            f"{active.version_string or st.UNKNOWN} · smoke tested {active.smoke_tested} · "
-            f"{active.server_binary}"
-        ).classes("text-xs font-mono opacity-70")
+        # D49-5: the configured tag is a setting below, and it is the one that does
+        # nothing when the two disagree.
+        drift = st.engine_drift_badge(ctx.config.engine.pinned_tag, active.tag)
+        if drift:
+            badge(drift, colour="warning").tooltip(st.ENGINE_DRIFT_NOTE)
 
-    installed = _safe(lambda: [info.model_dump(mode="json") for info in manager.installed()], [])
-    # The Installed engines list on the same page has a row and the actions for each (D98).
-    rows = st.engine_install_rows(installed) if ctx.engine_library is None else []
-    for line, info in zip(rows, installed, strict=False):
-        with ui.row().classes("items-center gap-2 w-full no-wrap"):
-            ui.label(line).classes("text-xs font-mono grow truncate")
-            tag = str(info.get("tag") or "")
-            admin_control(
-                ui.button("smoke test", on_click=lambda t=tag: smoke_engine(ctx, t)).props(
-                    "flat dense"
-                ),
-                may_change=may_change,
-                what="engine smoke test",
-            )
-            admin_control(
-                ui.button(
-                    "activate + reload", on_click=lambda t=tag: activate_engine(ctx, t, refresh)
-                ).props("flat dense"),
-                may_change=may_change,
-                what="activate engine",
-            )
-    overage = st.engine_keep_versions_note(len(installed), int(ctx.config.engine.keep_versions))
-    if overage:
-        # D49-15: pruning only runs during an install, so the overage sits
-        # there silently until the install that acts on it.
-        ui.label(overage).classes("text-xs text-warning")
-
-    fields = _Fields(ctx, _payload(ctx))
-    fields.row("engine.pinned_tag", label="Pinned tag")
-    fields.row("engine.cuda_variant", label="CUDA build")
-    ui.label(
-        st.cuda_variant_note(
-            _safe(lambda: ctx.probe.cuda_driver_version() if ctx.probe else None, None),
-            ctx.config.engine.cuda_variant,
-        )
-    ).classes("text-xs opacity-70")
-    fields.row("engine.update_channel", label="Update channel")
-    fields.row("engine.allow_source_build", label="Build from source when no asset fits")
-    fields.row("engine.keep_versions", label="Old engine versions to keep")
-    _save_button(ctx, fields, refresh)
-
-    ui.separator()
     update_row = ui.row().classes("w-full items-center gap-2")
     paint_engine_update(ctx, update_row, None, refresh, may_change=may_change)
 
@@ -1029,24 +988,48 @@ def _engine_body(ctx: GuiContext, refresh: Any) -> None:
             payload = {"checked": True, "error": str(exc)}
         paint_engine_update(ctx, update_row, payload, refresh, may_change=may_change)
 
-    with ui.row().classes("items-center gap-2"):
-        tag_input = ui.input("tag to install", value=ctx.config.engine.pinned_tag)
+    with ui.row().classes("items-center gap-2 flex-wrap"):
+        tag_input = ui.input("Build to install", value=ctx.config.engine.pinned_tag)
         tag_input.props("dense outlined").classes("w-40")
         admin_control(
             ui.button(
                 "Install",
                 icon="download",
                 on_click=lambda: install_engine(ctx, tag_input.value, refresh),
-            ).props("outline dense"),
+            ).props("outline dense no-caps"),
             may_change=may_change,
             what="engine install",
-            tooltip=(
-                "Downloads the build. It does not become the active engine until you "
-                "activate it (D49-4)."
-            ),
+            tooltip="Downloads the build. The default engine does not change.",
         )
-        # A GitHub read changes nothing here, so it stays open to every viewer.
-        ui.button("Check for update", icon="cloud_download", on_click=check).props("outline dense")
+        # Reading GitHub changes nothing here, so these two stay open to every viewer.
+        ui.button(
+            "List releases",
+            icon="list",
+            on_click=lambda: list_releases(ctx, releases, tag_input.set_value),
+        ).props("outline dense no-caps")
+        ui.button("Check for update", icon="cloud_download", on_click=check).props(
+            "outline dense no-caps"
+        )
+    releases = ui.column().classes("w-full gap-1")
+
+    with ui.expansion("Engine settings", icon="tune").classes("w-full"):
+        _engine_settings(ctx, refresh)
+
+
+def _engine_settings(ctx: GuiContext, refresh: Any) -> None:
+    fields = _Fields(ctx, _payload(ctx))
+    fields.row("engine.pinned_tag", label="Configured engine (used at start-up)")
+    fields.row("engine.cuda_variant", label="CUDA build")
+    ui.label(
+        st.cuda_variant_note(
+            _safe(lambda: ctx.probe.cuda_driver_version() if ctx.probe else None, None),
+            ctx.config.engine.cuda_variant,
+        )
+    ).classes("text-xs opacity-70")
+    fields.row("engine.update_channel", label="Update channel")
+    fields.row("engine.allow_source_build", label="Build from source when no asset fits")
+    fields.row("engine.keep_versions", label="Newest engines a clean-up keeps")
+    _save_button(ctx, fields, refresh)
 
 
 # ---------------------------------------------------------------------------

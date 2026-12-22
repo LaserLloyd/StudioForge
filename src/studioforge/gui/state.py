@@ -5373,22 +5373,6 @@ def instance_engine_drift(resolved: Any, active: Any) -> tuple[str, str] | None:
     )
 
 
-def engine_keep_versions_note(installed: int, keep_versions: int) -> str | None:
-    """The pruning overage, said out loud rather than acted on (D49-15).
-
-    Pruning only runs during an install, so a box can sit for weeks with more
-    builds than ``engine.keep_versions`` and no sign of it -- and then lose the
-    rollback engine to a prune nobody connected to the install they just ran.
-    Deleting them at startup instead would be worse; saying so is enough.
-    """
-    if keep_versions <= 0 or installed <= keep_versions:
-        return None
-    return (
-        f"{installed} installed, keep_versions {keep_versions} — older unpinned builds are "
-        "pruned at the next install."
-    )
-
-
 #: ``ProgressFn`` phase names (core.engine) in words a person recognises.
 _INSTALL_PHASES: Final = {
     "download": "downloading",
@@ -6088,16 +6072,6 @@ def cuda_variant_note(driver_cuda: tuple[int, int] | None, variant: str = "auto"
     )
 
 
-def engine_install_rows(installed: Sequence[Mapping[str, Any]]) -> list[str]:
-    """``★ b10425 (cuda-13.3) · smoke tested`` lines for the installed engines."""
-    rows: list[str] = []
-    for info in installed:
-        marker = "★" if info.get("active") else "·"
-        tested = "smoke tested" if info.get("smoke_tested") else "not smoke tested"
-        rows.append(f"{marker} {info.get('tag')} ({info.get('variant')}) · {tested}")
-    return rows
-
-
 # ---------------------------------------------------------------------------
 # Setup tab: network and access
 # ---------------------------------------------------------------------------
@@ -6594,7 +6568,9 @@ CONFIG_FIELD_HELP: Final[Mapping[str, str]] = {
         "'stable' recommends the build upstream's newest vX.Y.Z release points at; "
         "'latest' the newest bNNNN build this box can install (D62)."
     ),
-    "engine.keep_versions": "How many old engine directories to keep when pruning.",
+    "engine.keep_versions": "How many of the newest official engines 'Clean up old engines' keeps. "
+    "Nothing is removed until you run it. An update also keeps this many old StudioForge releases "
+    "(at least 2).",
     "engine.auto_select": "Use another installed engine when the default cannot load a model.",
     "engine.custom_engines": "Who may add engines that are not official releases.",
     "engine.allow_source_build": "Fall back to building llama.cpp when no prebuilt asset fits.",
