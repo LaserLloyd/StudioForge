@@ -20,6 +20,7 @@ Failures show in the row with the catalog's error code and the plain sentence it
 from __future__ import annotations
 
 import contextlib
+import inspect
 import time
 from collections.abc import Callable, Mapping
 from typing import Any
@@ -730,6 +731,25 @@ class ModelDrawer:
     def close(self) -> None:
         self.dialog.close()
 
+    @staticmethod
+    def _at_page(action: Callable[[], Any]) -> Callable[[], Any]:
+        """A click handler that runs ``action`` in the page's slot, not the button's.
+
+        The drawer rebuilds its content when the catalog row arrives or the model is
+        loaded or unloaded elsewhere, and a dialog opened from a button in it lived
+        in that content: it vanished with whatever had been typed into it (D100).
+        """
+
+        async def run() -> None:
+            from studioforge.gui.tabs.dashboard import _Page
+
+            with _Page.capture():
+                result = action()
+                if inspect.isawaitable(result):
+                    await result
+
+        return run
+
     def changed(self) -> None:
         """An action finished: repaint the drawer and tell the page."""
         if self.model_id is not None and self.dialog.value:
@@ -979,8 +999,10 @@ class ModelDrawer:
                 ui.button(
                     "All settings…",
                     icon="tune",
-                    on_click=lambda: legacy._settings_dialog(
-                        ctx, self._record() or record, _Refresher(self.changed)
+                    on_click=self._at_page(
+                        lambda: legacy._settings_dialog(
+                            ctx, self._record() or record, _Refresher(self.changed)
+                        )
                     ),
                 ).props("outline dense no-caps")
 
@@ -1203,7 +1225,9 @@ class ModelDrawer:
                 pin = ui.button(
                     "Unpin" if record.settings.pinned else "Pin",
                     icon="push_pin",
-                    on_click=lambda: legacy._toggle_pin(ctx, self._record() or record, table),
+                    on_click=self._at_page(
+                        lambda: legacy._toggle_pin(ctx, self._record() or record, table)
+                    ),
                 ).props(
                     "outline dense no-caps" + (" color=accent" if record.settings.pinned else "")
                 )
@@ -1218,7 +1242,7 @@ class ModelDrawer:
                 ui.button(
                     "Test",
                     icon="science",
-                    on_click=lambda: legacy._test(ctx, self._record() or record),
+                    on_click=self._at_page(lambda: legacy._test(ctx, self._record() or record)),
                 ).props("outline dense no-caps").tooltip(
                     "One short completion, with latency and tok/s. Loads and unloads the model "
                     "if it is cold."
@@ -1226,14 +1250,16 @@ class ModelDrawer:
                 ui.button(
                     "Benchmark",
                     icon="speed",
-                    on_click=lambda: legacy._benchmark(ctx, self._record() or record),
+                    on_click=self._at_page(
+                        lambda: legacy._benchmark(ctx, self._record() or record)
+                    ),
                 ).props("outline dense no-caps").tooltip(
                     "Compare load time, prompt and generation speed across GPU placements"
                 )
                 delete = ui.button(
                     "Delete…",
                     icon="delete",
-                    on_click=lambda: self._delete(record),
+                    on_click=self._at_page(lambda: self._delete(record)),
                 ).props("outline dense no-caps color=negative")
                 admin_control(delete, may_change=may_change, what="delete")
 
@@ -1306,8 +1332,8 @@ class ModelDrawer:
                 ui.button(
                     "Edit this virtual model",
                     icon="edit",
-                    on_click=lambda: legacy._persona_dialog(
-                        ctx, table, record=self._record() or record
+                    on_click=self._at_page(
+                        lambda: legacy._persona_dialog(ctx, table, record=self._record() or record)
                     ),
                 ).props("outline dense no-caps")
                 return
@@ -1321,12 +1347,16 @@ class ModelDrawer:
                     ui.label(virtual.id).classes("text-xs font-mono grow truncate")
                     ui.button(
                         icon="edit",
-                        on_click=lambda v=virtual: legacy._persona_dialog(ctx, table, record=v),
+                        on_click=self._at_page(
+                            lambda v=virtual: legacy._persona_dialog(ctx, table, record=v)
+                        ),
                     ).props('flat dense aria-label="Edit this virtual model"').tooltip("Edit")
             ui.button(
                 "New virtual model / preset",
                 icon="add",
-                on_click=lambda: legacy._persona_dialog(ctx, table, base_id=record.id),
+                on_click=self._at_page(
+                    lambda: legacy._persona_dialog(ctx, table, base_id=record.id)
+                ),
             ).props("outline dense no-caps")
 
     # -- aliases -----------------------------------------------------------------
