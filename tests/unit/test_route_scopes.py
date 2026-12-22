@@ -172,6 +172,10 @@ ROUTES: dict[tuple[str, str], str] = {
         DELETE /api/adapters/{adapter_id:path}
         GET /api/audit
         GET /api/auth/lockouts
+        GET /api/secrets
+        PUT /api/secrets/{name}
+        DELETE /api/secrets/{name}
+        POST /api/secrets/{name}/test
         DELETE /api/auth/lockouts/{address:path}
         POST /api/backup
         POST /api/backup/inspect

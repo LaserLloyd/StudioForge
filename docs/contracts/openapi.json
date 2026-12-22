@@ -1246,6 +1246,24 @@
         "title": "RotateKeyBody",
         "type": "object"
       },
+      "SecretBody": {
+        "properties": {
+          "value": {
+            "anyOf": [
+              {
+                "maxLength": 4096,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Value"
+          }
+        },
+        "title": "SecretBody",
+        "type": "object"
+      },
       "UpdateKeyBody": {
         "description": "Only the fields that are sent change; ``null`` clears an expiry or a limit.",
         "properties": {
@@ -6072,6 +6090,173 @@
         "summary": "Restart Status",
         "tags": [
           "admin"
+        ]
+      }
+    },
+    "/api/secrets": {
+      "get": {
+        "description": "The secrets this server keeps: set or not, where, last test. Never a value.",
+        "operationId": "list_secrets_api_secrets_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response List Secrets Api Secrets Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "List Secrets",
+        "tags": [
+          "security"
+        ]
+      }
+    },
+    "/api/secrets/{name}": {
+      "delete": {
+        "description": "Forget one.",
+        "operationId": "remove_secret_api_secrets__name__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "title": "Name",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Remove Secret Api Secrets  Name  Delete",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Remove Secret",
+        "tags": [
+          "security"
+        ]
+      },
+      "put": {
+        "description": "Set or replace one. ``generated`` is a PIN the server just made, shown only now.",
+        "operationId": "set_secret_api_secrets__name__put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "title": "Name",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SecretBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Set Secret Api Secrets  Name  Put",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Set Secret",
+        "tags": [
+          "security"
+        ]
+      }
+    },
+    "/api/secrets/{name}/test": {
+      "post": {
+        "description": "Try one where it is used, changing nothing: ``ok`` (null: could not ask), ``message``.",
+        "operationId": "test_secret_api_secrets__name__test_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "title": "Name",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Test Secret Api Secrets  Name  Test Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Test Secret",
+        "tags": [
+          "security"
         ]
       }
     },

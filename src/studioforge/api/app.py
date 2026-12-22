@@ -59,6 +59,7 @@ from studioforge.core.downloader import Downloader
 from studioforge.core.engine import EngineManager
 from studioforge.core.gpu import probe_for_config
 from studioforge.core.health import PROBE_MAX_TOKENS, PROBE_TIMEOUT_S, deep_health
+from studioforge.core.held_secrets import HeldSecrets
 from studioforge.core.key_notices import KeyNotices
 from studioforge.core.leases import LeaseBook, configure_holder_kinds
 from studioforge.core.manager import ModelManager
@@ -920,6 +921,13 @@ def build_state(config: Config, *, version: str = __version__) -> Any:
         state.audit,  # type: ignore[attr-defined]
         allowed_hosts=lambda: list(config.tenants.allowed_hosts),
     )
+    # Where a policy layer registers itself, and the secrets this server keeps (D101).
+    state.key_policy = state.accounts.policy  # type: ignore[attr-defined]
+    state.held_secrets = HeldSecrets(  # type: ignore[attr-defined]
+        config,
+        state.accounts,  # type: ignore[attr-defined]
+        db,
+    )
     state.probe = probe  # type: ignore[attr-defined]
     state.engine_manager = engine_manager  # type: ignore[attr-defined]
     state.registry = registry  # type: ignore[attr-defined]
@@ -1457,8 +1465,8 @@ def _install_error_handlers(app: FastAPI) -> None:
     @app.exception_handler(RequestValidationError)
     async def _validation_error(request: Request, exc: RequestValidationError) -> JSONResponse:
         errors: Any = exc.errors()
-        if request_path(request).startswith("/api/users"):
-            # Pydantic quotes the offending input, which here is a password (D101).
+        if request_path(request).startswith(("/api/users", "/api/secrets")):
+            # Pydantic quotes the offending input, which here is a secret (D101).
             errors = [{k: v for k, v in e.items() if k not in ("input", "ctx")} for e in errors]
         return error_response(
             request,

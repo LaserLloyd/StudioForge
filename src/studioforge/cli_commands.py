@@ -1,7 +1,8 @@
 """The ``studioforge`` command line, ``lms``-style: the commands people reach for.
 
 ``setup``, ``ls``, ``ps``, ``load``, ``unload``, ``get``, ``server``, ``log``,
-``keys``, ``users``, ``update``, ``doctor``, ``audit``, ``support-bundle``, ``migrate``.
+``keys``, ``secrets``, ``users``, ``update``, ``doctor``, ``audit``, ``support-bundle``,
+``migrate``.
 
 Commands that act on the running service (``ls``, ``ps``, ``load``, ``unload``,
 ``get``, ``update``, ``log stream``, ``server stop``) are thin clients of the
@@ -36,6 +37,9 @@ CONFIG_OPTION = typer.Option(None, "--config", "-c", help="Path to config.yaml")
 JSON_OPTION = typer.Option(False, "--json", help="Print machine-readable JSON.")
 
 keys_app = typer.Typer(help="API keys: named, scoped, revocable.", no_args_is_help=True)
+secrets_app = typer.Typer(
+    help="The secrets the server itself holds: list, set, test, remove.", no_args_is_help=True
+)
 users_app = typer.Typer(help="Owner accounts for the control panel.", no_args_is_help=True)
 server_app = typer.Typer(help="Start, stop and inspect the local server.", no_args_is_help=True)
 log_app = typer.Typer(help="Server logs.", no_args_is_help=True)
@@ -860,6 +864,125 @@ def keys_revoke_cmd(
     typer.echo(f"Revoked '{record.name}' ({record.id}).")
 
 
+@keys_app.command("test")
+def keys_test_cmd(
+    key_stdin: bool = typer.Option(False, "--stdin", help="Read the key from stdin."),
+    json_out: bool = JSON_OPTION,
+    config_path: Path | None = CONFIG_OPTION,
+) -> None:
+    """Does a key work here, and what may it do? Asks for the key; changes nothing."""
+    from studioforge.authkeys import SCOPE_ADDS, scopes_of
+    from studioforge.errors import AuthError
+
+    token = (
+        sys.stdin.readline().strip()
+        if key_stdin
+        else str(typer.prompt("Key to test", hide_input=True)).strip()
+    )
+    config = _config(config_path, announce=True)
+    db, store = _store(config)
+    try:
+        found = store.authenticate(token, count=False)
+        if found is None:
+            verdict, works = "The key does NOT work: this server does not know it.", False
+        else:
+            may = [text for scope in scopes_of(found.scope) for text in SCOPE_ADDS[scope]]
+            verdict, works = f"The key '{found.name}' works. It may {'; '.join(may)}.", True
+    except AuthError as exc:
+        verdict, works = f"The key does NOT work. {exc.message}", False
+    finally:
+        db.close()
+    if json_out:
+        _emit({"works": works, "verdict": verdict})
+    else:
+        typer.echo(verdict)
+    if not works:
+        raise typer.Exit(1)
+
+
+# ---------------------------------------------------------------------------
+# secrets the server holds (through the running server, which has them in memory)
+# ---------------------------------------------------------------------------
+
+_SECRET_ARG = typer.Argument(
+    ..., help="hf.token, server.api_key, mcp.pin, cli.key or github.token."
+)
+
+
+@secrets_app.command("list")
+def secrets_list_cmd(
+    json_out: bool = JSON_OPTION, config_path: Path | None = CONFIG_OPTION
+) -> None:
+    """Which secrets the server holds, where, and how the last test went. Never a value."""
+    rows = _run(config_path, lambda client, _config: client.get("/api/secrets"))["secrets"]
+    if json_out:
+        _emit(rows)
+        return
+    for row in rows:
+        typer.echo(f"{row['name']}: {'set' if row['set'] else 'not set'} - {row['purpose']}")
+        typer.echo(f"    in {row['where']}")
+        last = row["last_test"]
+        if last:
+            when = time.strftime("%Y-%m-%d %H:%M", time.localtime(last["at"]))
+            typer.echo(f"    tested {when}: {last['message']}")
+        if row["note"]:
+            typer.echo(f"    {row['note']}")
+
+
+@secrets_app.command("set")
+def secrets_set_cmd(
+    name: str = _SECRET_ARG,
+    value_stdin: bool = typer.Option(False, "--stdin", help="Read the value from stdin."),
+    generate: bool = typer.Option(
+        False, "--generate", help="Let the server make one (mcp.pin, cli.key)."
+    ),
+    config_path: Path | None = CONFIG_OPTION,
+) -> None:
+    """Set or replace a secret. The value is asked for, or read from stdin, never an argument."""
+    value: str | None = None
+    if not generate:
+        value = (
+            sys.stdin.readline().strip()
+            if value_stdin
+            else str(typer.prompt(f"New value for {name}", hide_input=True)).strip()
+        )
+        if not value:
+            raise typer.BadParameter("no value was given")
+    answer = _run(
+        config_path,
+        lambda client, _config: client.request(
+            "PUT", f"/api/secrets/{name}", json={"value": value}
+        ),
+    )
+    typer.echo(f"Saved {name} in {answer['secret']['where']}.")
+    if answer.get("generated"):
+        typer.echo(f"\n  {answer['generated']}\n")
+        typer.echo("Copy it now.")
+
+
+@secrets_app.command("test")
+def secrets_test_cmd(name: str = _SECRET_ARG, config_path: Path | None = CONFIG_OPTION) -> None:
+    """Try a secret where it is used and say whether it works; changes nothing."""
+    answer = _run(config_path, lambda client, _config: client.post(f"/api/secrets/{name}/test"))
+    typer.echo(answer["message"])
+    if answer["ok"] is False:
+        raise typer.Exit(1)
+
+
+@secrets_app.command("remove")
+def secrets_remove_cmd(
+    name: str = _SECRET_ARG,
+    yes: bool = typer.Option(False, "--yes", "-y", help="Do not ask for confirmation."),
+    config_path: Path | None = CONFIG_OPTION,
+) -> None:
+    """Forget a secret."""
+    if not yes and not typer.confirm(f"Remove {name}?"):
+        typer.echo("Nothing removed.")
+        return
+    _run(config_path, lambda client, _config: client.delete(f"/api/secrets/{name}"))
+    typer.echo(f"Removed {name}.")
+
+
 @users_app.command("create")
 @users_app.command("add")
 def users_create_cmd(
@@ -1535,6 +1658,7 @@ def register(app: typer.Typer) -> None:
     app.add_typer(server_app, name="server")
     app.add_typer(log_app, name="log")
     app.add_typer(keys_app, name="keys")
+    app.add_typer(secrets_app, name="secrets")
     app.add_typer(users_app, name="users")
     app.add_typer(update_app, name="update")
     app.add_typer(backup_app, name="backup")

@@ -139,7 +139,7 @@ be moved without downtime; `--overlap-hours 0` stops it at once, for a leaked ke
 remembered, so rotating again inside the overlap is refused (`409 key_rotation_pending`) unless
 `--replace-previous` says you mean it. `keys update` renames a key, renews or removes its expiry, changes
 its rate limit, or ends the overlap early (`--end-overlap`); a key's scope never changes. The same is
-`POST /api/keys/{id}/rotate` and `PATCH /api/keys/{id}`, and **New secret** and **Edit** in the panel.
+`POST /api/keys/{id}/rotate` and `PATCH /api/keys/{id}`, and **Rotate** and **Edit** in the panel.
 
 **Renewing (D101).** `studioforge keys renew <key> [--days N]`, `sfctl keys renew <key>`, **Renew** in the
 panel or `POST /api/keys/{id}/renew` (`{"days": null, "allow_shorter": false}`) extends a key's life. The
@@ -308,6 +308,17 @@ Tool names are a stable public API; see `docs/contracts/mcp-tools.json`.
 | Key snapshot for the watchdog | `<data-dir>/keys.snapshot.json` | hashes only; `0600` |
 | TLS private key | `<data-dir>/tls/` | `0600` |
 | Local admin key | `<data-dir>/cli.key` | `0600` |
+| GitHub token (optional) | environment variable `GITHUB_TOKEN` or `GH_TOKEN` | never written by StudioForge |
+
+`studioforge config --path` prints where `config.yaml` is; the data directory is its folder. The secrets the
+server has to keep in usable form are listed in the panel under Advanced > Accounts & keys > **Secrets this
+server holds**, and by `studioforge secrets list`: set or not, where, and how the last test went, never a
+value (D101). `studioforge secrets set <name>` asks for the value or reads it with `--stdin`; `secrets test`
+tries it where it is used and says in words whether it works; `secrets remove` forgets it. The same is
+`GET /api/secrets`, `PUT` and `DELETE /api/secrets/{name}` and `POST /api/secrets/{name}/test` (`admin`).
+A change made there applies at once; one made by editing `config.yaml` needs a restart. The server renews
+`cli.key` itself and cannot change its own environment, so the GitHub token is only shown and tested. The
+key `sfctl` sends is on the machine it runs on: `sfctl keys where`.
 
 Install the keyring extra with `pip install "studioforge[keyring]"`. `SF_SECRETS_BACKEND=file` forces
 the file backend (containers, tests). `studioforge doctor` flags a credential file other accounts can
@@ -345,6 +356,15 @@ studioforge audit --actor key:3f9a --action /api/config -n 200
 
 Nothing in StudioForge edits or deletes a line, but the file is not tamper-evident: whoever can write to
 the data directory can change it. Copy it elsewhere if you need proof.
+
+## A policy layer (optional)
+
+What a key *counts as* (its tenants and priority) can be decided by a separate layer that registers itself
+on `app.state.key_policy`. The interface, `KeyPolicyHook`, is documented in `src/studioforge/key_policy.py`:
+`describe_key`, `get_policy`, `set_policy`, `key_rotated` and `key_revoked`, and `key_info(key_id)` in the
+other direction. Only a key's public id is shared. A rotation keeps the id, so `key_rotated` receives the
+same id twice and nothing has to be moved. StudioForge stores no policy itself; with no layer installed
+nothing about it is shown, and one that fails never stops a key from being created, rotated or revoked.
 
 ## Rate limiting
 

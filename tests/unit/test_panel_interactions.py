@@ -633,3 +633,143 @@ async def test_renew_from_the_keys_table(
         assert "It expires in" not in str(users_keys.key_rows(ctx))
     [entry] = state.audit.tail(5)  # type: ignore[attr-defined]
     assert entry["action"] == "panel.key.renew" and " -> " in entry["target"]
+
+
+# ---------------------------------------------------------------------------
+# Testing keys, priority (with a policy layer) and the secrets the server holds (D101)
+# ---------------------------------------------------------------------------
+
+
+def field_labelled(user: User, kind: Any, label: str) -> Any:
+    return next(
+        e
+        for e in user.client.elements.values()
+        if isinstance(e, kind) and e.props.get("label") == label
+    )
+
+
+async def test_a_key_is_tested_from_its_row_and_a_pasted_one_from_the_form(
+    ctx: tabs.GuiContext, store: AccountStore
+) -> None:
+    record, token = store.create_key("bench", "inference")
+    async with panel(ctx, users_keys.render) as user:
+        user.find(kind=ui.table).trigger("test", args=record.id)
+        await user.should_see("A client that sends this key gets in")
+        only(user, kind=ui.expansion, content="Test a key").open()
+        field_labelled(user, ui.input, "Paste the key").set_value(token)
+        user.find("Test this key").click()
+        await user.should_see("It works. It is the key 'bench'")
+        assert token not in all_text(user), "the field is emptied"
+        field_labelled(user, ui.input, "Paste the key").set_value("sf-i-" + "z" * 43)
+        user.find("Test this key").click()
+        await user.should_see("It does not work")
+
+
+async def test_priority_is_absent_without_a_policy_layer_and_editable_with_one(
+    ctx: tabs.GuiContext, store: AccountStore, state: _FakeState
+) -> None:
+    from tests.unit.test_key_policy_hook import FakeHook
+
+    record, _token = store.create_key("bench", "inference")
+    async with panel(ctx, users_keys.render) as user:
+        table = only(user, kind=ui.table)
+        assert "Counts as" not in str(table.props["columns"])
+        assert "'policy'" not in str(table.slots["body-cell-actions"].template)
+
+    hook = FakeHook()
+    store.policy.install(hook)
+    async with panel(ctx, users_keys.render) as user:
+        assert "Counts as bench." in all_text(user)
+        user.find(kind=ui.table).trigger("policy", args=record.id)
+        await user.should_see("Priority of 'bench'")
+        await user.should_see("chat-app: normally 1, at best 1")
+        field_labelled(user, ui.input, "Counts as this one when it does not say").set_value(
+            "chat-app"
+        )
+        field_labelled(user, ui.select, "Best priority this key can reach").set_value(2)
+        user.find("Add a rule").click()
+        await user.should_see("Model ids, with commas")
+        field_labelled(user, ui.input, "Tenant").set_value("chat-app")
+        user.find("Save priority").click()
+        await user.should_see("at least one model id")
+        assert hook.rows == {}
+        field_labelled(user, ui.input, "Model ids, with commas").set_value("vendor/chat-*")
+        user.find("Save priority").click()
+        await user.should_see("Priority of 'bench' saved.")
+        assert "Counts as chat-app." in all_text(user)
+    row = hook.rows[record.id]
+    assert row["default_tenant"] == "chat-app" and row["priority_ceiling"] == 2
+    assert row["model_rules"] == [{"models": ["vendor/chat-*"], "tenant": "chat-app"}]
+    assert row["networks"] == ["loopback"], "a field the form does not show is kept"
+    [entry] = state.audit.tail(5)  # type: ignore[attr-defined]
+    assert entry["action"] == "panel.key.policy"
+
+
+async def test_a_remote_viewer_of_an_open_install_sees_no_priority(
+    ctx: tabs.GuiContext, store: AccountStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from studioforge.errors import StudioForgeError
+    from studioforge.gui.tabs import key_policy_panel
+    from tests.unit.test_key_policy_hook import FakeHook
+
+    record, _token = store.create_key("bench", "inference")
+    store.policy.install(FakeHook())
+    monkeypatch.setattr(users_keys, "viewer_may_change_box", lambda _ctx: False)
+    monkeypatch.setattr(tabs, "viewer_may_change_box", lambda _ctx: False)
+    assert users_keys.policy_shown(ctx) is False
+    assert users_keys.key_rows(ctx)[0]["policy"] == ""
+    with pytest.raises(StudioForgeError):
+        key_policy_panel.save_policy(ctx, record.id, {"tenants": ["bench"]})
+
+
+async def test_a_held_secret_is_set_tested_and_removed_in_the_panel(
+    ctx: tabs.GuiContext, config: Config, store: AccountStore, state: _FakeState
+) -> None:
+    import httpx
+
+    from studioforge.core.held_secrets import HeldSecrets
+
+    secret = "hf_synthetic_panel_token_01"  # scrub-ok: synthetic
+    reply = httpx.Response(200, json={"auth": {"accessToken": {"role": "read"}}})
+    state.held_secrets = HeldSecrets(  # type: ignore[attr-defined]
+        config,
+        store,
+        store.db,
+        http=lambda: httpx.AsyncClient(transport=httpx.MockTransport(lambda _r: reply)),
+    )
+
+    def press(label: str, aria: str | None) -> None:
+        """Click the one button with this label and accessible name."""
+        [button] = [
+            e
+            for e in user.client.elements.values()
+            if isinstance(e, ui.button)
+            and e.props.get("label") == label
+            and e.props.get("aria-label") == aria
+        ]
+        for listener in list(button._event_listeners.values()):
+            button._handle_event({"listener_id": listener.id, "args": {}})
+
+    async with panel(ctx, users_keys.render) as user:
+        await user.should_see("Secrets this server holds")
+        press("Set", "Set Hugging Face token")
+        await user.should_see("Set: Hugging Face token")
+        field_labelled(user, ui.input, "New value").set_value(secret)
+        user.find(kind=ui.button, content="Save").click()
+        await user.should_see("Hugging Face token saved", retries=50)
+        assert config.hf.token == secret and secret not in all_text(user)
+        press("Test", "Test Hugging Face token")
+        await user.should_see("It may read what your account may read")
+        press("Remove", "Remove Hugging Face token")
+        await user.should_see("Remove the Hugging Face token?")
+        press("Remove", None)
+        # Saving config.yaml sets its access rights, which takes a moment on Windows.
+        await user.should_see("Hugging Face token removed.", retries=50)
+    assert config.hf.token is None
+    lines = state.audit.tail(10)  # type: ignore[attr-defined]
+    assert [e["action"] for e in lines] == [
+        "panel.secret.set",
+        "panel.secret.test",
+        "panel.secret.remove",
+    ]
+    assert secret not in str(lines)

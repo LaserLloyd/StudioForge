@@ -32,6 +32,7 @@ Every command accepts `--help`. Commands that read configuration take `--config 
 | [`studioforge keys renew`](#studioforge-keys-renew) | Extend a key's life. The key itself, its scope and its leases stay the same. |
 | [`studioforge keys revoke`](#studioforge-keys-revoke) | Revoke a key. It stops working immediately. |
 | [`studioforge keys rotate`](#studioforge-keys-rotate) | Give a key a new secret, without downtime. The new token is printed once. |
+| [`studioforge keys test`](#studioforge-keys-test) | Does a key work here, and what may it do? Asks for the key; changes nothing. |
 | [`studioforge keys update`](#studioforge-keys-update) | Rename a key, change its expiry, rate limit or notices. Its secret stays the same. |
 | [`studioforge load`](#studioforge-load) | Load a model. Without options the server picks the context and the cards. |
 | [`studioforge log`](#studioforge-log) | Server logs. |
@@ -42,6 +43,11 @@ Every command accepts `--help`. Commands that read configuration take `--config 
 | [`studioforge protocol`](#studioforge-protocol) | Register StudioForge as a URL-scheme handler for model deep links. |
 | [`studioforge ps`](#studioforge-ps) | Show the models loaded right now, where, and what they are doing. |
 | [`studioforge scan`](#studioforge-scan) | Scan the model directories and print what was found. |
+| [`studioforge secrets`](#studioforge-secrets) | The secrets the server itself holds: list, set, test, remove. |
+| [`studioforge secrets list`](#studioforge-secrets-list) | Which secrets the server holds, where, and how the last test went. Never a value. |
+| [`studioforge secrets remove`](#studioforge-secrets-remove) | Forget a secret. |
+| [`studioforge secrets set`](#studioforge-secrets-set) | Set or replace a secret. The value is asked for, or read from stdin, never an argument. |
+| [`studioforge secrets test`](#studioforge-secrets-test) | Try a secret where it is used and say whether it works; changes nothing. |
 | [`studioforge serve`](#studioforge-serve) | Run the gateway (and GUI + watchdog unless disabled). |
 | [`studioforge server`](#studioforge-server) | Start, stop and inspect the local server. |
 | [`studioforge server start`](#studioforge-server-start) | Start the server in the background and wait until it answers. |
@@ -433,6 +439,20 @@ studioforge keys rotate
 | `--json` | flag |  | Print machine-readable JSON. |
 | `--config`, `-c` | path |  | Path to config.yaml |
 
+## studioforge keys test
+
+Does a key work here, and what may it do? Asks for the key; changes nothing.
+
+```
+studioforge keys test
+```
+
+| Option | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `--stdin` | flag |  | Read the key from stdin. |
+| `--json` | flag |  | Print machine-readable JSON. |
+| `--config`, `-c` | path |  | Path to config.yaml |
+
 ## studioforge keys update
 
 Rename a key, change its expiry, rate limit or notices. Its secret stays the same.
@@ -578,6 +598,69 @@ studioforge scan
 | --- | --- | --- | --- |
 | `--config`, `-c` | path |  |  |
 | `--force` | flag |  | Ignore the metadata cache |
+
+## studioforge secrets
+
+The secrets the server itself holds: list, set, test, remove.
+
+```
+studioforge secrets COMMAND [ARGS]...
+```
+
+## studioforge secrets list
+
+Which secrets the server holds, where, and how the last test went. Never a value.
+
+```
+studioforge secrets list
+```
+
+| Option | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `--json` | flag |  | Print machine-readable JSON. |
+| `--config`, `-c` | path |  | Path to config.yaml |
+
+## studioforge secrets remove
+
+Forget a secret.
+
+```
+studioforge secrets remove
+```
+
+| Option | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `name` | str |  | hf.token, server.api_key, mcp.pin, cli.key or github.token. |
+| `--yes`, `-y` | flag |  | Do not ask for confirmation. |
+| `--config`, `-c` | path |  | Path to config.yaml |
+
+## studioforge secrets set
+
+Set or replace a secret. The value is asked for, or read from stdin, never an argument.
+
+```
+studioforge secrets set
+```
+
+| Option | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `name` | str |  | hf.token, server.api_key, mcp.pin, cli.key or github.token. |
+| `--stdin` | flag |  | Read the value from stdin. |
+| `--generate` | flag |  | Let the server make one (mcp.pin, cli.key). |
+| `--config`, `-c` | path |  | Path to config.yaml |
+
+## studioforge secrets test
+
+Try a secret where it is used and say whether it works; changes nothing.
+
+```
+studioforge secrets test
+```
+
+| Option | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `name` | str |  | hf.token, server.api_key, mcp.pin, cli.key or github.token. |
+| `--config`, `-c` | path |  | Path to config.yaml |
 
 ## studioforge serve
 
