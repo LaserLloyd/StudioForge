@@ -358,7 +358,10 @@ def test_the_dry_run_flags_a_download_source_change_and_a_missing_certificate(
     saved["engine"]["repo"] = "someone/else"
     saved["server"]["tls"] = {"mode": "cert", "cert_file": "/no/c.pem", "key_file": "/no/k.pem"}
     files["config.yaml"] = yaml.safe_dump(saved).encode()
-    plan = backups.plan_restore(backups.read_backup(rezip(files)), config, db)
+    # Whose programs this server runs is decided on its own machine only (D98).
+    with pytest.raises(backups.BackupError, match=r"engine\.repo"):
+        backups.plan_restore(backups.read_backup(rezip(files)), config, db)
+    plan = backups.plan_restore(backups.read_backup(rezip(files)), config, db, local_admin=True)
     notes = " ".join(plan.warnings)
     assert "engine.repo changes where programs are downloaded from: someone/else" in notes
     assert "server.tls.cert_file" in notes and "will not start" in notes

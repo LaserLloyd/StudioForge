@@ -748,7 +748,7 @@ _ENTRIES: tuple[ErrorEntry, ...] = (
         "engine_exists",
         409,
         _SERVER,
-        "An engine or an engine rule like that exists already; engines are never replaced in place.",
+        "An engine or a rule like that exists already; engines are never replaced in place.",
         "Add the build under another version, then remove the old one with `sfctl engine remove`.",
     ),
     _e(

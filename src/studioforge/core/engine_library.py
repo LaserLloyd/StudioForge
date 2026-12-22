@@ -337,17 +337,19 @@ def engine_id(name: str, version: str) -> str:
     return tag
 
 
-def _hash_tree(directory: Path) -> dict[str, str]:
-    """``{relative path: sha256}`` of the installed program files.
+#: StudioForge's own records in an engine folder. They change over time, and one
+#: copied along with a build would describe the build it came from.
+_OUR_FILES: Final = frozenset(
+    {ABOUT_FILE, "engine.json", "features.json", "flags.txt", "help.txt"}
+)
 
-    StudioForge's own records (``engine.json``, caches) change over time and are
-    left out.
-    """
-    skip = {ABOUT_FILE, "engine.json", "features.json", "flags.txt", "help.txt"}
+
+def _hash_tree(directory: Path) -> dict[str, str]:
+    """``{relative path: sha256}`` of the installed program files, without our own records."""
     out: dict[str, str] = {}
     for path in sorted(directory.rglob("*")):
         relative = path.relative_to(directory).as_posix()
-        if path.is_symlink() or not path.is_file() or relative in skip:
+        if path.is_symlink() or not path.is_file() or relative in _OUR_FILES:
             continue
         out[relative] = sha256_file(path)
     return out
@@ -376,7 +378,7 @@ def _copy_build(source: Path, dest: Path) -> None:
     chosen: list[tuple[Path, Path]] = []
     total = 0
     for path in sorted(root.rglob("*")):
-        if not path.is_file():
+        if not path.is_file() or path.relative_to(root).as_posix() in _OUR_FILES:
             continue
         real = path.resolve()
         if not real.is_relative_to(root):
@@ -691,7 +693,9 @@ class EngineLibrary:
             return EngineChoice(pin, pin, "pin", "this model is pinned to it")
         arch = _arch_of(record)
         for rule in self.rules():
-            if not rule.matches(record.id, arch):
+            # A copy (``X:2`` under a lease, ``X@tag``, a persona) follows its base's rule.
+            names = [record.id, *([record.base_model_id] if record.base_model_id else [])]
+            if not any(rule.matches(name, arch) for name in names):
                 continue
             if self._get(rule.engine_tag) is None:
                 log.warning("engine.rule.engine_missing", rule=rule.id, engine=rule.engine_tag)

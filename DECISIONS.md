@@ -8613,3 +8613,170 @@ looped models first.
 **Files.** `core/monitor.py`, `core/monitor_runner.py`, `config.py`, `config.example.yaml`,
 `core/capabilities.py`, `api/mgmt_routes.py`, `mcp/management.py`, `docs/API.md`,
 `tests/unit/test_monitor.py`.
+
+## D98 -- Several engines side by side, and nobody is moved without being asked
+
+**Context.** One llama.cpp build served everything. A model that needs another one (a new architecture, a
+fork) could only be had by moving every other model too, or by hand-placing a folder and typing its name into
+a free-text field. Builds piled up (29 on the reference machine) because nothing removed them: `prune()` had
+no caller, and had it had one it would have deleted a build that a model pinned. And
+`Supervisor.features_for` kept the first load's answer for "the active engine" under that name, so after an
+activation new children ran with the previous build's option set until the server restarted.
+
+**Decision.**
+
+1. **One default, exactly as before**: `engines/active.json`. "Activate" and "set default" are one operation;
+   the `/api/engine/*` routes and every field they return are unchanged.
+2. **The choice, in order**: the model's pin (`settings.engine_tag`), a rule a person wrote
+   (`engines/rules.json`), the default. Only when the default's own library certainly lacks the model's
+   architecture (D66) does StudioForge pick another installed, healthy build that has it
+   (`engine.auto_select`). A model that loads on the default is never moved, whatever is installed later.
+   "Cannot tell" counts as "loads".
+3. **The table of known requirements only suggests.** It ships empty rather than guessed: a row needs a build
+   number checked against that build's own library.
+4. **Custom builds** (a fork's GitHub release, an https archive with its sha256, a build on this machine) are
+   copied into a folder of their own, proven with `--version` and `--help` (every option StudioForge passes on
+   each load must be there), then renamed into place. Never over an existing build, never the default. Per-file
+   checksums are kept in `about.json` and compared by the health check.
+5. **An engine is a program this server runs.** `engine.custom_engines` is `local` by default: an admin key is
+   not enough over the network. That key and `engine.repo` can be changed only from this machine. Engines no
+   longer inherit credentials from the server's environment.
+6. **Removing** has no force: the refusal names each thing that depends on the build and how to release it.
+   **Rolling back** goes to `previous` in `active.json`.
+7. A reload "of what is stale" asks each model for its own build, so a pinned model is not reloaded on every
+   activation, and the check of saved flags skips models that run elsewhere.
+
+**Not done.** Backends that are not `llama-server` (vLLM, a remote OpenAI-compatible server). The planner, the
+VRAM accounting, slots and the GPU-only policy all speak llama-server's options; such a backend belongs in a
+separate kind of entry that is proxied and leased, not in this list. See `docs/REVIEW-20261222.md`.
+
+**Files.** `core/engine_library.py`, `core/engine.py`, `core/manager.py`, `core/supervisor.py`,
+`core/arch_support.py`, `api/engines_routes.py`, `api/mgmt_routes.py`, `api/app.py`, `config.py`,
+`error_catalog.py`, `sfctl engine`, the Engines page, `tests/unit/test_engine_library.py`.
+
+## D99 -- A model server that crashes recovers by itself, or says why not
+
+**Context.** 2026-12-22. A child died loading with `0xC0000409` on
+`GGML_ASSERT(sched->context_buffer != NULL)`: most likely system memory, not VRAM. `ggml_assert` is
+a transient marker, so the failure reached the eviction retry, found nothing to evict on its card
+and was given up on. The caller got "exited with code 3221226505" above fourteen lines of banner;
+its next request loaded the model 0.2 s later.
+
+**Decision.**
+
+1. A crash (NTSTATUS, fatal signal, failed `GGML_ASSERT`) that the eviction retry does not handle
+   gets one more launch of the same plan, evicting nothing, after the dead child is confirmed gone
+   and its VRAM has settled. Never for a configuration error, an unknown architecture, named VRAM
+   exhaustion, a missing DLL, SIGKILL or Ctrl+C. A load launches at most twice.
+2. A failure is told once (`core/load_failure.py`): the code in words, the usual cause when the
+   output names one, whether it was retried, the next step, and the lines that matter. Engine
+   output stays off the open listings (D55/D66); it is in the model's log, the Logs page,
+   `sfctl logs` and `last_failure` on the model log route.
+3. `gateway.max_restarts` counts crashes in a row; ten minutes of serving starts a new count. A
+   model given up on frees its port and log, stays listed as failed with its reason, and loads
+   fresh on the next request.
+4. An unload or shutdown ends a load in progress. A child that outlives a failed start stays
+   visible, and no second child starts beside it.
+5. "No GPU" is looked at again every 60 s. A card that stops answering is listed with no free
+   memory and named. `/health` notices an engine installed after boot.
+6. Model logs rotate under `logging.file_max_mb` / `file_backups` when the model next starts.
+
+**Not changed.** The eviction retry: a bare `GGML_ASSERT` with an evictable model on the card still
+evicts it.
+
+**Files.** `core/load_failure.py`, `core/supervisor.py`, `core/manager.py`, `core/gpu.py`,
+`core/doctor.py`, `errors.py`, `error_catalog.py`, `api/app.py`, `api/mgmt_routes.py`,
+`api/openai_routes.py`, `api/native_routes.py`, `gui/models_view.py`, `gui/tabs/` (`logs`, `setup`,
+`status`, `dashboard`, `chat`), `testing/stub_llama_server.py`, `sfctl` `cli.py`,
+`docs/RUNBOOK.md`, `tests/unit/test_crash_recovery.py`, `tests/unit/test_failure_surfaces.py`.
+
+## D100 -- The library survives a drive that goes away; verify, tags and disk use
+
+**Context.** One of the reference machine's library drives dropped off the bus for a while. Windows reports
+that as WinError 433 (errno 22), which `Path.is_dir` raises instead of answering False, so every scan failed
+whole, the healthy drive's models with it, and a server restarted in that window came up with an empty
+list. A folder `os.walk` could not list was skipped in silence and read as "removed", which the sweeper
+answers by unloading. The review around it found deletes that reached too far (a symlink's target, a
+draft model in use, the settings of a model whose files were only away) and that a published sha256 was
+lost with its download row after 30 days, so nothing could be verified later.
+
+**Decision.**
+
+1. **Unreachable is not removed**, for a root, a folder, or a drive lost mid-scan. A process that starts
+   while a drive is away rebuilds its records from the GGUF metadata cache, marked `stale`. Loading one
+   is `503 model_files_unavailable` before anything is evicted; the file is checked at that moment, so a
+   returned drive needs no rescan to work.
+2. **One bad item costs that item**: any parser failure, a torn row, one unreadable settings field.
+   Scans are serialised.
+3. **Deletes refuse what they would break**: `409 model_in_use` (another model's draft), `409
+   adapter_in_use`, `409 library_unavailable`. `force=true` overrides the first two, never for a loaded
+   model. A symlink is unlinked, not its target. If no file could be removed, settings, note and
+   virtual copies stay.
+4. **Verify on demand** re-hashes against the recorded sha256, one job at a time in a daemon thread. With
+   no recorded hash it checks the GGUF structure and says `no_recorded_hash`, never "verified". Hashes
+   move to `file_hashes` before download rows are pruned.
+5. **Tags and a note** have their own table, not `ModelSettings`: a tag there would count as a launch
+   override, giving a persona its own server and asking for reloads.
+6. **Disk use** reports what a delete really frees: a projector another model uses is left out.
+
+**Not changed.** An unmounted Linux mount point that is an empty folder still reads as removed.
+
+**Files.** `core/registry.py`, `core/downloader.py`, `core/diskspace.py`, `core/model_files.py`,
+`core/model_notes.py`, `core/manager.py` (`_refuse_unavailable_files`), `api/model_files_routes.py`,
+`api/mgmt_routes.py`, `api/app.py`, `db.py`, migration 017, `gui/tabs/model_files.py`,
+`gui/tabs/models_page.py`, `gui/tabs/models.py`, `gui/tabs/download.py`, `sfctl`,
+`tests/unit/test_library_resilience.py`, `test_downloader_review_d100.py`, `test_model_files.py`,
+`test_panel_model_files.py`.
+
+## D101 -- Closed by default without credentials, keys that rotate, an audit log that shows the last line
+
+**Context.** A review on 2026-12-22 reproduced these against the running code. On an install with no
+credentials the D32 prefix list was the only gate, so `POST /api/server/stop` and the reads of accounts,
+keys, audit and doctor answered any caller, a DNS-rebinding page included; and any web page could load a
+model with a `text/plain` POST. After its first rotation the audit log's readers returned the rotated file
+and never a new line; crashed changes, most panel actions, CLI changes and refused credentials on reads
+left none; one client could flush the files with refusals. A key could only be replaced by revoking it.
+
+**Decision.**
+
+1. **Closed by default.** With no credentials, every served route a key would need `models` or `admin` for
+   takes a caller on this machine, unless `_OPEN_INSTALL_ADMIN_ROUTES` names it. A write nobody serves stays
+   404/405. `tests/unit/test_route_scopes.py` holds a row per route and fails without one.
+2. **Foreign pages** may not write to such an install (`403 origin_not_allowed`). No Origin, loopback pages,
+   `server.cors_origins` (`*` included) and browser extensions are unaffected.
+3. **Rotation keeps the key.** Same id, so leases and registrations hold; the old secret works for an overlap
+   (24 h, at most 90 days, 0 for a leak). One old secret is remembered, so rotating again inside the overlap
+   is `409 key_rotation_pending` unless confirmed. Scope never changes. Migration 019, additive.
+4. **Warnings from one rule** (`authkeys.key_warnings`) in the keys list, panel, doctor and start-up log; the
+   client itself gets `X-SF-Key-Notice` and `you` in `GET /api/auth/status`.
+5. **Audit.** Newest file first; crashes, panel, CLI, sign-in, watchdog and credential refusals recorded with
+   the address; refusals limited per address and counted; filters in the panel, API and `studioforge audit`.
+   Not tamper-evident: whoever can write the data directory can edit it.
+6. **Lockouts** are listed and can be cleared; IPv6 counts by /64.
+7. `legacy` and `local-cli` are refused as key names: the server revokes whatever carries them.
+
+**Files.** `api/auth.py`, `api/app.py`, `api/security_routes.py`, `api/native_routes.py`, `authkeys.py`,
+`auditlog.py`, `core/accounts.py`, `core/doctor.py`, `credential_guard.py`, `mcp_policy.py`,
+`watchdog/server.py`, `cli_commands.py`, `gui/app.py`, `gui/tabs/users_keys.py`, migration 019, the companion,
+`tests/unit/test_route_scopes.py`, `test_key_rotation.py`, `test_audit_and_guards_d101.py`.
+
+## D102 -- Usage per key, settings backup, and config errors a person can act on
+
+**Context.** The operator review of 2026-12-22. Nothing recorded who used the server. Per-model settings and
+virtual models existed only in `registry.sqlite3`. A bad `config.yaml` named a key but not the value or the
+line, and three save paths lost settings: a change waiting for a restart was reverted by the next save, a
+section-shaped PATCH reset the keys it did not name, and an empty file overwrote the good `.bak`.
+
+**Decision.**
+
+1. Usage is counted per (UTC day, key, model) from the engine's own numbers; where it reports none, the
+   request is marked unknown, never estimated. An ASGI observer and batched writes (migration 018) keep it
+   off the request path. No text, no secrets.
+2. A settings backup is one checksummed zip without secrets, leases or tenants. Restore validates everything,
+   has a dry run, backs up first, applies all or nothing, and treats the file as untrusted.
+3. An update is layered on what is saved, not only on what is running. Sections merge. A conflict with a
+   pending change is refused rather than resolved by dropping it.
+
+**Files.** `core/usage.py`, `core/backup.py`, `config_explain.py`, `config.py`, `api/usage_routes.py`,
+`api/backup_routes.py`, `core/metrics.py`, migration 018, `gui/tabs/usage_panel.py`,
+`gui/tabs/backup_panel.py`, `cli_commands.py`, the companion.
