@@ -848,7 +848,7 @@ _ENTRIES: tuple[ErrorEntry, ...] = (
         "library_unavailable",
         409,
         _INVALID,
-        "The model folder {root} is not available right now; nothing was deleted.",
+        "The model folder {root} is not available right now; nothing was changed.",
         "Reconnect the drive or share, rescan (POST /api/models/scan) and repeat the call.",
     ),
     _e(

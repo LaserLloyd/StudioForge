@@ -310,6 +310,15 @@ def test_deleting_files_on_an_absent_drive_is_refused(
     assert reg.get(AWAY) is not None and db.get_model_settings(AWAY)["ctx_size"] == 16384
 
 
+def test_a_model_on_a_vanished_device_can_still_be_forgotten(
+    reg: Registry, roots: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    device_gone(monkeypatch, roots[1])
+    reg.scan()
+    outcome = reg.delete_model_detailed(AWAY)
+    assert outcome.ok and outcome.targets and reg.get(AWAY) is None
+
+
 def test_a_delete_that_removed_nothing_keeps_settings_and_copies(
     reg: Registry, monkeypatch: pytest.MonkeyPatch
 ) -> None:

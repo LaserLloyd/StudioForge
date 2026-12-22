@@ -1801,9 +1801,14 @@ class Registry:
         targets = list(record.shards) if record.shards else [record.path]
         if record.mmproj_path is not None and not self._mmproj_shared(model_id, record.mmproj_path):
             targets.append(record.mmproj_path)
-        resolved = (
-            self._deletable(targets) if delete_files else self._assert_inside_model_dirs(targets)
-        )
+        if delete_files:
+            resolved = self._deletable(targets)
+        else:
+            # Nothing on disk is touched, so a drive that cannot even be asked
+            # about does not stand in the way of forgetting the model.
+            away = [Path(d) for d in self._config.model_dirs() if not dir_available(d)]
+            resolved = [p for p in targets if _root_over(p, away) is not None]
+            resolved += self._assert_inside_model_dirs(p for p in targets if p not in resolved)
         outcome = ModelDeletion(model_id=model_id, targets=resolved, files_deleted=delete_files)
 
         if delete_files:

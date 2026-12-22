@@ -144,3 +144,21 @@ async def test_a_library_folder_that_is_away_is_said_in_words(downloader: Any) -
     state = downloader._files[f"{group_id}:model-Q4_K_M.gguf"]
     message = downloader._describe_os_error(state, OSError(22, "Invalid argument"))
     assert "not available right now" in message and "Resume" in message
+
+
+async def test_a_download_to_a_vanished_device_is_refused_in_words(
+    downloader: Any, config: Config, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = Path(str(config.models.dir))
+    real = Path.stat
+
+    def stat(self: Path, *args: Any, **kwargs: Any) -> Any:
+        if self == root or root in self.parents:
+            raise OSError(22, "A device which does not exist was specified")
+        return real(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "stat", stat)
+    with pytest.raises(BadRequestError) as caught:
+        await downloader.enqueue(one("model-Q4_K_M.gguf", blob(1000)))
+    assert caught.value.code == "library_unavailable"
+    assert downloader._scan_leftovers(set()) == []

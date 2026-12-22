@@ -1090,7 +1090,7 @@ class Downloader:
                 root_resolved = Path(root).resolve()
             except OSError:  # pragma: no cover
                 continue
-            if not root_resolved.is_dir():
+            if not dir_available(root_resolved):
                 continue
             for folder, dirnames, filenames in os.walk(root_resolved, followlinks=False):
                 dirnames[:] = [d for d in dirnames if not d.startswith(".")]
@@ -1217,6 +1217,7 @@ class Downloader:
         refusal = item.subfolder_refusal
         if refusal is not None:
             raise BadRequestError(refusal, param="filename")
+        self._refuse_unreachable_library()
         group_id = item.group_id
         dests = [self.dest_for(item.repo_id, info.filename) for info in files]
         await self._refuse_dest_collisions(item, files, dests, force=force)
@@ -1285,6 +1286,27 @@ class Downloader:
             total_bytes=item.total_bytes,
         )
         return group_id
+
+    def _refuse_unreachable_library(self) -> None:
+        """409 ``library_unavailable`` when the models folder's device does not answer (D100).
+
+        A folder that simply does not exist yet is fine: the first download
+        creates it.
+        """
+        root = self.models_dir()
+        try:
+            root.stat()
+        except FileNotFoundError:
+            return
+        except OSError as exc:
+            raise BadRequestError(
+                f"the model folder {root} is not available right now ({_describe(exc)}); "
+                "nothing was queued. Reconnect the drive and try again",
+                param="models.dir",
+                code="library_unavailable",
+                status_code=409,
+                details={"root": str(root)},
+            ) from exc
 
     def _clear_for_force(
         self, group_id: str, files: Sequence[GgufFileInfo], dests: Sequence[Path]

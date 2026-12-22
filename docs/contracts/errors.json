@@ -572,7 +572,7 @@
       "error_type": "invalid_request_error",
       "fix": "Reconnect the drive or share, rescan (POST /api/models/scan) and repeat the call.",
       "http_status": 409,
-      "message": "The model folder {root} is not available right now; nothing was deleted.",
+      "message": "The model folder {root} is not available right now; nothing was changed.",
       "surface": "api"
     },
     {
