@@ -82,6 +82,7 @@ from studioforge.core.hf_search import (
     safe_filename,
     validate_revision,
 )
+from studioforge.core.model_files import path_key, recorded_hashes, remember_hashes
 from studioforge.core.planner import Planner, kv_alloc_bytes
 from studioforge.core.registry import PART_SUFFIX, model_id_for
 from studioforge.db import Database
@@ -771,6 +772,9 @@ class Downloader:
         # Before loading state, so pruned history is never hydrated at all.
         # Failure is non-fatal: pruning is hygiene, not a startup dependency.
         try:
+            # The published checksums go first: a verify asks for them long after
+            # the download itself is history (D100).
+            remember_hashes(self.db)
             self.db.prune_downloads(older_than_s=TERMINAL_ROW_RETENTION_S)
         except Exception as exc:
             log.warning("downloader.prune_failed", error=str(exc))
@@ -2371,21 +2375,12 @@ def _as_revision(value: Any) -> str | None:
     return value if isinstance(value, str) and (value == "main" or is_commit_sha(value)) else None
 
 
-def _path_key(path: Path | str) -> str:
-    return os.path.normcase(os.path.normpath(str(path)))
-
-
 def completed_download_index(db: Database) -> dict[str, dict[str, Any]]:
-    """Completed download rows keyed by normalised destination path (D93).
+    """What the finished downloads recorded, keyed by normalised destination path (D93).
 
-    When one destination was completed more than once (a forced re-download)
-    the newest row wins: rows come back oldest first.
+    Past the 30 days a download row is kept, from ``file_hashes`` (D100).
     """
-    return {
-        _path_key(row["dest_path"]): row
-        for row in db.list_downloads(statuses=["completed"])
-        if row.get("dest_path")
-    }
+    return recorded_hashes(db)
 
 
 def file_integrity(record: Any, index: Mapping[str, Mapping[str, Any]]) -> list[dict[str, Any]]:
@@ -2395,14 +2390,13 @@ def file_integrity(record: Any, index: Mapping[str, Mapping[str, Any]]) -> list[
     ``sha256`` is the checksum the hub published, ``verified`` how the download
     checked it (``"sha256"`` or ``"length-only"``) and ``revision`` the commit
     it came from -- all three from the completed download row of that exact
-    path, and ``null`` for a file this server did not download (or whose row
-    has aged out, see ``TERMINAL_ROW_RETENTION_S``). Only the file name is
+    path, and ``null`` for a file this server did not download. Only the file name is
     given: the listing is open to anyone who can reach the port (D55).
     """
     out: list[dict[str, Any]] = []
     mmproj = getattr(record, "mmproj_path", None)
     for path in list(getattr(record, "all_files", None) or []):
-        row = index.get(_path_key(path)) or {}
+        row = index.get(path_key(path)) or {}
         out.append(
             {
                 "file": Path(path).name,

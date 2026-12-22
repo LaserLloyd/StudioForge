@@ -61,6 +61,7 @@ from pydantic import ValidationError
 from studioforge.config import Config
 from studioforge.core import gguf
 from studioforge.core.diskspace import dir_available
+from studioforge.core.model_notes import ModelNotes
 from studioforge.db import Database
 from studioforge.errors import BadRequestError, ModelNotFoundError
 from studioforge.logging import get_logger
@@ -1643,6 +1644,7 @@ class Registry:
             # A new virtual id starts from defaults: a row left behind by an
             # earlier record of the same id must not be inherited (A-16).
             self._db.delete_model_settings(model_id)
+            ModelNotes(self._db).forget([model_id])
         self._db.save_virtual_model(
             model_id,
             base.id,
@@ -1683,6 +1685,7 @@ class Registry:
             )
         self._db.delete_virtual_model(model_id)
         self._db.delete_model_settings(model_id)
+        ModelNotes(self._db).forget([model_id])
         with self._lock:
             self._models.pop(model_id, None)
             self._rebuild_aliases()
@@ -1834,9 +1837,14 @@ class Registry:
                     # The copy's settings row goes with it: a later copy with
                     # the same id must not inherit a stale device_override.
                     self._db.delete_model_settings(virtual_id)
+                    ModelNotes(self._db).forget([virtual_id])
             self._rebuild_aliases()
         if not still_whole:
             self._db.delete_model_settings(model_id)
+            if delete_files:
+                # Only with the files: without them the next scan lists the model
+                # again, and what the owner wrote about it still holds (D100).
+                ModelNotes(self._db).forget([model_id])
         log.info(
             "registry.model_deleted",
             model_id=model_id,

@@ -5,7 +5,7 @@ The panel (`:8080`) has exactly four top-level tabs, in this order:
 | Tab | What it is for |
 |---|---|
 | **Status** | What a person checks first: health and boot phase, every GPU and what is on it, loaded models (busy or idle, tok/s), active requests, engine, version, uptime. Quick actions are limited to Unload, Open in Models and Open logs. No settings. |
-| **Models** | One page for the whole library: search, filter chips (All, Loaded, Downloads), per-row state, a details drawer per model (load with the planner's recommended placement, VRAM fit bars before you press Load, pin, sampler defaults, presets, aliases, delete). Adding a model (Hugging Face repo id, URL or search) and the download queue live here too. |
+| **Models** | One page for the whole library: search, filter chips (All, Loaded, Downloads) and a tag filter, disk use, per-row state, a details drawer per model (load with the planner's recommended placement, VRAM fit bars before you press Load, pin, sampler defaults, presets, aliases, files & notes, delete). Adding a model (Hugging Face repo id, URL or search) and the download queue live here too. |
 | **Test Chat** | Pick a loaded model (or load one through the same drawer), optional system prompt, streaming reply with TTFT and tok/s, copy as curl. |
 | **Advanced** | A left sub-navigation holding everything else (below). Nothing was removed: every control that existed in 2.0.x is reachable here or in Models. |
 
@@ -42,7 +42,8 @@ The setup guide the panel opens on first run, with its eight optional steps:
   server's defaults. The per-GPU bars and the verdict come from `manager.plan_preview` and update as you change the
   GPUs, context, KV type or slots; **Load** is withheld while the check says it cannot fit (a reload of a running model
   is never withheld, because the dry run still counts the running copy). **Restart as it is** is the old "Reload
-  this model" (`manager.load(force=True)`, no arguments). Manage holds Pin, Test, Benchmark and Delete; Sampler
+  this model" (`manager.load(force=True)`, no arguments). Manage holds Pin, Test, Benchmark and Delete; Files &
+  notes holds the model's own tags and note, and Verify files with its progress, Stop and the last result; Sampler
   defaults, Virtual models & presets and Aliases follow. "All settings..." opens the original three-tier dialog.
 * Every box-changing control (pin, delete, save defaults, restart) is disabled with the reason for a remote viewer on
   an open install (the D32 rule), exactly like the old table's. Loading and unloading stay open, as before.

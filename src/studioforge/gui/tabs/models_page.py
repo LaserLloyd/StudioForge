@@ -40,6 +40,7 @@ from studioforge.gui.tabs import (
     single_flight,
     viewer_may_change_box,
 )
+from studioforge.gui.tabs import model_files as upkeep
 from studioforge.gui.tabs import models as legacy
 from studioforge.logging import get_logger
 
@@ -221,6 +222,7 @@ class ModelsPage:
         self.view: dict[str, Any] = {
             "chip": nav.FILTER_ALL,
             "needle": "",
+            "tag": None,
             "sort": sort_key,
             "desc": descending,
             "fits": {},
@@ -406,6 +408,13 @@ class ModelsPage:
             ui.button("Rescan", icon="refresh", on_click=self._rescan).props(
                 "outline dense no-caps"
             ).tooltip("Look for new or removed model files")
+            ui.button(
+                "Disk use",
+                icon="storage",
+                on_click=lambda: upkeep.disk_dialog(self.ctx, self._open),
+            ).props("outline dense no-caps").tooltip(
+                "What each model takes up, and the space left on each drive"
+            )
 
     def _chips(self) -> None:
         ctx = self.ctx
@@ -427,6 +436,29 @@ class ModelsPage:
                     + ("unelevated color=primary" if active else "outline")
                     + f' aria-pressed="{"true" if active else "false"}"'
                 )
+            self._tag_filter(records)
+
+    def _tag_filter(self, records: list[Any]) -> None:
+        """A picker of the owner's tags; absent until a model has one."""
+        notes = upkeep.notes_by_id(self.ctx)
+        counts: dict[str, int] = {}
+        for record in records:
+            for tag in notes[record.id].tags if record.id in notes else ():
+                counts[tag] = counts.get(tag, 0) + 1
+        if self.view["tag"] not in counts:
+            self.view["tag"] = None  # its last model lost the tag
+        if not counts:
+            return
+        ui.select(
+            {"": "Any tag", **{tag: f"{tag} ({counts[tag]})" for tag in sorted(counts)}},
+            value=self.view["tag"] or "",
+            on_change=lambda e: self._set_tag(e.value),
+        ).props('dense outlined options-dense aria-label="Tag filter"').classes("w-40")
+
+    def _set_tag(self, tag: str | None) -> None:
+        self.view["tag"] = tag or None
+        if self.body is not None and self.view["chip"] != nav.FILTER_DOWNLOADS:
+            self.body.refresh()
 
     def _on_search(self, event: Any) -> None:
         self.view["needle"] = str(event.value or "")
@@ -465,8 +497,14 @@ class ModelsPage:
         leased = mv.leased_model_ids(_leases(ctx), instances.values())
         total = len(records)
         loaded_ids = {r.id for r in records if self._serving_id(r) in instances}
+        notes = upkeep.notes_by_id(ctx)
         rows = mv.filter_rows(
-            records, needle=self.view["needle"], chip=self.view["chip"], loaded_ids=loaded_ids
+            records,
+            needle=self.view["needle"],
+            chip=self.view["chip"],
+            loaded_ids=loaded_ids,
+            notes=notes,
+            tag=self.view["tag"],
         )
         rows = st.sort_models(rows, self.view["sort"], self.view["desc"], loaded_ids=loaded_ids)
         if not rows:
@@ -478,17 +516,19 @@ class ModelsPage:
         with ui.column().classes("w-full gap-0"):
             self._header()
             for record in rows:
-                self._row(record, instances, leased, arch.get(record.id))
+                self._row(record, instances, leased, arch.get(record.id), notes.get(record.id))
 
     def _empty(self, total: int) -> None:
         with ui.column().classes("w-full items-start gap-2 p-4"):
             if total:
                 loaded_only = self.view["chip"] == nav.FILTER_LOADED
                 needle = str(self.view["needle"] or "").strip()
-                if needle:
-                    text = f"No model matches '{needle}'" + (
-                        " among the loaded ones." if loaded_only else "."
-                    )
+                tag = self.view["tag"]
+                if needle or tag:
+                    text = f"No model matches '{needle}'" if needle else "No model"
+                    if tag:
+                        text += f" with the tag '{tag}'"
+                    text += " among the loaded ones." if loaded_only else "."
                 else:
                     text = "Nothing is loaded right now. Pick a model and load it from its details."
                 ui.label(text).classes("text-sm opacity-80")
@@ -544,6 +584,7 @@ class ModelsPage:
         instances: Mapping[str, Any],
         leased: set[str],
         arch: Mapping[str, Any] | None,
+        note: Any = None,
     ) -> None:
         serving_id = self._serving_id(record)
         instance = instances.get(serving_id)
@@ -579,6 +620,14 @@ class ModelsPage:
                     ui.label(base_line).classes("sfp-txt text-xs opacity-70").tooltip(base_line)
                 for line in st.preset_summary_lines(record.preset):
                     ui.label(line).classes("sfp-txt text-xs opacity-60").tooltip(line)
+                if note is not None and (note.tags or note.note):
+                    with ui.row().classes("gap-1 flex-wrap items-center"):
+                        for tag in note.tags:
+                            ui.badge(tag, color="blue-grey").classes("text-xs").props("outline")
+                        if note.note:
+                            ui.icon("sticky_note_2", size="xs").props(
+                                'aria-label="Has a note"'
+                            ).tooltip(note.note)
                 virtual_badges = [
                     text for text in st.capability_badges(record) if text in legacy._VIRTUAL_BADGES
                 ]
@@ -813,6 +862,7 @@ class ModelDrawer:
                 state_box()
                 self._load_section(record)
                 self._manage_section(record)
+                upkeep.files_section(self.ctx, record, self.on_change)
                 self._sampler_section(record)
                 self._presets_section(record)
                 self._aliases_section(record)

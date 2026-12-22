@@ -9,6 +9,15 @@
   ],
   "errors": [
     {
+      "code": "adapter_in_use",
+      "docs": "errors/adapter_in_use",
+      "error_type": "invalid_request_error",
+      "fix": "Unload the models in error.studioforge.loaded and detach the adapter from those in error.studioforge.used_by, or repeat with force=true when none of them is loaded.",
+      "http_status": 409,
+      "message": "The LoRA adapter '{adapter_id}' is attached to one or more models.",
+      "surface": "api"
+    },
+    {
       "code": "allowed_devices_unavailable",
       "docs": "errors/allowed_devices_unavailable",
       "error_type": "server_error",
@@ -558,6 +567,15 @@
       "surface": "api"
     },
     {
+      "code": "library_unavailable",
+      "docs": "errors/library_unavailable",
+      "error_type": "invalid_request_error",
+      "fix": "Reconnect the drive or share, rescan (POST /api/models/scan) and repeat the call.",
+      "http_status": 409,
+      "message": "The model folder {root} is not available right now; nothing was deleted.",
+      "surface": "api"
+    },
+    {
       "code": "local_only_setting",
       "docs": "errors/local_only_setting",
       "error_type": "invalid_request_error",
@@ -594,12 +612,30 @@
       "surface": "api"
     },
     {
+      "code": "model_files_unavailable",
+      "docs": "errors/model_files_unavailable",
+      "error_type": "server_error",
+      "fix": "Reconnect the drive or share and retry; POST /api/models/scan clears the stale mark.",
+      "http_status": 503,
+      "message": "The model's file is not reachable: its drive or folder is not available.",
+      "surface": "api"
+    },
+    {
       "code": "model_id_conflict",
       "docs": "errors/model_id_conflict",
       "error_type": "invalid_request_error",
       "fix": "Pick a different id for the virtual model; the response's studioforge.colliding_model_id names the model that already owns the name (GET /api/models lists every id).",
       "http_status": 409,
       "message": "The id '{id}' collides with an existing model id or alias.",
+      "surface": "api"
+    },
+    {
+      "code": "model_in_use",
+      "docs": "errors/model_in_use",
+      "error_type": "invalid_request_error",
+      "fix": "Clear 'draft_model_id' in the settings of the models in error.studioforge.draft_for, or repeat the delete with force=true.",
+      "http_status": 409,
+      "message": "Other models name this one as their draft model.",
       "surface": "api"
     },
     {

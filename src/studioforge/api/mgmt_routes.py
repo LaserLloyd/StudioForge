@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import os
 import re
 import time
 from typing import Any
@@ -54,6 +55,7 @@ from studioforge.core.leases import (
     lease_view,
 )
 from studioforge.core.manager import validate_load_args
+from studioforge.core.model_files import forget_files
 from studioforge.core.model_gate import (
     GateRequirement,
     gate_answer,
@@ -1075,6 +1077,9 @@ async def list_models(
         False,
         description="Also list the instances leases created (<model>:<n>, <model>@<tag>; D91).",
     ),
+    tag: list[str] | None = Query(
+        None, description="Only models with this tag; repeat it, or use commas, for several."
+    ),
 ) -> dict[str, Any]:
     """The whole library, each row's saved record plus what it is doing now.
 
@@ -1112,11 +1117,17 @@ async def list_models(
     and the bytes llama.cpp keeps in host memory (the per-layer n-gram /
     token-embedding lookup table, D73), from the GGUF tensor table. They sum to
     ``size_bytes``; ``mmproj_bytes`` and the KV cache are separate.
+
+    ``tags`` / ``note`` (D100): the owner's own, from ``/api/models/{id}/notes``;
+    ``?tag=`` keeps the rows that have every tag named.
     """
     state = _state(request)
     from studioforge.api.app import wait_for_boot
     from studioforge.core.downloader import completed_download_index, file_integrity
+    from studioforge.core.model_notes import ModelNote, ModelNotes, has_tags, parse_tag_filter
     from studioforge.core.planner import resident_weight_bytes
+
+    wanted_tags = parse_tag_filter(tag)
 
     await wait_for_boot(state, timeout_s=60.0, scan_only=True)  # D33: not an empty list mid-boot
     loaded = {i.model_id: i for i in state.supervisor.list()}
@@ -1134,6 +1145,14 @@ async def list_models(
             integrity_index = await asyncio.to_thread(completed_download_index, db)
         except Exception as exc:  # noqa: BLE001 - a listing never fails on integrity
             log.debug("models.integrity_unavailable", error=str(exc))
+    notes: dict[str, ModelNote] = {}
+    if db is not None:
+        try:
+            notes = await asyncio.to_thread(ModelNotes(db).all)
+        except Exception as exc:  # noqa: BLE001 - nor on a note
+            log.warning("models.notes_unavailable", error=str(exc))
+    if wanted_tags:
+        records = [r for r in records if has_tags(notes.get(r.id), wanted_tags)]
     models = []
     for record in records:
         # Preset-only virtual models serve from their base's instance; report
@@ -1168,6 +1187,9 @@ async def list_models(
                     else None
                 ),
                 "file_integrity": file_integrity(record, integrity_index),
+                # D100: the owner's own words, not the model gate's derived tags.
+                "tags": list(notes[record.id].tags) if record.id in notes else [],
+                "note": notes[record.id].note if record.id in notes else "",
                 # D94: gpu_bytes / cpu_bytes -- size a placement from these,
                 # not size_bytes (host-resident lookup tables never reach a GPU).
                 **resident_weight_bytes(record),
@@ -2408,6 +2430,9 @@ def delete_model_everywhere(
         for other in state.registry.all()
         if getattr(other, "is_virtual", False) and other.base_model_id == record.id
     ]
+    jobs = getattr(state, "verify_jobs", None)
+    if delete_files and jobs is not None:
+        jobs.release(record.all_files)  # our own hashing must not hold the file open
     downloader = getattr(state, "downloader", None)
     keep = downloader.owns_part if delete_files and downloader is not None else None
     outcome = state.registry.delete_model_detailed(record.id, delete_files=delete_files, keep=keep)
@@ -2415,6 +2440,9 @@ def delete_model_everywhere(
     if delete_files and downloader is not None and outcome.targets:
         gone = [p for p in outcome.targets if p in set(outcome.removed)]
         forgotten = downloader.forget_finished_rows(gone)
+        forget_files(
+            downloader.db, [*gone, *(p for p in record.all_files if not os.path.lexists(p))]
+        )
     removed = outcome.removed if delete_files else outcome.targets
     return {
         "model_id": record.id,

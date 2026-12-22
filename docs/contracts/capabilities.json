@@ -776,6 +776,32 @@
     {
       "api": {
         "method": "GET",
+        "path": "/api/library/disk"
+      },
+      "cli": null,
+      "description": "Disk use per model, per library folder and per drive.",
+      "id": "library.disk",
+      "mcp": null,
+      "notes": "",
+      "panel": "Models tab: Disk use",
+      "sfctl": "models disk"
+    },
+    {
+      "api": {
+        "method": "GET",
+        "path": "/api/library/tags"
+      },
+      "cli": null,
+      "description": "The tags in use, with how many models carry each.",
+      "id": "library.tags",
+      "mcp": null,
+      "notes": "",
+      "panel": "Models tab: Tag filter",
+      "sfctl": null
+    },
+    {
+      "api": {
+        "method": "GET",
         "path": "/api/logs"
       },
       "cli": "log stream",
@@ -964,6 +990,45 @@
       "mcp": null,
       "notes": "",
       "panel": null,
+      "sfctl": null
+    },
+    {
+      "api": {
+        "method": "GET",
+        "path": "/api/models/{model_id}/notes"
+      },
+      "cli": null,
+      "description": "A model's own tags and free-text note.",
+      "id": "models.notes_get",
+      "mcp": null,
+      "notes": "",
+      "panel": "Models tab: details drawer, Files & notes",
+      "sfctl": "models note"
+    },
+    {
+      "api": {
+        "method": "PATCH",
+        "path": "/api/models/{model_id}/notes"
+      },
+      "cli": null,
+      "description": "Add or remove tags, or change only the note.",
+      "id": "models.notes_patch",
+      "mcp": null,
+      "notes": "",
+      "panel": null,
+      "sfctl": "models tag"
+    },
+    {
+      "api": {
+        "method": "PUT",
+        "path": "/api/models/{model_id}/notes"
+      },
+      "cli": null,
+      "description": "Replace a model's tags and note.",
+      "id": "models.notes_replace",
+      "mcp": null,
+      "notes": "",
+      "panel": "Models tab: details drawer, Files & notes, Save",
       "sfctl": null
     },
     {
@@ -1188,6 +1253,71 @@
       "notes": "",
       "panel": "Advanced > Watchdog & recovery: Unload all models",
       "sfctl": null
+    },
+    {
+      "api": {
+        "method": "POST",
+        "path": "/api/models/{model_id}/verify"
+      },
+      "cli": null,
+      "description": "Re-hash a model's files against their recorded sha256, as a background job.",
+      "id": "models.verify",
+      "mcp": null,
+      "notes": "No recorded hash: a structural GGUF check, reported as no_recorded_hash (D100).",
+      "panel": "Models tab: details drawer, Files & notes, Verify files",
+      "sfctl": "models verify"
+    },
+    {
+      "api": {
+        "method": "DELETE",
+        "path": "/api/verify/jobs/{job_id}"
+      },
+      "cli": null,
+      "description": "Cancel a verification.",
+      "id": "models.verify_cancel",
+      "mcp": null,
+      "notes": "",
+      "panel": "Models tab: details drawer, Files & notes, Stop",
+      "sfctl": "models verify --cancel"
+    },
+    {
+      "api": {
+        "method": "GET",
+        "path": "/api/verify/jobs/{job_id}"
+      },
+      "cli": null,
+      "description": "One verification job: progress, files, verdict.",
+      "id": "models.verify_job",
+      "mcp": null,
+      "notes": "",
+      "panel": "Models tab: details drawer, Files & notes",
+      "sfctl": "models verify --wait"
+    },
+    {
+      "api": {
+        "method": "GET",
+        "path": "/api/verify/jobs"
+      },
+      "cli": null,
+      "description": "Every verification of this server session, with progress.",
+      "id": "models.verify_jobs",
+      "mcp": null,
+      "notes": "",
+      "panel": null,
+      "sfctl": null
+    },
+    {
+      "api": {
+        "method": "GET",
+        "path": "/api/models/{model_id}/verify"
+      },
+      "cli": null,
+      "description": "The last verification of a model, file by file, and the job in flight.",
+      "id": "models.verify_status",
+      "mcp": null,
+      "notes": "",
+      "panel": "Models tab: details drawer, Files & notes",
+      "sfctl": "models verify --last"
     },
     {
       "api": {

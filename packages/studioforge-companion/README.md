@@ -66,8 +66,13 @@ entirely — handy in CI.
 | `sfctl models test <model> [--prompt TEXT]` | Latency, tok/s and the reply |
 | `sfctl models plan <model> [--ctx N]` | Fit verdict, per-GPU projection, suggestions — loads nothing |
 | `sfctl models settings <model> [--set k=v ...]` | Per-model settings; server-side validation reported verbatim |
-| `sfctl models delete <model> [--files] [--yes]` | Destructive: needs confirmation. With `--files` also removes leftover `.part`/`.corrupt-*` files and emptied folders; exits non-zero and lists what failed when any path could not be removed |
+| `sfctl models delete <model> [--files] [--force] [--yes]` | Destructive: needs confirmation. With `--files` also removes leftover `.part`/`.corrupt-*` files and emptied folders; exits non-zero and lists what failed when any path could not be removed. `--force` deletes the files even though another model drafts with this one |
 | `sfctl models scan [--force]` | Rescan the model directories |
+| `sfctl models list --tag <tag>` | Only the models with that tag; repeat it, or use commas, for several |
+| `sfctl models verify <model> [--no-wait] [--last] [--cancel]` | Re-hash the model's files on the server against their recorded sha256 and wait for the result; exits 1 when a file is damaged, missing or unreadable. `--last` shows the last result, `--cancel` stops the running one |
+| `sfctl models tag <model> [tags...] [--remove <tag>] [--clear]` | Show or change the model's own tags |
+| `sfctl models note <model> [text] [--clear]` | Show or replace the note kept with the model |
+| `sfctl models disk [--top N]` | Disk use per model (largest first) and per library folder, with the space left |
 | `sfctl download <hf-repo> [--quant Q \| --file PATH \| --group-id ID] [--no-mmproj] [--wait [--timeout S]]` | Download with a live progress bar (MB/s + ETA). `--file`/`--group-id` pick one option exactly (a quant two options share is refused); `--json --wait` blocks until the files are finished (or paused), prints the final state, and exits `0` only when it completed (codes `7`-`9` below) |
 | `sfctl downloads list\|pause\|resume\|cancel` | The server's download queue, with how each finished file was verified (`sha256` or `length-only`) |
 | `sfctl downloads leftovers [--delete --yes]` | Stale `.part` and `.corrupt-*` files no download owns; `--delete` removes them |

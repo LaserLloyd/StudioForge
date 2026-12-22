@@ -354,15 +354,22 @@ def filter_rows(
     needle: str | None,
     chip: str,
     loaded_ids: set[str],
+    notes: Mapping[str, Any] | None = None,
+    tag: str | None = None,
 ) -> list[Any]:
     """Apply the search box and the Loaded chip.
 
     The search is the library's existing text filter (:func:`state.filter_models`: id, quant,
     architecture, kind, capabilities, ``pinned``) widened with the friendly name, so
     "qwen 32b" finds ``Qwen3-32B-Q4_K_M``. The Downloads chip shows the queue instead of
-    the table, so here it behaves like All.
+    the table, so here it behaves like All. ``notes`` (``{model id: ModelNote}``) adds the
+    owner's tags and note to what the search looks at, and ``tag`` keeps the models that
+    carry it.
     """
     rows = list(records)
+    written = notes or {}
+    if tag:
+        rows = [r for r in rows if r.id in written and tag in written[r.id].tags]
     if chip == nav.FILTER_LOADED:
         rows = [r for r in rows if r.id in loaded_ids]
     text = (needle or "").strip().lower()
@@ -376,6 +383,8 @@ def filter_rows(
             out.append(record)
             continue
         haystack = f"{friendly_name(record)} {record.id} {record.quant} {record.architecture}"
+        if record.id in written:
+            haystack += f" {' '.join(written[record.id].tags)} {written[record.id].note}"
         if terms and all(term in haystack.lower() for term in terms):
             out.append(record)
     return out
