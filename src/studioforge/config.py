@@ -2063,6 +2063,8 @@ def saved_dump(config: Config) -> dict[str, Any]:
     for. An update layered on it alone wrote the old values back: change the
     panel port, then change anything else, and the port change was gone.
     """
+    from studioforge.config_explain import drop_empty_entries  # it imports this module
+
     data = config.to_yaml_dict()
     try:
         on_disk = yaml.safe_load(config.config_path.read_text(encoding="utf-8-sig"))
@@ -2070,7 +2072,9 @@ def saved_dump(config: Config) -> dict[str, Any]:
         return data
     if not isinstance(on_disk, dict):
         return data
-    for section, saved in on_disk.items():
+    # An emptied nested section (``server:`` with a bare ``tls:``) loads as "the
+    # defaults"; layered raw it made every later settings change fail.
+    for section, saved in drop_empty_entries(on_disk).items():
         current = data.get(section)
         if section in LIVE_SECTIONS or not isinstance(saved, dict):
             continue

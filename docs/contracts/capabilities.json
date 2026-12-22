@@ -110,7 +110,7 @@
         "path": "/api/backup"
       },
       "cli": "backup create",
-      "description": "A zip of config.yaml, per-model settings, virtual models and benchmarks; no secrets.",
+      "description": "A zip of settings: config, per-model settings and notes, engine rules, virtual models.",
       "id": "backup.create",
       "mcp": null,
       "notes": "Deliberately not an MCP tool: what bounds an agent is in these settings.",

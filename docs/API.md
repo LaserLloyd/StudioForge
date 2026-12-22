@@ -494,8 +494,9 @@ POST /api/backup/restore?mode=merge&confirm=true   (body: the zip) -> applies th
 ```
 
 Without `confirm=true` a restore is a dry run. `mode` is `merge` (default: add and overwrite) or
-`replace` (also remove model settings and virtual models the backup does not have). Both answer
-`{manifest, mode, changes: {config[], model_settings, virtual_models, benchmarks}, warnings[],
+`replace` (also remove model settings, tags and notes, engine rules and virtual models the backup
+does not have). Both answer `{manifest, mode, changes: {config[], model_settings, virtual_models,
+model_notes, engine_rules, benchmarks}, warnings[],
 needs_restart[], needs_reload[], nothing_to_change, applied}` (`auto_backup` after a restore). A file
 that is not a valid backup is `400 invalid_backup`, one from a newer build `400 backup_too_new`, one
 over 32 MiB `413`; a config the server would refuse to save (an exposed bind with no account, say) is

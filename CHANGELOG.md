@@ -34,6 +34,11 @@ the build implements, and the `build` field on `/health` names the exact commit.
 
 ### Fixed
 
+- Settings backup (D102): one unreadable stored value no longer drops that model's whole row (a
+  `replace` restore then deleted it); tags, notes and engine rules are included (format 2, format 1
+  still reads); a numeric MCP PIN no longer corrupts the file; a setting changed while a restore was
+  previewed is no longer reverted; and an emptied nested config section no longer blocks every
+  later settings change.
 - An activated engine ran with the previous build's option set until the server restarted (D98).
 - Removing an engine compares tags the way Windows does, so `B100` cannot delete the default `b100` (D98).
 - Engines are no longer given the credentials in the server's environment (D98).

@@ -126,7 +126,13 @@ async def restore_on(state: Any, plan: backups.Plan) -> dict[str, Any]:
             status_code=400,
         )
     try:
-        result = await asyncio.to_thread(backups.apply_restore, plan, state.config, state.db)
+        before = None
+        if not plan.empty:
+            before = await asyncio.to_thread(backups.auto_backup, state.config, state.db)
+        # On the loop on purpose, with no await from here to the write: the
+        # configuration is rebuilt from what is there now, and no settings request
+        # can change it in between.
+        result = backups.apply_restore(plan, state.config, state.db, pre_restore=before)
     except OSError as exc:  # the backup taken first, or the write, failed
         _backup_notice(state, exc)
         raise
@@ -155,8 +161,9 @@ async def restore_on(state: Any, plan: backups.Plan) -> dict[str, Any]:
 
 @router.post("/backup")
 async def create(request: Request) -> Response:
-    """A zip of the settings: config.yaml, per-model settings, virtual models and
-    benchmark reports, with a manifest. No secret is included."""
+    """A zip of the settings: config.yaml, per-model settings, tags and notes, engine
+    rules, virtual models and benchmark reports, with a manifest. No secret is
+    included. Engine builds are not in it: custom ones are listed by name."""
     state = request.app.state
     require_operator(request, state.config, "making a settings backup")
     try:

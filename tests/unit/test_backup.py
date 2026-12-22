@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import io
 import json
+import shutil
 import zipfile
 from pathlib import Path
 from types import SimpleNamespace
@@ -20,8 +21,9 @@ from fastapi.testclient import TestClient
 from typer.testing import CliRunner
 
 import studioforge.__main__ as entry
-from studioforge.config import Config
+from studioforge.config import Config, apply_live, apply_overrides, load_config
 from studioforge.core import backup as backups
+from studioforge.core.model_notes import ModelNotes
 from studioforge.db import SCHEMA_VERSION, Database
 from tests.unit.native_stub import StubChild, build_app, instance, record
 
@@ -240,7 +242,7 @@ def test_only_the_newest_automatic_backups_are_kept(
     config, db = install
     monkeypatch.setattr(backups, "AUTO_BACKUPS_KEPT", 3)
     for _ in range(5):
-        backups._auto_backup(config, db)
+        backups.auto_backup(config, db)
     assert len(list((config.data_dir / "backups").glob("pre-restore-*.zip"))) == 3
 
 
@@ -304,8 +306,12 @@ def test_a_backup_from_a_newer_build_is_refused(
 @pytest.mark.parametrize(
     ("name", "content", "expected"),
     [
-        ("model_settings.json", b'[{"model_id": "a", "settings": {"ctx_size": -1}}]', "ctx_size"),
-        ("model_settings.json", b"{}", "does not hold"),
+        (
+            "model_settings.json",
+            b'{"model_settings": [{"model_id": "a", "settings": {"ctx_size": -1}}]}',
+            "ctx_size",
+        ),
+        ("model_settings.json", b"{}", "no list of model settings"),
         ("virtual_models.json", b'[{"id": "x"}]', "item 0"),
         ("benchmarks.json", b'[{"model_id": "a", "ts": 1, "report_json": "no"}]', "item 0"),
         ("config.yaml", b"a: &x [1]\nb: *x\n", "aliases"),
@@ -523,3 +529,225 @@ def test_the_panel_makes_previews_and_restores(app: Any, monkeypatch: pytest.Mon
 
     asyncio.run(walk())
     assert db.all_model_settings()[CHAT]["ctx_size"] == 4096
+
+
+# --- the review of the first version ---------------------------------------
+
+
+def as_format_1(payload: bytes, *, skipped: list[str] | None = None) -> bytes:
+    """The same backup the way format 1 wrote it: no notes, no rules."""
+    files = entries(payload)
+    library = json.loads(files["model_settings.json"])
+    files["model_settings.json"] = json.dumps(library["model_settings"]).encode()
+    manifest = json.loads(files["manifest.json"])
+    manifest["format_version"] = 1
+    for key in ("skipped", "custom_engines"):
+        manifest.pop(key, None)
+    if skipped is not None:
+        manifest["skipped_invalid"] = skipped
+    files["manifest.json"] = json.dumps(manifest).encode()
+    return rezip(files)
+
+
+def bring_back(payload: bytes, config: Config, db: Database, mode: str = "merge") -> dict[str, Any]:
+    plan = backups.plan_restore(backups.read_backup(payload), config, db, mode=mode)
+    return backups.apply_restore(plan, config, db)
+
+
+def test_one_bad_field_costs_that_field_and_a_replace_deletes_nothing(
+    install: tuple[Config, Database],
+) -> None:
+    config, db = install
+    stored = {"ctx_size": 4096, "ttl_s": -7, "from_a_newer_build": 1, "parallel": 3}
+    db.save_model_settings("vendor/partly-Q4", stored)
+    db.save_model_settings("vendor/broken-Q4", {"ctx_size": -5})
+    payload = backups.create_backup(config, db)
+    read = backups.read_backup(payload)
+    # An unknown field is carried as it is (the model ignores it); only the refused
+    # one is left out.
+    assert read.settings["vendor/partly-Q4"] == {
+        "ctx_size": 4096,
+        "parallel": 3,
+        "from_a_newer_build": 1,
+    }
+    assert read.manifest["skipped_invalid"] == [
+        "settings of vendor/broken-Q4",
+        "settings of vendor/partly-Q4: ttl_s",
+    ]
+
+    plan = backups.plan_restore(read, config, db, mode="replace")
+    assert plan.changes["model_settings"]["removed"] == []
+    assert plan.changes["model_settings"]["changed"] == []  # nothing here differs
+    assert any("vendor/broken-Q4" in w and "kept" in w for w in plan.warnings)
+    backups.apply_restore(plan, config, db)
+    assert db.all_model_settings()["vendor/broken-Q4"] == {"ctx_size": -5}
+
+    # The row is overwritten from a backup: what this build cannot read stays in it.
+    db.save_model_settings("vendor/partly-Q4", {**stored, "parallel": 8})
+    bring_back(payload, config, db, "replace")
+    assert db.all_model_settings()["vendor/partly-Q4"] == stored
+
+
+def test_a_format_1_file_that_left_a_row_out_does_not_delete_it(
+    install: tuple[Config, Database],
+) -> None:
+    config, db = install
+    # As the first version wrote it: the whole row left out, one sentence about it.
+    payload = as_format_1(backups.create_backup(config, db), skipped=["settings of vendor/lost-Q4"])
+    db.save_model_settings("vendor/lost-Q4", {"ctx_size": 2048, "ttl_s": -1})
+    plan = backups.plan_restore(backups.read_backup(payload), config, db, mode="replace")
+    assert plan.changes["model_settings"]["removed"] == []
+    assert any("vendor/lost-Q4" in w for w in plan.warnings)
+
+
+def test_a_bad_preset_field_does_not_cost_the_virtual_model(
+    install: tuple[Config, Database],
+) -> None:
+    config, db = install
+    db.save_virtual_model(
+        "persona", CHAT, "Persona", [], preset={"system_prompt": "Hi.", "temperature": "hot"}
+    )
+    read = backups.read_backup(backups.create_backup(config, db))
+    assert read.virtual["persona"]["preset"] == {"system_prompt": "Hi."}
+    assert "virtual model persona: preset" in read.manifest["skipped_invalid"]
+
+
+def test_tags_notes_and_engine_rules_travel(install: tuple[Config, Database]) -> None:
+    config, db = install
+    ModelNotes(db).save(CHAT, tags=["Coding", "fast"], note="the good one")
+    rules = config.engines_dir / "rules.json"
+    rules.parent.mkdir(parents=True, exist_ok=True)
+    first = {"id": "r1", "engine_tag": "b100", "architecture": "llama", "model": "", "note": "n"}
+    second = {**first, "id": "r2", "engine_tag": "b200"}
+    rules.write_text(json.dumps({"schema": 1, "rules": [first, second]}), encoding="utf-8")
+    custom = config.engines_dir / "fork-1"
+    custom.mkdir()
+    (custom / "about.json").write_text(
+        json.dumps({"source": "local", "name": "My fork", "version": "1", "notes": "keep"}),
+        encoding="utf-8",
+    )
+    (custom / "llama-server").write_bytes(b"binary")
+    payload = backups.create_backup(config, db)
+    manifest = backups.read_backup(payload).manifest
+    assert manifest["format_version"] == 2
+    assert [(e["tag"], e["name"], e["notes"]) for e in manifest["custom_engines"]] == [
+        ("fork-1", "My fork", "keep")
+    ]
+    assert set(entries(payload)) == {  # format 1's names, so an old reader reads the version
+        "manifest.json",
+        "config.yaml",
+        "model_settings.json",
+        "virtual_models.json",
+        "benchmarks.json",
+    }
+
+    ModelNotes(db).save(CHAT, tags=["other"], note="")
+    ModelNotes(db).save(GONE, tags=["extra"], note="")
+    rules.write_text(json.dumps({"schema": 1, "rules": [second]}), encoding="utf-8")
+    shutil.rmtree(custom)
+    result = bring_back(payload, config, db, "replace")
+    assert result["changes"]["model_notes"]["changed"] == [CHAT]
+    assert result["changes"]["model_notes"]["removed"] == [GONE]
+    assert ModelNotes(db).all()[CHAT].tags == ("coding", "fast")
+    assert GONE not in ModelNotes(db).all()
+    written = json.loads(rules.read_text(encoding="utf-8"))["rules"]
+    assert [r["id"] for r in written] == ["r1", "r2"]  # the order they match in
+    assert any("custom engine fork-1" in w for w in result["warnings"])
+    text = backups.plan_to_text(result)
+    assert "tags and note of" in text and "engine rule r1" in text
+
+
+def test_a_merge_adds_rules_after_the_ones_here_and_format_1_touches_neither(
+    install: tuple[Config, Database],
+) -> None:
+    config, db = install
+    rules = config.engines_dir / "rules.json"
+    rules.parent.mkdir(parents=True, exist_ok=True)
+    rule = {"id": "r1", "engine_tag": "b100", "architecture": "llama", "model": "", "note": ""}
+    rules.write_text(json.dumps({"schema": 1, "rules": [rule]}), encoding="utf-8")
+    payload = backups.create_backup(config, db)
+    mine = {**rule, "id": "mine"}
+    rules.write_text(json.dumps({"schema": 1, "rules": [mine]}), encoding="utf-8")
+    ModelNotes(db).save(CHAT, tags=["mine"], note="")
+    bring_back(payload, config, db)
+    assert [r["id"] for r in json.loads(rules.read_text("utf-8"))["rules"]] == ["mine", "r1"]
+    bring_back(as_format_1(payload), config, db, "replace")
+    assert [r["id"] for r in json.loads(rules.read_text("utf-8"))["rules"]] == ["mine", "r1"]
+    assert ModelNotes(db).all()[CHAT].tags == ("mine",)
+
+
+def test_a_newer_file_with_new_entries_says_it_is_newer(
+    install: tuple[Config, Database],
+) -> None:
+    files = entries(backups.create_backup(*install))
+    manifest = json.loads(files["manifest.json"])
+    manifest["format_version"] = 3
+    files["manifest.json"] = json.dumps(manifest).encode()
+    files["something_new.json"] = b"[]"
+    message = refused(rezip(files))
+    assert "newer StudioForge" in message and "Update this install" in message
+
+
+@pytest.mark.parametrize("pin", ["131072", "40961111"])
+def test_a_pin_that_is_also_a_number_leaves_the_backup_readable(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, pin: str
+) -> None:
+    monkeypatch.setenv("SF_GPU_PROBE", "null")
+    config = make_config(tmp_path / "data", mcp={"pin": pin})
+    db = make_db(config)
+    db.save_model_settings(CHAT, {"ctx_size": int(pin), "extra_flags": f"--note {pin}"})
+    db.save_benchmark(CHAT, {"tokens": int(pin), "label": f"run {pin}"})
+    read = backups.read_backup(backups.create_backup(config, db))
+    assert read.settings[CHAT]["ctx_size"] == int(pin)  # a number is not the secret
+    assert read.settings[CHAT]["extra_flags"] == "--note [REDACTED]"
+    report = json.loads(read.benchmarks[0]["report_json"])
+    assert report == {"tokens": int(pin), "label": "run [REDACTED]"}
+    db.close()
+
+
+def test_a_backup_that_could_not_be_read_back_is_not_handed_out(
+    install: tuple[Config, Database], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def broken(_data: bytes) -> Any:
+        raise backups.BackupError("settings of x: nonsense")
+
+    monkeypatch.setattr(backups, "read_backup", broken)
+    with pytest.raises(backups.BackupError) as caught:
+        backups.create_backup(*install)
+    assert caught.value.status_code == 500 and "cannot be read back" in caught.value.message
+
+
+def test_a_setting_changed_while_a_restore_was_planned_is_not_reverted(
+    install: tuple[Config, Database],
+) -> None:
+    config, db = install
+    files = entries(backups.create_backup(config, db))
+    saved = yaml.safe_load(files["config.yaml"])
+    saved["models"]["default_ttl_s"] = 111
+    saved["logging"].pop("level", None)  # the backup says nothing about this one
+    files["config.yaml"] = yaml.safe_dump(saved).encode()
+    plan = backups.plan_restore(backups.read_backup(rezip(files)), config, db)
+
+    # Somebody saves a setting between the preview and the restore.
+    changed = apply_overrides(config, {"logging.level": "WARNING"})
+    changed.save(config.config_path)
+    apply_live(config, changed)
+
+    result = backups.apply_restore(plan, config, db)
+    written = yaml.safe_load(config.config_path.read_text(encoding="utf-8"))
+    assert written["models"]["default_ttl_s"] == 111
+    assert written["logging"]["level"] == "WARNING"
+    assert plan.updated is not None and plan.updated.logging.level == "WARNING"
+    assert [c["key"] for c in result["changes"]["config"]] == ["models.default_ttl_s"]
+
+
+def test_an_emptied_nested_section_does_not_block_every_later_change(tmp_path: Path) -> None:
+    path = tmp_path / "data" / "config.yaml"
+    load_config(path, create=True)  # the first run writes a full file
+    # Somebody comments out everything under a nested section, and under another.
+    text = yaml.safe_load(path.read_text(encoding="utf-8"))
+    text["server"]["tls"], text["models"] = None, None
+    path.write_text(yaml.safe_dump(text), encoding="utf-8")
+    config = load_config(path)
+    updated = apply_overrides(config, {"models.default_ttl_s": 5})
+    assert updated.models.default_ttl_s == 5 and updated.server.tls == config.server.tls

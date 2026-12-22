@@ -1999,7 +1999,7 @@
     },
     "/api/backup": {
       "post": {
-        "description": "A zip of the settings: config.yaml, per-model settings, virtual models and\nbenchmark reports, with a manifest. No secret is included.",
+        "description": "A zip of the settings: config.yaml, per-model settings, tags and notes, engine\nrules, virtual models and benchmark reports, with a manifest. No secret is\nincluded. Engine builds are not in it: custom ones are listed by name.",
         "operationId": "create_api_backup_post",
         "responses": {
           "200": {

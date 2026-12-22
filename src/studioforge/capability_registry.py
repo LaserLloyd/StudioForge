@@ -782,7 +782,7 @@ CAPABILITIES: tuple[Capability, ...] = (
     ),
     Capability(
         "backup.create",
-        "A zip of config.yaml, per-model settings, virtual models and benchmarks; no secrets.",
+        "A zip of settings: config, per-model settings and notes, engine rules, virtual models.",
         api=("POST", "/api/backup"),
         cli="backup create",
         panel="Advanced > Config: Download a backup",
