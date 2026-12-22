@@ -42,6 +42,9 @@ ROUTES: dict[tuple[str, str], str] = {
         GET /api/downloads
         GET /api/engine
         GET /api/engine/releases
+        GET /api/engines
+        GET /api/engines/rules
+        GET /api/engines/{tag}
         GET /api/evictions
         GET /api/gpus
         GET /api/health
@@ -57,6 +60,7 @@ ROUTES: dict[tuple[str, str], str] = {
         GET /api/models
         GET /api/models/{model_id:path}/benchmark/modes
         GET /api/models/{model_id:path}/benchmarks
+        GET /api/models/{model_id:path}/engine
         GET /api/models/{model_id:path}/introspect
         GET /api/models/{model_id:path}/monitor
         GET /api/models/{model_id:path}/notes
@@ -180,12 +184,21 @@ ROUTES: dict[tuple[str, str], str] = {
         POST /api/engine/activate
         POST /api/engine/install
         POST /api/engine/smoke-test
+        POST /api/engines/add
+        POST /api/engines/rollback
+        POST /api/engines/rules
+        DELETE /api/engines/rules/{rule_id}
+        DELETE /api/engines/{tag}
+        PATCH /api/engines/{tag}
+        POST /api/engines/{tag}/check
+        POST /api/engines/{tag}/default
         GET /api/keys
         POST /api/keys
         DELETE /api/keys/{key_id}
         PATCH /api/keys/{key_id}
         POST /api/keys/{key_id}/rotate
         DELETE /api/models/{model_id:path}
+        PUT /api/models/{model_id:path}/engine
         POST /api/models/{model_id:path}/pin
         PATCH /api/models/{model_id:path}/notes
         PUT /api/models/{model_id:path}/notes

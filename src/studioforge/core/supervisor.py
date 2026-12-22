@@ -1734,13 +1734,21 @@ class Supervisor:
         Awaited on the load path so the (rare) fallback that actually runs
         ``llama-server --help`` cannot block the event loop.
         """
-        key = tag or ""
+        # Keyed by the build the request lands on, never by the request: "the
+        # active engine" is a different build after an activation, and until D98
+        # the first load's answer was kept for it, so a newly activated build ran
+        # with the old one's flags until the server restarted.
+        key = self.resolved_engine_tag(tag) or tag or ""
         cached = self._features.get(key)
         if cached is not None:
             return cached
         features = await asyncio.to_thread(self._resolve_features, tag)
         self._features[key] = features
         return features
+
+    def forget_features(self) -> None:
+        """An engine was installed, removed or activated: read the features again."""
+        self._features.clear()
 
     def _engine_tag_from_binary(self, tag: str | None) -> str | None:
         """Default ``resolve_engine_tag``: the build directory's own name.

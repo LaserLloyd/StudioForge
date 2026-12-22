@@ -1,6 +1,147 @@
 {
   "components": {
     "schemas": {
+      "AddEngine": {
+        "additionalProperties": false,
+        "description": "Where the build comes from. Only the fields of the chosen ``source`` are read.",
+        "properties": {
+          "asset": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Asset"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "notes": {
+            "default": "",
+            "title": "Notes",
+            "type": "string"
+          },
+          "path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Path"
+          },
+          "release": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Release"
+          },
+          "repo": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Repo"
+          },
+          "sha256": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sha256"
+          },
+          "source": {
+            "enum": [
+              "github",
+              "url",
+              "local"
+            ],
+            "title": "Source",
+            "type": "string"
+          },
+          "url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Url"
+          },
+          "version": {
+            "default": "",
+            "title": "Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "source",
+          "name"
+        ],
+        "title": "AddEngine",
+        "type": "object"
+      },
+      "AddRule": {
+        "additionalProperties": false,
+        "properties": {
+          "architecture": {
+            "default": "",
+            "title": "Architecture",
+            "type": "string"
+          },
+          "engine_tag": {
+            "title": "Engine Tag",
+            "type": "string"
+          },
+          "model": {
+            "default": "",
+            "title": "Model",
+            "type": "string"
+          },
+          "note": {
+            "default": "",
+            "title": "Note",
+            "type": "string"
+          }
+        },
+        "required": [
+          "engine_tag"
+        ],
+        "title": "AddRule",
+        "type": "object"
+      },
+      "Body_check_engine_api_engines__tag__check_post": {
+        "properties": {
+          "load_test": {
+            "default": false,
+            "title": "Load Test",
+            "type": "boolean"
+          }
+        },
+        "title": "Body_check_engine_api_engines__tag__check_post",
+        "type": "object"
+      },
       "Body_create_lease_api_leases_post": {
         "properties": {
           "avoid": {
@@ -518,6 +659,26 @@
         "title": "Body_pin_model_api_models__model_id__pin_post",
         "type": "object"
       },
+      "Body_pin_model_engine_api_models__model_id__engine_put": {
+        "properties": {
+          "engine_tag": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Engine Tag"
+          }
+        },
+        "required": [
+          "engine_tag"
+        ],
+        "title": "Body_pin_model_engine_api_models__model_id__engine_put",
+        "type": "object"
+      },
       "Body_register_tenant_api_tenants_register_post": {
         "properties": {
           "capabilities": {
@@ -879,6 +1040,35 @@
           "password"
         ],
         "title": "CreateUserBody",
+        "type": "object"
+      },
+      "DescribeEngine": {
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "notes": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Notes"
+          }
+        },
+        "title": "DescribeEngine",
         "type": "object"
       },
       "HTTPValidationError": {
@@ -2724,6 +2914,445 @@
         ]
       }
     },
+    "/api/engines": {
+      "get": {
+        "description": "Every installed build with its source, health, users and which is the default.",
+        "operationId": "list_engines_api_engines_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response List Engines Api Engines Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "List Engines",
+        "tags": [
+          "management"
+        ]
+      }
+    },
+    "/api/engines/add": {
+      "post": {
+        "description": "Install a build that is not an official release, beside the others.\n\nIt never becomes the default and changes no model by itself: pin a model to\nthe returned ``tag``, or add a rule. The build is copied into a folder of its\nown and run with ``--version`` and ``--help`` first; anything wrong leaves\nnothing behind. Poll ``GET /api/engine`` for ``install_progress``; the answer\ncomes when it is done.",
+        "operationId": "add_engine_api_engines_add_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AddEngine"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Add Engine Api Engines Add Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Add Engine",
+        "tags": [
+          "management"
+        ]
+      }
+    },
+    "/api/engines/rollback": {
+      "post": {
+        "description": "Make the previous default the default again. Repeating it goes back and forth.",
+        "operationId": "rollback_engine_api_engines_rollback_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Rollback Engine Api Engines Rollback Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Rollback Engine",
+        "tags": [
+          "management"
+        ]
+      }
+    },
+    "/api/engines/rules": {
+      "get": {
+        "operationId": "list_rules_api_engines_rules_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response List Rules Api Engines Rules Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "List Rules",
+        "tags": [
+          "management"
+        ]
+      },
+      "post": {
+        "description": "Every matching model uses ``engine_tag`` from its next load, unless it is pinned.\n\n``affects`` lists the models that match now. Nothing is reloaded.",
+        "operationId": "add_rule_api_engines_rules_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AddRule"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Add Rule Api Engines Rules Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Add Rule",
+        "tags": [
+          "management"
+        ]
+      }
+    },
+    "/api/engines/rules/{rule_id}": {
+      "delete": {
+        "operationId": "delete_rule_api_engines_rules__rule_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "rule_id",
+            "required": true,
+            "schema": {
+              "title": "Rule Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Delete Rule Api Engines Rules  Rule Id  Delete",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Delete Rule",
+        "tags": [
+          "management"
+        ]
+      }
+    },
+    "/api/engines/{tag}": {
+      "delete": {
+        "description": "Delete an installed build.\n\n``409 engine_in_use`` while it is the default, or a loaded model, a pin or a\nrule uses it; the message names each one and what to do about it.",
+        "operationId": "remove_engine_api_engines__tag__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "tag",
+            "required": true,
+            "schema": {
+              "title": "Tag",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Remove Engine Api Engines  Tag  Delete",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Remove Engine",
+        "tags": [
+          "management"
+        ]
+      },
+      "get": {
+        "operationId": "get_engine_api_engines__tag__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "tag",
+            "required": true,
+            "schema": {
+              "title": "Tag",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Get Engine Api Engines  Tag  Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Engine",
+        "tags": [
+          "management"
+        ]
+      },
+      "patch": {
+        "operationId": "describe_engine_api_engines__tag__patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "tag",
+            "required": true,
+            "schema": {
+              "title": "Tag",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DescribeEngine"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Describe Engine Api Engines  Tag  Patch",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Describe Engine",
+        "tags": [
+          "management"
+        ]
+      }
+    },
+    "/api/engines/{tag}/check": {
+      "post": {
+        "description": "Files unchanged, program runs, options present, GPUs seen.\n\n``load_test`` also loads a small model on a GPU for a few seconds.",
+        "operationId": "check_engine_api_engines__tag__check_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "tag",
+            "required": true,
+            "schema": {
+              "title": "Tag",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_check_engine_api_engines__tag__check_post"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Check Engine Api Engines  Tag  Check Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Check Engine",
+        "tags": [
+          "management"
+        ]
+      }
+    },
+    "/api/engines/{tag}/default": {
+      "post": {
+        "description": "Every model without a pin or a rule uses this build from its next load.",
+        "operationId": "set_default_engine_api_engines__tag__default_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "tag",
+            "required": true,
+            "schema": {
+              "title": "Tag",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Set Default Engine Api Engines  Tag  Default Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Set Default Engine",
+        "tags": [
+          "management"
+        ]
+      }
+    },
     "/api/evictions": {
       "get": {
         "description": "Recent eviction events, newest first: who was unloaded, by what, and why.\n\n\"Why did that model disappear?\" used to need log archaeology once the\nevicting plan scrolled out of /api/status -- and it is the first question\nasked whenever a companion's model goes missing mid-conversation. Each\nevent carries ``{ts, evicted, evicted_by, reason, freed_bytes, priority}``\nwith ``reason`` in {plan, oom-retry, ttl, lease, removed, rebalance-failed}\n-- the last one is a D42 move whose relaunch died and whose rollback to\nthe previous placement failed too, so the model is down (D70). In-memory ring:\nsurvives as long as the process, which is when the question is asked.",
@@ -4256,6 +4885,104 @@
           }
         },
         "summary": "List Model Benchmarks",
+        "tags": [
+          "management"
+        ]
+      }
+    },
+    "/api/models/{model_id}/engine": {
+      "get": {
+        "description": "Which build this model uses, why, and which other builds could load it.\n\n``choice.source`` is ``default``, ``pin``, ``rule`` or ``automatic``.\n``suggestion`` is set when the chosen build cannot load the model.\n``engines[].includes_architecture`` is ``null`` when that cannot be told.",
+        "operationId": "model_engine_api_models__model_id__engine_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "model_id",
+            "required": true,
+            "schema": {
+              "title": "Model Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Model Engine Api Models  Model Id  Engine Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Model Engine",
+        "tags": [
+          "management"
+        ]
+      },
+      "put": {
+        "description": "Pin this model to an installed build, or unpin it with ``null``.\n\nThe same field as ``engine_tag`` in the model's settings, but a build that is\nnot installed is refused here. A loaded model keeps running on its build\nuntil it is reloaded: ``reload_needed`` says so.",
+        "operationId": "pin_model_engine_api_models__model_id__engine_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "model_id",
+            "required": true,
+            "schema": {
+              "title": "Model Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_pin_model_engine_api_models__model_id__engine_put"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Pin Model Engine Api Models  Model Id  Engine Put",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Pin Model Engine",
         "tags": [
           "management"
         ]

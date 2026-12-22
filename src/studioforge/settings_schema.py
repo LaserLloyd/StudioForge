@@ -458,6 +458,8 @@ _FALLBACK_DESCRIPTIONS: dict[str, str] = {
     "does not switch the running engine: activate the build to do that.",
     "engine.cuda_variant": "CUDA build to install: auto picks the one matching the driver.",
     "engine.keep_versions": "Installed engine builds to keep; older ones are pruned.",
+    "engine.auto_select": "Use another installed engine when the default cannot load a model.",
+    "engine.custom_engines": "Who may add engines that are not official releases.",
     "engine.allow_source_build": "Build llama.cpp from source when no prebuilt asset fits.",
     "engine.repo": "GitHub repository engine builds are downloaded from.",
     "engine.smoke_test_timeout_s": "Seconds a new engine build gets to pass its smoke test.",

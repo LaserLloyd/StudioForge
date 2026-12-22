@@ -514,6 +514,149 @@
     },
     {
       "api": {
+        "method": "POST",
+        "path": "/api/engines/add"
+      },
+      "cli": null,
+      "description": "Install a fork's release, an archive from a URL or a local build beside the others.",
+      "id": "engines.add",
+      "mcp": null,
+      "notes": "",
+      "panel": "Advanced > Engines: Add custom engine",
+      "sfctl": "engine add"
+    },
+    {
+      "api": {
+        "method": "POST",
+        "path": "/api/engines/{tag}/check"
+      },
+      "cli": null,
+      "description": "Check that an engine is intact and runs here.",
+      "id": "engines.check",
+      "mcp": null,
+      "notes": "",
+      "panel": "Advanced > Engines: Check",
+      "sfctl": "engine check"
+    },
+    {
+      "api": {
+        "method": "PATCH",
+        "path": "/api/engines/{tag}"
+      },
+      "cli": null,
+      "description": "Rename an engine or write a note on it.",
+      "id": "engines.describe",
+      "mcp": null,
+      "notes": "",
+      "panel": "Advanced > Engines: Details",
+      "sfctl": "engine edit"
+    },
+    {
+      "api": {
+        "method": "GET",
+        "path": "/api/engines/{tag}"
+      },
+      "cli": null,
+      "description": "One engine in full: files with checksums, size, options.",
+      "id": "engines.get",
+      "mcp": null,
+      "notes": "",
+      "panel": "Advanced > Engines: Details",
+      "sfctl": "engine show"
+    },
+    {
+      "api": {
+        "method": "GET",
+        "path": "/api/engines"
+      },
+      "cli": null,
+      "description": "Every installed engine with its source, health, users and the default (D98).",
+      "id": "engines.list",
+      "mcp": null,
+      "notes": "",
+      "panel": "Advanced > Engines: installed engines",
+      "sfctl": "engine list"
+    },
+    {
+      "api": {
+        "method": "DELETE",
+        "path": "/api/engines/{tag}"
+      },
+      "cli": null,
+      "description": "Delete an installed engine nothing uses.",
+      "id": "engines.remove",
+      "mcp": null,
+      "notes": "",
+      "panel": "Advanced > Engines: Remove",
+      "sfctl": "engine remove"
+    },
+    {
+      "api": {
+        "method": "POST",
+        "path": "/api/engines/rollback"
+      },
+      "cli": null,
+      "description": "Go back to the previous default engine.",
+      "id": "engines.rollback",
+      "mcp": null,
+      "notes": "",
+      "panel": "Advanced > Engines: Back to previous",
+      "sfctl": "engine rollback"
+    },
+    {
+      "api": {
+        "method": "POST",
+        "path": "/api/engines/rules"
+      },
+      "cli": null,
+      "description": "Give every model of an architecture or name pattern an engine.",
+      "id": "engines.rules_add",
+      "mcp": null,
+      "notes": "",
+      "panel": "Advanced > Engines: Rules",
+      "sfctl": "engine rules add"
+    },
+    {
+      "api": {
+        "method": "GET",
+        "path": "/api/engines/rules"
+      },
+      "cli": null,
+      "description": "The rules that give matching models an engine.",
+      "id": "engines.rules_list",
+      "mcp": null,
+      "notes": "",
+      "panel": "Advanced > Engines: Rules",
+      "sfctl": "engine rules list"
+    },
+    {
+      "api": {
+        "method": "DELETE",
+        "path": "/api/engines/rules/{rule_id}"
+      },
+      "cli": null,
+      "description": "Remove an engine rule.",
+      "id": "engines.rules_remove",
+      "mcp": null,
+      "notes": "",
+      "panel": "Advanced > Engines: Rules",
+      "sfctl": "engine rules remove"
+    },
+    {
+      "api": {
+        "method": "POST",
+        "path": "/api/engines/{tag}/default"
+      },
+      "cli": null,
+      "description": "Make an engine the default for every model without a pin or rule.",
+      "id": "engines.set_default",
+      "mcp": null,
+      "notes": "",
+      "panel": "Advanced > Engines: Make default",
+      "sfctl": "engine default"
+    },
+    {
+      "api": {
         "method": "GET",
         "path": "/api/evictions"
       },
@@ -1005,6 +1148,32 @@
       "notes": "",
       "panel": "Models tab: Add model, Downloads",
       "sfctl": "download"
+    },
+    {
+      "api": {
+        "method": "GET",
+        "path": "/api/models/{model_id}/engine"
+      },
+      "cli": null,
+      "description": "Which engine a model uses, why, and which others could load it.",
+      "id": "models.engine_get",
+      "mcp": null,
+      "notes": "",
+      "panel": "Models page: Engine",
+      "sfctl": "engine for"
+    },
+    {
+      "api": {
+        "method": "PUT",
+        "path": "/api/models/{model_id}/engine"
+      },
+      "cli": null,
+      "description": "Pin a model to an engine, or let it use the default again.",
+      "id": "models.engine_set",
+      "mcp": null,
+      "notes": "",
+      "panel": "Models page: Engine",
+      "sfctl": "engine pin"
     },
     {
       "api": {

@@ -227,6 +227,7 @@ _ADMIN_MUTATION_PREFIXES: tuple[str, ...] = (
     "/api/backup",
     "/api/restart/",
     "/api/engine/",
+    "/api/engines/",
     "/api/update/",
     "/api/vram/reclaim",
     "/api/downloads",

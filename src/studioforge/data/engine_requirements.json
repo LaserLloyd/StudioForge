@@ -1,0 +1,5 @@
+{
+  "_comment": "Architectures known to need a particular llama.cpp build (D98). Only ever a SUGGESTION in a refusal: nothing here moves a model. Row: {architecture, min_build (int) | note (text)}. min_build must be checked against the build's own llama library before it is added.",
+  "schema": 1,
+  "architectures": []
+}

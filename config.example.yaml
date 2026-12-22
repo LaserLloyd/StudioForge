@@ -165,6 +165,14 @@ engine:
   keep_versions: 3
   allow_source_build: true
   repo: ggml-org/llama.cpp
+  # A model whose architecture the default engine certainly does not include may
+  # use another installed engine that does (D98). Models that load on the default
+  # engine are never moved. false: refuse, and name the engine to pin.
+  auto_select: true
+  # Who may add an engine that is not an official release (a fork, a URL, a build
+  # on this machine): "local" = an admin on this machine, "admin" = any admin key,
+  # also over the network, "off" = nobody. An engine is a program this server runs.
+  custom_engines: local
   # Which release "Check for update" and `engine --update` act on (D62).
   # "stable": the bNNNN build named by upstream's newest vX.Y.Z version
   # release (its nightly-tag.txt asset); "latest": the newest bNNNN build

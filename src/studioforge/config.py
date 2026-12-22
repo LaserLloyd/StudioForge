@@ -531,6 +531,17 @@ class EngineConfig(BaseModel):
     keep_versions: PositiveInt = 3
     allow_source_build: bool = True
     repo: str = "ggml-org/llama.cpp"
+    #: Let a model whose architecture the default engine certainly does not
+    #: include use another installed build that does (D98). A model that loads on
+    #: the default engine is never moved. Off: such a model is refused, with the
+    #: build to pin named in the error.
+    auto_select: bool = True
+    #: Who may add an engine that is not an official release (a fork, a URL, a
+    #: build on this machine): ``local`` -- an admin on this machine, the default;
+    #: ``admin`` -- any admin key, also over the network; ``off`` -- nobody. An
+    #: engine is a program this server runs, so ``admin`` makes every admin key
+    #: able to run code here.
+    custom_engines: Literal["local", "admin", "off"] = "local"
     #: Which upstream release the update check recommends (D62). Upstream
     #: publishes two kinds of release: a ``bNNNN`` build for nearly every merge
     #: (every one flagged prerelease, D49-1) and, every few weeks, a ``vX.Y.Z``
@@ -1864,7 +1875,12 @@ def refuse_secret_writes(before: dict[str, Any], after: dict[str, Any]) -> None:
 #: panel checks its viewer, and every other write surface (the MCP ``set_config``
 #: tools, the watchdog's on-disk editor) refuses it outright. ``config.yaml`` is
 #: the way in for everything else -- whoever can edit that file owns the box.
-LOCAL_ONLY_CONFIG_PATHS: tuple[tuple[str, str], ...] = (("server", "min_password_length"),)
+LOCAL_ONLY_CONFIG_PATHS: tuple[tuple[str, str], ...] = (
+    ("server", "min_password_length"),
+    # D98: these two decide whose programs this server downloads and runs.
+    ("engine", "repo"),
+    ("engine", "custom_engines"),
+)
 
 LOCAL_ONLY_NOTE = (
     "it lowers or raises a security floor, so a running server accepts it only from this "

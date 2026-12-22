@@ -28,6 +28,7 @@ from studioforge.api import (
     admin_routes,
     anthropic_routes,
     backup_routes,
+    engines_routes,
     health_routes,
     lmstudio_routes,
     mgmt_routes,
@@ -57,6 +58,7 @@ from studioforge.config import Config, load_config
 from studioforge.core.accounts import AccountStore
 from studioforge.core.downloader import Downloader
 from studioforge.core.engine import EngineManager
+from studioforge.core.engine_library import EngineLibrary, protected_tags
 from studioforge.core.gpu import probe_for_config
 from studioforge.core.health import PROBE_MAX_TOKENS, PROBE_TIMEOUT_S, deep_health
 from studioforge.core.leases import LeaseBook, configure_holder_kinds
@@ -890,6 +892,17 @@ def build_state(config: Config, *, version: str = __version__) -> Any:
     # launches the manager remembered as "unknown architecture" -- the build that
     # serves the next load may well know it. Late-bound like tag_in_use above.
     engine_manager.on_engine_change = manager.forget_arch_rejections
+    # D98: several builds side by side. The library answers "which build does this
+    # model use", and prune() keeps every build something depends on.
+    engine_library = EngineLibrary(engine_manager)
+    engine_library.pinned_by = lambda tag: [
+        record.id for record in registry.all() if record.settings.engine_tag == tag
+    ]
+    engine_manager.protected = lambda: protected_tags(
+        engine_library, [info.tag for info in engine_manager.installed()]
+    )
+    manager.engine_library = engine_library
+    state.engine_library = engine_library  # type: ignore[attr-defined]
 
     state.config = config  # type: ignore[attr-defined]
     state.db = db  # type: ignore[attr-defined]
@@ -1160,6 +1173,7 @@ def create_app(
     app.include_router(responses_routes.router, tags=["openai"])
     app.include_router(mgmt_routes.router, prefix="/api", tags=["management"])
     app.include_router(model_files_routes.router, prefix="/api", tags=["management"])
+    app.include_router(engines_routes.router, prefix="/api", tags=["management"])
     app.include_router(admin_routes.router, prefix="/api", tags=["admin"])
     app.include_router(health_routes.router, prefix="/api", tags=["health"])
     app.include_router(security_routes.router, prefix="/api", tags=["security"])

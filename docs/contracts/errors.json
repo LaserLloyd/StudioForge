@@ -270,6 +270,60 @@
       "surface": "api"
     },
     {
+      "code": "engine_exists",
+      "docs": "errors/engine_exists",
+      "error_type": "server_error",
+      "fix": "Add the build under another version, then remove the old one with `sfctl engine remove`.",
+      "http_status": 409,
+      "message": "An engine or an engine rule like that exists already; engines are never replaced in place.",
+      "surface": "api"
+    },
+    {
+      "code": "engine_in_use",
+      "docs": "errors/engine_in_use",
+      "error_type": "server_error",
+      "fix": "The message names what uses it: set another default, unpin the model, remove the rule or unload, then retry.",
+      "http_status": 409,
+      "message": "The engine was not removed: it is the default, or a model, a rule or a running server uses it.",
+      "surface": "api"
+    },
+    {
+      "code": "engine_incompatible",
+      "docs": "errors/engine_incompatible",
+      "error_type": "server_error",
+      "fix": "Use a build made for this machine's processor and CUDA version, with its libraries beside it, from a llama.cpp new enough to have the options the message lists.",
+      "http_status": 422,
+      "message": "The files are not a llama-server this StudioForge can drive.",
+      "surface": "api"
+    },
+    {
+      "code": "engine_no_previous",
+      "docs": "errors/engine_no_previous",
+      "error_type": "invalid_request_error",
+      "fix": "Pick one with `sfctl engine list` and `sfctl engine default <tag>`.",
+      "http_status": 409,
+      "message": "There is no earlier default engine to go back to.",
+      "surface": "api"
+    },
+    {
+      "code": "engine_not_found",
+      "docs": "errors/engine_not_found",
+      "error_type": "server_error",
+      "fix": "List the installed engines with `sfctl engine list` (GET /api/engines), or install the build first.",
+      "http_status": 404,
+      "message": "No installed engine has that tag.",
+      "surface": "api"
+    },
+    {
+      "code": "engine_source_not_allowed",
+      "docs": "errors/engine_source_not_allowed",
+      "error_type": "server_error",
+      "fix": "Run `sfctl engine add` on the server's own machine, or set engine.custom_engines to `admin` there.",
+      "http_status": 403,
+      "message": "This caller may not add an engine from outside the official releases.",
+      "surface": "api"
+    },
+    {
       "code": "engine_unverified_refused",
       "docs": "errors/engine_unverified_refused",
       "error_type": "server_error",

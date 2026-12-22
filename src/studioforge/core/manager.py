@@ -32,6 +32,7 @@ from studioforge.core.arch_support import (
 )
 from studioforge.core.attribution import attributed_source
 from studioforge.core.chat_template import MAX_TEMPLATE_BYTES, oversized_embedded_template
+from studioforge.core.engine_library import EngineChoice, EngineLibrary
 from studioforge.core.gpu import vram_processes
 from studioforge.core.harmony import effective_reasoning_format, record_uses_harmony
 from studioforge.core.instances import (
@@ -949,6 +950,9 @@ class ModelManager:
         #: (D66, core.arch_support). In memory by design: a restart clears it
         #: and the library probe answers again at the next load.
         self._arch_rejections = StartupRejectionMemo()
+        #: Which installed build each model uses (D98). Late-bound by
+        #: ``api.app.build_state``; without it, the model's pin or the default.
+        self.engine_library: EngineLibrary | None = None
         #: (model, build, name) the background passes -- pin reconciler,
         #: rebalancer, boot autoload -- already logged as unloadable, so a
         #: standing refusal is one WARNING rather than one per sweep (D66).
@@ -1336,6 +1340,42 @@ class ModelManager:
                 return None
         return float(marker) if isinstance(marker, int | float) else None
 
+    def engine_choice(
+        self, record: ModelRecord, memo: dict[Any, Any] | None = None
+    ) -> EngineChoice:
+        """Which build the next load of ``record`` uses, and why (D98).
+
+        Without an engine library (tests, the catalog's throwaway objects) that is
+        what it always was: the model's pin, else the default build.
+        """
+        pin = record.settings.engine_tag
+        if self.engine_library is not None:
+            try:
+                return self.engine_library.choose(record, memo=memo)
+            except Exception as exc:  # noqa: BLE001 - fall back to pin-or-default
+                log.warning("engine choice failed", model_id=record.id, error=str(exc))
+        if pin:
+            return EngineChoice(pin, pin, "pin", "this model is pinned to it")
+        return EngineChoice(None, None, "default", "it uses the default engine")
+
+    def _expected_engine_tag(self, model_id: str) -> str | None:
+        """The build a reload of ``model_id`` would land on; ``None`` = cannot tell."""
+        record = self.registry.get(model_id) if self.engine_library is not None else None
+        if record is not None:
+            chosen = self.engine_choice(record).tag
+            if chosen is not None:
+                return chosen
+        return self._active_engine_tag()
+
+    def _engine_suggestion(self, record: ModelRecord) -> dict[str, Any] | None:
+        if self.engine_library is None:
+            return None
+        try:
+            return self.engine_library.suggestion(record)
+        except Exception as exc:  # noqa: BLE001 - a hint must not replace the refusal
+            log.debug("engine suggestion failed", model_id=record.id, error=str(exc))
+            return None
+
     def arch_verdict(
         self, record: ModelRecord, *, memo: dict[Any, Any] | None = None
     ) -> ArchVerdict:
@@ -1355,7 +1395,7 @@ class ModelManager:
         if (not arch or arch == "unknown") and serving.meta is not None:
             arch = serving.meta.architecture
         pin = serving.settings.engine_tag
-        table, tag = self._arch_table_for(pin, memo)
+        table, tag = self._arch_table_for(self.engine_choice(serving, memo).tag, memo)
         known = table.knows(arch) if table is not None else None
         rejection = None
         if known is not False and len(self._arch_rejections):
@@ -1394,6 +1434,7 @@ class ModelManager:
                 first_failed_at=rejection.first_failed_at,
                 active_tag=active_tag,
                 active_supports=active_known,
+                suggestion=self._engine_suggestion(serving),
             )
         return ArchVerdict(
             model_id=serving.id,
@@ -1404,6 +1445,7 @@ class ModelManager:
             source="binary",
             active_tag=active_tag,
             active_supports=active_known,
+            suggestion=self._engine_suggestion(serving),
         )
 
     def arch_verdicts(self, records: Iterable[ModelRecord]) -> dict[str, ArchVerdict]:
@@ -1483,6 +1525,11 @@ class ModelManager:
         dropped = self._arch_rejections.clear()
         self._arch_skip_logged.clear()
         self._catalog_cache = None
+        forget = getattr(self.supervisor, "forget_features", None)
+        if callable(forget):
+            forget()
+        if self.engine_library is not None:
+            self.engine_library.forget()
         if dropped:
             log.info(
                 "forgot remembered architecture rejections",
@@ -1616,7 +1663,7 @@ class ModelManager:
         """
         lines = (exc.message or "").strip().splitlines()
         first = (lines[0] if lines else "").removesuffix(" Last output:")
-        _table, tag = self._arch_table_for(record.settings.engine_tag, None)
+        _table, tag = self._arch_table_for(self.engine_choice(record).tag, None)
         self._last_load_failure[record.id] = {
             "at": time.time(),
             "code": exc.code,
@@ -1658,7 +1705,7 @@ class ModelManager:
         if found is None:
             return
         kind, name = found
-        table, tag = self._arch_table_for(record.settings.engine_tag, None)
+        table, tag = self._arch_table_for(self.engine_choice(record).tag, None)
         signature = file_signature(record.path)
         # Remembered against THIS file only when the rejection is its own: a
         # different architecture name, or a pre-tokenizer when a draft model
@@ -2481,8 +2528,8 @@ class ModelManager:
             )
         ):
             return False
-        active = self._active_engine_tag()
-        return active is not None and instance.resolved_engine_tag == active
+        expected = self._expected_engine_tag(instance.model_id)
+        return expected is not None and instance.resolved_engine_tag == expected
 
     async def reload_resident(
         self, *, only_stale_engine: bool = False, source: str
@@ -2530,10 +2577,16 @@ class ModelManager:
                 reason = "loading"
             elif instance.state != "ready":
                 continue
-            elif (
-                only_stale_engine and active is not None and instance.resolved_engine_tag == active
-            ):
-                reason = "already on the active engine"
+            elif only_stale_engine:
+                # Each model's own build (D98): one pinned elsewhere is not stale
+                # because the default changed, and reloading it would change nothing.
+                expected = self._expected_engine_tag(model_id)
+                if expected is not None and instance.resolved_engine_tag == expected:
+                    reason = (
+                        "already on the active engine"
+                        if expected == active
+                        else f"already on its own engine {expected}"
+                    )
             if reason is not None:
                 skipped.append(
                     {
@@ -4880,7 +4933,16 @@ class ModelManager:
                 )
             await self.supervisor.stop(victim)
 
-        engine_tag = record.settings.engine_tag
+        engine = self.engine_choice(record)
+        engine_tag = engine.tag
+        if engine.source in ("rule", "automatic"):
+            log.info(
+                "engine chosen for the model",
+                model_id=record.id,
+                engine_tag=engine.tag,
+                source=engine.source,
+                reason=engine.reason,
+            )
         try:
             instance = await self._start_with_retry(
                 record,
@@ -4916,6 +4978,8 @@ class ModelManager:
         except Exception as exc:  # pragma: no cover - defensive
             raise ModelLoadError(f"failed to start '{record.id}': {exc}") from exc
 
+        if self.engine_library is not None:
+            instance.engine_source = engine.source
         # A launch that worked supersedes the one that did not (D66).
         self._last_load_failure.pop(record.id, None)
         # The supervisor only knows the raw per-model setting, which is usually

@@ -2137,7 +2137,14 @@ async def _validated_settings_save(state: Any, record: Any, settings: Any) -> di
         )
 
     if settings.extra_flags.strip():
-        tag = settings.engine_tag or state.config.engine.pinned_tag
+        # The build that will read these flags: the pin, a rule, else the default.
+        choice = getattr(getattr(state, "manager", None), "engine_choice", None)
+        chosen = choice(record.model_copy(update={"settings": settings})) if choice else None
+        tag = (
+            settings.engine_tag
+            or (chosen.resolved if chosen is not None else None)
+            or state.config.engine.pinned_tag
+        )
         errors = await state.engine_manager.validate_extra_flags(
             tag,
             settings.extra_flags,
@@ -2747,7 +2754,10 @@ async def _flag_revalidation_sweep(state: Any, tag: str) -> list[dict[str, Any]]
     never blocks the switch: a stale flag is a warning, which is precisely why
     it has to be a loud one.
     """
-    return list(await state.engine_manager.revalidate_extra_flags(tag, state.registry.all()))
+    # A model that runs on another build (a pin, a rule: D98) is not affected.
+    choice = getattr(getattr(state, "manager", None), "engine_choice", None)
+    records = [r for r in state.registry.all() if choice is None or choice(r).tag in (None, tag)]
+    return list(await state.engine_manager.revalidate_extra_flags(tag, records))
 
 
 @router.get("/engine")

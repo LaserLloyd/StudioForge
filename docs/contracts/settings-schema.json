@@ -1,5 +1,5 @@
 {
-  "count": 139,
+  "count": 141,
   "env_nested_delimiter": "__",
   "env_prefix": "SF_",
   "levels": [
@@ -870,6 +870,38 @@
       "secret": false,
       "section": "engine",
       "type": "string"
+    },
+    {
+      "choices": null,
+      "constraints": {},
+      "default": true,
+      "description": "A model whose architecture the default engine certainly does not include may use another installed engine that does (D98). Models that load on the default engine are never moved. false: refuse, and name the engine to pin.",
+      "env": "SF_ENGINE__AUTO_SELECT",
+      "key": "engine.auto_select",
+      "label": "Auto select",
+      "level": "advanced",
+      "restart_required": false,
+      "secret": false,
+      "section": "engine",
+      "type": "bool"
+    },
+    {
+      "choices": [
+        "local",
+        "admin",
+        "off"
+      ],
+      "constraints": {},
+      "default": "local",
+      "description": "Who may add an engine that is not an official release (a fork, a URL, a build on this machine): \"local\" = an admin on this machine, \"admin\" = any admin key, also over the network, \"off\" = nobody. An engine is a program this server runs.",
+      "env": "SF_ENGINE__CUSTOM_ENGINES",
+      "key": "engine.custom_engines",
+      "label": "Custom engines",
+      "level": "advanced",
+      "restart_required": false,
+      "secret": false,
+      "section": "engine",
+      "type": "\"local\" | \"admin\" | \"off\""
     },
     {
       "choices": [

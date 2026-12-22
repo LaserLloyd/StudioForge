@@ -737,6 +737,53 @@ _ENTRIES: tuple[ErrorEntry, ...] = (
         "an engine whose checksum failed.",
     ),
     _e(
+        "engine_not_found",
+        404,
+        _SERVER,
+        "No installed engine has that tag.",
+        "List the installed engines with `sfctl engine list` (GET /api/engines), or install the "
+        "build first.",
+    ),
+    _e(
+        "engine_exists",
+        409,
+        _SERVER,
+        "An engine or an engine rule like that exists already; engines are never replaced in place.",
+        "Add the build under another version, then remove the old one with `sfctl engine remove`.",
+    ),
+    _e(
+        "engine_in_use",
+        409,
+        _SERVER,
+        "The engine was not removed: it is the default, or a model, a rule or a running server "
+        "uses it.",
+        "The message names what uses it: set another default, unpin the model, remove the rule or "
+        "unload, then retry.",
+    ),
+    _e(
+        "engine_incompatible",
+        422,
+        _SERVER,
+        "The files are not a llama-server this StudioForge can drive.",
+        "Use a build made for this machine's processor and CUDA version, with its libraries beside "
+        "it, from a llama.cpp new enough to have the options the message lists.",
+    ),
+    _e(
+        "engine_source_not_allowed",
+        403,
+        _SERVER,
+        "This caller may not add an engine from outside the official releases.",
+        "Run `sfctl engine add` on the server's own machine, or set engine.custom_engines to "
+        "`admin` there.",
+    ),
+    _e(
+        "engine_no_previous",
+        409,
+        _INVALID,
+        "There is no earlier default engine to go back to.",
+        "Pick one with `sfctl engine list` and `sfctl engine default <tag>`.",
+    ),
+    _e(
         "engine_unverified_refused",
         422,
         _SERVER,

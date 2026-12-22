@@ -135,6 +135,9 @@ class ArchVerdict:
     #: whether it includes it -- the one case a StudioForge setting does fix.
     active_tag: str | None = None
     active_supports: bool | None = None
+    #: What the engine library knows to do about it (D98): ``{action, engine_tag,
+    #: text}``, or ``None`` when no library was asked.
+    suggestion: dict[str, Any] | None = None
 
     @property
     def _build(self) -> str:
@@ -163,6 +166,8 @@ class ArchVerdict:
                 f"clear the model's engine_tag so it loads on the active build "
                 f"{self.active_tag}, which includes it"
             )
+        if self.suggestion and self.suggestion["action"] != "find":
+            return str(self.suggestion["text"])
         needs = (
             f"a llama.cpp build that supports '{self._name}'"
             if self.rejected_kind == "architecture"
@@ -204,6 +209,8 @@ class ArchVerdict:
                 f" The active build {self.active_tag} does include it: clear the model's "
                 f"engine_tag to load it there."
             )
+        elif self.suggestion and self.suggestion["action"] != "find":
+            return f"{text} {self.suggestion['text']}"
         elif self.rejected_kind == "architecture":
             text += (
                 f" No StudioForge setting changes that; it needs a llama.cpp build that "
@@ -214,6 +221,8 @@ class ArchVerdict:
                 " No StudioForge setting changes that; it needs a llama.cpp build that "
                 "supports that pre-tokenizer."
             )
+        if self.suggestion and not self._clearing_the_pin_fixes_it:
+            text += f" {self.suggestion['text']}"
         return text
 
     def details(self) -> dict[str, Any]:
@@ -232,6 +241,8 @@ class ArchVerdict:
         if self.pinned:
             out["active_engine_tag"] = self.active_tag
             out["active_engine_supports"] = self.active_supports
+        if self.suggestion:
+            out["suggestion"] = dict(self.suggestion)
         return out
 
     def error(self) -> UnsupportedArchitectureError:
