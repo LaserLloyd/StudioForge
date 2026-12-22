@@ -833,7 +833,7 @@
         "gt": 0
       },
       "default": 3,
-      "description": "Installed engine builds to keep; older ones are pruned.",
+      "description": "How many of the newest official engines a clean-up keeps. Engines are only removed when you run one. Also how many old StudioForge releases an update keeps (at least 2).",
       "env": "SF_ENGINE__KEEP_VERSIONS",
       "key": "engine.keep_versions",
       "label": "Keep versions",

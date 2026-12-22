@@ -54,6 +54,7 @@ from studioforge.authkeys import (
 from studioforge.config import MIN_PASSWORD_LENGTH_DEFAULT
 from studioforge.db import Database
 from studioforge.errors import AuthError, BadRequestError
+from studioforge.key_policy import KeyPolicy
 from studioforge.logging import get_logger
 from studioforge.netguard import TenantUrlError, validate_tenant_url
 from studioforge.secret_store import SecretStore
@@ -206,6 +207,16 @@ class AccountStore:
         self.audit: Any = None
         #: ``tenants.allowed_hosts``, for the address a key's notices go to.
         self.notice_hosts: Callable[[], list[str]] = list
+        #: An optional policy layer's view of these keys (:mod:`studioforge.key_policy`).
+        self.policy = KeyPolicy(self._by_id)
+
+    def _by_id(self, key_id: str) -> KeyRecord | None:
+        rows = self.db.query("SELECT * FROM api_keys WHERE id = ?", (key_id,))
+        return _row_to_key(rows[0]) if rows else None
+
+    def key_info(self, key_id: str) -> dict[str, Any] | None:
+        """``{"name", "scope", "active", "expires_at", "replaced_by"}`` for a policy layer."""
+        return self.policy.key_info(key_id)
 
     def _audit_own(self, action: str, record: KeyRecord) -> None:
         if self.audit is None:
@@ -370,6 +381,7 @@ class AccountStore:
             self._invalidate_posture()
             self.sync_snapshot()
             log.info("api key revoked", key_id=key.id, name=key.name)
+            self.policy.revoked(key.id)
         return self.find_key(key.id)
 
     def _own_key(self, ident: str, verb: str) -> KeyRecord:
@@ -484,6 +496,7 @@ class AccountStore:
         self._invalidate_posture()
         self.sync_snapshot()
         log.info("api key rotated", key_id=key.id, name=key.name, overlap_hours=overlap_hours)
+        self.policy.rotated(key.id)
         return self._reread(key.id), token
 
     def update_key(
@@ -607,6 +620,7 @@ class AccountStore:
             if cached is not None and now - cached[0] < _POSTURE_TTL_S:
                 return cached
         rows = self.list_keys()
+        self.policy.notice_ended(rows, now)
         owner = self.has_owner()
         ever = owner or self._had_owner()
         fresh = (now, any(k.active(now) for k in rows), owner, bool(rows), ever)
@@ -892,6 +906,13 @@ class AccountStore:
         self._audit_own("key.create_local", record)
         write_private(path, fresh)
         return fresh
+
+    def renew_local_cli_key(self) -> None:
+        """Replace this machine's own admin key; whatever read the old file reads the new one."""
+        for key in self.list_keys():
+            if key.name == LOCAL_CLI_KEY_NAME and not key.revoked:
+                self.revoke_key(key.id)
+        self.local_cli_key()
 
     # ------------------------------------------------------------------
     # Owner accounts

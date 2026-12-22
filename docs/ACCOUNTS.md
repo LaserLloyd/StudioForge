@@ -26,6 +26,8 @@ If that line shows a directory you did not expect, stop and pass `--config` your
 | Replace a key's secret without downtime | `studioforge keys rotate <id or name>` (`--overlap-hours 0` if it leaked) |
 | Extend a key's life, also after it lapsed | `studioforge keys renew <id or name>` (`--days 90`) |
 | Rename a key, change its limit | `studioforge keys update <id or name> --name <label> --rate-limit-rpm 60` |
+| Does this key work here, and what may it do? | `studioforge keys test` (asks for the key, or `--stdin`) |
+| The secrets the server itself holds | `studioforge secrets list` · `secrets set hf.token` · `secrets test hf.token` · `secrets remove hf.token` |
 | Who changed what, and what was refused | `studioforge audit --since 24h` (`--result denied`, `--actor`, `--action`, ...) |
 | Is `config.yaml` loadable? | `studioforge config check` |
 

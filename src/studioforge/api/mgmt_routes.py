@@ -2758,7 +2758,10 @@ async def _flag_revalidation_sweep(state: Any, tag: str) -> list[dict[str, Any]]
     """
     # A model that runs on another build (a pin, a rule: D98) is not affected.
     choice = getattr(getattr(state, "manager", None), "engine_choice", None)
-    records = [r for r in state.registry.all() if choice is None or choice(r).tag in (None, tag)]
+    memo: dict[Any, Any] = {}
+    records = [
+        r for r in state.registry.all() if choice is None or choice(r, memo).tag in (None, tag)
+    ]
     return list(await state.engine_manager.revalidate_extra_flags(tag, records))
 
 
@@ -2874,7 +2877,9 @@ async def engine_activate(request: Request, tag: str = Body(..., embed=True)) ->
     before = state.engine_manager.active()
     previous = before.tag if before else None
 
-    await state.engine_manager.activate(tag)
+    # From here on the folder's own spelling: Windows would open "B100" as "b100",
+    # and a pin spelled another way no longer matches the engine it names (D98).
+    tag = (await state.engine_manager.activate(tag)).tag
 
     # Same persistence path as PATCH /api/config: the dotted-path override so
     # the value is validated by the config model, save() to disk, then the

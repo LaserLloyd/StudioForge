@@ -276,6 +276,8 @@ SERVER_FEATURES: dict[str, str] = {
     # POST /api/keys/{id}/rotate and PATCH /api/keys/{id}; X-SF-Key-Notice.
     "key_rotation": "D101",
     "key_update": "D101",
+    "key_renewal": "D101",
+    "held_secrets": "D101",
     # GET /api/whoami: which key am I, and what may I do?
     "whoami": "D101",
     "usage_per_key": "D102",

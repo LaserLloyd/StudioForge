@@ -97,7 +97,7 @@ Settings live in `<data dir>/config.yaml`. The machine-readable form of this pag
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | `engine.pinned_tag` | `string` | `b10425` | - | basic | yes | `SF_ENGINE__PINNED_TAG` | The llama.cpp build in use. `studioforge engine --update` moves this on only after a smoke test. |
 | `engine.cuda_variant` | `string` | `auto` | - | advanced | yes | `SF_ENGINE__CUDA_VARIANT` | "auto" picks the CUDA build matching your driver; pin it ("13.3", "12.4") if the guess is wrong. |
-| `engine.keep_versions` | `int` | `3` | > 0 | advanced | no | `SF_ENGINE__KEEP_VERSIONS` | Installed engine builds to keep; older ones are pruned. |
+| `engine.keep_versions` | `int` | `3` | > 0 | advanced | no | `SF_ENGINE__KEEP_VERSIONS` | How many of the newest official engines a clean-up keeps. Engines are only removed when you run one. Also how many old StudioForge releases an update keeps (at least 2). |
 | `engine.allow_source_build` | `bool` | `true` | - | advanced | no | `SF_ENGINE__ALLOW_SOURCE_BUILD` | Build llama.cpp from source when no prebuilt asset fits. |
 | `engine.repo` | `string` | `ggml-org/llama.cpp` | - | advanced | no | `SF_ENGINE__REPO` | GitHub repository engine builds are downloaded from. |
 | `engine.auto_select` | `bool` | `true` | - | advanced | no | `SF_ENGINE__AUTO_SELECT` | A model whose architecture the default engine certainly does not include may use another installed engine that does (D98). Models that load on the default engine are never moved. false: refuse, and name the engine to pin. |

@@ -58,10 +58,11 @@ from studioforge.build import build_id
 from studioforge.config import Config, load_config
 from studioforge.core.accounts import AccountStore
 from studioforge.core.downloader import Downloader
-from studioforge.core.engine import EngineManager
+from studioforge.core.engine import EngineManager, same_tag
 from studioforge.core.engine_library import EngineLibrary, protected_tags
 from studioforge.core.gpu import probe_for_config
 from studioforge.core.health import PROBE_MAX_TOKENS, PROBE_TIMEOUT_S, deep_health
+from studioforge.core.held_secrets import HeldSecrets
 from studioforge.core.key_notices import KeyNotices
 from studioforge.core.leases import LeaseBook, configure_holder_kinds
 from studioforge.core.manager import ModelManager
@@ -525,7 +526,7 @@ def _tag_in_use_check(supervisor: Any, engine_manager: Any) -> Any:
                 or getattr(instance, "engine_tag", None)
                 or active_tag
             )
-            if launched_with == wanted:
+            if same_tag(launched_with, wanted):
                 holders.append(instance.model_id)
         return holders
 
@@ -799,6 +800,12 @@ async def _boot(state: Any, *, start_background: bool) -> None:
             # happens here says nothing about whether the engine is ready.
             with contextlib.suppress(Exception):
                 await asyncio.to_thread(state.engine_manager.architecture_table, None)
+            # The other builds' tables too (D98), in a thread of their own: several MB
+            # each, and the first listing with a model the default lacks needs them.
+            library = getattr(state, "engine_library", None)
+            if library is not None:
+                library.warm_in_background = True
+                library.forget()
             boot.set_phase("starting model manager")
             await state.manager.start()
             # The tenant health poller (D77): one GET per tenant per interval,
@@ -905,9 +912,8 @@ def build_state(config: Config, *, version: str = __version__) -> Any:
     # D98: several builds side by side. The library answers "which build does this
     # model use", and prune() keeps every build something depends on.
     engine_library = EngineLibrary(engine_manager)
-    engine_library.pinned_by = lambda tag: [
-        record.id for record in registry.all() if record.settings.engine_tag == tag
-    ]
+    engine_library.models = lambda: registry.all()
+    engine_library.loading = lambda: set(manager._loading)
     engine_manager.protected = lambda: protected_tags(
         engine_library, [info.tag for info in engine_manager.installed()]
     )
@@ -938,6 +944,13 @@ def build_state(config: Config, *, version: str = __version__) -> Any:
         state.audit,  # type: ignore[attr-defined]
         allowed_hosts=lambda: list(config.tenants.allowed_hosts),
     )
+    # Where a policy layer registers itself, and the secrets this server keeps (D101).
+    state.key_policy = state.accounts.policy  # type: ignore[attr-defined]
+    state.held_secrets = HeldSecrets(  # type: ignore[attr-defined]
+        config,
+        state.accounts,  # type: ignore[attr-defined]
+        db,
+    )
     # What a person would want to hear about (D104): the inbox and its webhook.
     state.notices = NoticeService(state, NoticeStore(db))  # type: ignore[attr-defined]
     state.probe = probe  # type: ignore[attr-defined]
@@ -960,6 +973,9 @@ def build_state(config: Config, *, version: str = __version__) -> Any:
     state.downloader = downloader  # type: ignore[attr-defined]
     state.updater = Updater(config)  # type: ignore[attr-defined]
     state.started_at = time.time()  # type: ignore[attr-defined]
+    # What this process listens on. The live config moves when a new address is
+    # saved, long before the restart that applies it.
+    state.bound_address = f"{config.server.host}:{config.server.port}"  # type: ignore[attr-defined]
     state.version = version  # type: ignore[attr-defined]
     # Defaults, so every composed state answers the question even when nobody
     # asked for the lock. `create_app` overwrites these when it is the process
@@ -1482,8 +1498,8 @@ def _install_error_handlers(app: FastAPI) -> None:
     @app.exception_handler(RequestValidationError)
     async def _validation_error(request: Request, exc: RequestValidationError) -> JSONResponse:
         errors: Any = exc.errors()
-        if request_path(request).startswith("/api/users"):
-            # Pydantic quotes the offending input, which here is a password (D101).
+        if request_path(request).startswith(("/api/users", "/api/secrets")):
+            # Pydantic quotes the offending input, which here is a secret (D101).
             errors = [{k: v for k, v in e.items() if k not in ("input", "ctx")} for e in errors]
         return error_response(
             request,

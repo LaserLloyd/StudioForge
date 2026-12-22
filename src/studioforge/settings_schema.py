@@ -457,7 +457,9 @@ _FALLBACK_DESCRIPTIONS: dict[str, str] = {
     "engine.pinned_tag": "The llama.cpp build in use (for example b10425). Changing it "
     "does not switch the running engine: activate the build to do that.",
     "engine.cuda_variant": "CUDA build to install: auto picks the one matching the driver.",
-    "engine.keep_versions": "Installed engine builds to keep; older ones are pruned.",
+    "engine.keep_versions": "How many of the newest official engines a clean-up keeps. Engines are "
+    "only removed when you run one. Also how many old StudioForge releases an update keeps "
+    "(at least 2).",
     "engine.auto_select": "Use another installed engine when the default cannot load a model.",
     "engine.custom_engines": "Who may add engines that are not official releases.",
     "engine.allow_source_build": "Build llama.cpp from source when no prebuilt asset fits.",

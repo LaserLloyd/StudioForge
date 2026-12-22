@@ -685,6 +685,8 @@ _ADMIN_READ_PREFIXES: tuple[str, ...] = (
     "/api/audit",
     # Who used which model how much (D102).
     "/api/usage",
+    # What this server itself holds: whether each secret is set and where it lives (D101).
+    "/api/secrets",
     # Notices name keys, drive paths and downloads (D104).
     "/api/notices",
     # Which addresses are locked out, and the button that clears one (D101).

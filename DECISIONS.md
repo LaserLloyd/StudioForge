@@ -8646,6 +8646,14 @@ activation new children ran with the previous build's option set until the serve
 7. A reload "of what is stale" asks each model for its own build, so a pinned model is not reloaded on every
    activation, and the check of saved flags skips models that run elsewhere.
 
+8. **One spelling** (amended 2026-12-23, hours after the first version went live). Windows opens `B100` and
+   `b100.` as the folder `b100` while the guards compared text, so a delete under another spelling removed the
+   default engine. A tag is now looked up among the folder names and the folder's own spelling is what is
+   compared, stored and returned. A rules file that cannot be read for a moment leaves the last good rules in
+   force and refuses edits. A listing reads the engine files once, not once per model on the event loop
+   (129 models and 29 builds: about 5 ms), and the builds' tables are read ahead in a thread. A build that a
+   loading, running or pinned model uses, or that is the only one able to load a model, cannot be removed.
+
 **Not done.** Backends that are not `llama-server` (vLLM, a remote OpenAI-compatible server). The planner, the
 VRAM accounting, slots and the GPU-only policy all speak llama-server's options; such a backend belongs in a
 separate kind of entry that is proxied and leased, not in this list. See `docs/REVIEW-20261222.md`.
@@ -8744,21 +8752,40 @@ left none; one client could flush the files with refusals. A key could only be r
    404/405. `tests/unit/test_route_scopes.py` holds a row per route and fails without one.
 2. **Foreign pages** may not write to such an install (`403 origin_not_allowed`). No Origin, loopback pages,
    `server.cors_origins` (`*` included) and browser extensions are unaffected.
-3. **Rotation keeps the key.** Same id, so leases and registrations hold; the old secret works for an overlap
-   (24 h, at most 90 days, 0 for a leak). One old secret is remembered, so rotating again inside the overlap
-   is `409 key_rotation_pending` unless confirmed. Scope never changes. Migration 019, additive.
-4. **Warnings from one rule** (`authkeys.key_warnings`) in the keys list, panel, doctor and start-up log; the
-   client itself gets `X-SF-Key-Notice` and `you` in `GET /api/auth/status`.
+3. **A key has a life, not just a secret.** Rotation keeps the id, so leases and registrations hold; the old
+   secret works for an overlap (24 h, at most 90 days, 0 for a leak), and rotating again inside it is
+   `409 key_rotation_pending` unless confirmed. Renewal moves only the expiry: by default for as long as the
+   key was made for (else 30 days), never sooner than it was unless asked. A lapsed key works again and the
+   answer says so; a revoked one is refused. Scope never changes. Migration 019, additive.
+4. **Nobody is surprised by an expiry.** One rule (`authkeys.key_warnings`) feeds both `keys list` commands,
+   the panel, the doctor and the start-up log; the client gets `X-SF-Key-Notice`. A key may have a
+   `notice_url`, told 14 and 3 days before and at the lapse, once each across restarts, under the tenant URL
+   rule, without any part of the key.
 5. **Audit.** Newest file first; crashes, panel, CLI, sign-in, watchdog and credential refusals recorded with
    the address; refusals limited per address and counted; filters in the panel, API and `studioforge audit`.
    Not tamper-evident: whoever can write the data directory can edit it.
-6. **Lockouts** are listed and can be cleared; IPv6 counts by /64.
+6. **A lockout stops guesses, not programs.** On 2026-11-15 one stale key on 127.0.0.1 stopped every other
+   program of the machine. A valid issued key (256 random bits) is let through without ending the lockout or
+   forgiving what led to it; the PIN, `server.api_key` (also one shaped like an issued key) and passwords
+   wait, right or wrong. Lockouts are listed and can be cleared; IPv6 counts by /64.
 7. `legacy` and `local-cli` are refused as key names: the server revokes whatever carries them.
+8. **`GET /api/whoami`** answers any valid key about itself, in switches and in words. Only there does a
+   missing key (`missing_api_key`) differ from a wrong one.
+9. **Policy stays outside.** `studioforge.key_policy` holds an optional `KeyPolicyHook` and shares only a
+   key's public id. A rotation keeps the id, so `key_rotated` receives it twice. A hook that raises never
+   stops key management; without one nothing is shown.
+10. **The secrets the server keeps** (`hf.token`, `server.api_key`, `mcp.pin`, `cli.key`, a GitHub token from
+    the environment) are listed in one place with where they live and their last test, and set, replaced,
+    tested or removed where that is safe. The last way in to a networked server is not removed.
+11. The watchdog compares the key snapshot's size and file id as well as its time: on a drive with coarse
+    timestamps a revocation could be missed.
 
 **Files.** `api/auth.py`, `api/app.py`, `api/security_routes.py`, `api/native_routes.py`, `authkeys.py`,
 `auditlog.py`, `core/accounts.py`, `core/doctor.py`, `credential_guard.py`, `mcp_policy.py`,
 `watchdog/server.py`, `cli_commands.py`, `gui/app.py`, `gui/tabs/users_keys.py`, migration 019, the companion,
-`tests/unit/test_route_scopes.py`, `test_key_rotation.py`, `test_audit_and_guards_d101.py`.
+`tests/unit/test_route_scopes.py`, `test_key_rotation.py`, `test_audit_and_guards_d101.py`, `key_policy.py`,
+`core/key_notices.py`, `core/held_secrets.py`, `gui/tabs/key_policy_panel.py`, `gui/tabs/held_secrets_panel.py`,
+the companion's `keys_cli.py`.
 
 ## D102 -- Usage per key, settings backup, and config errors a person can act on
 

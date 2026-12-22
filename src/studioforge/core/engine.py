@@ -895,6 +895,15 @@ def build_number(tag: str | None) -> int | None:
     return int(match.group(1)) if match else None
 
 
+def tag_key(tag: str | None) -> str:
+    """A tag as the file system compares it: without regard to case on Windows."""
+    return (tag or "").casefold() if os.name == "nt" else (tag or "")
+
+
+def same_tag(one: str | None, other: str | None) -> bool:
+    return bool(one) and tag_key(one) == tag_key(other)
+
+
 def parse_asset_name(name: str) -> tuple[str, str, str, str] | None:
     """Split a release asset filename into ``(tag, os, variant, arch)``.
 
@@ -1363,6 +1372,7 @@ def probe_engine_features(binary: Path, tag: str = "") -> EngineFeatures:
             [str(binary), "--help"],
             capture_output=True,
             cwd=str(directory),
+            env=child_environment()[0],
             timeout=120,
             check=False,
             **_spawn_kwargs(),
@@ -2810,7 +2820,7 @@ class EngineManager:
             version_string=meta.get("version_string"),
             smoke_tested=bool(meta.get("smoke_tested", False)),
             smoke_tested_at=meta.get("smoke_tested_at"),
-            active=directory.name == active_tag,
+            active=same_tag(directory.name, active_tag),
             installed_at=float(installed_at or time.time()),
             flags=flags,
             build_log=Path(build_log) if isinstance(build_log, str) else None,
@@ -2836,10 +2846,34 @@ class EngineManager:
         """
         return [engine_record(info) for info in self.installed()]
 
+    def real_tag(self, tag: str) -> str | None:
+        """The installed folder ``tag`` means, spelled as it is on disk; ``None`` if none.
+
+        Windows opens ``B100`` and ``b100.`` as the folder ``b100``, while every
+        guard ("is this the default?", "does a model pin it?") compares text. So
+        a tag is looked up among the names that exist, and what comes back is the
+        one spelling everything else uses (D98).
+        """
+        self.engine_dir(tag)  # refuses what is not one plain folder name
+        try:
+            names = {entry.name for entry in self.engines_dir.iterdir()}
+        except OSError:
+            return None
+        if tag in names:
+            return tag
+        if os.name != "nt":
+            return None
+        tag = tag.rstrip(". ")  # Windows drops these from the end of a name
+        return next((name for name in names if same_tag(name, tag)), None)
+
     def get(self, tag: str) -> EngineInfo | None:
+        """The installed build ``tag``; ``.tag`` of the answer is the folder's own name."""
         if self._stub:
             return self.stub_info() if tag == STUB_TAG else None
-        directory = self.engine_dir(tag)
+        real = self.real_tag(tag)
+        if real is None:
+            return None
+        directory = self.engine_dir(real)
         if not directory.is_dir():
             return None
         binary = find_server_binary(directory)
@@ -2884,7 +2918,9 @@ class EngineManager:
                     f"(expected under {self.engines_dir})"
                 )
             return info.server_binary
-        directory = self.engine_dir(tag)
+        # The same lookup as every guard uses, or a pin could run a build that the
+        # guards do not know is in use.
+        directory = self.engine_dir(self.real_tag(tag) or tag)
         binary = find_server_binary(directory)
         if binary is None:
             raise EngineError(
@@ -2931,10 +2967,11 @@ class EngineManager:
             protected.add(active_tag)
         if self.protected is not None:
             protected |= set(self.protected())
+        protected = {tag_key(tag) for tag in protected}
         newest_first = sorted(self.installed(), key=lambda i: i.installed_at, reverse=True)
         removed: list[str] = []
         for index, info in enumerate(newest_first):
-            if index < limit or info.tag in protected:
+            if index < limit or tag_key(info.tag) in protected:
                 continue
             try:
                 shutil.rmtree(info.path)
@@ -3059,6 +3096,7 @@ class EngineManager:
                 f"cannot activate engine '{tag}': it is not installed under {self.engines_dir} "
                 f"(installed: {installed}). Install it first"
             )
+        tag = info.tag
         self.set_active(tag)
         info.active = True
         await self._warm_flag_cache(tag)
@@ -3594,6 +3632,8 @@ class EngineManager:
         expected_bytes: int,
         phase: str,
         progress: ProgressFn | None,
+        *,
+        client: httpx.AsyncClient | None = None,
     ) -> Path:
         """Stream ``url`` to ``target``, reusing a complete previous download.
 
@@ -3613,7 +3653,7 @@ class EngineManager:
         tmp.parent.mkdir(parents=True, exist_ok=True)
         done = 0
         try:
-            async with self.client.stream("GET", url) as resp:
+            async with (client or self.client).stream("GET", url) as resp:
                 resp.raise_for_status()
                 header = resp.headers.get("content-length")
                 total = int(header) if header and header.isdigit() else expected_bytes
@@ -3626,7 +3666,11 @@ class EngineManager:
         except (httpx.HTTPError, OSError) as exc:
             with contextlib.suppress(OSError):
                 tmp.unlink(missing_ok=True)
-            raise EngineError(f"download of {url} failed: {exc}") from exc
+            # Without any query: a signed address is a credential, and this text is served
+            # as install_progress. httpx names the address it failed at, which after a
+            # redirect is not the one asked for.
+            reason = re.sub(r"(https?://[^\s'\"?]+)\?[^\s'\"]*", r"\1", str(exc))
+            raise EngineError(f"download of {url.split('?', 1)[0]} failed: {reason}") from exc
         if expected_bytes and done != expected_bytes:
             tmp.unlink(missing_ok=True)
             raise EngineError(
@@ -4097,6 +4141,7 @@ class EngineManager:
         else:
             info.smoke_result = "failed"
         self._write_meta(info)
+        self._notify_engine_change(info.tag, "smoke-test")
 
     async def _boot_check(self, tag: str, info: EngineInfo) -> _SmokeResult:
         """The startup verification of an installed engine (see :meth:`ensure_engine`).

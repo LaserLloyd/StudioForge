@@ -35,6 +35,7 @@ the build implements, and the `build` field on `/health` names the exact commit.
 ### Fixed
 
 - An activated engine ran with the previous build's option set until the server restarted (D98).
+- Removing an engine compares tags the way Windows does, so `B100` cannot delete the default `b100` (D98).
 - Engines are no longer given the credentials in the server's environment (D98).
 - A library drive that disappeared emptied the whole model list (D100).
 - The audit log's readers stopped at the first rotation, and several changes left no line (D101).

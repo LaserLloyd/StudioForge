@@ -392,6 +392,8 @@ CAPABILITIES: tuple[Capability, ...] = (
         "engines.prune",
         "Remove old official engines nothing uses, to free disk space.",
         api=("POST", "/api/engines/prune"),
+        sfctl="engine prune",
+        panel="Advanced > Engines: Clean up old engines",
     ),
     Capability(
         "engines.set_default",
@@ -641,7 +643,7 @@ CAPABILITIES: tuple[Capability, ...] = (
         api=("POST", "/api/keys/{key_id}/rotate"),
         sfctl="keys rotate",
         cli="keys rotate",
-        panel="Advanced > Accounts & keys: New secret",
+        panel="Advanced > Accounts & keys: Rotate",
         notes="The key keeps its id, scope and leases (D101).",
     ),
     Capability(
@@ -660,6 +662,35 @@ CAPABILITIES: tuple[Capability, ...] = (
         sfctl="keys update",
         cli="keys update",
         panel="Advanced > Accounts & keys: Edit",
+    ),
+    Capability(
+        "secrets.list",
+        "The secrets the server itself holds: set or not, where, and how the last test went.",
+        api=("GET", "/api/secrets"),
+        cli="secrets list",
+        panel="Advanced > Accounts & keys: Secrets this server holds",
+        notes="hf.token, server.api_key, mcp.pin, cli.key, github.token. Never a value.",
+    ),
+    Capability(
+        "secrets.set",
+        "Set or replace one of them.",
+        api=("PUT", "/api/secrets/{name}"),
+        cli="secrets set",
+        panel="Advanced > Accounts & keys: Set / Replace",
+    ),
+    Capability(
+        "secrets.test",
+        "Try one where it is used and say in words whether it works; changes nothing.",
+        api=("POST", "/api/secrets/{name}/test"),
+        cli="secrets test",
+        panel="Advanced > Accounts & keys: Test",
+    ),
+    Capability(
+        "secrets.remove",
+        "Forget one of them.",
+        api=("DELETE", "/api/secrets/{name}"),
+        cli="secrets remove",
+        panel="Advanced > Accounts & keys: Remove",
     ),
     Capability(
         "auth.lockouts",
