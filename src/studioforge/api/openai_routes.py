@@ -35,6 +35,7 @@ from studioforge.core.harmony import guard_tool_schemas, record_uses_harmony, re
 from studioforge.core.model_gate import approx_params_b
 from studioforge.core.planner import BUSY_RETRY_AFTER_S
 from studioforge.core.priority import normalise_priority
+from studioforge.core.usage import begin_upstream, note_failure, note_model
 from studioforge.error_catalog import envelope_extras
 from studioforge.errors import (
     BadRequestError,
@@ -567,6 +568,7 @@ def _resolve_or_404(state: Any, name: str) -> ModelRecord:
         if error is not None:
             raise error
         raise ModelNotFoundError(name, known=state.registry.known_ids())
+    note_model(record.id)
     return record
 
 
@@ -625,6 +627,7 @@ async def _stream_with_jit_load(
             yield f": loading {record.id} ({waited:.0f}s)\n\n".encode()
         await loader
     except StudioForgeError as exc:
+        note_failure()
         log.warning(
             "jit load failed mid-stream",
             model_id=record.id,
@@ -645,6 +648,7 @@ async def _stream_with_jit_load(
         # for a caller -- it goes to the log under a reference the frame quotes.
         import uuid
 
+        note_failure()
         ref = uuid.uuid4().hex[:8]
         log.exception("unexpected jit load failure", model_id=record.id, ref=ref)
         yield _sse_error(
@@ -659,6 +663,7 @@ async def _stream_with_jit_load(
     _apply_ttl_override(state, record.id, ttl_override)
     base = state.supervisor.base_url(record.id)
     if base is None:
+        note_failure()
         released = _released_error(state, record.id)
         if released is not None:
             yield _sse_error_frame(released, default_code="instance_released")
@@ -1185,6 +1190,7 @@ async def _forward(
     # blocks TTL unload and eviction for that model until a restart. The
     # streaming path has had this discipline for a while; this is its twin.
     request_id = state.supervisor.mark_request_start(record.id, client=client)
+    usage_call = begin_upstream(record.id)
     tps: float | None = None
     try:
         try:
@@ -1206,9 +1212,11 @@ async def _forward(
             released = _released_error(state, record.id)
             if released is not None:
                 raise released from exc
+            gone = await _interruption(state, record.id)
             raise UpstreamError(
                 f"llama-server for '{record.id}' failed: {_exc_text(exc)}. "
-                f"{_stderr_hint(state, record.id)}"
+                f"{gone or ''}{_stderr_hint(state, record.id)}",
+                details={"retry_after_s": CRASH_RETRY_AFTER_S} if gone else None,
             ) from exc
 
         elapsed = time.perf_counter() - started
@@ -1224,6 +1232,8 @@ async def _forward(
                 status_code=response.status_code if response.status_code < 500 else 502,
             )
         data = response.json()
+        if usage_call is not None:
+            usage_call.reply(data)
     finally:
         state.supervisor.mark_request_end(record.id, tokens_per_second=tps, request_id=request_id)
 
@@ -1290,11 +1300,13 @@ async def _stream_upstream(
     #: mid-prefill -- an orphaned read task would hold the httpx stream open.
     first: asyncio.Task[bytes] | None = None
     request_id = state.supervisor.mark_request_start(record.id, client=client)
+    usage_call = begin_upstream(record.id)
     try:
         async with state.client.stream(
             "POST", url, json=payload, timeout=state.config.server.request_timeout_s
         ) as response:
             if response.status_code >= 400:
+                note_failure()
                 await response.aread()
                 # The same mapping as the non-streaming path: a stream must not
                 # be the reason a client cannot tell a prompt that is too long
@@ -1344,6 +1356,8 @@ async def _stream_upstream(
                 if b"[DONE]" in first_chunk:
                     sent_done = True
                 completion_tokens += first_chunk.count(b'"delta"')
+                if usage_call is not None:
+                    usage_call.chunk(first_chunk)
                 yield first_chunk
             if not sent_done:
                 async for chunk in stream:
@@ -1352,6 +1366,8 @@ async def _stream_upstream(
                     if b"[DONE]" in chunk:
                         sent_done = True
                     completion_tokens += chunk.count(b'"delta"')
+                    if usage_call is not None:
+                        usage_call.chunk(chunk)
                     yield chunk
     except GeneratorExit:
         # The client went away. Nothing may be yielded during this unwind --
@@ -1361,6 +1377,7 @@ async def _stream_upstream(
         closing = True
         raise
     except httpx.HTTPError as exc:
+        note_failure()
         released = _released_error(state, record.id)
         if released is not None:
             # D91: the lease that owned this instance ended mid-stream -- its own
@@ -1369,10 +1386,12 @@ async def _stream_upstream(
             yield _sse_error_frame(released, default_code="instance_released")
         else:
             log.warning("stream failed", model_id=record.id, error=_exc_text(exc))
+            gone = await _interruption(state, record.id)
             yield _sse_error(
                 f"llama-server for '{record.id}' failed mid-stream: {_exc_text(exc)}. "
-                f"{_stderr_hint(state, record.id)}",
+                f"{gone or ''}{_stderr_hint(state, record.id)}",
                 code="upstream_error",
+                details={"retry_after_s": CRASH_RETRY_AFTER_S} if gone else None,
             )
     finally:
         # Cancel a first-chunk read still pending when the client vanished
@@ -1555,6 +1574,30 @@ def _upstream_message(response: httpx.Response, model_id: str, state: Any) -> st
     if detail:
         base += f": {detail}"
     return base
+
+
+#: What a client cut off by a crash is told to wait: the first relaunch starts
+#: after ``gateway.restart_backoff_s`` (2 s), and a request that arrives while it
+#: loads simply waits for it.
+CRASH_RETRY_AFTER_S = 5
+
+
+async def _interruption(state: Any, model_id: str) -> str | None:
+    """Why the child went away under a request, as a sentence with the way out (D99).
+
+    ``None`` when the process is still there: then the failure is the engine's
+    answer or the socket's, and nothing here can say more.
+    """
+    asker = getattr(state.supervisor, "interruption", None)
+    why = await asker(model_id) if asker is not None else None
+    if why == "unloaded":
+        return "The model was unloaded while this request was running; send it again to load it. "
+    if why == "crashed":
+        return (
+            "The model's process crashed and this answer is lost; StudioForge starts it again by "
+            "itself, so send the request again in a moment. "
+        )
+    return None
 
 
 def _stderr_hint(state: Any, model_id: str) -> str:

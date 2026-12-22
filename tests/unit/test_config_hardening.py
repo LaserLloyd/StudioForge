@@ -32,6 +32,14 @@ def _write(path: Path, data: dict[str, Any]) -> None:
     path.write_text(yaml.safe_dump(data), encoding="utf-8")
 
 
+@pytest.fixture(autouse=True)
+def _logging_at_info() -> None:
+    """An earlier test may have left the process-wide log level at ERROR."""
+    from studioforge.logging import configure_logging
+
+    configure_logging("INFO")
+
+
 def _logged(capsys: pytest.CaptureFixture[str], caplog: pytest.LogCaptureFixture) -> str:
     """Whatever the log line landed in: structlog's console (stdout) or, once
     another test has configured file/JSON logging, the stdlib record."""

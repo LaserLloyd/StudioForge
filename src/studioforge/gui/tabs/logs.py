@@ -17,6 +17,7 @@ frame from enabled, and this tab's whole content is the thing being withheld.
 
 from __future__ import annotations
 
+import time
 from typing import Any
 
 from nicegui import ui
@@ -32,8 +33,29 @@ from studioforge.gui.tabs import (
 )
 
 SERVER_SOURCE = "StudioForge server"
+#: Failures listed above the server's own log.
+RECENT_FAILURES = 5
 LEVELS = ("ALL", "DEBUG", "INFO", "WARNING", "ERROR")
 LINE_CHOICES = (100, 200, 500, 1000, 2000)
+
+
+def failure_text(failure: Any) -> str:
+    """One failure for the box above the log: when, what, and the engine's words (D99)."""
+    when = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(failure.at))
+    text = f"{when}  {failure.summary}"
+    if failure.recovered_at is not None:
+        text += " A later start worked."
+    return "\n".join([text, *(f"    {line}" for line in failure.output)])
+
+
+def failures_for(supervisor: Any, model_id: str | None) -> list[Any]:
+    """The failures to show: one model's last, or the most recent across all models."""
+    if model_id is None:
+        everything = getattr(supervisor, "failures", None)
+        return list(everything())[:RECENT_FAILURES] if everything is not None else []
+    finder = getattr(supervisor, "last_failure", None)
+    failure = finder(model_id) if finder is not None else None
+    return [failure] if failure is not None else []
 
 
 async def _metrics_text(ctx: GuiContext) -> str:
@@ -113,6 +135,10 @@ def render(ctx: GuiContext) -> None:
             ui.button("Refresh", icon="refresh", on_click=lambda: refresh()).props("outline dense")
         path_label = ui.label("").classes("text-xs font-mono opacity-60")
         stale = ui.label("").classes("text-xs text-warning")
+        with ui.column().classes("w-full gap-1 sf-well p-2 rounded") as failure_box:
+            failure_title = ui.label("").classes("text-sm font-medium")
+            failure_body = ui.label("").classes("text-xs whitespace-pre-wrap")
+        failure_box.set_visibility(False)
         body = ui.label("").classes(
             "w-full font-mono text-xs whitespace-pre-wrap sf-well "
             "p-2 rounded overflow-auto max-h-[60vh]"
@@ -134,11 +160,20 @@ def render(ctx: GuiContext) -> None:
             return
         stale.set_text("")
 
+    def show_failures(model_id: str | None) -> None:
+        found = failures_for(ctx.supervisor, model_id)
+        failure_box.set_visibility(bool(found))
+        if found:
+            failure_title.set_text(
+                "Why this model last failed" if model_id else "Models that failed recently"
+            )
+            failure_body.set_text("\n\n".join(failure_text(f) for f in found))
+
     async def _refresh_once() -> None:
         # Checked again here, not only in ``render``: the controls above live in
         # a page a websocket can re-enable, and this is the function that
         # actually reads the files.
-        require_local_admin(ctx, "reading the server and model logs")
+        require_local_admin(ctx, "reading the server and model logs", audit=False)
         # D50: a timer body that awaits file I/O, so the page can be rebuilt
         # underneath it mid-tick. Checked on entry (cheap, and this is also
         # reached from the source/level pickers) and again after the awaits,
@@ -146,6 +181,7 @@ def render(ctx: GuiContext) -> None:
         if not element_alive(body):
             return
         lines = int(count.value or 200)
+        show_failures(None if source.value == SERVER_SOURCE else str(source.value))
         if source.value == SERVER_SOURCE:
             from studioforge.logging import RING_BUFFER
 

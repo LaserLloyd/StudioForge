@@ -36,6 +36,26 @@ else `admin` may do (D93). The old single `server.api_key` still works as an `ad
 credential and the MCP pairing PIN as an MCP-only one, but both are deprecated. The scope table and the
 rules are in [`SECURITY.md`](SECURITY.md).
 
+A key that lapses within 14 days, or whose secret was replaced and stops at the end of the overlap, is
+answered with an `X-SF-Key-Notice` header that says so (off with `server.identity_headers: false`).
+`GET /api/auth/status` has the caller's own standing under `you`: `kind`, `id`, `name`, `scope`,
+`valid_until`, `previous_secret`.
+
+`GET /api/whoami` answers any valid key about itself: `principal` (`kind`, `key_id`, `key_name`,
+`expires_in_s`, `replaced_by_rotation`), `scope`, `scopes`, `expires_at`, `last_used_at`, `rotation`, `may`
+(booleans) with `may_text` and `summary` in words. It is what a "Test key" button should call: no key is
+`401 missing_api_key`, a wrong one `401 invalid_api_key`, others `api_key_revoked` or `api_key_expired`.
+Every other route keeps `invalid_api_key` for both a missing and a wrong key.
+
+Managing keys (`admin`, D101): `POST /api/keys/{id}/rotate` with `{"overlap_hours": 24, "expires_in_days":
+null, "replace_previous": false}` answers the new `token` once and `previous_valid_until`;
+`POST /api/keys/{id}/renew` with `{"days": null, "allow_shorter": false}` extends its life and answers
+`previous_expires_at`, `expires_at`, `had_lapsed`, `changed` and a `message`; `PATCH /api/keys/{id}` takes
+any of `name`, `expires_in_days` (`null`: never), `rate_limit_rpm` (`null`: no limit), `end_overlap` and
+`notice_url` (told before the key lapses; `null`: off). `GET /api/audit` takes `n`, `actor`, `action`, `result`, `surface`, `peer`, `q`,
+`since` and `until` (an age such as `24h`, or an ISO time in UTC). `GET /api/auth/lockouts` lists the
+addresses shut out for wrong credentials; `DELETE /api/auth/lockouts/{address}` lets one back in.
+
 The `anthropic` SDK sends `x-api-key`, the `openai` SDK sends `Authorization: Bearer`; both work against
 every endpoint below.
 
@@ -261,8 +281,49 @@ before migration 015).
 projector; `role` is `"model"` or `"mmproj"`, `file` the file name). The other three come from the
 completed download row of that exact path -- `sha256` (the hash the repository published),
 `verified` (`"sha256"`, `"length-only"`) and `revision` (the commit) -- and are `null` for a file this
-server did not download, or whose row has aged out (finished rows are kept 30 days).
-`studioforge ls --json` passes the rows through unchanged.
+server did not download. Finished download rows are kept 30 days; what they recorded is kept after
+that (D100). `studioforge ls --json` passes the rows through unchanged.
+
+**Verify on demand (D100).** `POST /api/models/{id}/verify` (admin) re-reads the model's files in the
+background and compares them with their recorded sha256. It answers with a job at once: `job_id`,
+`state` (`queued`, `running`, `completed`, `failed`, `canceled`), `progress` (`fraction`, `bytes_done`,
+`bytes_total`, `file`, `speed_bps`, `eta_s`), `files[]` and `verdict`. Poll
+`GET /api/verify/jobs/{job_id}`; `DELETE` it to cancel; `GET /api/verify/jobs` lists this server
+session's jobs, newest first. Jobs run one at a time, and asking again for a model that is queued or
+running returns that job. A virtual model is checked as its base. The `verdict` of a completed job:
+
+| `verdict` | Means |
+| --- | --- |
+| `verified` | every file has a recorded sha256 and matches it |
+| `partly_verified` | the files with a recorded sha256 match it; the others only passed the structural check |
+| `no_recorded_hash` | nothing to compare with: the header is readable and no tensor is cut off, which does not prove the contents |
+| `damaged` | a hash differs, or a file is not a complete GGUF |
+| `unavailable` | a file is missing or cannot be read |
+
+Each file's `status` is `ok`, `mismatch`, `structure_ok`, `structure_bad`, `missing`, `unreadable` or
+`not_checked`, with `detail`, `expected_sha256` and `actual_sha256`.
+`GET /api/models/{id}/verify` gives the last result after a restart too, with `checked_at`,
+`changed_since` (a file's size or modification time has moved since) and the `job` in flight.
+
+**Tags and a note per model (D100).** `GET /api/models/{id}/notes` answers `{"model_id", "tags",
+"note", "updated_at"}`. `PUT` replaces both; `PATCH` changes what it names: `tags`, `add_tags`,
+`remove_tags`, `note` (writes are admin). Tags are stored in lower case, at most 32 per model and 40
+characters each; a note is at most 4000 characters. They survive rescans and restarts, are never a
+launch setting, and never cause a reload. `GET /api/models` rows carry `tags` and `note`, and
+`?tag=coding&tag=fast` (or `?tag=coding,fast`) keeps the models that have all of them.
+`GET /api/library/tags` lists the tags in use with counts. These are the owner's own words; the tags
+of `GET /api/model-gate` are derived from the model.
+
+**Disk use (D100).** `GET /api/library/disk` answers `models[]` (largest first: `weights_bytes`,
+`mmproj_bytes`, `total_bytes`, and `freed_by_delete_bytes`, which leaves out a projector another model
+uses), `folders[]` (one per library folder: `models_bytes`, `adapters_bytes`, `leftovers_bytes`,
+`other_bytes`, `drive_free_bytes`, `available`) and `drives[]`, each drive once.
+
+**A library folder that is away (D100).** Models under a folder or drive that cannot be reached stay
+listed with `stale: true` and `stale_reason`, also when the server was started in the meantime. Loading
+one answers `503 model_files_unavailable` before anything is evicted, and deleting its files
+`409 library_unavailable`. The file is looked at when it is needed, so a drive that is back works at
+once; `POST /api/models/scan` clears the mark.
 
 **Where the weights live (D94).** Each `GET /api/models` row and every `GET /api/models/{id}/plan`
 answer carry `gpu_bytes` and `cpu_bytes`: the weight bytes a load puts on the GPUs, and the bytes
@@ -282,7 +343,16 @@ refused with `409 model_leased`, as a loaded one is with `model_loaded`; deletin
 model whose file, or another shard of whose set, a queued/running/paused download writes is refused
 with `409 download_active` (`error.studioforge.downloads`). The panel's delete takes the same path.
 A `.part` that any download row other than a completed one names (failed and canceled rows keep
-theirs for a Resume) is never removed.
+theirs for a Resume) is never removed. `virtual_models_removed` (present when there were any) names the virtual copies that went
+with their base; no rescan brings those back.
+
+Deleting the files of a model that others name as their `draft_model_id` answers `409 model_in_use`
+(`error.studioforge.draft_for`); `force=true` deletes them anyway, unless one of those models is
+loaded (`model_loaded`). `DELETE /api/adapters/{id}` answers `409 adapter_in_use` for an adapter a
+model's saved settings attach (`force=true` overrides) or a loaded model has applied (nothing
+overrides). A model file that is a symlink is unlinked; what it points to stays. When none of a
+model's files could be deleted, its saved settings, note and virtual copies are kept for the next
+scan (D100).
 
 **Leftovers.** `GET /api/downloads/leftovers` (admin: it shows absolute paths) lists stale
 `<name>.gguf.part` and `<name>.gguf.corrupt-YYYYmmdd-HHMMSS[-n]` files under the model directories
@@ -337,6 +407,75 @@ memory, is the cause, and `restart` is the fix that helps. `GET /api/models/{id}
 `DELETE /api/models/{id}/monitor` stops it. MCP: `load_model(monitor=...)`, `monitor_status`,
 `set_monitor`. `/health` carries `monitor_issues`, and every check is appended to
 `<data_dir>/logs/monitor.jsonl`.
+
+## Usage by key (D102)
+
+Requests, prompt tokens, completion tokens and errors per API key, model and UTC day. Counts only:
+no prompt or reply text and no key secret is stored. Admin scope (on an install with no keys: from
+the server's own machine).
+
+```http
+GET /api/usage?from=2026-12-01&to=2026-12-31&key=laptop&model=org/model-Q4_K_M&group_by=key,model
+```
+
+| parameter | meaning |
+|---|---|
+| `from`, `to` | UTC days, `YYYY-MM-DD`, both included |
+| `key` | a key id (`key:ab12...` or `ab12...`) or a key name |
+| `model` | an exact model id |
+| `group_by` | comma list of `day`, `key`, `model` (default all three; empty for totals only) |
+| `limit` | most rows returned (default 1000, up to 10000); `truncated` says if more exist |
+
+```json
+{"from": null, "to": null, "group_by": ["key"],
+ "rows": [{"key_id": "key:ab12cd34", "key_name": "laptop", "requests": 41, "errors": 1,
+           "prompt_tokens": 90211, "completion_tokens": 18444, "total_tokens": 108655,
+           "unknown_usage_requests": 2}],
+ "totals": {"requests": 41, "errors": 1, "prompt_tokens": 90211, "completion_tokens": 18444,
+            "total_tokens": 108655, "unknown_usage_requests": 2},
+ "truncated": false, "enabled": true, "retention_days": 400}
+```
+
+- **Metered:** the inference POSTs of `/v1` (chat, completions, embeddings, rerank, messages,
+  responses), `/api/v0` and the llama-server natives (`/completion`, `/infill`, `/embedding`,
+  `/reranking`, `/rerank`). Tokenize, detokenize, apply-template and token counting are not.
+- **Tokens are the engine's own.** A stream is read from its closing usage frame, or from the final
+  `timings` when the client did not ask for usage. When the engine reports nothing (the client hung
+  up mid-stream, a native embedding reply, a failed load), the request is counted in
+  `unknown_usage_requests` and adds no tokens. Nothing is estimated.
+- **Errors** are requests answered 4xx or 5xx, or ending in an error frame inside a 200 stream.
+  Requests refused at authentication (401, a key over its rate limit) have no key and are not
+  counted. A request that names no known model is counted under `model: ""`.
+- `key_id` is `key:<id>`, `owner:<name>`, `legacy` (`server.api_key`), `local` or `anonymous`.
+- Totals are written every few seconds off the request path (reading flushes first) and kept for
+  `usage.retention_days`; `usage.enabled: false` stops counting.
+- `GET /metrics` carries the same counters since start, per key:
+  `studioforge_key_requests_total`, `_errors_total`, `_prompt_tokens_total`,
+  `_completion_tokens_total`, `_unknown_usage_total` (`key` and `name` labels; past 100 keys the rest
+  share `key="other"`). `/metrics` is `read` scope.
+
+`sfctl usage [--from] [--to] [--key] [--model] [--group-by]` prints it; in the panel:
+Advanced, Accounts & keys, Usage by key.
+
+## Settings backup (D102)
+
+Admin scope (on an install with no keys: from the server's own machine). The upload is the zip itself
+as the request body.
+
+```http
+POST /api/backup                      -> application/zip
+POST /api/backup/inspect?mode=merge   (body: the zip) -> the changes, writes nothing
+POST /api/backup/restore?mode=merge&confirm=true   (body: the zip) -> applies them
+```
+
+Without `confirm=true` a restore is a dry run. `mode` is `merge` (default: add and overwrite) or
+`replace` (also remove model settings and virtual models the backup does not have). Both answer
+`{manifest, mode, changes: {config[], model_settings, virtual_models, benchmarks}, warnings[],
+needs_restart[], needs_reload[], nothing_to_change, applied}` (`auto_backup` after a restore). A file
+that is not a valid backup is `400 invalid_backup`, one from a newer build `400 backup_too_new`, one
+over 32 MiB `413`; a config the server would refuse to save (an exposed bind with no account, say) is
+refused with that error. What is and is not in the zip:
+[`CONFIGURATION.md`](CONFIGURATION.md#backup-and-restore-d102).
 
 ## The OpenClaw-style flow
 

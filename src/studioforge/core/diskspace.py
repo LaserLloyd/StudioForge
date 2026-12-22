@@ -36,6 +36,7 @@ __all__ = [
     "LOW_FREE_BYTES",
     "LOW_FREE_FRACTION",
     "clear_cache",
+    "dir_available",
     "disk_report",
 ]
 
@@ -68,6 +69,20 @@ def clear_cache() -> None:
     _CACHE.clear()
 
 
+def dir_available(path: Path | str) -> bool:
+    """Whether *path* is a directory that can be reached right now. Never raises.
+
+    ``Path.is_dir`` answers ``False`` only for the "not there" errors and
+    *raises* for the rest. A drive that dropped off the bus while its letter is
+    still mapped is one of the rest on Windows (``WinError 433``, ``errno 22``),
+    which is how one vanished drive used to abort a whole library scan (D100).
+    """
+    try:
+        return Path(path).is_dir()
+    except OSError:
+        return False
+
+
 def _existing_ancestor(path: Path) -> Path:
     """The nearest ancestor of *path* that exists.
 
@@ -78,12 +93,20 @@ def _existing_ancestor(path: Path) -> Path:
     gone (an unmapped drive letter), ``disk_usage`` reports the reason.
     """
     probe = path
-    while not probe.exists():
+    while not _exists(probe):
         parent = probe.parent
         if parent == probe:
             break
         probe = parent
     return probe
+
+
+def _exists(path: Path) -> bool:
+    """``path.exists()`` that treats an unreadable device as absent, not as an exception."""
+    try:
+        return path.exists()
+    except OSError:
+        return False
 
 
 def _drive_label(path: Path) -> str:

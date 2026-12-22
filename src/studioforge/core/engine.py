@@ -423,6 +423,12 @@ _CHILD_ENV_NAMES: frozenset[str] = (
 )
 
 
+#: A credential in our own environment (``GITHUB_TOKEN``, ``HF_TOKEN``, a cloud
+#: key) is no business of an engine: it reads local files only, and since D98 it
+#: may be a build from somebody else's fork.
+_SECRET_ENV_RE = re.compile(r"(?:TOKEN|SECRET|PASSWORD|PASSWD|API_?KEY|ACCESS_KEY|PRIVATE_KEY)S?$")
+
+
 def child_environment(
     environ: Mapping[str, str] | None = None,
 ) -> tuple[dict[str, str], list[str]]:
@@ -435,7 +441,7 @@ def child_environment(
     untouched: the child needs its DLL search path and its CUDA settings, and
     none of those can move a layer off the GPU or a layer onto a different
     card. Names are matched case-insensitively because Windows environment
-    names are.
+    names are. Credentials are withheld as well (D98), without being listed.
     """
     source = os.environ if environ is None else environ
     env: dict[str, str] = {}
@@ -444,6 +450,10 @@ def child_environment(
         upper = key.upper()
         if upper.startswith(_CHILD_ENV_PREFIXES) or upper in _CHILD_ENV_NAMES:
             stripped.append(key)
+            continue
+        if _SECRET_ENV_RE.search(upper):
+            # Not in ``stripped``: that list is logged so an operator learns why a
+            # setting did nothing, and withholding a credential is not that.
             continue
         env[key] = value
     return env, sorted(stripped)
@@ -1406,7 +1416,7 @@ _IDENT_RUN_RE = re.compile(rb"[A-Za-z0-9._-]+")
 _ARCH_LIBRARY_MAX_BYTES = 512 * 1024 * 1024
 #: Tables kept per process: one per (library, mtime, size), so a reinstalled
 #: build is re-read and a handful of installed builds never evict each other.
-_ARCH_TABLE_CACHE_MAX = 16
+_ARCH_TABLE_CACHE_MAX = 64
 _ARCH_TABLE_CACHE: dict[tuple[str, int, int], ArchitectureTable | None] = {}
 _ARCH_TABLE_LOCK = threading.Lock()
 
@@ -2032,6 +2042,9 @@ class EngineManager:
         #: bound for the same reason as :attr:`tag_in_use`; an unwired manager
         #: (the CLI, a test) simply tells nobody.
         self.on_engine_change: Callable[[str, str], object] | None = None
+        #: Tags something depends on, for :meth:`prune` (D98). Late-bound by
+        #: ``api.app.build_state``; unwired, only the default is protected.
+        self.protected: Callable[[], Iterable[str]] | None = None
         #: The latest install phase, for ``GET /api/engine`` to poll (D49-10):
         #: ``{tag, phase, fraction, done, error, updated_at}``. ``None`` until an
         #: install runs in this process. Process-local by design -- it describes
@@ -2851,7 +2864,11 @@ class EngineManager:
         if info is not None:
             return info
         found = self.installed()
-        return found[-1] if found else None
+        # Nothing names a default. A custom build (D98: it has an about.json with
+        # a source of its own) was added for particular models and is the last
+        # thing to hand to all of them.
+        official = [entry for entry in found if build_number(entry.tag) is not None]
+        return (official or found)[-1] if found else None
 
     def server_binary(self, tag: str | None = None) -> Path:
         """Absolute path to a specific engine's ``llama-server``."""
@@ -2902,7 +2919,9 @@ class EngineManager:
 
         The active tag and the configured pinned tag are never removed however
         old they are -- pruning the engine currently in use, or the one config
-        says to use, would break the next load rather than save disk.
+        says to use, would break the next load rather than save disk. Neither is
+        a build :attr:`protected` names: one a model pins, a rule uses or a child
+        is running (D98).
         """
         limit = self.config.engine.keep_versions if keep is None else keep
         limit = max(0, limit)
@@ -2910,6 +2929,8 @@ class EngineManager:
         active_tag = self._read_active()
         if active_tag:
             protected.add(active_tag)
+        if self.protected is not None:
+            protected |= set(self.protected())
         newest_first = sorted(self.installed(), key=lambda i: i.installed_at, reverse=True)
         removed: list[str] = []
         for index, info in enumerate(newest_first):
@@ -2920,9 +2941,7 @@ class EngineManager:
             except OSError as exc:  # pragma: no cover - locked files on Windows
                 log.warning("engine.prune.failed", tag=info.tag, error=str(exc))
                 continue
-            self._flag_cache.pop(info.tag, None)
-            self._removed_cache.pop(info.tag, None)
-            self._help_cache.pop(info.tag, None)
+            self.forget_caches(info.tag)
             removed.append(info.tag)
         if removed:
             log.info("engine.pruned", tags=removed, keep=limit)
@@ -2940,6 +2959,21 @@ class EngineManager:
             return None
         tag = data.get("tag") if isinstance(data, dict) else None
         return tag if isinstance(tag, str) else None
+
+    def _read_previous(self) -> str | None:
+        try:
+            data = json.loads((self.engines_dir / ACTIVE_FILE).read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return None
+        tag = data.get("previous") if isinstance(data, dict) else None
+        return tag if isinstance(tag, str) else None
+
+    def forget_caches(self, tag: str) -> None:
+        """Drop everything remembered about build ``tag``: its files changed or are gone."""
+        self._flag_cache.pop(tag, None)
+        self._removed_cache.pop(tag, None)
+        self._help_cache.pop(tag, None)
+        self._features_cache.pop(tag, None)
 
     def check_pinned_tag(self) -> str | None:
         """Warn when ``engine.pinned_tag`` disagrees with ``active.json``.
@@ -2981,9 +3015,14 @@ class EngineManager:
         self.engines_dir.mkdir(parents=True, exist_ok=True)
         path = self.engines_dir / ACTIVE_FILE
         tmp = path.with_suffix(".json.tmp")
-        tmp.write_text(
-            json.dumps({"tag": tag, "updated_at": time.time()}, indent=2), encoding="utf-8"
-        )
+        payload: dict[str, Any] = {"tag": tag, "updated_at": time.time()}
+        # What "go back to the previous engine" goes back to (D98). Re-activating
+        # the current build must not make it its own predecessor.
+        before = self._read_active()
+        previous = before if before and before != tag else self._read_previous()
+        if previous and previous != tag:
+            payload["previous"] = previous
+        tmp.write_text(json.dumps(payload, indent=2), encoding="utf-8")
         tmp.replace(path)
         self._notify_engine_change(tag, "activate")
 
@@ -4324,6 +4363,7 @@ class EngineManager:
             proc = await asyncio.create_subprocess_exec(
                 *command,
                 cwd=str(binary.parent),
+                env=child_environment()[0],
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
                 **_spawn_kwargs(),

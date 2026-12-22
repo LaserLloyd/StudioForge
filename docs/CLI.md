@@ -8,7 +8,12 @@ Every command accepts `--help`. Commands that read configuration take `--config 
 
 | Command | What it does |
 | --- | --- |
+| [`studioforge audit`](#studioforge-audit) | Show the audit log: who changed what, from where, and what was refused. |
 | [`studioforge autostart`](#studioforge-autostart) | Start StudioForge automatically when you log in. |
+| [`studioforge backup`](#studioforge-backup) | Back up and restore settings. Secrets are never in the zip. |
+| [`studioforge backup create`](#studioforge-backup-create) | Write config.yaml, per-model settings, virtual models and benchmarks to one zip. |
+| [`studioforge backup inspect`](#studioforge-backup-inspect) | Check a backup and show what restoring it would change. Writes nothing. |
+| [`studioforge backup restore`](#studioforge-backup-restore) | Restore a backup, all of it or none of it, after showing what changes. |
 | [`studioforge capabilities`](#studioforge-capabilities) | Show the backend, what it can run, and what your hardware allows. |
 | [`studioforge config`](#studioforge-config) | Print the effective configuration (secrets redacted), or check config.yaml. |
 | [`studioforge config check`](#studioforge-config-check) | Validate config.yaml the way `serve` will load it; name every key that is wrong. |
@@ -24,7 +29,10 @@ Every command accepts `--help`. Commands that read configuration take `--config 
 | [`studioforge keys`](#studioforge-keys) | API keys: named, scoped, revocable. |
 | [`studioforge keys create`](#studioforge-keys-create) | Create an API key. The token is printed once and cannot be shown again. |
 | [`studioforge keys list`](#studioforge-keys-list) | List keys (never the tokens). |
+| [`studioforge keys renew`](#studioforge-keys-renew) | Extend a key's life. The key itself, its scope and its leases stay the same. |
 | [`studioforge keys revoke`](#studioforge-keys-revoke) | Revoke a key. It stops working immediately. |
+| [`studioforge keys rotate`](#studioforge-keys-rotate) | Give a key a new secret, without downtime. The new token is printed once. |
+| [`studioforge keys update`](#studioforge-keys-update) | Rename a key, change its expiry, rate limit or notices. Its secret stays the same. |
 | [`studioforge load`](#studioforge-load) | Load a model. Without options the server picks the context and the cards. |
 | [`studioforge log`](#studioforge-log) | Server logs. |
 | [`studioforge log stream`](#studioforge-log-stream) | Print the server log and keep following it. Ctrl-C exits. |
@@ -55,6 +63,30 @@ Every command accepts `--help`. Commands that read configuration take `--config 
 | [`studioforge users passwd`](#studioforge-users-passwd) | Change an account's password. |
 | [`studioforge version`](#studioforge-version) | Print the version. |
 
+## studioforge audit
+
+Show the audit log: who changed what, from where, and what was refused.
+
+Reads the files directly, so it works while the server is stopped.
+
+```
+studioforge audit
+```
+
+| Option | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `-n`, `--lines` | int range | `50` | How many entries. |
+| `--since` | str |  | An age (30m, 24h, 7d) or an ISO date-time in UTC. |
+| `--until` | str |  | The same forms as --since. |
+| `--actor` | str |  | Part of who: key:3f9a, owner:, cli. |
+| `--action` | str |  | Part of what: /api/keys, mcp. |
+| `--result` | str |  | ok, denied, error or started. |
+| `--surface` | str |  | api, panel, cli, watchdog, ... |
+| `--peer` | str |  | The caller's address. |
+| `--text` | str |  | Text anywhere in the entry. |
+| `--json` | flag |  | Print machine-readable JSON. |
+| `--config`, `-c` | path |  | Path to config.yaml |
+
 ## studioforge autostart
 
 Start StudioForge automatically when you log in.
@@ -69,6 +101,62 @@ studioforge autostart
 | `--config`, `-c` | path |  |  |
 | `--open` | flag |  | Also open the control panel when it starts at login |
 | `--tray` | flag |  | Start the system tray at login, which brings the server up with it (Windows) |
+
+## studioforge backup
+
+Back up and restore settings. Secrets are never in the zip.
+
+```
+studioforge backup COMMAND [ARGS]...
+```
+
+## studioforge backup create
+
+Write config.yaml, per-model settings, virtual models and benchmarks to one zip.
+
+Works with the server running or stopped. API keys, accounts and other secrets are left out.
+
+```
+studioforge backup create
+```
+
+| Option | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `--output`, `-o` | path |  | Where to write the zip. |
+| `--force` | flag |  | Overwrite an existing file. |
+| `--config`, `-c` | path |  | Path to config.yaml |
+
+## studioforge backup inspect
+
+Check a backup and show what restoring it would change. Writes nothing.
+
+```
+studioforge backup inspect
+```
+
+| Option | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `archive` | path |  | A zip made by `backup create`. |
+| `--replace` | flag |  | Compare as `restore --replace` would. |
+| `--json` | flag |  | Print machine-readable JSON. |
+| `--config`, `-c` | path |  | Path to config.yaml |
+
+## studioforge backup restore
+
+Restore a backup, all of it or none of it, after showing what changes.
+
+The current settings are backed up into the data directory first.
+
+```
+studioforge backup restore
+```
+
+| Option | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `archive` | path |  | A zip made by `backup create`. |
+| `--replace` | flag |  | Also remove settings and virtual models the backup does not have. |
+| `--yes`, `-y` | flag |  | Do not ask for confirmation. |
+| `--config`, `-c` | path |  | Path to config.yaml |
 
 ## studioforge capabilities
 
@@ -295,6 +383,24 @@ studioforge keys list
 | `--json` | flag |  | Print machine-readable JSON. |
 | `--config`, `-c` | path |  | Path to config.yaml |
 
+## studioforge keys renew
+
+Extend a key's life. The key itself, its scope and its leases stay the same.
+
+A key that has already lapsed works again. A revoked one cannot be renewed.
+
+```
+studioforge keys renew
+```
+
+| Option | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `key` | str |  | Key id (or its name). |
+| `--days` | float range |  | How long from now. Default: as long as the key was made for, else 30 days. |
+| `--allow-shorter` | flag |  | Also when that is sooner than its present expiry. |
+| `--json` | flag |  | Print machine-readable JSON. |
+| `--config`, `-c` | path |  | Path to config.yaml |
+
 ## studioforge keys revoke
 
 Revoke a key. It stops working immediately.
@@ -306,6 +412,47 @@ studioforge keys revoke
 | Option | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `key` | str |  | Key id (or its name). |
+| `--config`, `-c` | path |  | Path to config.yaml |
+
+## studioforge keys rotate
+
+Give a key a new secret, without downtime. The new token is printed once.
+
+The key keeps its id, name, scope and leases. Its old secret works until the overlap ends, so give the new one to each client in that time.
+
+```
+studioforge keys rotate
+```
+
+| Option | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `key` | str |  | Key id (or its name). |
+| `--overlap-hours` | float range | `24.0` | How long the old secret keeps working. 0 stops it now (a leaked key). |
+| `--expires-in-days` | float range |  | Also give the key a new expiry. |
+| `--replace-previous` | flag |  | Rotate again inside an overlap, cutting off clients still on the older secret. |
+| `--json` | flag |  | Print machine-readable JSON. |
+| `--config`, `-c` | path |  | Path to config.yaml |
+
+## studioforge keys update
+
+Rename a key, change its expiry, rate limit or notices. Its secret stays the same.
+
+```
+studioforge keys update
+```
+
+| Option | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `key` | str |  | Key id (or its name). |
+| `--name`, `-n` | str |  | A new name. |
+| `--expires-in-days` | float range |  | Expire this long from now (also renews). |
+| `--never-expires` | flag |  | Remove the expiry. |
+| `--rate-limit-rpm` | int range |  |  |
+| `--no-rate-limit` | flag |  | Remove the rate limit. |
+| `--end-overlap` | flag |  | After a rotation: stop the old secret now. |
+| `--notice-url` | str |  | POST here 14 and 3 days before it lapses, and when it does. |
+| `--no-notice-url` | flag |  | Stop those notices. |
+| `--json` | flag |  | Print machine-readable JSON. |
 | `--config`, `-c` | path |  | Path to config.yaml |
 
 ## studioforge load

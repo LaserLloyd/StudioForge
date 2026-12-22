@@ -41,6 +41,49 @@ Ways to change a key:
 Setting meanings, ranges and restart requirements are also published machine-readably in
 [`contracts/settings-schema.json`](contracts/settings-schema.json).
 
+## When a value is wrong (D102)
+
+`serve`, `studioforge config check`, `PATCH /api/config` and the panel give each problem as the key,
+what is wrong, the value found, what is allowed and (for the file) the line:
+
+```
+server.port: Input should be less than or equal to 65535 [got 99999; allowed: int, >= 1, <= 65535; line 3]
+```
+
+Secrets are never repeated. A key nothing reads is ignored with a warning that names the key you
+probably meant (`check` lists these under "Worth a look" and still exits 0), as is a key written
+twice. A section left empty (every key commented out) means the defaults. An update naming an
+unknown key is refused.
+
+Saves are atomic. The previous file is kept as `config.yaml.bak`; if the file being replaced does not
+load (a half-finished hand edit), it is kept as `config.yaml.broken` and `.bak` stays the last good
+one. A section-shaped update (`{"server": {"port": 1235}}`) changes the keys it names and keeps the
+rest, and a change still waiting for a restart survives later saves.
+
+## Backup and restore (D102)
+
+One zip holds `config.yaml`, each model's saved settings, the virtual models and the benchmark
+reports, with a `manifest.json` (app version, database schema version, a sha256 per entry).
+
+```bash
+studioforge backup create --output settings.zip
+studioforge backup inspect settings.zip              # what a restore would change
+studioforge backup restore settings.zip              # asks first; --yes for scripts
+studioforge backup restore settings.zip --replace    # also remove what the backup does not have
+```
+
+In the panel: **Advanced, Config, Backup and restore**. Over the API: [`API.md`](API.md#settings-backup-d102).
+
+- **Not in the zip:** `server.api_key`, `mcp.pin`, `hf.token`, API keys and accounts (their hashes),
+  GPU leases, the `tenants` section, model files, download history, usage totals. A restore keeps
+  what the install has.
+- A restore is validated in full first, then applied together or not at all. The current state is
+  saved to `<data dir>/backups/pre-restore-*.zip` (the newest 10 are kept). To undo, restore that
+  file with `--replace` (benchmarks are only ever added).
+- The default mode merges: it adds and overwrites, and keeps what only this install has.
+- It says which settings wait for a restart and which loaded models keep old settings until reloaded.
+- A backup from a newer StudioForge is refused; update first.
+
 ## Configuration, data directory, accounts, launchers (moved from the README)
 
 Settings live in `config.yaml` in the data directory. Edit them in the panel (Advanced), with `sfctl config set key=value`, or by hand. [`config.example.yaml`](../config.example.yaml) lists every key with its default, and `studioforge config check` validates the file exactly as `serve` will load it. The keys you will touch first are `server.host` (a non-loopback bind needs an owner account or an admin key), `server.tls.mode`, `models.dir`, `models.default_model` and `models.ttl_by_priority`. [`docs/CONFIGURATION.md`](CONFIGURATION.md) has the table.

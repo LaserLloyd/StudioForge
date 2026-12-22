@@ -1,6 +1,147 @@
 {
   "components": {
     "schemas": {
+      "AddEngine": {
+        "additionalProperties": false,
+        "description": "Where the build comes from. Only the fields of the chosen ``source`` are read.",
+        "properties": {
+          "asset": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Asset"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "notes": {
+            "default": "",
+            "title": "Notes",
+            "type": "string"
+          },
+          "path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Path"
+          },
+          "release": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Release"
+          },
+          "repo": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Repo"
+          },
+          "sha256": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sha256"
+          },
+          "source": {
+            "enum": [
+              "github",
+              "url",
+              "local"
+            ],
+            "title": "Source",
+            "type": "string"
+          },
+          "url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Url"
+          },
+          "version": {
+            "default": "",
+            "title": "Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "source",
+          "name"
+        ],
+        "title": "AddEngine",
+        "type": "object"
+      },
+      "AddRule": {
+        "additionalProperties": false,
+        "properties": {
+          "architecture": {
+            "default": "",
+            "title": "Architecture",
+            "type": "string"
+          },
+          "engine_tag": {
+            "title": "Engine Tag",
+            "type": "string"
+          },
+          "model": {
+            "default": "",
+            "title": "Model",
+            "type": "string"
+          },
+          "note": {
+            "default": "",
+            "title": "Note",
+            "type": "string"
+          }
+        },
+        "required": [
+          "engine_tag"
+        ],
+        "title": "AddRule",
+        "type": "object"
+      },
+      "Body_check_engine_api_engines__tag__check_post": {
+        "properties": {
+          "load_test": {
+            "default": false,
+            "title": "Load Test",
+            "type": "boolean"
+          }
+        },
+        "title": "Body_check_engine_api_engines__tag__check_post",
+        "type": "object"
+      },
       "Body_create_lease_api_leases_post": {
         "properties": {
           "avoid": {
@@ -829,6 +970,18 @@
             "title": "Name",
             "type": "string"
           },
+          "notice_url": {
+            "anyOf": [
+              {
+                "maxLength": 512,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Notice Url"
+          },
           "rate_limit_rpm": {
             "anyOf": [
               {
@@ -879,6 +1032,35 @@
           "password"
         ],
         "title": "CreateUserBody",
+        "type": "object"
+      },
+      "DescribeEngine": {
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "notes": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Notes"
+          }
+        },
+        "title": "DescribeEngine",
         "type": "object"
       },
       "HTTPValidationError": {
@@ -1179,6 +1361,167 @@
         "title": "MonitorSpec",
         "type": "object"
       },
+      "PinEngine": {
+        "additionalProperties": false,
+        "properties": {
+          "engine_tag": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Engine Tag"
+          }
+        },
+        "required": [
+          "engine_tag"
+        ],
+        "title": "PinEngine",
+        "type": "object"
+      },
+      "PruneEngines": {
+        "additionalProperties": false,
+        "properties": {
+          "dry_run": {
+            "default": true,
+            "title": "Dry Run",
+            "type": "boolean"
+          },
+          "keep": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Keep"
+          }
+        },
+        "title": "PruneEngines",
+        "type": "object"
+      },
+      "RenewKeyBody": {
+        "properties": {
+          "allow_shorter": {
+            "default": false,
+            "title": "Allow Shorter",
+            "type": "boolean"
+          },
+          "days": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "maximum": 3650.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Days"
+          }
+        },
+        "title": "RenewKeyBody",
+        "type": "object"
+      },
+      "RotateKeyBody": {
+        "properties": {
+          "expires_in_days": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "maximum": 3650.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires In Days"
+          },
+          "overlap_hours": {
+            "default": 24.0,
+            "maximum": 2160.0,
+            "minimum": 0.0,
+            "title": "Overlap Hours",
+            "type": "number"
+          },
+          "replace_previous": {
+            "default": false,
+            "title": "Replace Previous",
+            "type": "boolean"
+          }
+        },
+        "title": "RotateKeyBody",
+        "type": "object"
+      },
+      "UpdateKeyBody": {
+        "description": "Only the fields that are sent change; ``null`` clears an expiry or a limit.",
+        "properties": {
+          "end_overlap": {
+            "default": false,
+            "title": "End Overlap",
+            "type": "boolean"
+          },
+          "expires_in_days": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "maximum": 3650.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires In Days"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "maxLength": 80,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "notice_url": {
+            "anyOf": [
+              {
+                "maxLength": 512,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Notice Url"
+          },
+          "rate_limit_rpm": {
+            "anyOf": [
+              {
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rate Limit Rpm"
+          }
+        },
+        "title": "UpdateKeyBody",
+        "type": "object"
+      },
       "ValidationError": {
         "properties": {
           "ctx": {
@@ -1276,6 +1619,7 @@
     },
     "/api/adapters/{adapter_id}": {
       "delete": {
+        "description": "Forget a LoRA adapter, and with ``delete_file`` its GGUF too.\n\n409 ``adapter_in_use`` (D100) while a loaded model has it applied and,\nunless ``force=true``, while any model's saved settings attach it: that\nmodel would refuse to load afterwards.",
         "operationId": "delete_adapter_api_adapters__adapter_id__delete",
         "parameters": [
           {
@@ -1304,6 +1648,18 @@
             "schema": {
               "default": false,
               "title": "Confirm",
+              "type": "boolean"
+            }
+          },
+          {
+            "description": "Delete it even though saved settings attach it",
+            "in": "query",
+            "name": "force",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Delete it even though saved settings attach it",
+              "title": "Force",
               "type": "boolean"
             }
           }
@@ -1340,7 +1696,7 @@
     },
     "/api/audit": {
       "get": {
-        "description": "The last ``n`` audit entries, oldest first.",
+        "description": "The last ``n`` audit entries that match every filter given, oldest first.",
         "operationId": "audit_tail_api_audit_get",
         "parameters": [
           {
@@ -1353,6 +1709,150 @@
               "minimum": 1,
               "title": "N",
               "type": "integer"
+            }
+          },
+          {
+            "description": "Part of who: key:3f9a, owner:, legacy, cli.",
+            "in": "query",
+            "name": "actor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Part of who: key:3f9a, owner:, legacy, cli.",
+              "title": "Actor"
+            }
+          },
+          {
+            "description": "Part of what: /api/keys, mcp., panel.login.",
+            "in": "query",
+            "name": "action",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Part of what: /api/keys, mcp., panel.login.",
+              "title": "Action"
+            }
+          },
+          {
+            "description": "ok, denied, error or started.",
+            "in": "query",
+            "name": "result",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "ok, denied, error or started.",
+              "title": "Result"
+            }
+          },
+          {
+            "description": "api, panel, cli, watchdog, mcp:gateway, ...",
+            "in": "query",
+            "name": "surface",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "api, panel, cli, watchdog, mcp:gateway, ...",
+              "title": "Surface"
+            }
+          },
+          {
+            "description": "The caller's address, whole.",
+            "in": "query",
+            "name": "peer",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The caller's address, whole.",
+              "title": "Peer"
+            }
+          },
+          {
+            "description": "Text anywhere in the entry.",
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Text anywhere in the entry.",
+              "title": "Q"
+            }
+          },
+          {
+            "description": "An age (24h, 7d) or an ISO date-time in UTC.",
+            "in": "query",
+            "name": "since",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "An age (24h, 7d) or an ISO date-time in UTC.",
+              "title": "Since"
+            }
+          },
+          {
+            "description": "The same forms as since.",
+            "in": "query",
+            "name": "until",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The same forms as since.",
+              "title": "Until"
             }
           }
         ],
@@ -1386,6 +1886,75 @@
         ]
       }
     },
+    "/api/auth/lockouts": {
+      "get": {
+        "description": "The addresses refused for repeated wrong credentials, and for how much longer.\n\nA lockout is per address, so one program with a stale key shuts out everything\nelse on its machine; this says which machine. The API and the panel's sign-in\nshare it; the watchdog keeps its own.",
+        "operationId": "list_lockouts_api_auth_lockouts_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response List Lockouts Api Auth Lockouts Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "List Lockouts",
+        "tags": [
+          "security"
+        ]
+      }
+    },
+    "/api/auth/lockouts/{address}": {
+      "delete": {
+        "description": "Forget one address's failed attempts, so it may try again now.",
+        "operationId": "clear_lockout_api_auth_lockouts__address__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "address",
+            "required": true,
+            "schema": {
+              "title": "Address",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Clear Lockout Api Auth Lockouts  Address  Delete",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Clear Lockout",
+        "tags": [
+          "security"
+        ]
+      }
+    },
     "/api/auth/status": {
       "get": {
         "description": "Whether credentials are required, who exists, and what is exposed.\n\nNo secrets: counts, scopes and the fingerprint of the TLS certificate (which is\npublic by nature). ``bind`` lists the listeners reachable from the network.",
@@ -1407,6 +1976,134 @@
         "summary": "Auth Status",
         "tags": [
           "security"
+        ]
+      }
+    },
+    "/api/backup": {
+      "post": {
+        "description": "A zip of the settings: config.yaml, per-model settings, virtual models and\nbenchmark reports, with a manifest. No secret is included.",
+        "operationId": "create_api_backup_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Create",
+        "tags": [
+          "management"
+        ]
+      }
+    },
+    "/api/backup/inspect": {
+      "post": {
+        "description": "What restoring the uploaded backup would change. Writes nothing.",
+        "operationId": "inspect_api_backup_inspect_post",
+        "parameters": [
+          {
+            "description": "merge or replace",
+            "in": "query",
+            "name": "mode",
+            "required": false,
+            "schema": {
+              "default": "merge",
+              "description": "merge or replace",
+              "title": "Mode",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Inspect Api Backup Inspect Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Inspect",
+        "tags": [
+          "management"
+        ]
+      }
+    },
+    "/api/backup/restore": {
+      "post": {
+        "description": "Restore the uploaded backup: all of it or none of it.\n\nWithout ``confirm=true`` it only reports the changes. The current state is\nbacked up into the data directory first; ``needs_restart`` names the settings\nthat wait for a restart and ``needs_reload`` the loaded models that keep\ntheir old settings until reloaded.",
+        "operationId": "restore_api_backup_restore_post",
+        "parameters": [
+          {
+            "description": "merge or replace",
+            "in": "query",
+            "name": "mode",
+            "required": false,
+            "schema": {
+              "default": "merge",
+              "description": "merge or replace",
+              "title": "Mode",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Without it this is a dry run.",
+            "in": "query",
+            "name": "confirm",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Without it this is a dry run.",
+              "title": "Confirm",
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Restore Api Backup Restore Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Restore",
+        "tags": [
+          "management"
         ]
       }
     },
@@ -2289,6 +2986,489 @@
         ]
       }
     },
+    "/api/engines": {
+      "get": {
+        "description": "Every installed build with its source, health, users and which is the default.",
+        "operationId": "list_engines_api_engines_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response List Engines Api Engines Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "List Engines",
+        "tags": [
+          "management"
+        ]
+      }
+    },
+    "/api/engines/add": {
+      "post": {
+        "description": "Install a build that is not an official release, beside the others.\n\nIt never becomes the default and changes no model by itself: pin a model to\nthe returned ``tag``, or add a rule. The build is copied into a folder of its\nown and run with ``--version`` and ``--help`` first; anything wrong leaves\nnothing behind. Poll ``GET /api/engine`` for ``install_progress``; the answer\ncomes when it is done.",
+        "operationId": "add_engine_api_engines_add_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AddEngine"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Add Engine Api Engines Add Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Add Engine",
+        "tags": [
+          "management"
+        ]
+      }
+    },
+    "/api/engines/prune": {
+      "post": {
+        "description": "Free disk space: remove old official builds that nothing uses.\n\nA dry run unless ``dry_run`` is ``false``. The default, the previous default,\ncustom builds and everything a model, a rule or a running server uses stay.",
+        "operationId": "prune_engines_api_engines_prune_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PruneEngines"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Prune Engines Api Engines Prune Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Prune Engines",
+        "tags": [
+          "management"
+        ]
+      }
+    },
+    "/api/engines/rollback": {
+      "post": {
+        "description": "Make the previous default the default again. Repeating it goes back and forth.",
+        "operationId": "rollback_engine_api_engines_rollback_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Rollback Engine Api Engines Rollback Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Rollback Engine",
+        "tags": [
+          "management"
+        ]
+      }
+    },
+    "/api/engines/rules": {
+      "get": {
+        "operationId": "list_rules_api_engines_rules_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response List Rules Api Engines Rules Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "List Rules",
+        "tags": [
+          "management"
+        ]
+      },
+      "post": {
+        "description": "Every matching model uses ``engine_tag`` from its next load, unless it is pinned.\n\n``affects`` lists the models that match now. Nothing is reloaded.",
+        "operationId": "add_rule_api_engines_rules_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AddRule"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Add Rule Api Engines Rules Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Add Rule",
+        "tags": [
+          "management"
+        ]
+      }
+    },
+    "/api/engines/rules/{rule_id}": {
+      "delete": {
+        "operationId": "delete_rule_api_engines_rules__rule_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "rule_id",
+            "required": true,
+            "schema": {
+              "title": "Rule Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Delete Rule Api Engines Rules  Rule Id  Delete",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Delete Rule",
+        "tags": [
+          "management"
+        ]
+      }
+    },
+    "/api/engines/{tag}": {
+      "delete": {
+        "description": "Delete an installed build.\n\n``409 engine_in_use`` while it is the default, or a loaded model, a pin or a\nrule uses it; the message names each one and what to do about it.",
+        "operationId": "remove_engine_api_engines__tag__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "tag",
+            "required": true,
+            "schema": {
+              "title": "Tag",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Remove Engine Api Engines  Tag  Delete",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Remove Engine",
+        "tags": [
+          "management"
+        ]
+      },
+      "get": {
+        "operationId": "get_engine_api_engines__tag__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "tag",
+            "required": true,
+            "schema": {
+              "title": "Tag",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Get Engine Api Engines  Tag  Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Engine",
+        "tags": [
+          "management"
+        ]
+      },
+      "patch": {
+        "operationId": "describe_engine_api_engines__tag__patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "tag",
+            "required": true,
+            "schema": {
+              "title": "Tag",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DescribeEngine"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Describe Engine Api Engines  Tag  Patch",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Describe Engine",
+        "tags": [
+          "management"
+        ]
+      }
+    },
+    "/api/engines/{tag}/check": {
+      "post": {
+        "description": "Files unchanged, program runs, options present, GPUs seen.\n\n``load_test`` also loads a small model on a GPU for a few seconds.",
+        "operationId": "check_engine_api_engines__tag__check_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "tag",
+            "required": true,
+            "schema": {
+              "title": "Tag",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_check_engine_api_engines__tag__check_post"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Check Engine Api Engines  Tag  Check Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Check Engine",
+        "tags": [
+          "management"
+        ]
+      }
+    },
+    "/api/engines/{tag}/default": {
+      "post": {
+        "description": "Every model without a pin or a rule uses this build from its next load.",
+        "operationId": "set_default_engine_api_engines__tag__default_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "tag",
+            "required": true,
+            "schema": {
+              "title": "Tag",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Set Default Engine Api Engines  Tag  Default Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Set Default Engine",
+        "tags": [
+          "management"
+        ]
+      }
+    },
     "/api/evictions": {
       "get": {
         "description": "Recent eviction events, newest first: who was unloaded, by what, and why.\n\n\"Why did that model disappear?\" used to need log archaeology once the\nevicting plan scrolled out of /api/status -- and it is the first question\nasked whenever a companion's model goes missing mid-conversation. Each\nevent carries ``{ts, evicted, evicted_by, reason, freed_bytes, priority}``\nwith ``reason`` in {plan, oom-retry, ttl, lease, removed, rebalance-failed}\n-- the last one is a D42 move whose relaunch died and whose rollback to\nthe previous placement failed too, so the model is down (D70). In-memory ring:\nsurvives as long as the process, which is when the question is asked.",
@@ -2662,6 +3842,183 @@
         "tags": [
           "security"
         ]
+      },
+      "patch": {
+        "description": "Rename a key, change its expiry or rate limit, or end a rotation's overlap.",
+        "operationId": "update_key_api_keys__key_id__patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "key_id",
+            "required": true,
+            "schema": {
+              "title": "Key Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateKeyBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Update Key Api Keys  Key Id  Patch",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Update Key",
+        "tags": [
+          "security"
+        ]
+      }
+    },
+    "/api/keys/{key_id}/renew": {
+      "post": {
+        "description": "Extend a key's life. The key itself, its scope and everything under it stay.\n\n``changed: false`` when it already lasts longer; ``had_lapsed: true`` when it had\nexpired and works again. A revoked key is refused.",
+        "operationId": "renew_key_api_keys__key_id__renew_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "key_id",
+            "required": true,
+            "schema": {
+              "title": "Key Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/RenewKeyBody"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Renew Key Api Keys  Key Id  Renew Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Renew Key",
+        "tags": [
+          "security"
+        ]
+      }
+    },
+    "/api/keys/{key_id}/rotate": {
+      "post": {
+        "description": "Give a key a new secret; the old one works for ``overlap_hours`` more.\n\nThe key keeps its id, name, scope and limits, and the GPU leases and tenant\nregistrations it owns. The ``token`` in the answer is shown only now.",
+        "operationId": "rotate_key_api_keys__key_id__rotate_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "key_id",
+            "required": true,
+            "schema": {
+              "title": "Key Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/RotateKeyBody"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Rotate Key Api Keys  Key Id  Rotate Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Rotate Key",
+        "tags": [
+          "security"
+        ]
       }
     },
     "/api/leases": {
@@ -2886,6 +4243,54 @@
         ]
       }
     },
+    "/api/library/disk": {
+      "get": {
+        "description": "Disk use per model (largest first), per library folder and per drive.\n\n``freed_by_delete_bytes`` is what deleting the model with its files gives\nback: a projector another model also uses stays. A folder's\n``leftovers_bytes`` is unfinished and moved-aside downloads (live ones\nincluded; ``GET /api/downloads/leftovers`` lists the stale ones) and\n``other_bytes`` everything that belongs to no listed model.",
+        "operationId": "library_disk_api_library_disk_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Library Disk Api Library Disk Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Library Disk",
+        "tags": [
+          "management"
+        ]
+      }
+    },
+    "/api/library/tags": {
+      "get": {
+        "description": "The tags in use and how many models of the library carry each, most used first.",
+        "operationId": "library_tags_api_library_tags_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Library Tags Api Library Tags Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Library Tags",
+        "tags": [
+          "management"
+        ]
+      }
+    },
     "/api/logs": {
       "get": {
         "description": "The server's own log ring buffer.\n\nOpen, because a log is how a client finds out why its load failed -- but\n**path-redacted for a caller who is not an admin** (D55). Absolute paths in\na log line name the operator's username and the whole disk layout, and this\nroute had no credential in front of it at all. ``redacted: true`` says which\nanswer this is, so a client is never guessing.",
@@ -2951,7 +4356,7 @@
     },
     "/api/logs/models/{model_id}": {
       "get": {
-        "description": "Per-model llama-server stderr, which is where load failures explain\nthemselves.\n\nSame rule as ``GET /api/logs`` (D55): the lines and the log's own ``path``\nare reduced to basenames for a caller who is not an admin. The route stays\nopen because \"why did my load fail\" is a question any client on an open\ninstall is entitled to ask -- it is the *layout* that was never theirs.",
+        "description": "Per-model llama-server stderr, which is where load failures explain\nthemselves.\n\nSame rule as ``GET /api/logs`` (D55): the lines and the log's own ``path``\nare reduced to basenames for a caller who is not an admin. The route stays\nopen because \"why did my load fail\" is a question any client on an open\ninstall is entitled to ask -- it is the *layout* that was never theirs.\n\n``last_failure`` (D99, ``null`` when there was none since the server\nstarted) is the answer in one piece: ``summary`` (what happened, the usual\ncause, what to do next), ``exit_code`` / ``exit_reason``, the ``output``\nlines that carry the reason, ``retried``, and ``recovered_at`` once a later\nlaunch worked. Its paths follow the same rule.",
         "operationId": "get_model_log_api_logs_models__model_id__get",
         "parameters": [
           {
@@ -3163,7 +4568,7 @@
     },
     "/api/models": {
       "get": {
-        "description": "The whole library, each row's saved record plus what it is doing now.\n\nAdditive per-row keys on top of the stored ``ModelRecord``: ``loaded`` /\n``state`` / ``port`` (is there a child, and where), ``ttl_remaining_s`` and\n``effective_ttl_s`` (0 means pinned), ``active_requests`` and\n``last_tokens_per_second``, and ``priority`` -- the tier this model would\nload at right now (D46/D48): the running instance if there is one, else the\nin-memory memo of what clients have been asking for, else the saved\n``settings.priority``, else background.\n\n``priority`` and ``effective_ttl_s`` share a caveat: both are **soft\nanswers** about the *next* load, not promises. A request may still name its\nown tier, and a tier that outranks the standing one wins.\n\n``effective`` (D54) is the opposite kind of answer: the launch settings a\n*running* child was really started with -- prompt cache, continuous\nbatching, KV pool shape, slots -- parsed from its argv with the engine's\ndefaults filled in. ``null`` for anything not loaded.\n\n``arch_supported`` (D66): whether the llama.cpp build that would serve the\nnext load (the model's ``engine_tag`` pin, else the active build) can load\nits architecture -- ``false`` with a short ``arch_note``, ``engine_supported:\nfalse`` and the full ``unsupported_reason`` when it certainly cannot, ``null``\nwhen that cannot be told. Every load of a ``false`` model is refused ``400\nunsupported_architecture``. ``last_load_failure`` (``{at, code, message,\nengine_tag}``) is the last launch of the model that died, until one works:\nthe failed child is gone, so ``state`` alone would just say ``stopped``.\n\n``file_integrity`` (D93): one ``{file, role, sha256, verified, revision}``\nper file a load reads, from the completed download row of that path --\n``null`` values for a file this server did not download.\n\n``gpu_bytes`` / ``cpu_bytes`` (D94): the weight bytes a load puts on GPUs\nand the bytes llama.cpp keeps in host memory (the per-layer n-gram /\ntoken-embedding lookup table, D73), from the GGUF tensor table. They sum to\n``size_bytes``; ``mmproj_bytes`` and the KV cache are separate.",
+        "description": "The whole library, each row's saved record plus what it is doing now.\n\nAdditive per-row keys on top of the stored ``ModelRecord``: ``loaded`` /\n``state`` / ``port`` (is there a child, and where), ``ttl_remaining_s`` and\n``effective_ttl_s`` (0 means pinned), ``active_requests`` and\n``last_tokens_per_second``, and ``priority`` -- the tier this model would\nload at right now (D46/D48): the running instance if there is one, else the\nin-memory memo of what clients have been asking for, else the saved\n``settings.priority``, else background.\n\n``priority`` and ``effective_ttl_s`` share a caveat: both are **soft\nanswers** about the *next* load, not promises. A request may still name its\nown tier, and a tier that outranks the standing one wins.\n\n``effective`` (D54) is the opposite kind of answer: the launch settings a\n*running* child was really started with -- prompt cache, continuous\nbatching, KV pool shape, slots -- parsed from its argv with the engine's\ndefaults filled in. ``null`` for anything not loaded.\n\n``arch_supported`` (D66): whether the llama.cpp build that would serve the\nnext load (the model's ``engine_tag`` pin, else the active build) can load\nits architecture -- ``false`` with a short ``arch_note``, ``engine_supported:\nfalse`` and the full ``unsupported_reason`` when it certainly cannot, ``null``\nwhen that cannot be told. Every load of a ``false`` model is refused ``400\nunsupported_architecture``. ``last_load_failure`` (``{at, code, message,\nengine_tag}``) is the last launch of the model that died, until one works:\nthe failed child is gone, so ``state`` alone would just say ``stopped``.\n\n``file_integrity`` (D93): one ``{file, role, sha256, verified, revision}``\nper file a load reads, from the completed download row of that path --\n``null`` values for a file this server did not download.\n\n``gpu_bytes`` / ``cpu_bytes`` (D94): the weight bytes a load puts on GPUs\nand the bytes llama.cpp keeps in host memory (the per-layer n-gram /\ntoken-embedding lookup table, D73), from the GGUF tensor table. They sum to\n``size_bytes``; ``mmproj_bytes`` and the KV cache are separate.\n\n``tags`` / ``note`` (D100): the owner's own, from ``/api/models/{id}/notes``;\n``?tag=`` keeps the rows that have every tag named.",
         "operationId": "list_models_api_models_get",
         "parameters": [
           {
@@ -3176,6 +4581,27 @@
               "description": "Also list the instances leases created (<model>:<n>, <model>@<tag>; D91).",
               "title": "Include Ephemeral",
               "type": "boolean"
+            }
+          },
+          {
+            "description": "Only models with this tag; repeat it, or use commas, for several.",
+            "in": "query",
+            "name": "tag",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only models with this tag; repeat it, or use commas, for several.",
+              "title": "Tag"
             }
           }
         ],
@@ -3308,6 +4734,18 @@
             "schema": {
               "default": false,
               "title": "Confirm",
+              "type": "boolean"
+            }
+          },
+          {
+            "description": "Delete the files even though another model names this one as its draft",
+            "in": "query",
+            "name": "force",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Delete the files even though another model names this one as its draft",
+              "title": "Force",
               "type": "boolean"
             }
           }
@@ -3625,6 +5063,104 @@
           }
         },
         "summary": "List Model Benchmarks",
+        "tags": [
+          "management"
+        ]
+      }
+    },
+    "/api/models/{model_id}/engine": {
+      "get": {
+        "description": "Which build this model uses, why, and which other builds could load it.\n\n``choice.source`` is ``default``, ``pin``, ``rule`` or ``automatic``.\n``suggestion`` is set when the chosen build cannot load the model.\n``engines[].includes_architecture`` is ``null`` when that cannot be told.",
+        "operationId": "model_engine_api_models__model_id__engine_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "model_id",
+            "required": true,
+            "schema": {
+              "title": "Model Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Model Engine Api Models  Model Id  Engine Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Model Engine",
+        "tags": [
+          "management"
+        ]
+      },
+      "put": {
+        "description": "Pin this model to an installed build, or unpin it with ``null``.\n\nThe same field as ``engine_tag`` in the model's settings, but a build that is\nnot installed is refused here. A loaded model keeps running on its build\nuntil it is reloaded: ``reload_needed`` says so.",
+        "operationId": "pin_model_engine_api_models__model_id__engine_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "model_id",
+            "required": true,
+            "schema": {
+              "title": "Model Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PinEngine"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Pin Model Engine Api Models  Model Id  Engine Put",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Pin Model Engine",
         "tags": [
           "management"
         ]
@@ -3974,6 +5510,160 @@
           }
         },
         "summary": "Monitor Check",
+        "tags": [
+          "management"
+        ]
+      }
+    },
+    "/api/models/{model_id}/notes": {
+      "get": {
+        "operationId": "get_notes_api_models__model_id__notes_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "model_id",
+            "required": true,
+            "schema": {
+              "title": "Model Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Get Notes Api Models  Model Id  Notes Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Notes",
+        "tags": [
+          "management"
+        ]
+      },
+      "patch": {
+        "description": "Change only what is named: ``tags`` (replace), ``add_tags``, ``remove_tags``, ``note``.\n\n``\"\"`` clears the note and ``[]`` the tags; an absent field or ``null`` is left alone.",
+        "operationId": "patch_notes_api_models__model_id__notes_patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "model_id",
+            "required": true,
+            "schema": {
+              "title": "Model Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "title": "Payload",
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Patch Notes Api Models  Model Id  Notes Patch",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Patch Notes",
+        "tags": [
+          "management"
+        ]
+      },
+      "put": {
+        "description": "Replace a model's tags and note: ``{\"tags\": [...], \"note\": \"...\"}``.\n\nWhat the payload leaves out is cleared; use PATCH to change one of them.\nTags are stored in lower case. Never a launch setting: nothing reloads.",
+        "operationId": "put_notes_api_models__model_id__notes_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "model_id",
+            "required": true,
+            "schema": {
+              "title": "Model Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "title": "Payload",
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Put Notes Api Models  Model Id  Notes Put",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Put Notes",
         "tags": [
           "management"
         ]
@@ -4938,6 +6628,94 @@
         ]
       }
     },
+    "/api/models/{model_id}/verify": {
+      "get": {
+        "description": "The last verification of this model, file by file, and the job in flight.\n\n``verdict`` and ``checked_at`` are ``null`` when a file has never been\nchecked. ``changed_since: true`` means a file's size or modification time\nmoved after its check, so the result describes the file that was there then.",
+        "operationId": "verify_status_api_models__model_id__verify_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "model_id",
+            "required": true,
+            "schema": {
+              "title": "Model Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Verify Status Api Models  Model Id  Verify Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Verify Status",
+        "tags": [
+          "management"
+        ]
+      },
+      "post": {
+        "description": "Check a downloaded model's files against the sha256 recorded for them.\n\nAnswers at once with a job; poll ``GET /api/verify/jobs/{job_id}``. Jobs run\none at a time. Asking for a model that is already queued or running returns\nthat job. When it is ``completed``, ``verdict`` is one of:\n\n* ``verified``: every file has a recorded sha256 and matches it;\n* ``partly_verified``: the files with a recorded sha256 match, the others\n  (``structure_ok``) only passed the structural check;\n* ``no_recorded_hash``: nothing to compare with -- a file this server did not\n  download, or a repository that publishes none. The GGUF structure is\n  complete, which a flipped bit in the weights would not disturb;\n* ``damaged``: a hash differs, or a file is not a complete GGUF;\n* ``unavailable``: a file is missing or cannot be read.",
+        "operationId": "verify_model_api_models__model_id__verify_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "model_id",
+            "required": true,
+            "schema": {
+              "title": "Model Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Verify Model Api Models  Model Id  Verify Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Verify Model",
+        "tags": [
+          "management"
+        ]
+      }
+    },
     "/api/monitor": {
       "get": {
         "description": "Every monitored run: its last check, issues, speed and verdict (D95).\n\n``monitors`` holds one summary per model being monitored now; ``finished``\nthe last runs that were unloaded (or switched off) while monitored, with\ntheir final report and any fixes applied -- the record of what each\nconfiguration really used and how fast it ran.",
@@ -5579,6 +7357,144 @@
         ]
       }
     },
+    "/api/usage": {
+      "get": {
+        "description": "Requests, tokens and errors by API key, model and day.\n\n``unknown_usage_requests`` counts requests whose token numbers the engine did\nnot report; they are not estimated into the token columns. No prompt or\nresponse text is stored.",
+        "operationId": "usage_api_usage_get",
+        "parameters": [
+          {
+            "description": "First UTC day, YYYY-MM-DD.",
+            "in": "query",
+            "name": "from",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "First UTC day, YYYY-MM-DD.",
+              "title": "From"
+            }
+          },
+          {
+            "description": "Last UTC day, YYYY-MM-DD.",
+            "in": "query",
+            "name": "to",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Last UTC day, YYYY-MM-DD.",
+              "title": "To"
+            }
+          },
+          {
+            "description": "A key id or key name.",
+            "in": "query",
+            "name": "key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "A key id or key name.",
+              "title": "Key"
+            }
+          },
+          {
+            "description": "An exact model id.",
+            "in": "query",
+            "name": "model",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "An exact model id.",
+              "title": "Model"
+            }
+          },
+          {
+            "description": "Comma list of day, key, model (default all three).",
+            "in": "query",
+            "name": "group_by",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Comma list of day, key, model (default all three).",
+              "title": "Group By"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 1000,
+              "maximum": 10000,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Usage Api Usage Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Usage",
+        "tags": [
+          "management"
+        ]
+      }
+    },
     "/api/users": {
       "get": {
         "operationId": "list_users_api_users_get",
@@ -5974,6 +7890,116 @@
         ]
       }
     },
+    "/api/verify/jobs": {
+      "get": {
+        "operationId": "list_verify_jobs_api_verify_jobs_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response List Verify Jobs Api Verify Jobs Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "List Verify Jobs",
+        "tags": [
+          "management"
+        ]
+      }
+    },
+    "/api/verify/jobs/{job_id}": {
+      "delete": {
+        "description": "Stop a job. Files already checked keep their result; a finished job is left as it is.",
+        "operationId": "cancel_verify_job_api_verify_jobs__job_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "title": "Job Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Cancel Verify Job Api Verify Jobs  Job Id  Delete",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Cancel Verify Job",
+        "tags": [
+          "management"
+        ]
+      },
+      "get": {
+        "operationId": "get_verify_job_api_verify_jobs__job_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "title": "Job Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Get Verify Job Api Verify Jobs  Job Id  Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Verify Job",
+        "tags": [
+          "management"
+        ]
+      }
+    },
     "/api/version": {
       "get": {
         "description": "What this server is: product, release, build and the API versions it speaks.\n\n``version`` and ``build`` are what this route has always returned; ``product``\nand ``api_versions`` were added alongside them.",
@@ -6152,6 +8178,30 @@
         "summary": "Vram Reclaim",
         "tags": [
           "management"
+        ]
+      }
+    },
+    "/api/whoami": {
+      "get": {
+        "description": "Which key this is and what it may do: what a program's \"Test key\" button needs.\n\nAny valid key may ask, about itself only, and no part of the key is in the answer.\n``401 missing_api_key``: none arrived. ``401 invalid_api_key``, ``api_key_revoked``\nor ``api_key_expired``: one did, and that is what is wrong with it. On a server that\nneeds no key, a call without one is answered with ``authenticated: false``.",
+        "operationId": "whoami_api_whoami_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Whoami Api Whoami Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Whoami",
+        "tags": [
+          "security"
         ]
       }
     },
@@ -6587,7 +8637,7 @@
     },
     "/slots": {
       "get": {
-        "description": "llama-server ``GET /slots`` for the selected model, the child's answer unchanged.",
+        "description": "llama-server ``GET /slots`` for the selected model, the child's answer unchanged.\n\nExcept that a caller who is not an admin never gets the text: an engine started with\n``LLAMA_SERVER_SLOTS_DEBUG`` puts each slot's prompt and output in its row, and a\n``read`` key is for looking at the server, not at what its other clients say (D101).",
         "operationId": "native_slots_slots_get",
         "responses": {
           "200": {

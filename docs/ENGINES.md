@@ -31,10 +31,89 @@ Limits of this release, stated so they are not discovered the hard way:
 
 - **One backend per process.** A box with an NVIDIA card and an AMD card uses whichever the probe
   finds first.
-- **One engine directory per tag** (`engines/<tag>/`). Holding a HIP *and* a Vulkan build of the
-  same tag side by side is not supported yet, which is also why the backend benchmark below
-  compares results you gathered, rather than switching engines on its own.
+- **One engine directory per tag** (`engines/<tag>/`). A second official build of the *same* tag
+  (HIP and Vulkan, say) can only be added as a custom engine under its own name (next section).
 - Source builds on Windows for HIP/Vulkan, and any macOS source build, are not exercised.
+
+## Several engines side by side
+
+Most models run on one llama.cpp build, the **default engine**. A model that needs another one, such
+as a new architecture or a fork, can have it without moving anything else. Every build stays installed in
+its own folder under `engines/`; nothing is replaced in place.
+
+### Which engine a model uses
+
+In this order:
+
+1. **Its pin**: a person chose an engine for this model (`sfctl engine pin <model> <tag>`, the Engine
+   picker in the model's details, or `engine_tag` in its settings).
+2. **A rule**: a person said "models of this architecture, or with names like this, use that engine"
+   (`sfctl engine rules add`).
+3. **The default engine.**
+4. **An automatic choice**, only when the default engine certainly does not include the model's
+   architecture and another installed engine that passed its checks does. The architectures are read from
+   each build's own `llama` library, so this is not a guess, and "cannot tell" counts as "it loads".
+   Official builds come before custom ones, newer before older. Turn it off with
+   `engine.auto_select: false`; the load is then refused and the message names the engine to pin.
+
+**A model that loads on the default engine is never moved by installing something.** To ask what a model
+will use and why: `sfctl engine for <model>`, or `GET /api/models/{id}/engine`. A loaded model shows the
+build it runs on (`resolved_engine_tag`) and why (`engine_source`: `default`, `pin`, `rule`, `automatic`).
+A change applies from the next load; `reload_needed` says when a loaded model is still on the old one.
+
+### The default engine
+
+"Activate" and "make default" are one thing: `sfctl engine default <tag>`, `POST /api/engine/activate`
+or `POST /api/engines/{tag}/default`. All three pin the tag in the configuration too, and list the models
+whose saved flags the new build does not know. The engine that was the default before is remembered:
+`sfctl engine rollback` goes back to it.
+
+### Adding an engine that is not an official release
+
+```
+sfctl engine add --name k2-fork --github someone/llama.cpp --release v1.2 [--asset win-cuda-x64.zip]
+sfctl engine add --name k2-fork --url https://example.org/build.zip --sha256 <64 hex digits>
+sfctl engine add --name mine --version 2 --path D:\llama.cpp\build\bin\Release
+```
+
+The build gets the id `<name>-<version>` and a folder of its own. Before it is moved into place it is run
+with `--version` and `--help`: it must start on this machine and have every option StudioForge passes on
+each load. If anything is wrong, nothing is left behind. It never becomes the default and changes no model
+by itself (except that a model the default cannot load may now find an engine that can).
+
+- From GitHub, the archive is checked against the digest GitHub publishes, or against the `--sha256` you give.
+- From a URL, `https` and the sha256 are required.
+- From this machine, the folder is **copied**. Rebuild as often as you like, then add the result under a new
+  `--version`.
+
+**An engine is a program this server runs**, with the server's rights. So by default only an admin on the
+server's own machine can add one (`engine.custom_engines: local`). `admin` allows any admin key, also over the
+network; `off` allows nobody. This setting and `engine.repo` cannot be changed over the network. Official
+releases install from anywhere, as before. Take custom engines only from people you trust: a checksum says
+that the file is the one you meant, not that it is harmless.
+
+### Checking, removing, rolling back
+
+`sfctl engine check <tag>` compares every file with what was installed, runs the program, reads its options
+and lists the GPUs it sees; `--load-test` also loads a small model. A build that fails is never chosen
+automatically. Builds installed before this existed have no per-file checksums and say so.
+
+`sfctl engine remove <tag>` deletes a build and frees its disk space (several hundred MB each). It refuses
+while the build is the default, or a loaded model, a pin or a rule uses it, and says which.
+
+To clear out old builds in one go, `POST /api/engines/prune` lists the official ones that would go
+(`dry_run` is on unless you send `false`). It keeps the newest `engine.keep_versions` (or `keep`), the
+default, the previous default, every custom build and everything in use. Nothing is pruned on its own.
+
+What is stored: `engines/<tag>/about.json` (name, source, checksums, notes, last check),
+`engines/rules.json` (your rules), `previous` in `engines/active.json`. An older StudioForge ignores all
+three, so going back to one is safe: its models use their pin or the default.
+
+### Engines that are not llama.cpp
+
+Not supported in this list. StudioForge launches `llama-server` with `llama-server`'s options, and the
+planner, the memory accounting and the GPU-only policy depend on them. A wrapper that is named
+`llama-server`, accepts those options and serves the same API works as a custom engine.
 
 ## Hardware detection
 

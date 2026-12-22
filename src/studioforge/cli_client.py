@@ -120,13 +120,16 @@ class LocalClient:
         return token or None
 
     def _mint_key(self) -> str:
+        from studioforge.auditlog import AuditLog
         from studioforge.core.accounts import AccountStore
         from studioforge.db import Database
 
         db = Database(self.config.db_path)
         try:
             db.migrate_with_recovery()
-            return AccountStore(db, self.config.data_dir).local_cli_key()
+            store = AccountStore(db, self.config.data_dir)
+            store.audit = AuditLog(self.config.logs_dir)
+            return store.local_cli_key()
         finally:
             db.close()
 
@@ -156,6 +159,7 @@ class LocalClient:
         path: str,
         *,
         json: Any = None,
+        content: bytes | None = None,
         params: dict[str, Any] | None = None,
         raw: bool = False,
     ) -> Any:
@@ -163,6 +167,9 @@ class LocalClient:
         kwargs: dict[str, Any] = {}
         if json is not None:
             kwargs["json"] = json
+        if content is not None:
+            kwargs["content"] = content
+            kwargs["headers"] = {"Content-Type": "application/zip"}
         if params:
             kwargs["params"] = {k: v for k, v in params.items() if v is not None}
         response = self._send(method, path, **kwargs)

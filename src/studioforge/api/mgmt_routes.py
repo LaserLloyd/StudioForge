@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import os
 import re
 import time
 from typing import Any
@@ -31,7 +32,13 @@ from studioforge.api.auth import (
 )
 from studioforge.api.holder import caller_of
 from studioforge.build import build_id
-from studioforge.config import RESTART_REQUIRED_KEYS, apply_live, apply_overrides
+from studioforge.config import (
+    RESTART_REQUIRED_KEYS,
+    apply_live,
+    apply_overrides,
+    restart_required_for,
+    saved_dump,
+)
 from studioforge.core import parallel_bench
 from studioforge.core.attribution import attributed_source, client_of
 from studioforge.core.attribution import client_label as clean_client_label
@@ -54,6 +61,7 @@ from studioforge.core.leases import (
     lease_view,
 )
 from studioforge.core.manager import validate_load_args
+from studioforge.core.model_files import forget_files
 from studioforge.core.model_gate import (
     GateRequirement,
     gate_answer,
@@ -240,7 +248,8 @@ async def health(request: Request) -> dict[str, Any]:
         "version": __version__,
         "build": build_id(),
         "uptime_s": round(time.time() - state.started_at, 1),
-        "loaded_models": [i.model_id for i in state.supervisor.list()],
+        # Not a model that crashed for good: it is listed as failed, not served (D99).
+        "loaded_models": [i.model_id for i in state.supervisor.list() if i.state != "failed"],
         "busy": state.manager.busy_snapshot(),
         "draining": state.manager.draining,
         # Monitored runs whose last check raised an issue (D95); in memory only.
@@ -1075,6 +1084,9 @@ async def list_models(
         False,
         description="Also list the instances leases created (<model>:<n>, <model>@<tag>; D91).",
     ),
+    tag: list[str] | None = Query(
+        None, description="Only models with this tag; repeat it, or use commas, for several."
+    ),
 ) -> dict[str, Any]:
     """The whole library, each row's saved record plus what it is doing now.
 
@@ -1112,11 +1124,17 @@ async def list_models(
     and the bytes llama.cpp keeps in host memory (the per-layer n-gram /
     token-embedding lookup table, D73), from the GGUF tensor table. They sum to
     ``size_bytes``; ``mmproj_bytes`` and the KV cache are separate.
+
+    ``tags`` / ``note`` (D100): the owner's own, from ``/api/models/{id}/notes``;
+    ``?tag=`` keeps the rows that have every tag named.
     """
     state = _state(request)
     from studioforge.api.app import wait_for_boot
     from studioforge.core.downloader import completed_download_index, file_integrity
+    from studioforge.core.model_notes import ModelNote, ModelNotes, has_tags, parse_tag_filter
     from studioforge.core.planner import resident_weight_bytes
+
+    wanted_tags = parse_tag_filter(tag)
 
     await wait_for_boot(state, timeout_s=60.0, scan_only=True)  # D33: not an empty list mid-boot
     loaded = {i.model_id: i for i in state.supervisor.list()}
@@ -1134,6 +1152,14 @@ async def list_models(
             integrity_index = await asyncio.to_thread(completed_download_index, db)
         except Exception as exc:  # noqa: BLE001 - a listing never fails on integrity
             log.debug("models.integrity_unavailable", error=str(exc))
+    notes: dict[str, ModelNote] = {}
+    if db is not None:
+        try:
+            notes = await asyncio.to_thread(ModelNotes(db).all)
+        except Exception as exc:  # noqa: BLE001 - nor on a note
+            log.warning("models.notes_unavailable", error=str(exc))
+    if wanted_tags:
+        records = [r for r in records if has_tags(notes.get(r.id), wanted_tags)]
     models = []
     for record in records:
         # Preset-only virtual models serve from their base's instance; report
@@ -1168,6 +1194,9 @@ async def list_models(
                     else None
                 ),
                 "file_integrity": file_integrity(record, integrity_index),
+                # D100: the owner's own words, not the model gate's derived tags.
+                "tags": list(notes[record.id].tags) if record.id in notes else [],
+                "note": notes[record.id].note if record.id in notes else "",
                 # D94: gpu_bytes / cpu_bytes -- size a placement from these,
                 # not size_bytes (host-resident lookup tables never reach a GPU).
                 **resident_weight_bytes(record),
@@ -2108,7 +2137,14 @@ async def _validated_settings_save(state: Any, record: Any, settings: Any) -> di
         )
 
     if settings.extra_flags.strip():
-        tag = settings.engine_tag or state.config.engine.pinned_tag
+        # The build that will read these flags: the pin, a rule, else the default.
+        choice = getattr(getattr(state, "manager", None), "engine_choice", None)
+        chosen = choice(record.model_copy(update={"settings": settings})) if choice else None
+        tag = (
+            settings.engine_tag
+            or (chosen.resolved if chosen is not None else None)
+            or state.config.engine.pinned_tag
+        )
         errors = await state.engine_manager.validate_extra_flags(
             tag,
             settings.extra_flags,
@@ -2205,7 +2241,19 @@ def _instance_holding(state: Any, model_id: str) -> str | None:
         # id: deleting the base would pull the file out from under it (A-5).
         if candidate.is_virtual and str(candidate.base_model_id) == str(model_id):
             return str(instance.model_id)
+        # A child running speculative decoding has its draft model's GGUF open.
+        if _drafts_with(state, candidate, model_id):
+            return str(instance.model_id)
     return None
+
+
+def _drafts_with(state: Any, record: Any, model_id: str) -> bool:
+    """Whether ``record``'s saved settings name ``model_id`` (id or alias) as its draft."""
+    draft = getattr(getattr(record, "settings", None), "draft_model_id", None)
+    if not draft:
+        return False
+    resolved = state.registry.resolve(str(draft))
+    return str(resolved.id if resolved is not None else draft) == str(model_id)
 
 
 def _model_loaded_error(model_id: str, holder: str, action: str) -> BadRequestError:
@@ -2255,6 +2303,9 @@ async def delete_model(
     request: Request,
     delete_files: bool = Query(False),
     confirm: bool = Query(False),
+    force: bool = Query(
+        False, description="Delete the files even though another model names this one as its draft"
+    ),
 ) -> dict[str, Any]:
     state = _state(request)
     record = state.registry.resolve(model_id)
@@ -2271,7 +2322,7 @@ async def delete_model(
     holder = _instance_holding(state, record.id)
     if holder is not None:
         raise _model_loaded_error(record.id, holder, "deleting")
-    body = delete_model_everywhere(state, record, delete_files=delete_files)
+    body = delete_model_everywhere(state, record, delete_files=delete_files, force=force)
     if body["failed"]:
         raise BadRequestError(
             f"model '{record.id}' was removed from the registry but "
@@ -2344,13 +2395,40 @@ def refuse_delete_while_downloading(state: Any, record: Any) -> None:
         )
 
 
-def delete_model_everywhere(state: Any, record: Any, *, delete_files: bool) -> dict[str, Any]:
+def refuse_delete_of_a_draft(state: Any, record: Any) -> None:
+    """409 ``model_in_use`` when other models' saved settings draft with this one (D100).
+
+    Their next load would fail on a file that is gone, and nothing would connect
+    that failure to this delete.
+    """
+    users = sorted(
+        str(other.id)
+        for other in state.registry.all()
+        if other.id != record.id and _drafts_with(state, other, record.id)
+    )
+    if users:
+        raise BadRequestError(
+            f"model '{record.id}' is the draft model of {', '.join(users)}; clear "
+            "'draft_model_id' there first, or repeat the delete with force=true",
+            code="model_in_use",
+            param="model",
+            status_code=409,
+            details={"model_id": record.id, "draft_for": users},
+        )
+
+
+def delete_model_everywhere(
+    state: Any, record: Any, *, delete_files: bool, force: bool = False
+) -> dict[str, Any]:
     """Registry entry, files, download debris and download rows, reported honestly.
 
     Shared by ``DELETE /api/models/{id}``, the MCP ``delete_model`` tool and the
     panel's Models tab, so every one of them refuses alike before anything is
     touched: 409 ``model_leased`` (:func:`refuse_delete_while_leased`) and, when
-    files are to go, 409 ``download_active`` (:func:`refuse_delete_while_downloading`).
+    files are to go, 409 ``download_active`` (:func:`refuse_delete_while_downloading`)
+    and, unless ``force``, 409 ``model_in_use`` (:func:`refuse_delete_of_a_draft`).
+    Virtual copies built on the model go with it and no rescan brings them back:
+    ``virtual_models_removed`` names them.
     The "is it loaded" check stays with each caller, which words it its own way.
     ``removed`` keeps its old meaning for a dry run (the model's files, which a
     rescan will find again) and lists only what is really gone when files were
@@ -2359,6 +2437,16 @@ def delete_model_everywhere(state: Any, record: Any, *, delete_files: bool) -> d
     refuse_delete_while_leased(state, record)
     if delete_files:
         refuse_delete_while_downloading(state, record)
+        if not force and not getattr(record, "is_virtual", False):
+            refuse_delete_of_a_draft(state, record)
+    copies = [
+        str(other.id)
+        for other in state.registry.all()
+        if getattr(other, "is_virtual", False) and other.base_model_id == record.id
+    ]
+    jobs = getattr(state, "verify_jobs", None)
+    if delete_files and jobs is not None:
+        jobs.release(record.all_files)  # our own hashing must not hold the file open
     downloader = getattr(state, "downloader", None)
     keep = downloader.owns_part if delete_files and downloader is not None else None
     outcome = state.registry.delete_model_detailed(record.id, delete_files=delete_files, keep=keep)
@@ -2366,6 +2454,9 @@ def delete_model_everywhere(state: Any, record: Any, *, delete_files: bool) -> d
     if delete_files and downloader is not None and outcome.targets:
         gone = [p for p in outcome.targets if p in set(outcome.removed)]
         forgotten = downloader.forget_finished_rows(gone)
+        forget_files(
+            downloader.db, [*gone, *(p for p in record.all_files if not os.path.lexists(p))]
+        )
     removed = outcome.removed if delete_files else outcome.targets
     return {
         "model_id": record.id,
@@ -2373,6 +2464,9 @@ def delete_model_everywhere(state: Any, record: Any, *, delete_files: bool) -> d
         "removed": [str(p) for p in removed],
         "failed": [{"path": str(path), "reason": reason} for path, reason in outcome.failed],
         "download_rows_removed": forgotten,
+        # Only when there were any: the answer to an ordinary delete is relied on
+        # byte for byte (tests/unit/test_upgrade_from_2_4_0.py).
+        **({"virtual_models_removed": copies} if copies else {}),
     }
 
 
@@ -2396,16 +2490,47 @@ async def scan_adapters(request: Request) -> dict[str, Any]:
     return {"adapters": [a.model_dump(mode="json") for a in found], "count": len(found)}
 
 
+def refuse_delete_of_a_used_adapter(state: Any, adapter_id: str, *, force: bool) -> None:
+    """409 ``adapter_in_use``; see :func:`delete_adapter`."""
+    users = [
+        str(record.id)
+        for record in state.registry.all(include_ephemeral=True)
+        if any(a.adapter_id == adapter_id for a in record.settings.adapters)
+    ]
+    loaded = [model_id for model_id in users if state.supervisor.get(model_id) is not None]
+    if loaded:
+        why = f"applied to the loaded {', '.join(loaded)}; unload it first"
+    elif users and not force:
+        why = f"attached to {', '.join(users)}; detach it there first, or repeat with force=true"
+    else:
+        return
+    raise BadRequestError(
+        f"adapter '{adapter_id}' is {why}",
+        code="adapter_in_use",
+        param="adapter_id",
+        status_code=409,
+        details={"adapter_id": adapter_id, "used_by": users, "loaded": loaded},
+    )
+
+
 @router.delete("/adapters/{adapter_id:path}")
 async def delete_adapter(
     adapter_id: str,
     request: Request,
     delete_file: bool = Query(False),
     confirm: bool = Query(False),
+    force: bool = Query(False, description="Delete it even though saved settings attach it"),
 ) -> dict[str, Any]:
+    """Forget a LoRA adapter, and with ``delete_file`` its GGUF too.
+
+    409 ``adapter_in_use`` (D100) while a loaded model has it applied and,
+    unless ``force=true``, while any model's saved settings attach it: that
+    model would refuse to load afterwards.
+    """
     state = _state(request)
     if delete_file and not confirm:
         raise BadRequestError("deleting files requires confirm=true", param="confirm")
+    refuse_delete_of_a_used_adapter(state, adapter_id, force=force)
     state.registry.delete_adapter(adapter_id, delete_file=delete_file)
     return {"adapter_id": adapter_id, "deleted": True}
 
@@ -2631,7 +2756,10 @@ async def _flag_revalidation_sweep(state: Any, tag: str) -> list[dict[str, Any]]
     never blocks the switch: a stale flag is a warning, which is precisely why
     it has to be a loud one.
     """
-    return list(await state.engine_manager.revalidate_extra_flags(tag, state.registry.all()))
+    # A model that runs on another build (a pin, a rule: D98) is not affected.
+    choice = getattr(getattr(state, "manager", None), "engine_choice", None)
+    records = [r for r in state.registry.all() if choice is None or choice(r).tag in (None, tag)]
+    return list(await state.engine_manager.revalidate_extra_flags(tag, records))
 
 
 @router.get("/engine")
@@ -2870,6 +2998,7 @@ async def set_config(request: Request, updates: dict[str, Any] = Body(...)) -> d
     # machine holding an admin credential; every other surface refuses it.
     from studioforge.api.auth import is_local_admin_caller
 
+    previous = saved_dump(state.config)
     updated = apply_overrides(
         state.config,
         updates,
@@ -2878,7 +3007,10 @@ async def set_config(request: Request, updates: dict[str, Any] = Body(...)) -> d
     )
     updated.save()
     changed = sorted(updates)
-    needs_restart = [k for k in changed if k in RESTART_REQUIRED_KEYS]
+    needs_restart = sorted(
+        {k for k in changed if k in RESTART_REQUIRED_KEYS}
+        | set(restart_required_for(previous, updated.to_yaml_dict()))
+    )
 
     # Apply live where it is safe to do so: the running config object is shared
     # by reference with every component, so mutating the sub-models in place is
@@ -2973,20 +3105,35 @@ async def get_model_log(
     are reduced to basenames for a caller who is not an admin. The route stays
     open because "why did my load fail" is a question any client on an open
     install is entitled to ask -- it is the *layout* that was never theirs.
+
+    ``last_failure`` (D99, ``null`` when there was none since the server
+    started) is the answer in one piece: ``summary`` (what happened, the usual
+    cause, what to do next), ``exit_code`` / ``exit_reason``, the ``output``
+    lines that carry the reason, ``retried``, and ``recovered_at`` once a later
+    launch worked. Its paths follow the same rule.
     """
     state = _state(request)
     record = state.registry.resolve(model_id)
     resolved = record.id if record else model_id
-    # tail_log reads the whole log file (it can be tens of MB after a long
-    # session); keep that off the event loop.
+    # File I/O: keep it off the event loop.
     lines = await asyncio.to_thread(state.supervisor.tail_log, resolved, n)
     path = str(state.supervisor.log_path(resolved) or "")
+    finder = getattr(state.supervisor, "last_failure", None)
+    failure = finder(resolved) if finder is not None else None
+    last_failure = failure.to_dict() if failure is not None else None
     if is_admin_caller(request, state.config):
-        return {"model_id": resolved, "path": path, "lines": lines, "redacted": False}
+        return {
+            "model_id": resolved,
+            "path": path,
+            "lines": lines,
+            "last_failure": last_failure,
+            "redacted": False,
+        }
     return {
         "model_id": resolved,
         "path": _redact_paths(path),
         "lines": [_redact_paths(line) for line in lines],
+        "last_failure": _redact_log_entry(last_failure),
         "redacted": True,
     }
 

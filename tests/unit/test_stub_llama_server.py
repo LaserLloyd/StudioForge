@@ -79,7 +79,7 @@ def sse_events(response: httpx.Response) -> list[str]:
 
 
 def test_health_is_503_for_the_load_window_then_ok(serve: Serve) -> None:
-    client = serve("--stub-load-ms", "600")
+    client = serve("--stub-load-ms", "3000")  # longer than a busy machine takes to ask
     first = client.get("/health")
     assert first.status_code == 503
     assert first.json()["error"]["message"] == "Loading model"

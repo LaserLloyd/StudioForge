@@ -41,11 +41,13 @@ from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 from pydantic import BaseModel, ConfigDict
 
-from studioforge.api.auth import require_admin_action
+from studioforge.api.auth import is_admin_caller, require_admin_action
 from studioforge.api.identity import autoload_requested, enforce_autoload, note_serving
 from studioforge.api.openai_routes import (
+    CRASH_RETRY_AFTER_S,
     SSE_HEADERS,
     _exc_text,
+    _interruption,
     _json_body,
     _note_client,
     _require_model,
@@ -57,6 +59,7 @@ from studioforge.api.openai_routes import (
     architecture_modalities,
 )
 from studioforge.core.attribution import attributed_source, client_of
+from studioforge.core.usage import begin_upstream, note_failure
 from studioforge.errors import BadRequestError, ModelNotFoundError, UpstreamError
 from studioforge.logging import get_logger
 from studioforge.types import ModelRecord
@@ -204,7 +207,9 @@ def _passthrough(response: httpx.Response) -> Response:
     )
 
 
-def _upstream_failure(state: Any, serving: ModelRecord, exc: httpx.HTTPError) -> UpstreamError:
+async def _upstream_failure(
+    state: Any, serving: ModelRecord, exc: httpx.HTTPError
+) -> UpstreamError:
     if isinstance(exc, httpx.ReadTimeout):
         return UpstreamError(
             f"llama-server for '{serving.id}' did not answer within "
@@ -213,9 +218,11 @@ def _upstream_failure(state: Any, serving: ModelRecord, exc: httpx.HTTPError) ->
             code="upstream_timeout",
             status_code=504,
         )
+    gone = await _interruption(state, serving.id)
     return UpstreamError(
         f"llama-server for '{serving.id}' failed: {_exc_text(exc)}. "
-        f"{_stderr_hint(state, serving.id)}"
+        f"{gone or ''}{_stderr_hint(state, serving.id)}",
+        details={"retry_after_s": CRASH_RETRY_AFTER_S} if gone else None,
     )
 
 
@@ -245,6 +252,7 @@ async def _forward_post(
     if payload.get("stream"):
         return await _forward_stream(state, serving, url, payload, client=client)
     request_id = state.supervisor.mark_request_start(serving.id, client=client)
+    usage_call = begin_upstream(serving.id)
     try:
         try:
             response = await state.client.post(
@@ -253,9 +261,11 @@ async def _forward_post(
                 timeout=httpx.Timeout(state.config.server.request_timeout_s, connect=10.0),
             )
         except httpx.HTTPError as exc:
-            raise _upstream_failure(state, serving, exc) from exc
+            raise await _upstream_failure(state, serving, exc) from exc
     finally:
         state.supervisor.mark_request_end(serving.id, request_id=request_id)
+    if usage_call is not None and response.status_code < 400:
+        usage_call.reply_bytes(response.content)
     return _passthrough(response)
 
 
@@ -279,7 +289,7 @@ async def _forward_stream(
     try:
         upstream = await manager.__aenter__()
     except httpx.HTTPError as exc:
-        raise _upstream_failure(state, serving, exc) from exc
+        raise await _upstream_failure(state, serving, exc) from exc
     content_type = upstream.headers.get("content-type") or "text/event-stream"
     if upstream.status_code >= 400:
         try:
@@ -295,11 +305,15 @@ async def _forward_stream(
 
     async def relay() -> Any:
         request_id = state.supervisor.mark_request_start(serving.id, client=client)
+        usage_call = begin_upstream(serving.id)
         try:
             async for chunk in upstream.aiter_raw():
                 if chunk:
+                    if usage_call is not None:
+                        usage_call.chunk(chunk)
                     yield chunk
         except httpx.HTTPError as exc:
+            note_failure()
             # Nothing can be added to a stream that has started; the truncated
             # body is the signal, the log has the reason.
             log.warning("native stream failed", model_id=serving.id, error=_exc_text(exc))
@@ -405,7 +419,7 @@ async def _proxy_get(
             timeout=httpx.Timeout(min(60.0, state.config.server.request_timeout_s), connect=10.0),
         )
     except httpx.HTTPError as exc:
-        raise _upstream_failure(state, serving, exc) from exc
+        raise await _upstream_failure(state, serving, exc) from exc
     return response, record, serving
 
 
@@ -482,11 +496,34 @@ async def native_props_post(request: Request) -> Response:
     )
 
 
+#: The fields of a ``/slots`` row that carry what was said rather than how it runs.
+_SLOT_TEXT = frozenset({"prompt", "generated"})
+
+
 @router.get("/slots")
 async def native_slots(request: Request) -> Response:
-    """llama-server ``GET /slots`` for the selected model, the child's answer unchanged."""
+    """llama-server ``GET /slots`` for the selected model, the child's answer unchanged.
+
+    Except that a caller who is not an admin never gets the text: an engine started with
+    ``LLAMA_SERVER_SLOTS_DEBUG`` puts each slot's prompt and output in its row, and a
+    ``read`` key is for looking at the server, not at what its other clients say (D101).
+    """
     response, _record, _serving = await _proxy_get(request, "/slots")
-    return _passthrough(response)
+    if is_admin_caller(request, _state(request).config):
+        return _passthrough(response)
+    try:
+        rows = response.json()
+    except ValueError:
+        return _passthrough(response)
+    if not isinstance(rows, list) or not any(
+        isinstance(row, dict) and _SLOT_TEXT & row.keys() for row in rows
+    ):
+        return _passthrough(response)
+    clean = [
+        {k: v for k, v in row.items() if k not in _SLOT_TEXT} if isinstance(row, dict) else row
+        for row in rows
+    ]
+    return JSONResponse(clean, status_code=response.status_code)
 
 
 # ---------------------------------------------------------------------------

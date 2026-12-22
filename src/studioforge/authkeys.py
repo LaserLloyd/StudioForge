@@ -39,22 +39,34 @@ from typing import Any, Literal
 from studioforge.secure_files import write_private
 
 __all__ = [
+    "LEGACY_KEY_NAME",
+    "LOCAL_CLI_KEY_NAME",
     "OWNER_EVER_FILE",
+    "RESERVED_KEY_NAMES",
     "SCOPES",
+    "SCOPE_ADDS",
     "SCOPE_LETTER",
     "KeyRecord",
     "Principal",
     "SnapshotVerifier",
+    "abilities",
     "cross_site_origin",
     "generate_token",
     "hash_token",
     "host_names_this_server",
+    "is_issued_token",
     "is_loopback_host",
+    "iso_time",
+    "key_warnings",
+    "lapse_notice",
     "looks_like_key",
     "origin_allowed",
     "origin_key",
+    "passes_lockout",
+    "renewal_days",
     "owner_marker_exists",
     "scope_at_least",
+    "scopes_of",
     "snapshot_path",
     "write_snapshot",
 ]
@@ -113,6 +125,63 @@ def looks_like_key(value: str | None) -> bool:
         bool(value)
         and str(value).startswith(KEY_PREFIX)
         and str(value)[3:5] in {f"{letter}-" for letter in SCOPE_LETTER.values()}
+    )
+
+
+#: What a scope adds to the one before it, in the words shown to people: the panel,
+#: ``GET /api/whoami`` and ``sfctl keys test`` all say the same.
+SCOPE_ADDS: dict[str, tuple[str, ...]] = {
+    "read": ("see the server's status, models, settings (without secrets) and logs",),
+    "inference": (
+        "chat with models and use embeddings",
+        "load, test and unload models",
+        "reserve GPUs for itself and release them",
+    ),
+    "models": ("download models and cancel downloads",),
+    "admin": (
+        "change settings and install updates and engines",
+        "delete models",
+        "create, change and revoke keys and accounts, and read the audit log",
+    ),
+}
+
+
+def scopes_of(scope: str) -> list[str]:
+    """Every scope ``scope`` includes, weakest first; ``[]`` for an unknown one."""
+    return list(SCOPES[: SCOPES.index(scope) + 1]) if scope in SCOPES else []
+
+
+def abilities(scope: str) -> dict[str, bool]:
+    """What ``scope`` may do, as switches a program can test.
+
+    ``read_state``, ``take_leases`` and ``change_policy`` are the broker contract's names
+    (``docs/contracts/broker/schemas/whoami.schema.json``) for the same three things.
+    """
+    use = scope_at_least(scope, "inference")
+    admin = scope_at_least(scope, "admin")
+    return {
+        "read_state": scope_at_least(scope, "read"),
+        "run_models": use,
+        "load_models": use,
+        "take_leases": use,
+        "download_models": scope_at_least(scope, "models"),
+        "delete_models": admin,
+        "change_settings": admin,
+        "manage_keys": admin,
+        "change_policy": admin,
+    }
+
+
+def is_issued_token(value: str | None) -> bool:
+    """Whether ``value`` has the exact shape :func:`generate_token` gives: 43 random
+    base62 characters. Such a key cannot be guessed, which is what lets a valid one past
+    a lockout (D101); a hand-written ``server.api_key`` that merely starts alike has not
+    this shape or is caught by its reserved name (:func:`passes_lockout`)."""
+    text = str(value or "")
+    return (
+        looks_like_key(text)
+        and len(text) == len(KEY_PREFIX) + 2 + _TOKEN_LENGTH
+        and all(ch in _BASE62 for ch in text[len(KEY_PREFIX) + 2 :])
     )
 
 
@@ -297,10 +366,33 @@ class KeyRecord:
     last_used_at: float | None = None
     rate_limit_rpm: int | None = None
     revoked_at: float | None = None
+    #: The secret before the last rotation, still accepted until ``prev_expires_at`` (D101).
+    prev_hash: str | None = None
+    prev_prefix: str | None = None
+    prev_expires_at: float | None = None
+    prev_last_used_at: float | None = None
+    rotated_at: float | None = None
+    #: The address of the last recorded use (written with ``last_used_at``).
+    last_used_from: str | None = None
+    #: How long the key was made for; a renewal without a length uses it (D101).
+    lifetime_s: float | None = None
+    #: Where its owner is told that it is about to lapse, and what was sent so far.
+    notice_url: str | None = None
+    notice_state: str | None = None
 
     @property
     def revoked(self) -> bool:
         return self.revoked_at is not None
+
+    def previous_active(self, now: float | None = None) -> bool:
+        """Whether the secret from before the last rotation still authenticates."""
+        moment = now if now is not None else time.time()
+        return (
+            self.prev_hash is not None
+            and self.prev_expires_at is not None
+            and moment < self.prev_expires_at
+            and self.active(moment)
+        )
 
     def expired(self, now: float | None = None) -> bool:
         return self.expires_at is not None and (now if now is not None else time.time()) >= (
@@ -323,7 +415,144 @@ class KeyRecord:
             "rate_limit_rpm": self.rate_limit_rpm,
             "revoked": self.revoked,
             "expired": self.expired(),
+            "rotated_at": self.rotated_at,
+            "last_used_from": self.last_used_from,
+            "renewal_days": renewal_days(self),
+            "notice_url": self.notice_url,
+            # Null unless an old secret still works; the other two describe that secret.
+            "previous_valid_until": self.prev_expires_at if self.previous_active() else None,
+            "previous_prefix": self.prev_prefix if self.previous_active() else None,
+            "previous_last_used_at": self.prev_last_used_at if self.previous_active() else None,
+            "warnings": key_warnings(self),
         }
+
+
+#: The length of a renewal for a key that was made without an expiry.
+DEFAULT_RENEWAL_DAYS = 30.0
+
+
+def renewal_days(record: KeyRecord) -> float:
+    """How long a renewal lasts when nobody says: as long as the key was made for."""
+    if record.lifetime_s and record.lifetime_s > 0:
+        return round(record.lifetime_s / 86400, 4)
+    return DEFAULT_RENEWAL_DAYS
+
+
+def iso_time(when: float | None) -> str:
+    """``2026-12-23T01:00Z`` for an audit line, ``never`` for no expiry."""
+    return "never" if when is None else time.strftime("%Y-%m-%dT%H:%MZ", time.gmtime(when))
+
+
+#: A key is reported as lapsing this long before it does.
+EXPIRY_WARNING_DAYS = 14.0
+#: A key not used for this long is reported as unused.
+UNUSED_AFTER_DAYS = 90.0
+
+#: Names the server gives keys it manages itself. ``legacy`` mirrors
+#: ``server.api_key``; ``local-cli`` is this machine's own admin key
+#: (``<data-dir>/cli.key``), re-created whenever it is missing.
+LEGACY_KEY_NAME = "legacy"
+LOCAL_CLI_KEY_NAME = "local-cli"
+RESERVED_KEY_NAMES = frozenset({LEGACY_KEY_NAME, LOCAL_CLI_KEY_NAME})
+
+
+def _in_days(seconds: float) -> str:
+    """``5 hours`` / ``1 day`` / ``12 days`` for a positive span, rounded down."""
+    hours = int(seconds // 3600)
+    if hours < 1:
+        return "less than an hour"
+    if hours < 48:
+        return f"{hours} hour{'' if hours == 1 else 's'}"
+    return f"{hours // 24} days"
+
+
+def passes_lockout(token: str | None, principal: Principal | None) -> bool:
+    """Whether a credential that proved to be ``principal`` is let in while its address
+    is locked out (D101).
+
+    Only a scoped key this server generated. The lockout exists because an eight-digit
+    PIN, a password or a hand-picked ``server.api_key`` can be guessed; those stay
+    refused, right or wrong, until the wait ends. One program with a stale key must not
+    shut out every other program of its machine, whose keys nobody is guessing. The
+    caller must not clear the address's record for such a request: the guesses it
+    counts are somebody else's.
+    """
+    return (
+        principal is not None
+        and principal.kind == "key"
+        and principal.name != LEGACY_KEY_NAME
+        and is_issued_token(token)
+    )
+
+
+def lapse_notice(principal: Principal, now: float | None = None) -> str | None:
+    """What to tell a client whose own secret is about to stop working, else ``None``."""
+    if principal.valid_until is None:
+        return None
+    left = principal.valid_until - (now if now is not None else time.time())
+    if left <= 0 or (left > EXPIRY_WARNING_DAYS * 86400 and not principal.previous_secret):
+        return None
+    if principal.previous_secret:
+        return f"this key has a new secret; the one you sent stops working in {_in_days(left)}"
+    return f"this key expires in {_in_days(left)}"
+
+
+def key_warnings(record: KeyRecord, now: float | None = None) -> list[dict[str, str]]:
+    """What the owner of ``record`` should look at: ``[{kind, message}]``, worst first.
+
+    The one rule behind the keys list, the panel, the doctor and the start-up log,
+    so they cannot disagree. ``expired`` and ``expires_soon`` are about clients that
+    stopped or will stop; ``previous_in_use`` is a client still on the old secret of
+    a rotated key; ``unused`` and ``admin_never_expires`` are keys to revoke or
+    limit. A revoked key has nothing left to warn about, and the two keys the server
+    manages itself (:data:`RESERVED_KEY_NAMES`) are not the owner's to tidy.
+    """
+    moment = now if now is not None else time.time()
+    if record.revoked or record.name in RESERVED_KEY_NAMES:
+        return []
+    found: list[tuple[str, str]] = []
+    if record.expired(moment):
+        return [
+            {
+                "kind": "expired",
+                "message": "It has expired: clients that use it are refused. Renew or revoke it.",
+            }
+        ]
+    if record.expires_at is not None:
+        left = record.expires_at - moment
+        if left <= EXPIRY_WARNING_DAYS * 86400:
+            found.append(
+                (
+                    "expires_soon",
+                    f"It expires in {_in_days(left)}. Renew it, or give its client a new key.",
+                )
+            )
+    if (
+        record.previous_active(moment)
+        and record.prev_last_used_at is not None
+        and record.prev_expires_at is not None
+    ):
+        found.append(
+            (
+                "previous_in_use",
+                "A client still uses the old secret, which stops working in "
+                f"{_in_days(record.prev_expires_at - moment)}. Give that client the new one.",
+            )
+        )
+    last_seen = record.last_used_at if record.last_used_at is not None else record.created_at
+    if moment - last_seen >= UNUSED_AFTER_DAYS * 86400:
+        since = "It has never been used" if record.last_used_at is None else "It has not been used"
+        found.append(
+            ("unused", f"{since} in {_in_days(moment - last_seen)}. Revoke it if nothing needs it.")
+        )
+    if record.scope == "admin" and record.expires_at is None:
+        found.append(
+            (
+                "admin_never_expires",
+                "It is an admin key with no expiry. Set one, or use a smaller scope.",
+            )
+        )
+    return [{"kind": kind, "message": message} for kind, message in found]
 
 
 @dataclass(frozen=True)
@@ -340,6 +569,13 @@ class Principal:
     id: str
     name: str
     scope: str
+    #: When the presented secret stops working: the key's expiry, or the end of the
+    #: overlap for the old secret of a rotated key. ``None``: no end.
+    valid_until: float | None = None
+    #: The old secret of a rotated key was presented (D101).
+    previous_secret: bool = False
+    #: When the key was last used before this request (written at most twice a minute).
+    last_used_at: float | None = None
 
     @property
     def actor(self) -> str:
@@ -377,21 +613,28 @@ def write_snapshot(
     on the watchdog too.
     """
     now = time.time()
+
+    def row(r: KeyRecord, key_hash: str, expires_at: float | None) -> dict[str, Any]:
+        return {
+            "id": r.id,
+            "name": r.name,
+            "scope": r.scope,
+            "hash": key_hash,
+            "expires_at": expires_at,
+        }
+
+    rows = [row(r, r.key_hash, r.expires_at) for r in records if r.active(now)]
+    # The old secret of a rotated key is one more row that expires on its own, so a
+    # watchdog from before D101 honours the overlap without knowing about it.
+    for r in records:
+        if r.previous_active(now) and r.prev_hash and r.prev_expires_at is not None:
+            ends = min(r.prev_expires_at, r.expires_at or r.prev_expires_at)
+            rows.append(row(r, r.prev_hash, ends))
     payload = {
         "version": 1,
         "written_at": now,
         "revoked_legacy": sorted(set(revoked_legacy or [])),
-        "keys": [
-            {
-                "id": r.id,
-                "name": r.name,
-                "scope": r.scope,
-                "hash": r.key_hash,
-                "expires_at": r.expires_at,
-            }
-            for r in records
-            if r.active(now)
-        ],
+        "keys": rows,
     }
     target = snapshot_path(data_dir)
     # Per-process temp name: the CLI and the server may write the snapshot at once.
@@ -418,19 +661,23 @@ class SnapshotVerifier:
     def __init__(self, data_dir: Path | Any) -> None:
         self._path = snapshot_path(Path(data_dir))
         self._lock = threading.Lock()
-        self._mtime: float | None = None
+        #: What the file looked like when it was read: time, size and file id. The time
+        #: alone missed a revocation written within one tick of the write before it, on a
+        #: drive with coarse timestamps, and the revoked key went on working (D101).
+        self._seen: tuple[int, int, int] | None = None
         self._by_hash: dict[str, dict[str, Any]] = {}
         self._revoked_legacy: frozenset[str] = frozenset()
 
     def _refresh(self) -> None:
         try:
-            mtime = self._path.stat().st_mtime
+            stat = self._path.stat()
+            seen = (stat.st_mtime_ns, stat.st_size, stat.st_ino)
         except OSError:
-            self._mtime = None
+            self._seen = None
             self._by_hash = {}
             self._revoked_legacy = frozenset()
             return
-        if mtime == self._mtime:
+        if seen == self._seen:
             return
         try:
             data = json.loads(self._path.read_text(encoding="utf-8"))
@@ -438,11 +685,11 @@ class SnapshotVerifier:
             self._by_hash = {str(r["hash"]): r for r in rows if isinstance(r, dict) and "hash" in r}
             revoked = data.get("revoked_legacy") or []
             self._revoked_legacy = frozenset(str(h) for h in revoked if isinstance(h, str))
-            self._mtime = mtime
+            self._seen = seen
         except (OSError, ValueError, KeyError, TypeError, AttributeError):
             self._by_hash = {}
             self._revoked_legacy = frozenset()
-            self._mtime = None
+            self._seen = None
 
     def legacy_revoked(self, api_key: str | None) -> bool:
         """Whether the operator revoked the ``legacy`` mirror of this ``server.api_key``."""

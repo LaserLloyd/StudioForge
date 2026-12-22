@@ -20,6 +20,7 @@ Failures show in the row with the catalog's error code and the plain sentence it
 from __future__ import annotations
 
 import contextlib
+import inspect
 import time
 from collections.abc import Callable, Mapping
 from typing import Any
@@ -32,6 +33,7 @@ from studioforge.gui import state as st
 from studioforge.gui.tabs import (
     GuiContext,
     admin_control,
+    engines,
     notify_error,
     panel_guard,
     require_local_admin,
@@ -39,6 +41,7 @@ from studioforge.gui.tabs import (
     single_flight,
     viewer_may_change_box,
 )
+from studioforge.gui.tabs import model_files as upkeep
 from studioforge.gui.tabs import models as legacy
 from studioforge.logging import get_logger
 
@@ -220,6 +223,8 @@ class ModelsPage:
         self.view: dict[str, Any] = {
             "chip": nav.FILTER_ALL,
             "needle": "",
+            "tag": None,
+            "default_engine": None,
             "sort": sort_key,
             "desc": descending,
             "fits": {},
@@ -358,6 +363,10 @@ class ModelsPage:
         if manager is None:
             return
         try:
+            from studioforge.gui.tabs.dashboard import _active_engine_tag
+
+            # Read here, off the event loop, rather than once per row.
+            self.view["default_engine"] = await run_blocking(_active_engine_tag, self.ctx)
             payload = await run_blocking(manager.catalog, compact=True)
         except Exception as exc:  # noqa: BLE001 - the hint is a nicety
             log.debug("catalog unavailable for the fits-on column", error=str(exc))
@@ -405,6 +414,13 @@ class ModelsPage:
             ui.button("Rescan", icon="refresh", on_click=self._rescan).props(
                 "outline dense no-caps"
             ).tooltip("Look for new or removed model files")
+            ui.button(
+                "Disk use",
+                icon="storage",
+                on_click=lambda: upkeep.disk_dialog(self.ctx, self._open),
+            ).props("outline dense no-caps").tooltip(
+                "What each model takes up, and the space left on each drive"
+            )
 
     def _chips(self) -> None:
         ctx = self.ctx
@@ -426,6 +442,29 @@ class ModelsPage:
                     + ("unelevated color=primary" if active else "outline")
                     + f' aria-pressed="{"true" if active else "false"}"'
                 )
+            self._tag_filter(records)
+
+    def _tag_filter(self, records: list[Any]) -> None:
+        """A picker of the owner's tags; absent until a model has one."""
+        notes = upkeep.notes_by_id(self.ctx)
+        counts: dict[str, int] = {}
+        for record in records:
+            for tag in notes[record.id].tags if record.id in notes else ():
+                counts[tag] = counts.get(tag, 0) + 1
+        if self.view["tag"] not in counts:
+            self.view["tag"] = None  # its last model lost the tag
+        if not counts:
+            return
+        ui.select(
+            {"": "Any tag", **{tag: f"{tag} ({counts[tag]})" for tag in sorted(counts)}},
+            value=self.view["tag"] or "",
+            on_change=lambda e: self._set_tag(e.value),
+        ).props('dense outlined options-dense aria-label="Tag filter"').classes("w-40")
+
+    def _set_tag(self, tag: str | None) -> None:
+        self.view["tag"] = tag or None
+        if self.body is not None and self.view["chip"] != nav.FILTER_DOWNLOADS:
+            self.body.refresh()
 
     def _on_search(self, event: Any) -> None:
         self.view["needle"] = str(event.value or "")
@@ -464,8 +503,14 @@ class ModelsPage:
         leased = mv.leased_model_ids(_leases(ctx), instances.values())
         total = len(records)
         loaded_ids = {r.id for r in records if self._serving_id(r) in instances}
+        notes = upkeep.notes_by_id(ctx)
         rows = mv.filter_rows(
-            records, needle=self.view["needle"], chip=self.view["chip"], loaded_ids=loaded_ids
+            records,
+            needle=self.view["needle"],
+            chip=self.view["chip"],
+            loaded_ids=loaded_ids,
+            notes=notes,
+            tag=self.view["tag"],
         )
         rows = st.sort_models(rows, self.view["sort"], self.view["desc"], loaded_ids=loaded_ids)
         if not rows:
@@ -477,17 +522,19 @@ class ModelsPage:
         with ui.column().classes("w-full gap-0"):
             self._header()
             for record in rows:
-                self._row(record, instances, leased, arch.get(record.id))
+                self._row(record, instances, leased, arch.get(record.id), notes.get(record.id))
 
     def _empty(self, total: int) -> None:
         with ui.column().classes("w-full items-start gap-2 p-4"):
             if total:
                 loaded_only = self.view["chip"] == nav.FILTER_LOADED
                 needle = str(self.view["needle"] or "").strip()
-                if needle:
-                    text = f"No model matches '{needle}'" + (
-                        " among the loaded ones." if loaded_only else "."
-                    )
+                tag = self.view["tag"]
+                if needle or tag:
+                    text = f"No model matches '{needle}'" if needle else "No model"
+                    if tag:
+                        text += f" with the tag '{tag}'"
+                    text += " among the loaded ones." if loaded_only else "."
                 else:
                     text = "Nothing is loaded right now. Pick a model and load it from its details."
                 ui.label(text).classes("text-sm opacity-80")
@@ -543,6 +590,7 @@ class ModelsPage:
         instances: Mapping[str, Any],
         leased: set[str],
         arch: Mapping[str, Any] | None,
+        note: Any = None,
     ) -> None:
         serving_id = self._serving_id(record)
         instance = instances.get(serving_id)
@@ -578,6 +626,14 @@ class ModelsPage:
                     ui.label(base_line).classes("sfp-txt text-xs opacity-70").tooltip(base_line)
                 for line in st.preset_summary_lines(record.preset):
                     ui.label(line).classes("sfp-txt text-xs opacity-60").tooltip(line)
+                if note is not None and (note.tags or note.note):
+                    with ui.row().classes("gap-1 flex-wrap items-center"):
+                        for tag in note.tags:
+                            ui.badge(tag, color="blue-grey").classes("text-xs").props("outline")
+                        if note.note:
+                            ui.icon("sticky_note_2", size="xs").props(
+                                'aria-label="Has a note"'
+                            ).tooltip(note.note)
                 virtual_badges = [
                     text for text in st.capability_badges(record) if text in legacy._VIRTUAL_BADGES
                 ]
@@ -600,15 +656,19 @@ class ModelsPage:
                 hint.tooltip or hint.text
             )
             with ui.element("div").classes("min-w-0"):
-                self._state_cell(record, state)
+                self._state_cell(record, state, instance)
 
-    def _state_cell(self, record: Any, state: mv.RowState) -> None:
+    def _state_cell(self, record: Any, state: mv.RowState, instance: Any = None) -> None:
         with ui.row().classes("items-center gap-1 flex-wrap"):
             if state.primary == mv.STATE_LOADING:
                 ui.spinner(size="xs").props(f'aria-label="Loading {_attr(record.id)}"')
             ui.badge(state.primary, color=state.colour).classes("text-xs")
             for text, colour, tooltip in state.badges:
                 ui.badge(text, color=colour).classes("text-xs").tooltip(tooltip)
+            if state.primary == mv.STATE_LOADED:
+                own = engines.running_engine_badge(self.ctx, instance, self.view["default_engine"])
+                if own is not None:
+                    ui.badge(own[0], color=own[1]).classes("text-xs").tooltip(own[2])
         if state.primary == mv.STATE_LOADING and state.progress_s is not None:
             ui.label(f"loading · {st.format_duration(state.progress_s)}").classes(
                 "text-xs opacity-70"
@@ -730,6 +790,25 @@ class ModelDrawer:
     def close(self) -> None:
         self.dialog.close()
 
+    @staticmethod
+    def _at_page(action: Callable[[], Any]) -> Callable[[], Any]:
+        """A click handler that runs ``action`` in the page's slot, not the button's.
+
+        The drawer rebuilds its content when the catalog row arrives or the model is
+        loaded or unloaded elsewhere, and a dialog opened from a button in it lived
+        in that content: it vanished with whatever had been typed into it (D100).
+        """
+
+        async def run() -> None:
+            from studioforge.gui.tabs.dashboard import _Page
+
+            with _Page.capture():
+                result = action()
+                if inspect.isawaitable(result):
+                    await result
+
+        return run
+
     def changed(self) -> None:
         """An action finished: repaint the drawer and tell the page."""
         if self.model_id is not None and self.dialog.value:
@@ -792,7 +871,9 @@ class ModelDrawer:
                 self._state_box = state_box
                 state_box()
                 self._load_section(record)
+                engines.model_section(self.ctx, record, self._engine_changed, self.go)
                 self._manage_section(record)
+                upkeep.files_section(self.ctx, record, self.on_change)
                 self._sampler_section(record)
                 self._presets_section(record)
                 self._aliases_section(record)
@@ -823,6 +904,15 @@ class ModelDrawer:
         if base_line:
             ui.label(base_line).classes("text-xs opacity-70")
 
+    def _engine_changed(self) -> None:
+        """Another engine may load what the old one could not: ask again, then repaint."""
+        if self.model_id is not None:
+            self._entries.pop(self.model_id, None)
+        box = getattr(self, "_state_box", None)
+        if box is not None:
+            box.refresh()
+        self.on_change()
+
     # -- state -------------------------------------------------------------------
 
     def _state(self, record: Any) -> None:
@@ -851,9 +941,11 @@ class ModelDrawer:
                     ui.label(state.detail).classes("text-xs opacity-70")
             if instance is not None and instance.plan is not None and state.primary == "loaded":
                 plan = instance.plan
+                engine = getattr(instance, "resolved_engine_tag", None)
                 ui.label(
                     f"{st.device_text(instance)} · context {plan.ctx_size} x {plan.parallel} "
                     f"slot(s) · KV {plan.kv_cache_type} · port {instance.port}"
+                    + (f" · engine {engine}" if engine else "")
                 ).classes("text-xs font-mono opacity-80")
             if state.error is not None:
                 ui.label(f"[{state.error.code}]").classes("text-xs font-mono text-negative")
@@ -979,8 +1071,10 @@ class ModelDrawer:
                 ui.button(
                     "All settings…",
                     icon="tune",
-                    on_click=lambda: legacy._settings_dialog(
-                        ctx, self._record() or record, _Refresher(self.changed)
+                    on_click=self._at_page(
+                        lambda: legacy._settings_dialog(
+                            ctx, self._record() or record, _Refresher(self.changed)
+                        )
                     ),
                 ).props("outline dense no-caps")
 
@@ -1203,7 +1297,9 @@ class ModelDrawer:
                 pin = ui.button(
                     "Unpin" if record.settings.pinned else "Pin",
                     icon="push_pin",
-                    on_click=lambda: legacy._toggle_pin(ctx, self._record() or record, table),
+                    on_click=self._at_page(
+                        lambda: legacy._toggle_pin(ctx, self._record() or record, table)
+                    ),
                 ).props(
                     "outline dense no-caps" + (" color=accent" if record.settings.pinned else "")
                 )
@@ -1218,7 +1314,7 @@ class ModelDrawer:
                 ui.button(
                     "Test",
                     icon="science",
-                    on_click=lambda: legacy._test(ctx, self._record() or record),
+                    on_click=self._at_page(lambda: legacy._test(ctx, self._record() or record)),
                 ).props("outline dense no-caps").tooltip(
                     "One short completion, with latency and tok/s. Loads and unloads the model "
                     "if it is cold."
@@ -1226,14 +1322,16 @@ class ModelDrawer:
                 ui.button(
                     "Benchmark",
                     icon="speed",
-                    on_click=lambda: legacy._benchmark(ctx, self._record() or record),
+                    on_click=self._at_page(
+                        lambda: legacy._benchmark(ctx, self._record() or record)
+                    ),
                 ).props("outline dense no-caps").tooltip(
                     "Compare load time, prompt and generation speed across GPU placements"
                 )
                 delete = ui.button(
                     "Delete…",
                     icon="delete",
-                    on_click=lambda: self._delete(record),
+                    on_click=self._at_page(lambda: self._delete(record)),
                 ).props("outline dense no-caps color=negative")
                 admin_control(delete, may_change=may_change, what="delete")
 
@@ -1276,7 +1374,7 @@ class ModelDrawer:
                     notify_error(exc, what="sampler defaults")
                     return
                 try:
-                    require_local_admin(ctx, "save settings")
+                    require_local_admin(ctx, "save settings", fresh.id)
                     await run_blocking(ctx.registry.save_settings, fresh.id, settings)
                 except Exception as exc:  # noqa: BLE001
                     notify_error(exc, what="save settings")
@@ -1306,8 +1404,8 @@ class ModelDrawer:
                 ui.button(
                     "Edit this virtual model",
                     icon="edit",
-                    on_click=lambda: legacy._persona_dialog(
-                        ctx, table, record=self._record() or record
+                    on_click=self._at_page(
+                        lambda: legacy._persona_dialog(ctx, table, record=self._record() or record)
                     ),
                 ).props("outline dense no-caps")
                 return
@@ -1321,12 +1419,16 @@ class ModelDrawer:
                     ui.label(virtual.id).classes("text-xs font-mono grow truncate")
                     ui.button(
                         icon="edit",
-                        on_click=lambda v=virtual: legacy._persona_dialog(ctx, table, record=v),
+                        on_click=self._at_page(
+                            lambda v=virtual: legacy._persona_dialog(ctx, table, record=v)
+                        ),
                     ).props('flat dense aria-label="Edit this virtual model"').tooltip("Edit")
             ui.button(
                 "New virtual model / preset",
                 icon="add",
-                on_click=lambda: legacy._persona_dialog(ctx, table, base_id=record.id),
+                on_click=self._at_page(
+                    lambda: legacy._persona_dialog(ctx, table, base_id=record.id)
+                ),
             ).props("outline dense no-caps")
 
     # -- aliases -----------------------------------------------------------------

@@ -9,6 +9,15 @@
   ],
   "errors": [
     {
+      "code": "adapter_in_use",
+      "docs": "errors/adapter_in_use",
+      "error_type": "invalid_request_error",
+      "fix": "Unload the models in error.studioforge.loaded and detach the adapter from those in error.studioforge.used_by, or repeat with force=true when none of them is loaded.",
+      "http_status": 409,
+      "message": "The LoRA adapter '{adapter_id}' is attached to one or more models.",
+      "surface": "api"
+    },
+    {
       "code": "allowed_devices_unavailable",
       "docs": "errors/allowed_devices_unavailable",
       "error_type": "server_error",
@@ -48,7 +57,7 @@
       "code": "api_key_expired",
       "docs": "errors/api_key_expired",
       "error_type": "invalid_request_error",
-      "fix": "Create a replacement with `studioforge keys create` (optionally with --expires-in-days) and update the client.",
+      "fix": "Renew it with `studioforge keys renew <key>` (the client keeps its key), or create a replacement with `studioforge keys create`.",
       "http_status": 401,
       "message": "The API key '{name}' expired.",
       "surface": "api"
@@ -78,6 +87,15 @@
       "fix": "Run `studioforge autostart status` for the mechanism and path, and fix the permission or missing tool it names.",
       "http_status": 500,
       "message": "Autostart could not be changed: {reason}.",
+      "surface": "api"
+    },
+    {
+      "code": "backup_too_new",
+      "docs": "errors/backup_too_new",
+      "error_type": "invalid_request_error",
+      "fix": "Update this install, then restore.",
+      "http_status": 400,
+      "message": "This backup was made by a newer StudioForge than this one reads.",
       "surface": "api"
     },
     {
@@ -252,6 +270,60 @@
       "surface": "api"
     },
     {
+      "code": "engine_exists",
+      "docs": "errors/engine_exists",
+      "error_type": "server_error",
+      "fix": "Add the build under another version, then remove the old one with `sfctl engine remove`.",
+      "http_status": 409,
+      "message": "An engine or a rule like that exists already; engines are never replaced in place.",
+      "surface": "api"
+    },
+    {
+      "code": "engine_in_use",
+      "docs": "errors/engine_in_use",
+      "error_type": "server_error",
+      "fix": "The message names what uses it: set another default, unpin the model, remove the rule or unload, then retry.",
+      "http_status": 409,
+      "message": "The engine was not removed: it is the default, or a model, a rule or a running server uses it.",
+      "surface": "api"
+    },
+    {
+      "code": "engine_incompatible",
+      "docs": "errors/engine_incompatible",
+      "error_type": "server_error",
+      "fix": "Use a build made for this machine's processor and CUDA version, with its libraries beside it, from a llama.cpp new enough to have the options the message lists.",
+      "http_status": 422,
+      "message": "The files are not a llama-server this StudioForge can drive.",
+      "surface": "api"
+    },
+    {
+      "code": "engine_no_previous",
+      "docs": "errors/engine_no_previous",
+      "error_type": "invalid_request_error",
+      "fix": "Pick one with `sfctl engine list` and `sfctl engine default <tag>`.",
+      "http_status": 409,
+      "message": "There is no earlier default engine to go back to.",
+      "surface": "api"
+    },
+    {
+      "code": "engine_not_found",
+      "docs": "errors/engine_not_found",
+      "error_type": "server_error",
+      "fix": "List the installed engines with `sfctl engine list` (GET /api/engines), or install the build first.",
+      "http_status": 404,
+      "message": "No installed engine has that tag.",
+      "surface": "api"
+    },
+    {
+      "code": "engine_source_not_allowed",
+      "docs": "errors/engine_source_not_allowed",
+      "error_type": "server_error",
+      "fix": "Run `sfctl engine add` on the server's own machine, or set engine.custom_engines to `admin` there.",
+      "http_status": 403,
+      "message": "This caller may not add an engine from outside the official releases.",
+      "surface": "api"
+    },
+    {
       "code": "engine_unverified_refused",
       "docs": "errors/engine_unverified_refused",
       "error_type": "server_error",
@@ -414,6 +486,15 @@
       "surface": "api"
     },
     {
+      "code": "invalid_backup",
+      "docs": "errors/invalid_backup",
+      "error_type": "invalid_request_error",
+      "fix": "Use a zip made by `studioforge backup create` or POST /api/backup, unchanged. `studioforge backup inspect <file>` says what is wrong without writing anything.",
+      "http_status": 400,
+      "message": "The backup cannot be restored: {reason}.",
+      "surface": "api"
+    },
+    {
       "code": "invalid_config",
       "docs": "errors/invalid_config",
       "error_type": "invalid_request_error",
@@ -489,9 +570,18 @@
       "code": "key_rate_limited",
       "docs": "errors/key_rate_limited",
       "error_type": "invalid_request_error",
-      "fix": "Wait for the Retry-After interval, or raise the key's limit (`studioforge keys create --rate-limit-rpm`, or recreate it without one).",
+      "fix": "Wait for the Retry-After interval, or raise the key's limit (`studioforge keys update <key> --rate-limit-rpm <n>`, or --no-rate-limit).",
       "http_status": 429,
       "message": "The API key '{name}' is limited to {limit_rpm} requests per minute. Retry in {seconds}s.",
+      "surface": "api"
+    },
+    {
+      "code": "key_rotation_pending",
+      "docs": "errors/key_rotation_pending",
+      "error_type": "invalid_request_error",
+      "fix": "Move the remaining clients and wait for the overlap to end, end it with `studioforge keys update <key> --end-overlap`, or rotate with --replace-previous.",
+      "http_status": 409,
+      "message": "'{name}' was rotated already and its old secret still works. Rotating again now would cut off any client that has not moved.",
       "surface": "api"
     },
     {
@@ -558,6 +648,15 @@
       "surface": "api"
     },
     {
+      "code": "library_unavailable",
+      "docs": "errors/library_unavailable",
+      "error_type": "invalid_request_error",
+      "fix": "Reconnect the drive or share, rescan (POST /api/models/scan) and repeat the call.",
+      "http_status": 409,
+      "message": "The model folder {root} is not available right now; nothing was changed.",
+      "surface": "api"
+    },
+    {
       "code": "local_only_setting",
       "docs": "errors/local_only_setting",
       "error_type": "invalid_request_error",
@@ -573,6 +672,15 @@
       "fix": "Use the method the endpoint documents (see the Allow header and docs/contracts/openapi.json).",
       "http_status": 405,
       "message": "That endpoint does not accept this HTTP method.",
+      "surface": "api"
+    },
+    {
+      "code": "missing_api_key",
+      "docs": "errors/missing_api_key",
+      "error_type": "invalid_request_error",
+      "fix": "Send the key as 'Authorization: Bearer <key>' (or 'X-API-Key'). Create one with `studioforge keys create`, or in the panel under Accounts & keys. Only GET /api/whoami tells a missing key from a wrong one; other routes answer invalid_api_key for both.",
+      "http_status": 401,
+      "message": "No API key was sent.",
       "surface": "api"
     },
     {
@@ -594,12 +702,30 @@
       "surface": "api"
     },
     {
+      "code": "model_files_unavailable",
+      "docs": "errors/model_files_unavailable",
+      "error_type": "server_error",
+      "fix": "Reconnect the drive or share and retry; POST /api/models/scan clears the stale mark.",
+      "http_status": 503,
+      "message": "The model's file is not reachable: its drive or folder is not available.",
+      "surface": "api"
+    },
+    {
       "code": "model_id_conflict",
       "docs": "errors/model_id_conflict",
       "error_type": "invalid_request_error",
       "fix": "Pick a different id for the virtual model; the response's studioforge.colliding_model_id names the model that already owns the name (GET /api/models lists every id).",
       "http_status": 409,
       "message": "The id '{id}' collides with an existing model id or alias.",
+      "surface": "api"
+    },
+    {
+      "code": "model_in_use",
+      "docs": "errors/model_in_use",
+      "error_type": "invalid_request_error",
+      "fix": "Clear 'draft_model_id' in the settings of the models in error.studioforge.draft_for, or repeat the delete with force=true.",
+      "http_status": 409,
+      "message": "Other models name this one as their draft model.",
       "surface": "api"
     },
     {
@@ -615,7 +741,7 @@
       "code": "model_load_failed",
       "docs": "errors/model_load_failed",
       "error_type": "server_error",
-      "fix": "Read the model's log (GET /api/logs/models/{id}) for the llama-server error. Quote the ref= value if one is shown. Reduce the context or free VRAM, then retry.",
+      "fix": "The message ends with the usual cause and the next step (also error.studioforge.next_step). The engine's whole output is in the model's log: the panel's Logs page, `sfctl logs <model>` or GET /api/logs/models/{id}. Quote the ref= value if one is shown.",
       "http_status": 502,
       "message": "Failed to load '{model}': {reason}.",
       "surface": "api"
@@ -732,7 +858,7 @@
       "code": "origin_not_allowed",
       "docs": "errors/origin_not_allowed",
       "error_type": "invalid_request_error",
-      "fix": "Call MCP from a non-browser client (no Origin header) or from a loopback page, or add the page's origin to server.cors_origins. This check exists to stop DNS-rebinding and cross-site pages from driving the management tools.",
+      "fix": "Call MCP from a non-browser client (no Origin header) or from a loopback page, or add the page's origin to server.cors_origins. This check exists to stop DNS-rebinding and cross-site pages from driving the management tools, and, on a server with no credentials yet, from running models.",
       "http_status": 403,
       "message": "Refused: the request's Origin '{origin}' is not allowed to reach the MCP endpoint.",
       "surface": "mcp"
@@ -835,6 +961,15 @@
       "http_status": null,
       "message": "The server was restarted but did not become healthy.",
       "surface": "watchdog"
+    },
+    {
+      "code": "secondary_instance",
+      "docs": "errors/secondary_instance",
+      "error_type": "server_error",
+      "fix": "Send the restore to the instance that owns the data directory (/health says which process that is), or stop it and restart this one.",
+      "http_status": 503,
+      "message": "Another StudioForge instance owns this data directory; restore there.",
+      "surface": "api"
     },
     {
       "code": "spawn_failed",
@@ -966,7 +1101,7 @@
       "code": "upstream_error",
       "docs": "errors/upstream_error",
       "error_type": "server_error",
-      "fix": "Read the model's log (GET /api/logs/models/{id}). Reload the model; if it repeats, try another engine build.",
+      "fix": "Send the request again: a crashed model is restarted by itself, and one that was given up on is loaded fresh. If it repeats, read the model's log (GET /api/logs/models/{id}) and try another engine build.",
       "http_status": 502,
       "message": "llama-server for '{model}' failed: {reason}.",
       "surface": "api"

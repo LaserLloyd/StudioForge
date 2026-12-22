@@ -165,6 +165,14 @@ engine:
   keep_versions: 3
   allow_source_build: true
   repo: ggml-org/llama.cpp
+  # A model whose architecture the default engine certainly does not include may
+  # use another installed engine that does (D98). Models that load on the default
+  # engine are never moved. false: refuse, and name the engine to pin.
+  auto_select: true
+  # Who may add an engine that is not an official release (a fork, a URL, a build
+  # on this machine): "local" = an admin on this machine, "admin" = any admin key,
+  # also over the network, "off" = nobody. An engine is a program this server runs.
+  custom_engines: local
   # Which release "Check for update" and `engine --update` act on (D62).
   # "stable": the bNNNN build named by upstream's newest vX.Y.Z version
   # release (its nightly-tag.txt asset); "latest": the newest bNNNN build
@@ -376,3 +384,11 @@ update:
   repo: null
   channel: stable
   health_check_timeout_s: 60.0
+# Per-key usage totals (requests, tokens, errors per key, model and UTC day),
+# read with `sfctl usage` or Advanced > Accounts & keys. Counts only: no prompt
+# or reply text and no key secret is stored.
+usage:
+  # Count requests and tokens. Off records nothing new.
+  enabled: true
+  # Days of daily totals kept, today included; older rows are deleted.
+  retention_days: 400

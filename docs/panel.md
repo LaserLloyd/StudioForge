@@ -5,7 +5,7 @@ The panel (`:8080`) has exactly four top-level tabs, in this order:
 | Tab | What it is for |
 |---|---|
 | **Status** | What a person checks first: health and boot phase, every GPU and what is on it, loaded models (busy or idle, tok/s), active requests, engine, version, uptime. Quick actions are limited to Unload, Open in Models and Open logs. No settings. |
-| **Models** | One page for the whole library: search, filter chips (All, Loaded, Downloads), per-row state, a details drawer per model (load with the planner's recommended placement, VRAM fit bars before you press Load, pin, sampler defaults, presets, aliases, delete). Adding a model (Hugging Face repo id, URL or search) and the download queue live here too. |
+| **Models** | One page for the whole library: search, filter chips (All, Loaded, Downloads) and a tag filter, disk use, per-row state, a details drawer per model (load with the planner's recommended placement, VRAM fit bars before you press Load, pin, sampler defaults, presets, aliases, files & notes, delete). Adding a model (Hugging Face repo id, URL or search) and the download queue live here too. |
 | **Test Chat** | Pick a loaded model (or load one through the same drawer), optional system prompt, streaming reply with TTFT and tok/s, copy as curl. |
 | **Advanced** | A left sub-navigation holding everything else (below). Nothing was removed: every control that existed in 2.0.x is reachable here or in Models. |
 
@@ -42,10 +42,30 @@ The setup guide the panel opens on first run, with its eight optional steps:
   server's defaults. The per-GPU bars and the verdict come from `manager.plan_preview` and update as you change the
   GPUs, context, KV type or slots; **Load** is withheld while the check says it cannot fit (a reload of a running model
   is never withheld, because the dry run still counts the running copy). **Restart as it is** is the old "Reload
-  this model" (`manager.load(force=True)`, no arguments). Manage holds Pin, Test, Benchmark and Delete; Sampler
+  this model" (`manager.load(force=True)`, no arguments). Manage holds Pin, Test, Benchmark and Delete; Files &
+  notes holds the model's own tags and note, and Verify files with its progress, Stop and the last result; Sampler
   defaults, Virtual models & presets and Aliases follow. "All settings..." opens the original three-tier dialog.
 * Every box-changing control (pin, delete, save defaults, restart) is disabled with the reason for a remote viewer on
   an open install (the D32 rule), exactly like the old table's. Loading and unloading stay open, as before.
+* **Engine** (in the drawer): which llama.cpp engine the model uses and why, and a picker to choose another. Engines
+  that do not include the model's architecture say so in the list. When the current one cannot load the model, the
+  fix is a button: use an installed engine that can, go back to the default, or install the build that is known to
+  work. A running model keeps its engine until it is reloaded; **Reload to apply** appears when that is needed. The
+  full settings dialog has the same picker. A loaded model on an engine of its own shows it as a badge.
+
+## Advanced > Engines
+
+* **Installed engines** lists every llama.cpp build once: name, tag, version, where it came from, health and what
+  uses it. **Make default** says which loaded models follow the default and asks whether to reload them now;
+  **Back to previous** undoes it. **Check** looks at files, options and GPUs without loading a model; **Details** has
+  the files with their sha256, the name and notes, and a check with a test load on a GPU. **Remove** is off, with
+  the reason, while anything uses the engine.
+* **Add custom engine** takes a fork's GitHub release, an archive with its sha256, or a build on the server's own
+  disk. An engine is a program the server runs, so with the default `engine.custom_engines: local` the browser has to
+  be on the server itself; elsewhere the dialog explains that instead of the form.
+* **Rules** give every model of an architecture, or whose id fits a pattern, an engine. The form shows which models
+  match while you type. An engine chosen for one model comes before any rule.
+* Installing official builds, the update check and the engine settings are below the list, as before.
 
 ## Language and accessibility
 
@@ -162,6 +182,11 @@ canonical form above, keeping `repo`, `quant` and `model`. The protocol handler'
 | Diagnostics (Run checks, support bundle, Health) | Diagnostics |
 | Advanced (Start with Windows, every remaining setting, raw configuration, planner quant affinity, Unload all models) | Config |
 | Watchdog port and bind address (inside Serving and the settings catch-all) | Watchdog & recovery shows the same schema fields, plus restart/unload-all |
+
+Accounts & keys, since D101: each key has **Renew** (extend its life), **Edit** (name, expiry, limit, notices) and **New secret** (rotate, with a
+choice of how long the old one keeps working), a **Check** column that says what needs attention, and
+*Last used* names the address and client. **Locked out** appears while an address is shut out for wrong
+credentials. The audit log can be searched, and filtered by result and period.
 
 New in 2.2.0 (presentation only): Status page, Models search/filter chips/drawer/fit bars,
 Test Chat copy-as-curl, the Advanced sub-navigation, Watchdog & recovery and Peers pages.

@@ -20,12 +20,28 @@ from fastapi import APIRouter, Query, Request, Response
 from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field
 
+from studioforge import __version__
 from studioforge.api.auth import (
+    GUARD,
     auth_enforced,
+    extract_key,
+    extract_pin,
     has_admin_credential,
+    principal_of,
     remote_services,
 )
-from studioforge.errors import BadRequestError, StudioForgeError
+from studioforge.auditlog import AuditFilter, parse_when
+from studioforge.authkeys import (
+    LOCAL_ADMIN,
+    SCOPE_ADDS,
+    Principal,
+    abilities,
+    iso_time,
+    lapse_notice,
+    scopes_of,
+)
+from studioforge.credential_guard import client_key
+from studioforge.errors import AuthError, BadRequestError, StudioForgeError
 from studioforge.logging import get_logger
 from studioforge.tlsutil import describe_tls
 
@@ -63,6 +79,34 @@ class CreateKeyBody(BaseModel):
     scope: Literal["read", "inference", "models", "admin"] = "inference"
     expires_in_days: float | None = Field(default=None, gt=0, le=3650)
     rate_limit_rpm: int | None = Field(default=None, ge=1)
+    #: Told 14 days and 3 days before the key lapses, and when it does. Off when unset.
+    notice_url: str | None = Field(default=None, max_length=512)
+
+
+class RenewKeyBody(BaseModel):
+    #: From now. Left out: as long as the key was made for, else 30 days.
+    days: float | None = Field(default=None, gt=0, le=3650)
+    #: Also when that is sooner than the expiry the key has.
+    allow_shorter: bool = False
+
+
+class RotateKeyBody(BaseModel):
+    #: How long the old secret keeps working. 0 stops it now (a leaked key).
+    overlap_hours: float = Field(default=24.0, ge=0, le=2160)
+    #: Also give the key a new expiry; left out, it keeps the one it has.
+    expires_in_days: float | None = Field(default=None, gt=0, le=3650)
+    #: Rotate again inside an overlap, cutting off clients still on the older secret.
+    replace_previous: bool = False
+
+
+class UpdateKeyBody(BaseModel):
+    """Only the fields that are sent change; ``null`` clears an expiry or a limit."""
+
+    name: str | None = Field(default=None, min_length=1, max_length=80)
+    expires_in_days: float | None = Field(default=None, gt=0, le=3650)
+    rate_limit_rpm: int | None = Field(default=None, ge=1)
+    end_overlap: bool = False
+    notice_url: str | None = Field(default=None, max_length=512)
 
 
 class CreateUserBody(BaseModel):
@@ -85,6 +129,7 @@ async def auth_status(request: Request) -> dict[str, Any]:
     state = _state(request)
     config = state.config
     accounts = getattr(state, "accounts", None)
+    who = principal_of(request)
     summary = accounts.summary() if accounts is not None else {}
     return {
         "auth_required": auth_enforced(config, accounts),
@@ -98,8 +143,118 @@ async def auth_status(request: Request) -> dict[str, Any]:
             "remote": [{"service": name, "host": host} for name, host in remote_services(config)],
         },
         "tls": describe_tls(config),
+        # The caller's own credential, so a program can see its scope and when its key
+        # lapses without being able to read anybody else's.
+        "you": {
+            "kind": who.kind,
+            "id": who.id or None,
+            "name": who.name,
+            "scope": who.scope,
+            "valid_until": who.valid_until,
+            "previous_secret": who.previous_secret,
+        }
+        if who is not None
+        else None,
         **summary,
     }
+
+
+#: ``Principal.kind`` -> the caller kinds of the broker contract. ``server.api_key`` is a
+#: key like any other to the program that holds it.
+_WHOAMI_KINDS = {"key": "key", "legacy": "key", "owner": "owner", "local": "local"}
+
+
+@router.get("/whoami")
+async def whoami(request: Request) -> dict[str, Any]:
+    """Which key this is and what it may do: what a program's "Test key" button needs.
+
+    Any valid key may ask, about itself only, and no part of the key is in the answer.
+    ``401 missing_api_key``: none arrived. ``401 invalid_api_key``, ``api_key_revoked``
+    or ``api_key_expired``: one did, and that is what is wrong with it. On a server that
+    needs no key, a call without one is answered with ``authenticated: false``.
+    """
+    state = _state(request)
+    who = principal_of(request)
+    presented = extract_key(request) or extract_pin(request)
+    if who is None:  # an in-process call that never met the middleware
+        who = LOCAL_ADMIN
+    authenticated = who.kind in {"key", "legacy", "owner"}
+    if presented and not authenticated:
+        # An open server lets the call through whatever it carried; the question asked
+        # here is about the key, and this one is nobody's.
+        raise AuthError(
+            "Incorrect API key provided. This server needs no key at the moment, but the one "
+            "sent is not one of its keys.",
+        )
+    now = time.time()
+    accounts = getattr(state, "accounts", None)
+    record = None
+    if who.id and who.kind in {"key", "legacy"} and accounts is not None:
+        record = next((k for k in accounts.list_keys() if k.id == who.id), None)
+    rotation = None
+    if record is not None and record.rotated_at is not None:
+        rotation = {
+            "rotated_at": record.rotated_at,
+            "this_secret": "previous" if who.previous_secret else "current",
+            "previous_valid_until": record.public()["previous_valid_until"],
+        }
+    may = [text for scope in scopes_of(who.scope) for text in SCOPE_ADDS[scope]]
+    answer: dict[str, Any] = {
+        "schema": "studioforge.whoami/v1",
+        "authenticated": authenticated,
+        "principal": {
+            "kind": _WHOAMI_KINDS.get(who.kind, "anonymous"),
+            "key_id": who.id or None,
+            "key_name": who.name if who.kind in {"key", "legacy"} else None,
+            "expires_in_s": None
+            if who.valid_until is None
+            else max(0.0, round(who.valid_until - now, 1)),
+            "replaced_by_rotation": who.previous_secret,
+        },
+        "scope": who.scope,
+        "scopes": scopes_of(who.scope),
+        "expires_at": who.valid_until,
+        "last_used_at": who.last_used_at,
+        "rate_limit_rpm": record.rate_limit_rpm if record is not None else None,
+        "rotation": rotation,
+        "may": abilities(who.scope),
+        "may_text": may,
+        "summary": _whoami_summary(who, authenticated, may),
+        "server": {"product": "StudioForge", "version": __version__},
+    }
+    return answer
+
+
+def _whoami_summary(who: Principal, authenticated: bool, may: list[str]) -> str:
+    """The answer in one or two sentences, for a person."""
+    if who.kind == "owner":
+        subject = f"You are signed in as {who.name}"
+    elif authenticated:
+        subject = f"This is the key '{who.name}' and it works"
+    else:
+        subject = "This server needs no key at the moment, and none was sent"
+    text = f"{subject}. It may {'; '.join(may)}." if authenticated else f"{subject}."
+    notice = lapse_notice(who)
+    return f"{text} Note: {notice}." if notice else text
+
+
+@router.get("/auth/lockouts")
+async def list_lockouts() -> dict[str, Any]:
+    """The addresses refused for repeated wrong credentials, and for how much longer.
+
+    A lockout is per address, so one program with a stale key shuts out everything
+    else on its machine; this says which machine. The API and the panel's sign-in
+    share it; the watchdog keeps its own.
+    """
+    return {"lockouts": GUARD.locked()}
+
+
+@router.delete("/auth/lockouts/{address:path}")
+async def clear_lockout(request: Request, address: str) -> dict[str, Any]:
+    """Forget one address's failed attempts, so it may try again now."""
+    bucket = client_key(address) or address
+    _set_audit_target(request, bucket)
+    return {"address": bucket, "cleared": GUARD.forget(bucket)}
 
 
 # ---------------------------------------------------------------------------
@@ -125,6 +280,7 @@ async def create_key(request: Request, body: CreateKeyBody) -> dict[str, Any]:
         expires_in_days=body.expires_in_days,
         rate_limit_rpm=body.rate_limit_rpm,
         created_by=principal.actor if principal else None,
+        notice_url=body.notice_url,
     )
     _set_audit_target(request, f"{record.name} ({record.scope}) id={record.id}")
     return {
@@ -134,6 +290,75 @@ async def create_key(request: Request, body: CreateKeyBody) -> dict[str, Any]:
     }
 
 
+@router.post("/keys/{key_id}/rotate")
+async def rotate_key(
+    request: Request, key_id: str, body: RotateKeyBody | None = None
+) -> dict[str, Any]:
+    """Give a key a new secret; the old one works for ``overlap_hours`` more.
+
+    The key keeps its id, name, scope and limits, and the GPU leases and tenant
+    registrations it owns. The ``token`` in the answer is shown only now.
+    """
+    accounts = _accounts(request)
+    want = body or RotateKeyBody()
+    record, token = accounts.rotate_key(
+        key_id,
+        overlap_hours=want.overlap_hours,
+        expires_in_days=want.expires_in_days,
+        replace_previous=want.replace_previous,
+    )
+    _set_audit_target(request, f"{record.name} id={record.id} overlap_hours={want.overlap_hours:g}")
+    public = record.public()
+    return {
+        "key": public,
+        "token": token,
+        "previous_valid_until": public["previous_valid_until"],
+        "note": "Copy the token now; it is not stored and cannot be shown again.",
+    }
+
+
+@router.post("/keys/{key_id}/renew")
+async def renew_key(
+    request: Request, key_id: str, body: RenewKeyBody | None = None
+) -> dict[str, Any]:
+    """Extend a key's life. The key itself, its scope and everything under it stay.
+
+    ``changed: false`` when it already lasts longer; ``had_lapsed: true`` when it had
+    expired and works again. A revoked key is refused.
+    """
+    want = body or RenewKeyBody()
+    done = _accounts(request).renew_key(key_id, days=want.days, allow_shorter=want.allow_shorter)
+    _set_audit_target(request, done.audit_target)
+    return {
+        "key": done.key.public(),
+        "previous_expires_at": done.previous_expires_at,
+        "expires_at": done.key.expires_at,
+        "had_lapsed": done.had_lapsed,
+        "changed": done.changed,
+        "message": done.message,
+    }
+
+
+@router.patch("/keys/{key_id}")
+async def update_key(request: Request, key_id: str, body: UpdateKeyBody) -> dict[str, Any]:
+    """Rename a key, change its expiry or rate limit, or end a rotation's overlap."""
+    accounts = _accounts(request)
+    sent = body.model_dump(exclude_unset=True)
+    if not sent:
+        raise BadRequestError(
+            "Nothing to change: send name, expires_in_days, rate_limit_rpm, end_overlap or "
+            "notice_url.",
+            code="invalid_request",
+        )
+    before = accounts.find_key(key_id)
+    record = accounts.update_key(key_id, **sent)
+    renamed = f" (was {before.name})" if before and before.name != record.name else ""
+    if before and before.expires_at != record.expires_at:
+        renamed += f" (expires {iso_time(before.expires_at)} -> {iso_time(record.expires_at)})"
+    _set_audit_target(request, f"{record.name}{renamed} id={record.id}: {', '.join(sorted(sent))}")
+    return {"key": record.public()}
+
+
 @router.delete("/keys/{key_id}")
 async def revoke_key(request: Request, key_id: str) -> dict[str, Any]:
     """Revoke a key by id (or by name when unambiguous). Idempotent."""
@@ -141,7 +366,8 @@ async def revoke_key(request: Request, key_id: str) -> dict[str, Any]:
     record = accounts.revoke_key(key_id)
     if record is None:
         raise BadRequestError(
-            f"There is no key '{key_id}'. List them with GET /api/keys.",
+            f"There is no key '{key_id}', or several share that name (then use the id). List "
+            "them with GET /api/keys.",
             code="invalid_request",
             param="key_id",
         )
@@ -184,10 +410,39 @@ async def change_password(request: Request, body: CreateUserBody) -> dict[str, A
 
 
 @router.get("/audit")
-async def audit_tail(request: Request, n: int = Query(100, ge=1, le=2000)) -> dict[str, Any]:
-    """The last ``n`` audit entries, oldest first."""
+async def audit_tail(
+    request: Request,
+    n: int = Query(100, ge=1, le=2000),
+    actor: str | None = Query(None, description="Part of who: key:3f9a, owner:, legacy, cli."),
+    action: str | None = Query(None, description="Part of what: /api/keys, mcp., panel.login."),
+    result: str | None = Query(None, description="ok, denied, error or started."),
+    surface: str | None = Query(None, description="api, panel, cli, watchdog, mcp:gateway, ..."),
+    peer: str | None = Query(None, description="The caller's address, whole."),
+    q: str | None = Query(None, description="Text anywhere in the entry."),
+    since: str | None = Query(None, description="An age (24h, 7d) or an ISO date-time in UTC."),
+    until: str | None = Query(None, description="The same forms as since."),
+) -> dict[str, Any]:
+    """The last ``n`` audit entries that match every filter given, oldest first."""
     audit = getattr(_state(request), "audit", None)
-    return {"entries": audit.tail(n) if audit is not None else []}
+    if audit is None:
+        return {"entries": []}
+    try:
+        where = AuditFilter(
+            actor=actor,
+            action=action,
+            result=result,
+            surface=surface,
+            peer=peer,
+            text=q,
+            since=parse_when(since),
+            until=parse_when(until),
+        )
+    except ValueError as exc:
+        raise BadRequestError(str(exc), code="invalid_request", param="since") from exc
+    # Rotated files are read too: tens of megabytes, so not on the event loop.
+    if where == AuditFilter():
+        return {"entries": await run_in_threadpool(audit.tail, n)}
+    return {"entries": await run_in_threadpool(audit.search, where, n)}
 
 
 @router.get("/doctor")

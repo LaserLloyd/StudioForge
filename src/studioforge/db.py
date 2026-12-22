@@ -28,7 +28,7 @@ import json
 import sqlite3
 import threading
 import time
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Iterator, Sequence
 from importlib import resources
 from pathlib import Path
 from typing import Any
@@ -39,7 +39,7 @@ log = get_logger(__name__)
 
 #: Highest migration version this build of the code ships. ``migrate()``
 #: brings any older database up to this.
-SCHEMA_VERSION: int = 16
+SCHEMA_VERSION: int = 19
 
 #: SQLite's own words for "this file is not a usable database". Only a message
 #: carrying one of these is treated as corruption by ``migrate_with_recovery``;
@@ -361,6 +361,23 @@ class Database:
         """
         return self._write(sql, params).rowcount
 
+    @contextlib.contextmanager
+    def transaction(self) -> Iterator[sqlite3.Connection]:
+        """Several writes that land together or not at all, under the write lock.
+
+        Yields this thread's connection. Do not call the other write methods
+        inside: the lock is not re-entrant.
+        """
+        conn = self.connect()
+        with self._write_lock:
+            conn.execute("BEGIN IMMEDIATE")
+            try:
+                yield conn
+                conn.execute("COMMIT")
+            except BaseException:
+                conn.execute("ROLLBACK")
+                raise
+
     def query(self, sql: str, params: Sequence[Any] = ()) -> list[dict[str, Any]]:
         """Run one read statement; rows come back as plain dicts."""
         return [_row_to_dict(row) for row in self.connect().execute(sql, params).fetchall()]
@@ -525,7 +542,19 @@ class Database:
         rows = (
             self.connect().execute("SELECT model_id, settings_json FROM model_settings").fetchall()
         )
-        return {row["model_id"]: json.loads(row["settings_json"]) for row in rows}
+        out: dict[str, dict[str, Any]] = {}
+        for row in rows:
+            # Read by every scan: one torn row costs that model its settings, not
+            # the whole library its index (the rule list_leases already follows).
+            try:
+                payload = json.loads(row["settings_json"])
+            except (TypeError, ValueError):
+                payload = None
+            if isinstance(payload, dict):
+                out[row["model_id"]] = payload
+            else:
+                log.warning("db.settings_row_unreadable", model_id=row["model_id"])
+        return out
 
     # ------------------------------------------------------------------
     # Virtual models
@@ -572,7 +601,11 @@ class Database:
             record = _row_to_dict(row)
             # Both storage shapes: a bare adapter list (pre-preset rows) or an
             # {"adapters", "preset"} object. See save_virtual_model.
-            payload = json.loads(record.pop("adapters_json"))
+            try:
+                payload = json.loads(record.pop("adapters_json"))
+            except (TypeError, ValueError):
+                log.warning("db.virtual_model_row_unreadable", model_id=record["id"])
+                continue
             if isinstance(payload, dict):
                 record["adapters"] = payload.get("adapters") or []
                 record["preset"] = payload.get("preset")
@@ -590,7 +623,16 @@ class Database:
     # ------------------------------------------------------------------
 
     def save_adapter(self, record: dict[str, Any]) -> None:
-        """Upsert an adapter keyed on id; ``added_at`` survives re-scans."""
+        """Upsert an adapter keyed on id; ``added_at`` survives re-scans.
+
+        ``path`` is unique too, and an id is the path *relative to the library
+        folder*: pointing ``models.dir`` one level up or down renames every
+        adapter without moving it, and the old row then refused the new one on
+        every scan. The file is the same, so the old row gives way (D100).
+        """
+        self._write(
+            "DELETE FROM adapters WHERE path = ? AND id <> ?", (str(record["path"]), record["id"])
+        )
         values: dict[str, Any] = {
             "id": record["id"],
             "name": record["name"],
@@ -750,6 +792,21 @@ class Database:
             return None
         meta: dict[str, Any] = json.loads(row["meta_json"])
         return meta
+
+    def cached_meta_rows(self) -> list[dict[str, Any]]:
+        """Every cached header (``path``, ``mtime``, ``size_bytes``, ``meta``).
+
+        For the scan that has to rebuild records of files it cannot reach right
+        now (D100). A row whose JSON will not parse is skipped.
+        """
+        out: list[dict[str, Any]] = []
+        for row in self.query("SELECT path, mtime, size_bytes, meta_json FROM gguf_cache"):
+            try:
+                row["meta"] = json.loads(row.pop("meta_json"))
+            except (TypeError, ValueError):
+                continue
+            out.append(row)
+        return out
 
     def put_cached_meta(
         self, path: str, mtime: float, size_bytes: int, meta: dict[str, Any]

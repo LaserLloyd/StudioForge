@@ -850,7 +850,7 @@ def test_the_logs_tab_shows_a_remote_viewer_nothing(
     source = inspect.getsource(logs_mod.render)
     refresh = source[source.index("async def _refresh_once") :]
     assert refresh.lstrip().startswith("async def _refresh_once")
-    assert 'require_local_admin(ctx, "reading the server and model logs")' in refresh
+    assert 'require_local_admin(ctx, "reading the server and model logs"' in refresh
 
 
 def test_opening_a_folder_on_the_servers_desktop_takes_the_d32_rule(

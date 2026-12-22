@@ -77,7 +77,7 @@ def ordered_findings(report: dict[str, Any]) -> list[dict[str, Any]]:
 
 async def run_checks(ctx: GuiContext) -> dict[str, Any]:
     """Run the doctor off the event loop and return its ``to_dict()``."""
-    require_local_admin(ctx, "run the diagnostic checks")
+    require_local_admin(ctx, "run the diagnostic checks", audit=False)
     report = await run_blocking(
         run_doctor,
         ctx.config,
@@ -90,7 +90,7 @@ async def run_checks(ctx: GuiContext) -> dict[str, Any]:
 
 async def make_support_bundle(ctx: GuiContext) -> tuple[str, bytes]:
     """``(filename, zip bytes)``: a fresh doctor run plus the redacted bundle, off the loop."""
-    require_local_admin(ctx, "build the support bundle")
+    require_local_admin(ctx, "build the support bundle", audit=False)
     from studioforge.core.support_bundle import build_bundle
 
     def build() -> bytes:

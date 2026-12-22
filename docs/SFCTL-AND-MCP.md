@@ -18,11 +18,52 @@ network, accounts and keys, engines, watchdog, integrations, logs, config and di
 ```bash
 uv build --wheel -o dist                                              # in packages/studioforge-companion
 uv tool install ./dist/studioforge_companion-<version>-py3-none-any.whl
-sfctl servers add rig http://<studioforge-host>:1234 --api-key <key> --use
+sfctl servers add rig http://<studioforge-host>:1234 --api-key-stdin --use
+sfctl keys test
 sfctl status
 ```
 
+`--api-key-stdin` instead of `--api-key` reads the key from standard input, so it stays out of the shell
+history. The key is kept in `companion.toml` in your user profile (mode `0600` on Linux and macOS); when
+the server says it is about to lapse, `sfctl` prints that once on stderr. `sfctl keys test` says in plain
+words whether the key works and what it may do, `sfctl keys set` replaces it (tried first, saved only if
+the server takes it) and `sfctl keys where` names the file. No `keys` command takes a key as an argument:
+it is typed at a hidden prompt or read from standard input.
+
+With an `admin` key, `sfctl keys list`, `create`, `renew`, `rename`, `update`, `rotate` and `revoke` manage the
+server's keys. A new secret is printed once, or written with `--out FILE` to a new file only you can read.
+Rotating the key `sfctl` itself uses, `--update-profile` saves the new one in its place.
+
 `sfctl status` shows VRAM per GPU, loaded models, standing leases and the engine. `sfctl models` loads, unloads, pins and plans; `sfctl models load-recommended <model> --ctx N` loads at exactly that context or refuses. `sfctl search` and `sfctl models repo` find a GGUF and give a fit verdict before you download. `sfctl leases` and `sfctl tenants` show the lease book and the other GPU programs. `sfctl recover` talks to the watchdog when the server is wedged. Exit code 4 means the server is unreachable and 5 means the key was refused.
+
+### Engines from `sfctl`
+
+A server can keep several llama.cpp engines side by side and use a different one per model
+([Engines](ENGINES.md)). `sfctl engine` does all of it:
+
+```bash
+sfctl engine list                          # * marks the default; who uses what, and its health
+sfctl engine releases                      # official builds this server could install
+sfctl engine install b13400                # beside the others; the default does not change
+sfctl engine for <model>                   # which engine, why, and which others can load it
+sfctl engine pin <model> b13400            # only this model; undo with: sfctl engine unpin <model>
+sfctl engine default b13400                # every model without a pin or a rule
+sfctl engine rollback                      # back to the previous default
+```
+
+| Command | What it does |
+| --- | --- |
+| `engine show TAG` | One engine in full: origin, checksum, size, abilities, health checks, who uses it |
+| `engine add` | A build that is not an official release: `--github owner/name --release TAG [--asset NAME]`, `--url URL --sha256 HEX`, or `--path PATH` (a path on the server); `--name`, `--version` and `--notes` describe it |
+| `engine edit TAG` | Change its `--name` or `--notes`; the tag stays |
+| `engine check TAG [--load-test]` | Files unchanged, program runs, options present, GPUs seen; `--load-test` also loads a small model on a GPU. Exits 1 when a check failed |
+| `engine remove TAG` | Delete it; asks first unless `--yes`. Refused while anything uses it, saying what |
+| `engine rules list` / `add TAG --arch A --model PATTERN` / `remove ID` | Give every matching model an engine |
+
+`engine add` installs a program the server will run, so by default it only works on the server's own
+machine (`engine.custom_engines`). `install` and `add` show the server's progress and wait up to an
+hour. A loaded model keeps its engine until it is reloaded; the commands say when that is needed.
+Every command has `--json`.
 
 ## MCP tools
 

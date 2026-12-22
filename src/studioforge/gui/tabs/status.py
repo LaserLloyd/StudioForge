@@ -19,10 +19,11 @@ from typing import Any
 from nicegui import ui
 
 from studioforge import __version__
+from studioforge.core.load_failure import short_failure_text
 from studioforge.gui import nav
 from studioforge.gui import state as st
 from studioforge.gui import status_view as sv
-from studioforge.gui.tabs import GuiContext, element_alive, panel_guard
+from studioforge.gui.tabs import GuiContext, element_alive, engines, panel_guard
 from studioforge.gui.tabs.widgets import copy_button
 
 #: What a Status button calls to move to another place in the panel. The shell
@@ -320,11 +321,9 @@ def _loaded_row(
                 ui.badge(tier_badge, color="secondary").classes("text-xs").tooltip(
                     st.priority_tooltip(instance.priority)
                 )
-            drift = st.instance_engine_drift(
-                getattr(instance, "resolved_engine_tag", None), active_engine
-            )
+            drift = engines.running_engine_badge(ctx, instance, active_engine)
             if drift:
-                ui.badge(drift[0], color="warning").classes("text-xs").tooltip(drift[1])
+                ui.badge(drift[0], color=drift[1]).classes("text-xs").tooltip(drift[2])
             ui.badge(label, color=colour).classes("text-xs")
             speed = getattr(instance, "last_tokens_per_second", None)
             ui.label(f"{speed} tok/s" if speed else "— tok/s").classes("text-xs font-mono")
@@ -361,7 +360,7 @@ def _loaded_row(
         for slot in st.activity_slot_rows(introspection) or []:
             ui.label(st.slot_line(slot)).classes("text-xs font-mono opacity-70 pl-2")
         if instance.last_error:
-            ui.label(str(instance.last_error)[:400]).classes(
+            ui.label(short_failure_text(instance.last_error)[:900]).classes(
                 "text-xs text-negative whitespace-pre-wrap"
             )
 

@@ -19,6 +19,7 @@ paraphrasing them would throw that away.
 
 from __future__ import annotations
 
+import contextlib
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, Final
@@ -30,6 +31,7 @@ from studioforge.gui import state as st
 from studioforge.gui.tabs import (
     GuiContext,
     busy,
+    engines,
     notify_error,
     panel_guard,
     require_local_admin,
@@ -296,10 +298,25 @@ async def _scan(ctx: GuiContext, table: Any) -> None:
         except Exception as exc:  # noqa: BLE001
             notify_error(exc, what="scan")
             return
-    ui.notify(
+    text = (
         f"scan: {len(result.added)} added, {len(result.removed)} removed, "
-        f"{result.unchanged} unchanged, {len(result.errors)} errors",
-        type="positive",
+        f"{result.unchanged} unchanged, {len(result.errors)} errors"
+    )
+    problems = [f"{model_id}: {error}" for model_id, error in result.errors[:5]]
+    if len(result.errors) > 5:
+        problems.append(f"and {len(result.errors) - 5} more")
+    if result.stale:
+        problems.append(
+            f"{len(result.stale)} model(s) could not be reached or read this time and were kept "
+            "as they were"
+        )
+    ui.notify(
+        "\n".join([text, *problems]),
+        type="warning" if problems else "positive",
+        multi_line=bool(problems),
+        timeout=0 if problems else 5000,
+        close_button=bool(problems),
+        classes="whitespace-pre-line",
     )
     table.refresh()
 
@@ -602,7 +619,7 @@ async def _toggle_pin(ctx: GuiContext, record: Any, table: Any) -> None:
     # resident instance immediately (refresh_ttl) and re-arm the reconciler.
     try:
         # A pin outlives the instance, so it is a box change under D32/D41.
-        require_local_admin(ctx, "pin")
+        require_local_admin(ctx, "pin", record.id)
         updated, _ttl = await run_blocking(
             ctx.manager.set_pinned, record.id, not record.settings.pinned
         )
@@ -685,15 +702,51 @@ async def _draft_ab(ctx: GuiContext, record: Any) -> None:
     dialog.open()
 
 
+def _holder_of(ctx: GuiContext, record: Any) -> str | None:
+    """The loaded instance that has this model's files open, by the API's own rule.
+
+    ``supervisor.get(id)`` alone misses a copy with its own server and a model
+    using this one as its draft; the dialog then offered a delete the API refuses.
+    """
+    if ctx.api_state is not None:
+        from studioforge.api.mgmt_routes import _instance_holding
+
+        try:
+            return _instance_holding(ctx.api_state, record.id)
+        except Exception:  # noqa: BLE001 - fall back to the plain question
+            pass
+    if ctx.supervisor is not None and ctx.supervisor.get(record.id) is not None:
+        return str(record.id)
+    return None
+
+
+def _drafting_with(ctx: GuiContext, records: list[Any], record: Any) -> list[str]:
+    """The models whose saved settings use ``record`` as their draft model."""
+    if ctx.api_state is None:
+        return []
+    from studioforge.api.mgmt_routes import _drafts_with
+
+    try:
+        return [r.id for r in records if _drafts_with(ctx.api_state, r, record.id)]
+    except Exception:  # noqa: BLE001 - the delete itself still refuses
+        return []
+
+
 def _delete_dialog(ctx: GuiContext, record: Any, table: Any) -> None:
-    loaded = ctx.supervisor is not None and ctx.supervisor.get(record.id) is not None
+    holder = _holder_of(ctx, record)
+    records = list(ctx.registry.all()) if ctx.registry is not None else []
+    copies = [r.id for r in records if r.is_virtual and r.base_model_id == record.id]
+    drafts = _drafting_with(ctx, records, record)
+    force: Any = None
     with ui.dialog() as dialog, ui.card().classes("min-w-[26rem]"):
         ui.label(f"Delete {record.id}?").classes("font-medium")
-        if loaded:
+        if holder is not None:
             # Same refusal the management API gives, in the same words.
-            ui.label(f"model '{record.id}' is loaded; unload it before deleting").classes(
-                "text-negative text-sm"
-            )
+            ui.label(
+                f"model '{record.id}' is loaded"
+                + (f" (serving as '{holder}')" if holder != record.id else "")
+                + "; unload it before deleting"
+            ).classes("text-negative text-sm")
             ui.button("Close", on_click=dialog.close).props("flat")
             dialog.open()
             return
@@ -711,21 +764,45 @@ def _delete_dialog(ctx: GuiContext, record: Any, table: Any) -> None:
                 "Removing it from the registry is always safe. Deleting the files is not."
             ).classes("text-xs opacity-70")
             files = ui.checkbox("also delete the GGUF files from disk", value=False)
+            if copies:
+                ui.label(
+                    f"{len(copies)} virtual model(s) built on it are removed too, and a rescan "
+                    f"does not bring them back: {', '.join(copies)}"
+                ).classes("text-xs text-warning")
+            if drafts:
+                force = ui.checkbox(
+                    f"delete the files even though {', '.join(drafts)} uses it as its draft model",
+                    value=False,
+                )
+                force.bind_visibility_from(files, "value")
 
         async def confirm() -> None:
             delete_files = bool(files.value) if files is not None else False
             try:
                 # Same rule as DELETE /api/models/ (D32): a deletion, files or
                 # registration, is a box change.
-                require_local_admin(ctx, "delete")
-                from studioforge.api.mgmt_routes import delete_model_everywhere
+                require_local_admin(ctx, "delete", record.id)
+                from studioforge.api.mgmt_routes import (
+                    _model_loaded_error,
+                    delete_model_everywhere,
+                )
+
+                # Asked again: the dialog may have been open for a while.
+                in_use = _holder_of(ctx, record)
+                if in_use is not None:
+                    raise _model_loaded_error(record.id, in_use, "deleting")
 
                 # The same path as DELETE /api/models/ and the MCP tool: it
                 # refuses while a GPU lease names the model or a live download
                 # writes its files, keeps a .part a download row still owns,
                 # and drops the download rows of the files it removed. On the
                 # event loop, like the API route, because it edits the queue.
-                body = delete_model_everywhere(ctx.api_state, record, delete_files=delete_files)
+                body = delete_model_everywhere(
+                    ctx.api_state,
+                    record,
+                    delete_files=delete_files,
+                    force=bool(force.value) if force is not None else False,
+                )
             except Exception as exc:  # noqa: BLE001
                 notify_error(exc, what="delete")
                 return
@@ -762,6 +839,18 @@ def _delete_dialog(ctx: GuiContext, record: Any, table: Any) -> None:
 # ---------------------------------------------------------------------------
 # The three-tier settings dialog
 # ---------------------------------------------------------------------------
+
+
+def _engine_for_flags(ctx: GuiContext, record: Any, settings: Any) -> str:
+    """The build that will read this model's extra flags: its pin, a rule's or the default."""
+    if settings.engine_tag:
+        return str(settings.engine_tag)
+    # Without an answer: the configured default, which is what it always was.
+    with contextlib.suppress(Exception):
+        chosen = ctx.manager.engine_choice(record.model_copy(update={"settings": settings}))
+        if chosen.resolved:
+            return str(chosen.resolved)
+    return str(ctx.config.engine.pinned_tag)
 
 
 def _settings_dialog(ctx: GuiContext, record: Any, table: Any) -> None:  # noqa: C901
@@ -952,8 +1041,7 @@ def _settings_dialog(ctx: GuiContext, record: Any, table: Any) -> None:  # noqa:
             extra = ui.textarea("Extra flags", value=form["extra_flags"])
             extra.props("dense outlined autogrow").classes("w-full font-mono")
             extra_errors = ui.column().classes("w-full gap-0")
-            engine_tag = ui.input("Engine tag override", value=form["engine_tag"])
-            engine_tag.props("dense outlined").classes("w-48")
+            engine_tag = engines.settings_picker(ctx, record, form["engine_tag"])
 
         # --- live derivations -------------------------------------------
         def collect() -> dict[str, Any]:
@@ -1039,7 +1127,7 @@ def _settings_dialog(ctx: GuiContext, record: Any, table: Any) -> None:  # noqa:
                 notify_error(exc, what="settings")
                 return
             if settings.extra_flags.strip():
-                tag = settings.engine_tag or ctx.config.engine.pinned_tag
+                tag = _engine_for_flags(ctx, record, settings)
                 try:
                     errors = await ctx.engine_manager.validate_extra_flags(
                         tag,
@@ -1062,7 +1150,7 @@ def _settings_dialog(ctx: GuiContext, record: Any, table: Any) -> None:  # noqa:
             try:
                 # Saved settings shape every future load (PUT /settings is
                 # under the D32 gate since D41), unlike a one-off load.
-                require_local_admin(ctx, "save settings")
+                require_local_admin(ctx, "save settings", record.id)
                 await run_blocking(ctx.registry.save_settings, record.id, settings)
             except Exception as exc:  # noqa: BLE001
                 notify_error(exc, what="save settings")
@@ -1562,6 +1650,13 @@ def _persona_dialog(  # noqa: C901
                 notify_error(exc, what="persona")
                 return
             try:
+                # The same two rules as POST /api/virtual-models: creating one is
+                # a box change (D55), and a running copy keeps what it started with.
+                require_local_admin(ctx, "save a virtual model")
+                if editing and ctx.supervisor is not None and ctx.supervisor.get(record.id):
+                    from studioforge.api.mgmt_routes import _model_loaded_error
+
+                    raise _model_loaded_error(record.id, record.id, "editing it")
                 saved = await run_blocking(
                     lambda: ctx.registry.create_virtual_model(
                         id=str(name.value or "").strip(),

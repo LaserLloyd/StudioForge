@@ -1292,6 +1292,11 @@ class InstanceInfo(BaseModel):
     #: could not be identified at all, which every reader must treat as "cannot
     #: prove this child is current" rather than as a match.
     resolved_engine_tag: str | None = None
+    #: Why that build (D98): ``default``, ``pin`` (the model's own setting),
+    #: ``rule`` (the owner's rule) or ``automatic`` (the default build does not
+    #: include the model's architecture and this one does). ``None`` for a child
+    #: started without an engine library to ask.
+    engine_source: str | None = None
     #: Monotonic launch counter, stamped by the supervisor when this child was
     #: deliberately started. It exists so a forced reload that spent minutes
     #: queued behind an *identical* forced reload can prove the child serving

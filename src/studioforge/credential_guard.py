@@ -20,6 +20,9 @@ barely inconvenienced while a script is stopped dead:
   refused *before* the comparison runs, so a correct guess arriving during a
   lockout wins nothing.
 * Any success clears the client's record.
+* A valid scoped API key (256 random bits, so nothing to guess) is let through a
+  lockout without clearing it: one program with a stale key must not shut out the
+  others on its machine (D101, ``authkeys.passes_lockout``).
 
 At the cap that is 300 s per attempt, i.e. under 300 guesses a day from one
 address -- roughly a million years for a 10^8 keyspace, against hours before.
@@ -38,9 +41,12 @@ box; this makes the default install defensible rather than perfect.
 
 from __future__ import annotations
 
+import ipaddress
+import math
 import threading
 import time
 from dataclasses import dataclass, field
+from typing import Any
 
 #: Wrong answers allowed before the backoff starts. Three is enough for a
 #: mistyped PIN and a retry; the fourth is already a pattern.
@@ -154,6 +160,26 @@ class CredentialGuard:
         with self._lock:
             self._records.pop(client, None)
 
+    def locked(self) -> list[dict[str, Any]]:
+        """The addresses that are locked out right now, longest wait first."""
+        now = time.monotonic()
+        with self._lock:
+            rows = [
+                {
+                    "address": client,
+                    "failures": record.failures,
+                    "retry_after_s": math.ceil(record.locked_until - now),
+                }
+                for client, record in self._records.items()
+                if record.locked_until > now and now - record.last_seen < self.window_s
+            ]
+        return sorted(rows, key=lambda row: -int(str(row["retry_after_s"])))
+
+    def forget(self, client: str) -> bool:
+        """Drop one address's record on an operator's say-so; whether there was one."""
+        with self._lock:
+            return self._records.pop(client, None) is not None
+
     def reset(self) -> None:
         with self._lock:
             self._records.clear()
@@ -173,6 +199,20 @@ class CredentialGuard:
 
 
 def client_key(host: str | None) -> str | None:
-    """Normalise a peer address into a bucket key."""
+    """Normalise a peer address into a bucket key.
+
+    A routed IPv6 address counts by its /64: that is what one subscriber is handed, so
+    per-address counting would give a single machine 2**64 fresh sets of free guesses
+    (D101). Link-local addresses share one /64 across the whole LAN and stay separate.
+    """
     text = (host or "").strip().lower()
+    if ":" in text:
+        try:
+            address = ipaddress.IPv6Address(text.split("%", 1)[0])
+        except ValueError:
+            return text
+        if address.ipv4_mapped is not None:
+            return str(address.ipv4_mapped)
+        if not (address.is_loopback or address.is_link_local):
+            return str(ipaddress.IPv6Network((address, 64), strict=False))
     return text or None

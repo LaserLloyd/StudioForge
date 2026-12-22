@@ -145,20 +145,38 @@ _ENTRIES: tuple[ErrorEntry, ...] = (
         "Keys, and update the client.",
     ),
     _e(
+        "missing_api_key",
+        401,
+        _INVALID,
+        "No API key was sent.",
+        "Send the key as 'Authorization: Bearer <key>' (or 'X-API-Key'). Create one with "
+        "`studioforge keys create`, or in the panel under Accounts & keys. Only GET /api/whoami "
+        "tells a missing key from a wrong one; other routes answer invalid_api_key for both.",
+    ),
+    _e(
         "api_key_expired",
         401,
         _INVALID,
         "The API key '{name}' expired.",
-        "Create a replacement with `studioforge keys create` (optionally with --expires-in-days) "
-        "and update the client.",
+        "Renew it with `studioforge keys renew <key>` (the client keeps "
+        "its key), or create a replacement with `studioforge keys create`.",
+    ),
+    _e(
+        "key_rotation_pending",
+        409,
+        _INVALID,
+        "'{name}' was rotated already and its old secret still works. Rotating again now would "
+        "cut off any client that has not moved.",
+        "Move the remaining clients and wait for the overlap to end, end it with `studioforge "
+        "keys update <key> --end-overlap`, or rotate with --replace-previous.",
     ),
     _e(
         "key_rate_limited",
         429,
         _INVALID,
         "The API key '{name}' is limited to {limit_rpm} requests per minute. Retry in {seconds}s.",
-        "Wait for the Retry-After interval, or raise the key's limit (`studioforge keys create "
-        "--rate-limit-rpm`, or recreate it without one).",
+        "Wait for the Retry-After interval, or raise the key's limit (`studioforge keys update "
+        "<key> --rate-limit-rpm <n>`, or --no-rate-limit).",
     ),
     _e(
         "origin_not_allowed",
@@ -167,7 +185,8 @@ _ENTRIES: tuple[ErrorEntry, ...] = (
         "Refused: the request's Origin '{origin}' is not allowed to reach the MCP endpoint.",
         "Call MCP from a non-browser client (no Origin header) or from a loopback page, or add "
         "the page's origin to server.cors_origins. This check exists to stop DNS-rebinding and "
-        "cross-site pages from driving the management tools.",
+        "cross-site pages from driving the management tools, and, on a server with no "
+        "credentials yet, from running models.",
         "mcp",
     ),
     _e(
@@ -360,8 +379,10 @@ _ENTRIES: tuple[ErrorEntry, ...] = (
         502,
         _SERVER,
         "Failed to load '{model}': {reason}.",
-        "Read the model's log (GET /api/logs/models/{id}) for the llama-server error. Quote "
-        "the ref= value if one is shown. Reduce the context or free VRAM, then retry.",
+        "The message ends with the usual cause and the next step (also "
+        "error.studioforge.next_step). The engine's whole output is in the model's log: the "
+        "panel's Logs page, `sfctl logs <model>` or GET /api/logs/models/{id}. Quote the ref= "
+        "value if one is shown.",
     ),
     _e(
         "unload_failed",
@@ -454,8 +475,9 @@ _ENTRIES: tuple[ErrorEntry, ...] = (
         502,
         _SERVER,
         "llama-server for '{model}' failed: {reason}.",
-        "Read the model's log (GET /api/logs/models/{id}). Reload the model; if it repeats, "
-        "try another engine build.",
+        "Send the request again: a crashed model is restarted by itself, and one that was given "
+        "up on is loaded fresh. If it repeats, read the model's log (GET /api/logs/models/{id}) "
+        "and try another engine build.",
     ),
     _e(
         "upstream_timeout",
@@ -473,6 +495,29 @@ _ENTRIES: tuple[ErrorEntry, ...] = (
         "The configuration is invalid: {reason}.",
         "Fix the key named in the message. `studioforge config` prints the effective values; "
         "docs/reference/settings.md lists every key, its range and default.",
+    ),
+    _e(
+        "invalid_backup",
+        400,
+        _INVALID,
+        "The backup cannot be restored: {reason}.",
+        "Use a zip made by `studioforge backup create` or POST /api/backup, unchanged. "
+        "`studioforge backup inspect <file>` says what is wrong without writing anything.",
+    ),
+    _e(
+        "backup_too_new",
+        400,
+        _INVALID,
+        "This backup was made by a newer StudioForge than this one reads.",
+        "Update this install, then restore.",
+    ),
+    _e(
+        "secondary_instance",
+        503,
+        _SERVER,
+        "Another StudioForge instance owns this data directory; restore there.",
+        "Send the restore to the instance that owns the data directory (/health says which "
+        "process that is), or stop it and restart this one.",
     ),
     _e(
         "last_account",
@@ -701,6 +746,53 @@ _ENTRIES: tuple[ErrorEntry, ...] = (
         "an engine whose checksum failed.",
     ),
     _e(
+        "engine_not_found",
+        404,
+        _SERVER,
+        "No installed engine has that tag.",
+        "List the installed engines with `sfctl engine list` (GET /api/engines), or install the "
+        "build first.",
+    ),
+    _e(
+        "engine_exists",
+        409,
+        _SERVER,
+        "An engine or a rule like that exists already; engines are never replaced in place.",
+        "Add the build under another version, then remove the old one with `sfctl engine remove`.",
+    ),
+    _e(
+        "engine_in_use",
+        409,
+        _SERVER,
+        "The engine was not removed: it is the default, or a model, a rule or a running server "
+        "uses it.",
+        "The message names what uses it: set another default, unpin the model, remove the rule or "
+        "unload, then retry.",
+    ),
+    _e(
+        "engine_incompatible",
+        422,
+        _SERVER,
+        "The files are not a llama-server this StudioForge can drive.",
+        "Use a build made for this machine's processor and CUDA version, with its libraries beside "
+        "it, from a llama.cpp new enough to have the options the message lists.",
+    ),
+    _e(
+        "engine_source_not_allowed",
+        403,
+        _SERVER,
+        "This caller may not add an engine from outside the official releases.",
+        "Run `sfctl engine add` on the server's own machine, or set engine.custom_engines to "
+        "`admin` there.",
+    ),
+    _e(
+        "engine_no_previous",
+        409,
+        _INVALID,
+        "There is no earlier default engine to go back to.",
+        "Pick one with `sfctl engine list` and `sfctl engine default <tag>`.",
+    ),
+    _e(
         "engine_unverified_refused",
         422,
         _SERVER,
@@ -827,6 +919,36 @@ _ENTRIES: tuple[ErrorEntry, ...] = (
         "The model is named by the GPU lease '{lease_id}' held by {holder}.",
         "Release the lease (DELETE /api/leases/{lease_id}) or wait for its holder to, then "
         "repeat the delete.",
+    ),
+    _e(
+        "model_in_use",
+        409,
+        _INVALID,
+        "Other models name this one as their draft model.",
+        "Clear 'draft_model_id' in the settings of the models in error.studioforge.draft_for, "
+        "or repeat the delete with force=true.",
+    ),
+    _e(
+        "adapter_in_use",
+        409,
+        _INVALID,
+        "The LoRA adapter '{adapter_id}' is attached to one or more models.",
+        "Unload the models in error.studioforge.loaded and detach the adapter from those in "
+        "error.studioforge.used_by, or repeat with force=true when none of them is loaded.",
+    ),
+    _e(
+        "library_unavailable",
+        409,
+        _INVALID,
+        "The model folder {root} is not available right now; nothing was changed.",
+        "Reconnect the drive or share, rescan (POST /api/models/scan) and repeat the call.",
+    ),
+    _e(
+        "model_files_unavailable",
+        503,
+        _SERVER,
+        "The model's file is not reachable: its drive or folder is not available.",
+        "Reconnect the drive or share and retry; POST /api/models/scan clears the stale mark.",
     ),
     _e(
         "delete_incomplete",

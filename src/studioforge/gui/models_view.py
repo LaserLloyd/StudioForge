@@ -18,6 +18,7 @@ from dataclasses import dataclass
 from typing import Any, Final
 from urllib.parse import parse_qs, unquote, urlparse
 
+from studioforge.core.load_failure import short_failure_text
 from studioforge.gui import nav
 from studioforge.gui import state as st
 
@@ -293,6 +294,10 @@ def row_state(
         badges.append(("leased", "secondary", "On GPUs held by a standing lease."))
     if arch_refusal:
         badges.append((st.UNSUPPORTED_ARCH_BADGE, "negative", arch_refusal))
+    if getattr(record, "stale", False):
+        # Kept from an earlier scan: its drive is away or the file would not read (D100).
+        reason = getattr(record, "stale_reason", None) or "The last scan could not read it."
+        badges.append(("unavailable", "negative", str(reason)))
     state = str(getattr(instance, "state", "") or "")
     if state == "loading" or (instance is None and pending_since is not None):
         started = pending_since if pending_since is not None else None
@@ -315,7 +320,8 @@ def row_state(
         failure = error
         if failure is None:
             failure = LoadError(
-                "load_failed", str(getattr(instance, "last_error", "") or "The model failed.")
+                "load_failed",
+                short_failure_text(getattr(instance, "last_error", "")) or "The model failed.",
             )
         return RowState(
             STATE_ERROR, _STATE_COLOUR[STATE_ERROR], failure.code, tuple(badges), failure
@@ -350,15 +356,22 @@ def filter_rows(
     needle: str | None,
     chip: str,
     loaded_ids: set[str],
+    notes: Mapping[str, Any] | None = None,
+    tag: str | None = None,
 ) -> list[Any]:
     """Apply the search box and the Loaded chip.
 
     The search is the library's existing text filter (:func:`state.filter_models`: id, quant,
     architecture, kind, capabilities, ``pinned``) widened with the friendly name, so
     "qwen 32b" finds ``Qwen3-32B-Q4_K_M``. The Downloads chip shows the queue instead of
-    the table, so here it behaves like All.
+    the table, so here it behaves like All. ``notes`` (``{model id: ModelNote}``) adds the
+    owner's tags and note to what the search looks at, and ``tag`` keeps the models that
+    carry it.
     """
     rows = list(records)
+    written = notes or {}
+    if tag:
+        rows = [r for r in rows if r.id in written and tag in written[r.id].tags]
     if chip == nav.FILTER_LOADED:
         rows = [r for r in rows if r.id in loaded_ids]
     text = (needle or "").strip().lower()
@@ -372,6 +385,8 @@ def filter_rows(
             out.append(record)
             continue
         haystack = f"{friendly_name(record)} {record.id} {record.quant} {record.architecture}"
+        if record.id in written:
+            haystack += f" {' '.join(written[record.id].tags)} {written[record.id].note}"
         if terms and all(term in haystack.lower() for term in terms):
             out.append(record)
     return out

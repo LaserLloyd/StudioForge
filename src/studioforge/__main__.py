@@ -147,6 +147,15 @@ def _apply_login_reset(config: Config) -> None:
         _console(f"error: RESET_LOGIN was not applied: {exc}", err=True)
         return
     if result is not None:
+        from studioforge.auditlog import AuditLog
+
+        AuditLog(config.logs_dir).record(
+            actor="server",
+            action="login.reset",
+            target=result.username or "",
+            result="ok" if result.applied else "denied",
+            surface="internal",
+        )
         _console(result.describe(), err=not result.applied)
 
 
@@ -1253,6 +1262,11 @@ def config_check_cmd(
     if not result.exists:
         typer.echo("No config.yaml yet: the defaults apply and the first start writes one.")
         return
+    if result.warnings:
+        typer.echo(f"Worth a look ({len(result.warnings)}):")
+        for key, reason in result.warnings:
+            typer.echo(f"  {key}: {reason}")
+        typer.echo("")
     if result.ok:
         typer.echo("OK: config.yaml loads cleanly.")
         return

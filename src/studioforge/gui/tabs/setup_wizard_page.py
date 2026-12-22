@@ -481,7 +481,7 @@ class WizardPage:
         """Gate, then run one step on a worker thread with a spinner; show the outcome."""
         page = _Page.capture()
         try:
-            require_local_admin(self.ctx, what)
+            require_local_admin(self.ctx, what, audit=False)
         except Exception as exc:  # noqa: BLE001
             notify_error(exc, what=what)
             return None

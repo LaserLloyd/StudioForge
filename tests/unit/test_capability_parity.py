@@ -317,6 +317,11 @@ def test_every_mcp_tool_and_sfctl_command_is_in_the_registry_or_exempt(
         "servers remove",
         "servers use",
         "config-local",
+        # the key sfctl itself holds, in companion.toml
+        "keys set",
+        "keys where",
+        # `keys update --name` under a friendlier word
+        "keys rename",
         "config get",
         "config set",
         "models scan",

@@ -332,7 +332,9 @@ def test_a_weak_key_cannot_reset_the_pin_lockout(tmp_path: Path) -> None:
         assert call("GET", "/api/status", read) is None  # a genuine, weak credential
         assert call("POST", "/mcp", wrong) in WRONG_PIN  # 4th failure arms the lockout
         assert call("POST", "/mcp", wrong) == "too_many_credential_attempts"
-        assert call("GET", "/api/status", read) == "too_many_credential_attempts"
+        # The key is let through (nobody can guess it, D101) and changes nothing for the PIN.
+        assert call("GET", "/api/status", read) is None
+        assert call("POST", "/mcp", wrong) == "too_many_credential_attempts"
     finally:
         GUARD.reset()
     # An admin credential still forgives, as before.

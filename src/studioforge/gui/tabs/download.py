@@ -751,7 +751,7 @@ async def _enqueue(ctx: GuiContext, option: Any, on_picked: Any = None) -> None:
     try:
         # Same rule as POST /api/downloads (D32): writing to the library is a
         # box change.
-        require_local_admin(ctx, "enqueue download")
+        require_local_admin(ctx, "enqueue download", str(option.label))
         group_id = await downloader.enqueue(option)
     except Exception as exc:  # noqa: BLE001
         notify_error(exc, what="enqueue download")
@@ -805,7 +805,13 @@ def _queue_panel(ctx: GuiContext) -> None:
         # stale marker instead -- the same discipline the Dashboard uses.
         try:
             downloader = ctx.downloader
-            source = downloader.all() if show_finished.value else downloader.active()
+            # Paused and failed downloads stay listed: they are waiting for
+            # Resume, and it is only offered on the row (D100).
+            source = [
+                p
+                for p in downloader.all()
+                if show_finished.value or p.status not in ("completed", "canceled")
+            ]
             payloads = [progress.to_dict() for progress in source]
             groups = st.group_download_rows(payloads, status_for=downloader.group_status)
             notes = _queue_notes(payloads)
@@ -895,7 +901,7 @@ async def _control(ctx: GuiContext, action: str, group_id: str) -> None:
     if downloader is None:
         return
     try:
-        require_local_admin(ctx, action)
+        require_local_admin(ctx, f"download {action}", group_id)
         await getattr(downloader, action)(group_id)
     except Exception as exc:  # noqa: BLE001
         notify_error(exc, what=action)

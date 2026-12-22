@@ -252,6 +252,40 @@ def test_redact_never_returns_the_key() -> None:
     assert redact("short") == "***"
     assert redact(None) is None
     assert redact("") is None
+    # Not a character of it, and the server's own form, so the two sides can be compared.
+    from studioforge.config import redact as server_redact
+
+    assert masked == server_redact(key)
+    assert key[:4] not in masked
+
+
+def test_the_api_key_can_come_from_stdin(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("SF_COMPANION_CONFIG", str(tmp_path / "companion.toml"))
+    key = "sf-i-synthetic-key-0123456789"
+    add = ["servers", "add", "rig", "http://127.0.0.1:1234", "--api-key-stdin"]
+    result = CliRunner().invoke(cli_module.app, add, input=key + "\n")
+    assert result.exit_code == 0, result.output
+    assert key not in result.output
+    assert load_companion_config().profile("rig").api_key == key
+    assert CliRunner().invoke(cli_module.app, add, input="\n").exit_code == 2
+    assert CliRunner().invoke(cli_module.app, [*add, "--api-key", key], input=key).exit_code == 2
+
+
+async def test_a_key_about_to_lapse_is_reported_once_on_stderr(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    def reply(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200, json={}, headers={"X-SF-Key-Notice": "this key expires in 5 days"}
+        )
+
+    client = StudioForgeClient(ServerProfile(name="rig", url="http://127.0.0.1:1234"))
+    client._client = httpx.AsyncClient(transport=httpx.MockTransport(reply))
+    async with client.http:
+        await client.request("GET", "status")
+        await client.request("GET", "status")
+    captured = capsys.readouterr()
+    assert captured.err.count("this key expires in 5 days") == 1 and captured.out == ""
 
 
 def test_set_value_dotted(tmp_path: Path) -> None:
@@ -2624,3 +2658,33 @@ def test_models_delete_exits_non_zero_when_a_file_was_not_removed(monkeypatch: A
     human = _sfctl(monkeypatch, _Client(), "models", "delete", "a/b/c", "--files", "--yes")
     assert human.exit_code == 1
     assert "NOT removed /m/a.gguf" in _all_output(human)
+
+
+def test_usage_prints_a_table_with_totals_and_passes_the_filters(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    seen: dict[str, Any] = {}
+    row = {
+        "key_id": "key:ab12",
+        "key_name": "laptop",
+        "model": "",
+        "requests": 1200,
+        "errors": 2,
+        "prompt_tokens": 90211,
+        "completion_tokens": 18444,
+        "unknown_usage_requests": 1,
+    }
+    payload = {"group_by": ["key", "model"], "rows": [row], "totals": row, "truncated": False}
+
+    class _Usage:
+        async def request(self, method: str, path: str, **kwargs: Any) -> Any:
+            seen.update(method=method, path=path, **kwargs)
+            return payload
+
+    monkeypatch.setattr(cli_module, "with_client", lambda work: asyncio.run(work(_Usage())))
+    result = runner.invoke(cli_module.app, ["usage", "--from", "2026-12-01", "--key", "laptop"])
+    assert result.exit_code == 0, result.output
+    assert seen["path"] == "usage" and seen["params"]["from"] == "2026-12-01"
+    assert seen["params"]["key"] == "laptop" and seen["params"]["group_by"] == "key,model"
+    for text in ("laptop", "(none)", "90,211", "18,444", "total"):
+        assert text in result.output, result.output

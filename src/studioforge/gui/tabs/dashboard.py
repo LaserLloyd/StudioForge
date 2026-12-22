@@ -15,6 +15,7 @@ from typing import Any
 
 from nicegui import ui
 
+from studioforge.core.load_failure import short_failure_text
 from studioforge.gui import state as st
 from studioforge.gui.tabs import (
     GuiContext,
@@ -22,6 +23,7 @@ from studioforge.gui.tabs import (
     api_request,
     busy,
     element_alive,
+    engines,
     notify_error,
     require_local_admin,
     run_blocking,
@@ -348,7 +350,7 @@ def _release_lease(ctx: GuiContext, lease_id: str, refresh: Any) -> None:
     # Plain def: the lease book is in-memory and ``release_lease`` is
     # synchronous, so there is nothing to await.
     try:
-        require_local_admin(ctx, "release lease")
+        require_local_admin(ctx, "release lease", lease_id)
         ctx.manager.release_lease(lease_id)
     except Exception as exc:  # noqa: BLE001
         notify_error(exc, what="release lease")
@@ -437,7 +439,7 @@ def _warm_tenant_dialog(ctx: GuiContext, row: dict[str, Any], refresh: Any) -> N
                     return
                 with busy(message=f"Asking {name} to warm…"):
                     try:
-                        require_local_admin(ctx, "warm a module")
+                        require_local_admin(ctx, "warm a module", name)
                         registry = ctx.tenants
                         if registry is None:
                             raise RuntimeError("no tenant registry in this process")
@@ -604,13 +606,11 @@ def _loaded_card(
                 ui.badge(tier_badge, color="secondary").classes("text-xs").tooltip(
                     st.priority_tooltip(instance.priority)
                 )
-            drift = st.instance_engine_drift(
-                getattr(instance, "resolved_engine_tag", None), active_engine
-            )
+            drift = engines.running_engine_badge(ctx, instance, active_engine)
             if drift:
                 # D50, the per-child half of the D49 pin-vs-active badge: this
                 # one says the activation has not reached *this* process yet.
-                ui.badge(drift[0], color="warning").classes("text-xs").tooltip(drift[1])
+                ui.badge(drift[0], color=drift[1]).classes("text-xs").tooltip(drift[2])
             # D50: lifecycle before activity -- a child mid-spawn has no slots
             # to be busy or idle in, and rendered "Idle" for the whole load.
             chip_label, chip_colour = st.instance_chip(instance, introspection)
@@ -657,7 +657,9 @@ def _loaded_card(
             for slot in slots:
                 ui.label(st.slot_line(slot)).classes("text-xs font-mono opacity-70 pl-2")
         if instance.last_error:
-            ui.label(instance.last_error[:400]).classes("text-xs text-negative whitespace-pre-wrap")
+            ui.label(short_failure_text(instance.last_error)[:900]).classes(
+                "text-xs text-negative whitespace-pre-wrap"
+            )
 
 
 # ---------------------------------------------------------------------------
@@ -677,7 +679,7 @@ async def _toggle_pin(ctx: GuiContext, model_id: str, pinned: bool, refresh: Any
         try:
             # A pin outlives the instance (boot autoload, reconciler), so it is a
             # box change under D32/D41, not residency.
-            require_local_admin(ctx, "pin")
+            require_local_admin(ctx, "pin", model_id)
             updated, _ttl = await run_blocking(ctx.manager.set_pinned, model_id, not pinned)
         except Exception as exc:  # noqa: BLE001
             page.error(exc, what="pin")

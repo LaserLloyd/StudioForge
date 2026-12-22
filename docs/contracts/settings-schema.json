@@ -1,5 +1,5 @@
 {
-  "count": 137,
+  "count": 141,
   "env_nested_delimiter": "__",
   "env_prefix": "SF_",
   "levels": [
@@ -870,6 +870,38 @@
       "secret": false,
       "section": "engine",
       "type": "string"
+    },
+    {
+      "choices": null,
+      "constraints": {},
+      "default": true,
+      "description": "A model whose architecture the default engine certainly does not include may use another installed engine that does (D98). Models that load on the default engine are never moved. false: refuse, and name the engine to pin.",
+      "env": "SF_ENGINE__AUTO_SELECT",
+      "key": "engine.auto_select",
+      "label": "Auto select",
+      "level": "advanced",
+      "restart_required": false,
+      "secret": false,
+      "section": "engine",
+      "type": "bool"
+    },
+    {
+      "choices": [
+        "local",
+        "admin",
+        "off"
+      ],
+      "constraints": {},
+      "default": "local",
+      "description": "Who may add an engine that is not an official release (a fork, a URL, a build on this machine): \"local\" = an admin on this machine, \"admin\" = any admin key, also over the network, \"off\" = nobody. An engine is a program this server runs.",
+      "env": "SF_ENGINE__CUSTOM_ENGINES",
+      "key": "engine.custom_engines",
+      "label": "Custom engines",
+      "level": "advanced",
+      "restart_required": false,
+      "secret": false,
+      "section": "engine",
+      "type": "\"local\" | \"admin\" | \"off\""
     },
     {
       "choices": [
@@ -1997,7 +2029,7 @@
       "key": "hf.max_concurrent_downloads",
       "label": "Max concurrent downloads",
       "level": "advanced",
-      "restart_required": false,
+      "restart_required": true,
       "secret": false,
       "section": "hf",
       "type": "int"
@@ -2033,7 +2065,7 @@
       "key": "logging.level",
       "label": "Level",
       "level": "advanced",
-      "restart_required": false,
+      "restart_required": true,
       "secret": false,
       "section": "logging",
       "type": "\"DEBUG\" | \"INFO\" | \"WARNING\" | \"ERROR\" | \"CRITICAL\""
@@ -2047,7 +2079,7 @@
       "key": "logging.json",
       "label": "JSON logs",
       "level": "advanced",
-      "restart_required": false,
+      "restart_required": true,
       "secret": false,
       "section": "logging",
       "type": "bool"
@@ -2096,7 +2128,7 @@
       "key": "logging.audit_file_max_mb",
       "label": "Audit file max mb",
       "level": "advanced",
-      "restart_required": false,
+      "restart_required": true,
       "secret": false,
       "section": "logging",
       "type": "int"
@@ -2113,7 +2145,7 @@
       "key": "logging.audit_file_backups",
       "label": "Audit file backups",
       "level": "advanced",
-      "restart_required": false,
+      "restart_required": true,
       "secret": false,
       "section": "logging",
       "type": "int"
@@ -2164,6 +2196,37 @@
       "secret": false,
       "section": "update",
       "type": "float"
+    },
+    {
+      "choices": null,
+      "constraints": {},
+      "default": true,
+      "description": "Count requests and tokens. Off records nothing new.",
+      "env": "SF_USAGE__ENABLED",
+      "key": "usage.enabled",
+      "label": "Enabled",
+      "level": "advanced",
+      "restart_required": false,
+      "secret": false,
+      "section": "usage",
+      "type": "bool"
+    },
+    {
+      "choices": null,
+      "constraints": {
+        "ge": 1,
+        "le": 3650
+      },
+      "default": 400,
+      "description": "Days of daily totals kept, today included; older rows are deleted.",
+      "env": "SF_USAGE__RETENTION_DAYS",
+      "key": "usage.retention_days",
+      "label": "Retention days",
+      "level": "advanced",
+      "restart_required": false,
+      "secret": false,
+      "section": "usage",
+      "type": "int"
     }
   ]
 }

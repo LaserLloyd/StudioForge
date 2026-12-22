@@ -74,12 +74,14 @@ def accounts_page(ctx: GuiContext) -> None:
 
 
 def engines_page(ctx: GuiContext) -> None:
-    from studioforge.gui.tabs import dashboard, server, setup
+    from studioforge.gui.tabs import dashboard, engines, server, setup
 
     async def nothing() -> None:
         return None
 
     with _column():
+        with panel_guard("Installed engines"):
+            engines.library_panel(ctx)
         with ui.card().classes("w-full"):
             ui.label("Restart engines").classes("text-lg font-medium")
             ui.label(st.RESTART_ENGINES_HELP).classes("text-xs opacity-70")
@@ -189,7 +191,7 @@ def logs_page(ctx: GuiContext) -> None:
 
 
 def config_page(ctx: GuiContext, go: Go | None = None) -> None:
-    from studioforge.gui.tabs import server, setup
+    from studioforge.gui.tabs import backup_panel, server, setup
 
     with _column():
         if go is not None:
@@ -202,6 +204,8 @@ def config_page(ctx: GuiContext, go: Go | None = None) -> None:
                 ).props("flat dense no-caps")
         setup.advanced_cards(ctx)
         server.config_panels(ctx)
+        with panel_guard("Backup and restore"):
+            backup_panel.backup_card(ctx)
         ui.label(
             "Raw engine flags for one model are set in its settings: Models, open the model, "
             "Advanced options, All settings, then Expert."

@@ -48,6 +48,7 @@ from __future__ import annotations
 import contextlib
 import os
 import re
+import sqlite3
 import threading
 import time
 from collections.abc import Callable, Iterable, Sequence
@@ -59,6 +60,8 @@ from pydantic import ValidationError
 
 from studioforge.config import Config
 from studioforge.core import gguf
+from studioforge.core.diskspace import dir_available
+from studioforge.core.model_notes import ModelNotes
 from studioforge.db import Database
 from studioforge.errors import BadRequestError, ModelNotFoundError
 from studioforge.logging import get_logger
@@ -264,11 +267,50 @@ def _cache_key(path: Path) -> str:
 
 
 def _is_under(path: Path, root: Path) -> bool:
-    """Whether ``path`` lies under ``root`` (lexically; the root may not exist)."""
+    """Whether ``path`` lies under ``root``; neither has to exist or be readable.
+
+    Compared as written first: ``resolve`` raises on a drive that dropped off
+    the bus (WinError 433), and that is the case this is asked about most.
+    """
+    if Path(os.path.normcase(path)).is_relative_to(Path(os.path.normcase(root))):
+        return True
     try:
         return path.resolve(strict=False).is_relative_to(root.resolve(strict=False))
     except (OSError, ValueError):
         return False
+
+
+def _root_over(path: Path, roots: Sequence[Path]) -> Path | None:
+    """The first of ``roots`` that ``path`` lies under, or ``None``."""
+    return next((root for root in roots if _is_under(path, root)), None)
+
+
+def _exists(path: Path) -> bool:
+    """Whether ``path`` is there; "cannot tell" (a device error) counts as there."""
+    try:
+        return path.exists()
+    except OSError:
+        return True
+
+
+def _attachments_from(model_id: str, rows: Any) -> list[AdapterAttachment]:
+    """The adapter attachments of a stored virtual model, skipping unreadable ones.
+
+    This runs inside every scan: one torn row must not take the whole index with it.
+    """
+    out: list[AdapterAttachment] = []
+    for row in rows if isinstance(rows, list) else []:
+        try:
+            out.append(AdapterAttachment.model_validate(row))
+        except ValidationError as exc:
+            log.warning("registry.attachment_invalid", model_id=model_id, error=str(exc))
+    return out
+
+
+def _unavailable_reason(folder: Path) -> str:
+    return (
+        f"model directory {folder} is not available right now; rescan the library once it is back"
+    )
 
 
 def _newest_mtime(paths: Sequence[Path], *, fallback: float) -> float:
@@ -318,6 +360,12 @@ class Registry:
         self._db = db
         self._meta_reader: MetaReader = meta_reader or _default_meta_reader
         self._lock = threading.RLock()
+        #: One scan at a time (D100). Two overlapping scans used to commit in
+        #: whichever order they finished, so a slow one that had walked the
+        #: disk *before* a download landed could take the new model out again.
+        self._scan_lock = threading.Lock()
+        #: Ids deleted while a scan was running; that scan must not re-enter them.
+        self._deleted_in_scan: set[str] = set()
         self._models: dict[str, ModelRecord] = {}
         self._aliases: dict[str, str] = {}
         self._adapters: dict[str, AdapterRecord] = {}
@@ -357,24 +405,47 @@ class Registry:
         happens to be locked right now". Removal is
         :meth:`delete_model`'s job, which is explicit.
         """
+        with self._scan_lock:
+            with self._lock:
+                self._deleted_in_scan.clear()
+            return self._scan(force=force)
+
+    def _scan(self, *, force: bool) -> ScanResult:
+        """The body of :meth:`scan`. Caller holds the scan lock."""
         started = time.perf_counter()
         result = ScanResult()
 
-        files, missing_roots = self._walk()
+        files, missing = self._walk()
         entries, mmprojs, adapters, cache_keep, failures = self._classify(
             files, result, force=force
         )
+        # Looked at again after the parse: a drive that dropped half-way through
+        # makes every later file "not there", and that is not a removal.
+        missing += [
+            root
+            for root in map(Path, self._config.model_dirs())
+            if root not in missing and not dir_available(root)
+        ]
+        remembered = self._entries_from_cache(missing, cache_keep) if missing else {}
         pairs = self._pair_mmproj(entries, mmprojs)
 
-        saved_settings = self._db.all_model_settings()
         records: dict[str, ModelRecord] = {}
         for entry in entries.values():
             records[entry.model_id] = self._build_record(entry, pairs.get(entry.model_id))
 
+        self._ensure_adapters()
         with self._lock:
+            # Read under the lock: a settings save that landed between this read
+            # and the swap below used to be undone in memory until the next scan.
+            saved_settings = self._db.all_model_settings()
+            for model_id in self._deleted_in_scan & set(records):
+                if not _exists(Path(records[model_id].path)):
+                    del records[model_id]
             previous = self._models
             self._carry_over_stale(previous, records, failures, result)
-            self._carry_over_unreachable(previous, records, missing_roots, result)
+            self._carry_over_unreachable(previous, records, missing, result)
+            self._add_remembered(remembered, records, missing, result)
+            adapters += self._unreachable_adapters(adapters, missing)
             for model_id, record in records.items():
                 old = previous.get(model_id)
                 if old is not None and not old.is_virtual:
@@ -398,7 +469,12 @@ class Registry:
             self._last_scan_at = time.time()
 
         for adapter in adapters:
-            self._db.save_adapter(adapter.model_dump())
+            try:
+                self._db.save_adapter(adapter.model_dump())
+            except (sqlite3.Error, OverflowError) as exc:
+                # The row is a cache of what this scan just found; losing it
+                # must not fail a scan whose index is already in place.
+                log.warning("registry.adapter_not_saved", adapter_id=adapter.id, error=str(exc))
         self._db.prune_cache(cache_keep)
 
         result.duration_s = time.perf_counter() - started
@@ -477,12 +553,11 @@ class Registry:
         for model_id, old in previous.items():
             if model_id in records or old.is_virtual:
                 continue
-            path = Path(old.path)
-            under = next((root for root in roots if _is_under(path, root)), None)
+            under = _root_over(Path(old.path), roots)
             if under is None:
                 continue
             old.stale = True
-            old.stale_reason = f"model directory {under} is not available right now"
+            old.stale_reason = _unavailable_reason(under)
             records[model_id] = old
             result.stale.append(model_id)
         if any(r.stale and "not available" in (r.stale_reason or "") for r in records.values()):
@@ -494,6 +569,109 @@ class Registry:
                     "removed; they return when the directory is reachable again"
                 ),
             )
+
+    def _entries_from_cache(
+        self, missing: Sequence[Path], cache_keep: list[str]
+    ) -> dict[str, ModelRecord]:
+        """Records for the models under ``missing``, from the metadata cache (D100).
+
+        :meth:`_carry_over_unreachable` keeps what this process already knew. A
+        process that *starts* while a drive is away knows nothing, so every
+        model on it answered ``model_not_found`` -- to clients that have the id
+        saved, and with nothing saying the drive was the reason. The cache still
+        has each header as it was parsed last, which is all a record needs.
+
+        Also extends ``cache_keep`` with those rows: pruning them (they were not
+        seen this time) threw the only copy away and made the next scan re-read
+        the whole drive. A split model's size is the parsed tensor total, as the
+        other shards cannot be measured; the next real scan corrects it.
+        """
+        suffix = f"#meta{gguf.META_FORMAT_VERSION}"
+        roots = [Path(d) for d in self._config.model_dirs()]
+        bases: dict[str, _Entry] = {}
+        mmprojs: dict[str, _Entry] = {}
+        for row in self._db.cached_meta_rows():
+            key = str(row["path"])
+            if not key.endswith(suffix):
+                continue
+            path = Path(key[: -len(suffix)])
+            if _root_over(path, missing) is None:
+                continue
+            cache_keep.append(key)
+            model_dir = _root_over(path, roots)
+            if model_dir is None:
+                continue
+            try:
+                meta = GgufMeta.model_validate(row["meta"])
+            except ValidationError:
+                continue
+            size = int(row["size_bytes"])
+            shards = [path]
+            shard = _SHARD_RE.match(path.stem)
+            if shard is not None:
+                if int(shard.group("index")) != 1:
+                    continue
+                total = shard.group("total")
+                shards = [
+                    path.with_name(f"{shard.group('base')}-{i:05d}-of-{total}{path.suffix}")
+                    for i in range(1, int(total) + 1)
+                ]
+                size = max(size, int(meta.tensor_bytes or 0))
+            stem = base_stem(path.name)
+            publisher, repo = self._publisher_repo(model_dir, path)
+            entry = _Entry(
+                model_id=self._model_id(model_dir, path, stem),
+                stem=stem,
+                path=path,
+                model_dir=model_dir,
+                shards=shards,
+                size_bytes=size,
+                mtime=float(row["mtime"]),
+                meta=meta,
+                publisher=publisher,
+                repo=repo,
+            )
+            if meta.is_adapter or gguf.is_mtp_draft(meta):
+                continue
+            (mmprojs if self._is_mmproj(entry) else bases).setdefault(entry.model_id, entry)
+        pairs = self._pair_mmproj(bases, mmprojs)
+        sizes = {entry.path: entry.size_bytes for entry in mmprojs.values()}
+        records: dict[str, ModelRecord] = {}
+        for entry in bases.values():
+            mmproj = pairs.get(entry.model_id)
+            record = self._build_record(entry, mmproj)
+            if mmproj is not None:
+                record.mmproj_bytes = sizes.get(mmproj, 0)
+            records[entry.model_id] = record
+        return records
+
+    def _add_remembered(
+        self,
+        remembered: dict[str, ModelRecord],
+        records: dict[str, ModelRecord],
+        missing: Sequence[Path],
+        result: ScanResult,
+    ) -> None:
+        """Enter the cache-built records nothing better exists for. Caller holds the lock."""
+        for model_id, record in remembered.items():
+            if model_id in records:
+                continue
+            under = _root_over(Path(record.path), missing)
+            record.stale = True
+            record.stale_reason = _unavailable_reason(under or Path(record.path).parent)
+            records[model_id] = record
+            result.stale.append(model_id)
+
+    def _unreachable_adapters(
+        self, found: Sequence[AdapterRecord], missing: Sequence[Path]
+    ) -> list[AdapterRecord]:
+        """Known adapters under a directory that is away: kept, like the models beside them."""
+        ids = {adapter.id for adapter in found}
+        return [
+            adapter
+            for adapter in self._adapters.values()
+            if adapter.id not in ids and _root_over(Path(adapter.path), missing) is not None
+        ]
 
     def reconcile(self) -> ScanResult:
         """Startup alias for :meth:`scan`."""
@@ -516,21 +694,35 @@ class Registry:
         them from the index (which is what an empty walk used to mean) would
         make a serving model disappear from ``/v1/models`` and, on Linux, could
         talk a sweeper into unloading everything on that drive.
+
+        The same goes for a *folder* that cannot be listed (an I/O or permission
+        error, or the drive dropping mid-walk): ``os.walk`` skips it in silence,
+        so it is reported here and the models known under it are kept (D100).
         """
         found: list[tuple[Path, Path]] = []
         missing: list[Path] = []
         seen_dirs: set[str] = set()
         seen_files: set[str] = set()
+
+        def unreadable(exc: OSError) -> None:
+            if isinstance(exc, FileNotFoundError) or exc.filename is None:
+                # Deleted while it was being walked: gone, not unreachable.
+                return
+            log.warning("registry.folder_unreadable", path=str(exc.filename), error=str(exc))
+            missing.append(Path(exc.filename))
+
         for model_dir in self._config.model_dirs():
             root = Path(model_dir)
-            if not root.is_dir():
+            if not dir_available(root):
                 log.warning("registry.model_dir_missing", path=str(root))
                 missing.append(root)
                 continue
-            for dirpath, dirnames, filenames in os.walk(root, followlinks=True):
+            for dirpath, dirnames, filenames in os.walk(root, onerror=unreadable, followlinks=True):
                 try:
                     real = str(Path(dirpath).resolve())
-                except OSError:  # pragma: no cover - unreadable junction
+                except OSError as exc:
+                    log.warning("registry.folder_unreadable", path=dirpath, error=str(exc))
+                    missing.append(Path(dirpath))
                     dirnames[:] = []
                     continue
                 if real in seen_dirs:
@@ -589,21 +781,24 @@ class Registry:
                     # Only shard 1 becomes a record; the rest are its files.
                     continue
                 base_stem = shard.group("base")
-                missing = self._missing_shards(path, base_stem, int(shard.group("total")))
-                if missing:
-                    model_id = self._model_id(model_dir, path, base_stem)
-                    result.errors.append(
-                        (model_id, f"incomplete multi-part model, missing: {', '.join(missing)}")
-                    )
-                    continue
-                shards = gguf.shard_paths_for(path)
 
             model_id = self._model_id(model_dir, path, base_stem)
             try:
+                if shard is not None:
+                    missing = self._missing_shards(path, base_stem, int(shard.group("total")))
+                    if missing:
+                        result.errors.append(
+                            (
+                                model_id,
+                                f"incomplete multi-part model, missing: {', '.join(missing)}",
+                            )
+                        )
+                        continue
+                    shards = gguf.shard_paths_for(path)
                 stat = path.stat()
                 meta = self._meta_for(path, shards, force=force)
                 size_bytes = sum(s.stat().st_size for s in shards)
-            except (gguf.GgufError, OSError, ValueError, ValidationError) as exc:
+            except Exception as exc:  # noqa: BLE001 - one bad file never aborts the scan
                 message = f"{type(exc).__name__}: {exc}"
                 result.errors.append((model_id, message))
                 # Recorded (not just logged) so scan() can decide whether this
@@ -862,8 +1057,22 @@ class Registry:
         try:
             return ModelSettings.model_validate(payload)
         except ValidationError as exc:
-            log.warning("registry.settings_invalid", model_id=model_id, error=str(exc))
-            return ModelSettings()
+            # One field this build cannot read (written by a newer build, or by
+            # hand) used to reset every other one with it, and the next save
+            # made that permanent. Drop the named fields, keep the rest (D100).
+            bad = {str(err["loc"][0]) for err in exc.errors() if err.get("loc")}
+            log.warning(
+                "registry.settings_invalid",
+                model_id=model_id,
+                ignored_fields=sorted(bad),
+                error=str(exc),
+            )
+            try:
+                return ModelSettings.model_validate(
+                    {key: value for key, value in payload.items() if key not in bad}
+                )
+            except ValidationError:
+                return ModelSettings()
 
     # ------------------------------------------------------------------
     # Aliases
@@ -1068,12 +1277,7 @@ class Registry:
         if record is not None:
             return record.settings
         payload = self._db.get_model_settings(model_id)
-        if payload is None:
-            return ModelSettings()
-        try:
-            return ModelSettings.model_validate(payload)
-        except ValidationError:
-            return ModelSettings()
+        return self._settings_from(model_id, {} if payload is None else {model_id: payload})
 
     def save_settings(self, model_id: str, settings: ModelSettings) -> ModelRecord:
         """Persist per-model settings and update the live record.
@@ -1283,8 +1487,22 @@ class Registry:
         if record is None:
             raise BadRequestError(f"unknown adapter: {adapter_id!r}", param="adapter_id")
         if delete_file:
-            self._assert_inside_model_dirs([record.path])
-            record.path.unlink(missing_ok=True)
+            path = self._deletable([record.path])[0]
+            try:
+                path.unlink(missing_ok=True)
+            except OSError as exc:
+                reason = f"{type(exc).__name__}: {exc.strerror or exc}"
+                raise BadRequestError(
+                    f"adapter {adapter_id!r} was not deleted: {reason}",
+                    param="adapter_id",
+                    code="delete_incomplete",
+                    status_code=500,
+                    details={
+                        "adapter_id": adapter_id,
+                        "removed": [],
+                        "failed": [{"path": str(path), "reason": reason}],
+                    },
+                ) from exc
         self._db.delete_adapter(adapter_id)
         with self._lock:
             self._adapters.pop(adapter_id, None)
@@ -1306,7 +1524,7 @@ class Registry:
                     base_model_id=row["base_model_id"],
                 )
                 continue
-            attachments = [AdapterAttachment.model_validate(a) for a in row.get("adapters", [])]
+            attachments = _attachments_from(model_id, row.get("adapters"))
             settings = self._settings_from(model_id, saved_settings)
             settings = settings.model_copy(update={"adapters": attachments})
             self._models[model_id] = self._virtual_record(
@@ -1351,6 +1569,9 @@ class Registry:
             path=base.path,
             shards=list(base.shards),
             mmproj_path=base.mmproj_path,
+            # The planner sizes the projector from this; without it a copy with
+            # its own instance was planned as if the projector weighed nothing.
+            mmproj_bytes=base.mmproj_bytes,
             size_bytes=base.size_bytes,
             quant=base.quant,
             publisher=base.publisher,
@@ -1364,6 +1585,8 @@ class Registry:
             preset=preset,
             added_at=float(created_at) if isinstance(created_at, int | float) else time.time(),
             mtime=base.mtime,
+            stale=base.stale,
+            stale_reason=base.stale_reason,
         )
 
     def create_virtual_model(
@@ -1421,6 +1644,7 @@ class Registry:
             # A new virtual id starts from defaults: a row left behind by an
             # earlier record of the same id must not be inherited (A-16).
             self._db.delete_model_settings(model_id)
+            ModelNotes(self._db).forget([model_id])
         self._db.save_virtual_model(
             model_id,
             base.id,
@@ -1461,6 +1685,7 @@ class Registry:
             )
         self._db.delete_virtual_model(model_id)
         self._db.delete_model_settings(model_id)
+        ModelNotes(self._db).forget([model_id])
         with self._lock:
             self._models.pop(model_id, None)
             self._rebuild_aliases()
@@ -1497,6 +1722,35 @@ class Registry:
             checked.append(resolved)
         return checked
 
+    def _deletable(self, paths: Iterable[Path]) -> list[Path]:
+        """The paths a delete may unlink for ``paths``, each checked for containment.
+
+        Differs from :meth:`_assert_inside_model_dirs` in two ways (D100). A file
+        that is itself a **symlink** comes back as the link, not its target:
+        unlinking the target took the weights of whichever model really owns
+        them and left this link dangling. And a path under a library folder that
+        is not reachable is refused up front (409 ``library_unavailable``): every
+        unlink would have "succeeded" on a file that is merely away.
+        """
+        checked: list[Path] = []
+        for path in map(Path, paths):
+            root = _root_over(path, [Path(d) for d in self._config.model_dirs()])
+            if root is not None and not dir_available(root):
+                raise BadRequestError(
+                    f"{path.name} is in {root}, which is not available right now; nothing was "
+                    "deleted. Reconnect the drive (or remove the model without its files)",
+                    param="model_id",
+                    code="library_unavailable",
+                    status_code=409,
+                    details={"root": str(root), "path": str(path)},
+                )
+            if path.is_symlink():
+                folder = self._assert_inside_model_dirs([path.parent])[0]
+                checked.append(folder / path.name)
+            else:
+                checked.extend(self._assert_inside_model_dirs([path]))
+        return checked
+
     def delete_model(self, model_id: str, *, delete_files: bool = False) -> list[Path]:
         """Remove a model from the registry, optionally deleting its files.
 
@@ -1531,6 +1785,10 @@ class Registry:
         The registry entry is dropped either way: the files that remain are
         found again by the next scan. The caller is responsible for checking
         that the model is not loaded and not leased.
+
+        Saved settings and virtual copies go with the model, except when none of
+        its files could be removed: the model is then still whole, the next scan
+        brings it back, and it must come back as it was (D100).
         """
         record = self.get(model_id)
         if record is None:
@@ -1543,7 +1801,14 @@ class Registry:
         targets = list(record.shards) if record.shards else [record.path]
         if record.mmproj_path is not None and not self._mmproj_shared(model_id, record.mmproj_path):
             targets.append(record.mmproj_path)
-        resolved = self._assert_inside_model_dirs(targets)
+        if delete_files:
+            resolved = self._deletable(targets)
+        else:
+            # Nothing on disk is touched, so a drive that cannot even be asked
+            # about does not stand in the way of forgetting the model.
+            away = [Path(d) for d in self._config.model_dirs() if not dir_available(d)]
+            resolved = [p for p in targets if _root_over(p, away) is not None]
+            resolved += self._assert_inside_model_dirs(p for p in targets if p not in resolved)
         outcome = ModelDeletion(model_id=model_id, targets=resolved, files_deleted=delete_files)
 
         if delete_files:
@@ -1554,8 +1819,13 @@ class Registry:
                     continue
                 self._unlink_into(outcome, path)
             self._prune_empty_parents(outcome, resolved)
+        own = set(resolved)
+        still_whole = any(path in own for path, _reason in outcome.failed) and not any(
+            path in own for path in outcome.removed
+        )
 
         with self._lock:
+            self._deleted_in_scan.add(model_id)
             self._models.pop(model_id, None)
             for virtual_id, virtual in list(self._models.items()):
                 if virtual.ephemeral:
@@ -1566,12 +1836,20 @@ class Registry:
                     continue
                 if virtual.is_virtual and virtual.base_model_id == model_id:
                     self._models.pop(virtual_id, None)
+                    if still_whole:
+                        continue
                     self._db.delete_virtual_model(virtual_id)
                     # The copy's settings row goes with it: a later copy with
                     # the same id must not inherit a stale device_override.
                     self._db.delete_model_settings(virtual_id)
+                    ModelNotes(self._db).forget([virtual_id])
             self._rebuild_aliases()
-        self._db.delete_model_settings(model_id)
+        if not still_whole:
+            self._db.delete_model_settings(model_id)
+            if delete_files:
+                # Only with the files: without them the next scan lists the model
+                # again, and what the owner wrote about it still holds (D100).
+                ModelNotes(self._db).forget([model_id])
         log.info(
             "registry.model_deleted",
             model_id=model_id,

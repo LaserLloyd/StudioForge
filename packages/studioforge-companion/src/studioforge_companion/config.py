@@ -23,7 +23,11 @@ Layout::
 
 from __future__ import annotations
 
+import contextlib
+import getpass
+import hashlib
 import os
+import subprocess
 import sys
 import tempfile
 import tomllib
@@ -64,15 +68,16 @@ class CompanionConfigError(ValueError):
 def redact(value: str | None) -> str | None:
     """Render a secret safe for a terminal, a log line or a bug report.
 
-    Matches the server's ``studioforge.api.auth.redact`` so the same key looks
-    the same on both sides, which is what makes "do these match?" answerable
-    without ever showing the key.
+    ``redacted:`` and a fixed eight-character fingerprint, the same as the server's
+    ``studioforge.config.redact``, so the same key looks the same on both sides,
+    which is what makes "do these match?" answerable without showing any of it. A
+    short value (the eight-digit PIN) gets no fingerprint: one could be reversed.
     """
     if not value:
         return None
-    if len(value) > 8:
-        return f"{value[:4]}...{value[-2:]}"
-    return "***"
+    if len(value) < 16:
+        return "***"
+    return "redacted:" + hashlib.sha256(value.encode("utf-8", "replace")).hexdigest()[:8]
 
 
 def normalize_url(raw: str, *, field: str = "url") -> str:
@@ -280,6 +285,10 @@ def _warn_if_world_readable(target: Path) -> None:
     key. ssh and gpg refuse outright; refusing here would lock someone out of
     their own rig over a permission bit, so this warns and continues.
     """
+    if os.name == "nt":
+        # No mode bits there: Python reports 0666 for every file, and this warning (with a
+        # chmod to run) came with every command. The profile folder is the user's own.
+        return
     try:
         mode = target.stat().st_mode & 0o777
     except OSError:
@@ -290,6 +299,44 @@ def _warn_if_world_readable(target: Path) -> None:
             f"Fix with: chmod 600 {target}",
             file=sys.stderr,
         )
+
+
+def write_secret_file(path: Path, value: str) -> None:
+    """Create ``path`` readable by the current user only, then write ``value``.
+
+    Refuses to replace a file. The access is closed before the secret goes in: ``0600``
+    at creation on POSIX, an ACL with the current user alone on Windows; when Windows
+    will not do that the empty file is removed and :class:`OSError` raised.
+    """
+    descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    try:
+        if os.name == "nt":
+            _restrict_windows(path)
+        with os.fdopen(descriptor, "w", encoding="utf-8", newline="\n") as handle:
+            descriptor = -1
+            handle.write(value)
+    except BaseException:
+        if descriptor >= 0:
+            os.close(descriptor)
+        path.unlink(missing_ok=True)
+        raise
+
+
+def _restrict_windows(path: Path) -> None:
+    user, domain = getpass.getuser(), os.environ.get("USERDOMAIN", "").strip()
+    grant = f"{domain}\\{user}:F" if domain else f"{user}:F"
+    try:
+        done = subprocess.run(
+            ["icacls", str(path), "/inheritance:r", "/grant:r", grant],
+            capture_output=True,
+            timeout=15,
+            check=False,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+    except subprocess.SubprocessError as exc:
+        raise OSError(f"could not restrict {path} to the current user: {exc}") from exc
+    if done.returncode != 0:
+        raise OSError(f"could not restrict {path} to the current user")
 
 
 def load_companion_config(path: Path | None = None) -> CompanionConfig:
@@ -383,6 +430,9 @@ def save_companion_config(cfg: CompanionConfig, path: Path | None = None) -> Pat
             os.fsync(handle.fileno())
         if os.name != "nt":
             tmp.chmod(0o600)
+        else:
+            with contextlib.suppress(OSError):  # best effort, as the server does for its own
+                _restrict_windows(tmp)
         tmp.replace(target)
     except BaseException:
         tmp.unlink(missing_ok=True)

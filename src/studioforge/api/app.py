@@ -27,31 +27,41 @@ from studioforge import __version__
 from studioforge.api import (
     admin_routes,
     anthropic_routes,
+    backup_routes,
+    engines_routes,
     health_routes,
     lmstudio_routes,
     mgmt_routes,
+    model_files_routes,
     native_routes,
     openai_routes,
     responses_routes,
     security_routes,
+    usage_routes,
 )
 from studioforge.api.auth import (
     check_request,
+    extract_key,
+    extract_pin,
     is_mcp_path,
     origin_allowed,
     principal_of,
+    request_path,
     required_scope,
 )
 from studioforge.api.identity import IdentityMiddleware
 from studioforge.api.problem import error_response
 from studioforge.auditlog import AuditLog
+from studioforge.authkeys import key_warnings, lapse_notice
 from studioforge.build import build_id
 from studioforge.config import Config, load_config
 from studioforge.core.accounts import AccountStore
 from studioforge.core.downloader import Downloader
 from studioforge.core.engine import EngineManager
+from studioforge.core.engine_library import EngineLibrary, protected_tags
 from studioforge.core.gpu import probe_for_config
 from studioforge.core.health import PROBE_MAX_TOKENS, PROBE_TIMEOUT_S, deep_health
+from studioforge.core.key_notices import KeyNotices
 from studioforge.core.leases import LeaseBook, configure_holder_kinds
 from studioforge.core.manager import ModelManager
 from studioforge.core.metrics import GatewayMetrics
@@ -59,6 +69,7 @@ from studioforge.core.planner import Planner
 from studioforge.core.registry import Registry
 from studioforge.core.supervisor import Supervisor
 from studioforge.core.updater import Updater
+from studioforge.core.usage import UsageMiddleware, UsageRecorder
 from studioforge.db import Database
 from studioforge.error_catalog import HTTP_STATUS_CODES, envelope_extras
 from studioforge.errors import AuthError, StudioForgeError
@@ -247,6 +258,43 @@ def _audited(method: str, path: str, config: Config) -> bool:
     )
 
 
+#: Refusals of a credential itself. Audited on EVERY route when a credential was
+#: actually presented (D101): a wrong, revoked or expired key tried against
+#: ``GET /v1/models`` is the same event as one tried against ``PATCH /api/config``.
+_CREDENTIAL_REFUSALS = frozenset(
+    {
+        "invalid_api_key",
+        "invalid_mcp_pin",
+        "api_key_revoked",
+        "api_key_expired",
+        "too_many_credential_attempts",
+    }
+)
+
+
+def _audited_refusal(request: Request, exc: StudioForgeError) -> bool:
+    """Whether a refusal belongs in the audit log even though the route is a read.
+
+    A credential that was refused, and a known caller asking for more than its
+    scope. Not a request that simply carried no credential (a poller would fill
+    the log with nothing), and not a rate limit.
+    """
+    code = str(exc.code or "")
+    if code == "permission_denied":
+        return True
+    if code in _CREDENTIAL_REFUSALS:
+        return bool(extract_key(request) or extract_pin(request))
+    return False
+
+
+def _refusal_detail(exc: StudioForgeError) -> str:
+    """The refusal's code, plus the sentence naming the key for a key we know."""
+    code = str(exc.code or "")
+    if code in {"api_key_revoked", "api_key_expired"}:
+        return f"{code}: {exc.message}"
+    return code
+
+
 class AuthMiddleware(BaseHTTPMiddleware):
     """Applies authentication and scopes to every route in one place -- and holds
     every request but liveness until the boot's first library scan is in (D33),
@@ -267,10 +315,11 @@ class AuthMiddleware(BaseHTTPMiddleware):
             return
         principal = principal_of(request)
         client = request.client.host if request.client else None
-        target = getattr(request.state, "audit_target", None) or request.url.path
+        path = request_path(request)
+        target = getattr(request.state, "audit_target", None) or path
         audit.record(
             actor=principal.actor if principal else "anonymous",
-            action=f"api.{request.method} {request.url.path}",
+            action=f"api.{request.method} {path}",
             target=str(target),
             result=result,
             surface="api",
@@ -280,7 +329,7 @@ class AuthMiddleware(BaseHTTPMiddleware):
 
     async def dispatch(self, request: Request, call_next: Any) -> Any:
         method = request.method.upper()
-        path = request.url.path
+        path = request_path(request)
         if method != "OPTIONS" and is_mcp_path(path, self.config):
             origin = request.headers.get("origin")
             if not origin_allowed(origin, self.config.server.cors_origins):
@@ -309,14 +358,21 @@ class AuthMiddleware(BaseHTTPMiddleware):
                 # locked-out client gets the wait only in the JSON body.
                 headers["Retry-After"] = str(exc.details["retry_after_s"])
             log_auth_refusal(request, exc)
-            if audited:
-                self._audit(request, result="denied", detail=exc.code)
+            if audited or _audited_refusal(request, exc):
+                self._audit(request, result="denied", detail=_refusal_detail(exc))
             if metrics is not None:
                 metrics.observe(method, "(rejected)", exc.status_code, time.monotonic() - started)
             return error_response(request, exc.to_payload(), exc.status_code, headers)
-        if request.url.path not in _NO_BOOT_WAIT_PATHS:
+        if path not in _NO_BOOT_WAIT_PATHS:
             await wait_for_boot(request.app.state, timeout_s=SCAN_WAIT_S, scan_only=True)
-        response = await call_next(request)
+        try:
+            response = await call_next(request)
+        except Exception as exc:
+            # An unhandled error is answered outside this middleware, so without
+            # this line a change that crashed half way left no audit trail (D101).
+            if audited:
+                self._audit(request, result="error", detail=f"HTTP 500 {type(exc).__name__}")
+            raise
         if metrics is not None:
             metrics.observe(
                 method,
@@ -324,6 +380,13 @@ class AuthMiddleware(BaseHTTPMiddleware):
                 response.status_code,
                 time.monotonic() - started,
             )
+        principal = principal_of(request)
+        if principal is not None and self.config.server.identity_headers:
+            # The program that holds a key is the one that has to act before it lapses,
+            # and the owner's keys page is not somewhere it looks (D101).
+            notice = lapse_notice(principal)
+            if notice:
+                response.headers["X-SF-Key-Notice"] = notice
         if audited:
             self._audit(
                 request,
@@ -388,7 +451,14 @@ def _file_in_use_check(supervisor: Any, registry: Any) -> Any:
                 continue
             if record is None:
                 continue
-            for candidate in [*getattr(record, "shards", []), record.mmproj_path]:
+            files = [*getattr(record, "shards", []), record.mmproj_path]
+            # A speculative-decoding child holds its draft model's files open too.
+            settings = getattr(record, "settings", None)
+            files.append(getattr(settings, "mtp_draft_file", None))
+            draft = getattr(settings, "draft_model_id", None)
+            draft_record = registry.resolve(draft) if draft else None
+            files.extend(getattr(draft_record, "shards", None) or [])
+            for candidate in files:
                 if candidate is None:
                     continue
                 try:
@@ -736,6 +806,10 @@ async def _boot(state: Any, *, start_background: bool) -> None:
             if tenants is not None:
                 with contextlib.suppress(Exception):
                     tenants.start()
+            notices = getattr(state, "key_notices", None)
+            if notices is not None:
+                with contextlib.suppress(Exception):
+                    notices.start()
             # Resumes anything a crash left half-downloaded. Never fatal --
             # but never silent either: a queue that could not be read stays
             # "running" with no task behind it, and the log is the only place
@@ -823,6 +897,17 @@ def build_state(config: Config, *, version: str = __version__) -> Any:
     # launches the manager remembered as "unknown architecture" -- the build that
     # serves the next load may well know it. Late-bound like tag_in_use above.
     engine_manager.on_engine_change = manager.forget_arch_rejections
+    # D98: several builds side by side. The library answers "which build does this
+    # model use", and prune() keeps every build something depends on.
+    engine_library = EngineLibrary(engine_manager)
+    engine_library.pinned_by = lambda tag: [
+        record.id for record in registry.all() if record.settings.engine_tag == tag
+    ]
+    engine_manager.protected = lambda: protected_tags(
+        engine_library, [info.tag for info in engine_manager.installed()]
+    )
+    manager.engine_library = engine_library
+    state.engine_library = engine_library  # type: ignore[attr-defined]
 
     state.config = config  # type: ignore[attr-defined]
     state.db = db  # type: ignore[attr-defined]
@@ -834,10 +919,19 @@ def build_state(config: Config, *, version: str = __version__) -> Any:
         db, config.data_dir, min_password_length=lambda: config.server.min_password_length
     )
     state.metrics = GatewayMetrics()  # type: ignore[attr-defined]
+    # Per-key usage totals (D102), written off the request path.
+    state.usage = UsageRecorder(db, config)  # type: ignore[attr-defined]
     state.audit = AuditLog(  # type: ignore[attr-defined]
         config.logs_dir,
         max_mb=config.logging.audit_file_max_mb,
         backups=config.logging.audit_file_backups,
+    )
+    state.accounts.audit = state.audit  # type: ignore[attr-defined]
+    state.accounts.notice_hosts = lambda: list(config.tenants.allowed_hosts)  # type: ignore[attr-defined]
+    state.key_notices = KeyNotices(  # type: ignore[attr-defined]
+        state.accounts,  # type: ignore[attr-defined]
+        state.audit,  # type: ignore[attr-defined]
+        allowed_hosts=lambda: list(config.tenants.allowed_hosts),
     )
     state.probe = probe  # type: ignore[attr-defined]
     state.engine_manager = engine_manager  # type: ignore[attr-defined]
@@ -949,6 +1043,7 @@ def create_app(
         # routes that need the registry or the engine wait for the phase they
         # need (bounded), so an early caller sees a slow answer instead of a
         # wrong one.
+        app.state.usage.start()
         app.state.boot = BootStatus()
         app.state.manager.boot_gate = app.state.boot.done
         app.state.boot_task = asyncio.create_task(
@@ -962,12 +1057,20 @@ def create_app(
                 boot_task.cancel()
                 with contextlib.suppress(BaseException):
                     await boot_task
+            # Stops the hashing thread (D100); it may be hours into a 200 GB model.
+            if getattr(app.state, "verify_jobs", None) is not None:
+                with contextlib.suppress(Exception):
+                    await asyncio.to_thread(app.state.verify_jobs.close)
             with contextlib.suppress(Exception):
                 await app.state.downloader.stop()
             tenants = getattr(app.state, "tenants", None)
             if tenants is not None:
                 with contextlib.suppress(Exception):
                     await tenants.stop()
+            notices = getattr(app.state, "key_notices", None)
+            if notices is not None:
+                with contextlib.suppress(Exception):
+                    await notices.stop()
             with contextlib.suppress(Exception):
                 await app.state.manager.stop()
             # After the manager has stopped every model: the supervisor's own
@@ -986,6 +1089,9 @@ def create_app(
                 await app.state.engine_manager.aclose()
             with contextlib.suppress(Exception):
                 await app.state.updater.aclose()
+            # The last usage totals, before the database closes (D102).
+            with contextlib.suppress(Exception):
+                await app.state.usage.stop()
             with contextlib.suppress(Exception):
                 app.state.db.close()
             # Last, and after the DB: the lock is the statement "this process is
@@ -1029,6 +1135,15 @@ def create_app(
                 # tray, the watchdog hand-off) need their own admin key; make sure
                 # <data-dir>/cli.key exists rather than waiting for the first 401.
                 accounts.local_cli_key()
+            for key in accounts.list_keys():
+                for warning in key_warnings(key):
+                    if warning["kind"] in {"expired", "expires_soon", "previous_in_use"}:
+                        log.warning(
+                            "api key needs attention",
+                            key_name=key.name,
+                            key_id=key.id,
+                            problem=warning["message"],
+                        )
         except Exception as exc:  # noqa: BLE001 - key bookkeeping must not stop the server booting
             log.warning("could not mirror server.api_key into the key table", error=str(exc))
     if "*" in [o.strip() for o in config.server.cors_origins]:
@@ -1051,6 +1166,9 @@ def create_app(
             app.state.instance_holder = lock.holder()
 
     app.add_middleware(AuthMiddleware, config=config)
+    # Outside auth, so it sees how every request ended; it reads the principal
+    # auth stored and changes no byte (D102).
+    app.add_middleware(UsageMiddleware)
     app.add_middleware(
         CORSMiddleware,
         allow_origins=config.server.cors_origins,
@@ -1069,10 +1187,14 @@ def create_app(
     app.include_router(anthropic_routes.router, tags=["anthropic"])
     app.include_router(responses_routes.router, tags=["openai"])
     app.include_router(mgmt_routes.router, prefix="/api", tags=["management"])
+    app.include_router(model_files_routes.router, prefix="/api", tags=["management"])
+    app.include_router(engines_routes.router, prefix="/api", tags=["management"])
     app.include_router(admin_routes.router, prefix="/api", tags=["admin"])
     app.include_router(health_routes.router, prefix="/api", tags=["health"])
     app.include_router(security_routes.router, prefix="/api", tags=["security"])
     app.include_router(security_routes.metrics_router)
+    app.include_router(usage_routes.router, prefix="/api", tags=["management"])
+    app.include_router(backup_routes.router, prefix="/api", tags=["management"])
 
     # Management-plane MCP over streamable HTTP, behind the same API key.
     # Failure here must not stop the server from serving inference.
@@ -1136,7 +1258,7 @@ def create_app(
             # running, `unknown` from a wheel.
             "build": build_id(),
             "uptime_s": round(time.time() - app.state.started_at, 1),
-            "loaded_models": [i.model_id for i in loaded],
+            "loaded_models": _resident_ids(loaded),
             # What this server is in the middle of (D36). Cheap by
             # construction -- in-memory state only, no NVML and no HTTP to a
             # child -- because the watchdog polls this endpoint constantly. A
@@ -1204,9 +1326,13 @@ async def _serving_readiness(state: Any) -> dict[str, Any]:
     GPUs, which is the honest answer for the purpose.
     """
     engine = getattr(state, "engine_status", None)
-    if engine is None:
+    if engine is None or not engine.get("ok"):
         # A secondary instance, or a composed app that never ran ensure_engine:
-        # report what is installed rather than nothing.
+        # report what is installed rather than nothing. The same after a boot
+        # that found no engine: one installed since then (the Setup tab, the
+        # CLI) serves models, and /health went on denying it until the next
+        # restart (D99).
+        at_boot = engine
         try:
             info = state.engine_manager.active()
         except Exception:  # noqa: BLE001 - readiness must never fail /health
@@ -1219,13 +1345,24 @@ async def _serving_readiness(state: Any) -> dict[str, Any]:
                 "smoke_tested": info.smoke_tested,
             }
         else:
-            engine = {"ok": False, "tag": None, "error": "no llama-server engine is installed"}
+            engine = at_boot or {
+                "ok": False,
+                "tag": None,
+                "error": "no llama-server engine is installed",
+            }
+
     # Off the event loop: the ROCm / Vulkan / Metal probes wait on a vendor tool.
+    def usable_gpus() -> int:
+        probe = state.planner.probe
+        # A card that stopped answering is still listed; it cannot serve (D99).
+        return len(probe.list_gpus()) - len(getattr(probe, "dead_devices", None) or [])
+
     try:
-        gpu_count = await asyncio.to_thread(lambda: len(state.planner.probe.list_gpus()))
+        gpu_count = max(0, await asyncio.to_thread(usable_gpus))
     except Exception:  # noqa: BLE001
         gpu_count = 0
     blocked = getattr(state.planner.probe, "blocked_reason", None) if gpu_count == 0 else None
+    problems = [str(p) for p in getattr(state.planner.probe, "problems", None) or []]
     try:
         models_indexed = len(state.registry.all())
     except Exception:  # noqa: BLE001
@@ -1244,11 +1381,17 @@ async def _serving_readiness(state: Any) -> dict[str, Any]:
     elif blocked:
         # A CUDA engine with a failing NVML: say so (and the fix), not "no GPU".
         reason = str(blocked)
+    elif gpu_count == 0 and problems:
+        reason = (
+            " ".join(problems) + " Check it with nvidia-smi (restarting the computer usually "
+            "brings a card back); the server looks again every minute"
+        )
     elif gpu_count == 0:
         reason = (
             "no GPU detected (this server is GPU-only): check the driver and its query "
-            "tool (nvidia-smi, rocm-smi / amd-smi, vulkaninfo), then re-probe from the "
-            "Setup tab. GET /api/gpus shows which backends were tried and why they failed"
+            "tool (nvidia-smi, rocm-smi / amd-smi, vulkaninfo). The server looks again every "
+            "minute, or re-probe from the Setup tab. GET /api/gpus shows which backends were "
+            "tried and why they failed"
         )
     elif models_indexed == 0:
         reason = (
@@ -1263,7 +1406,18 @@ async def _serving_readiness(state: Any) -> dict[str, Any]:
     }
     if reason is not None:
         payload["cannot_serve_reason"] = reason
+    if problems:
+        payload["gpu_problems"] = problems
     return payload
+
+
+def _resident_ids(instances: Any) -> list[str]:
+    """``loaded_models``: what is resident or coming up, not what crashed for good (D99).
+
+    A model given up on stays in the supervisor's table as ``failed`` so the
+    listings can say why; on ``/health`` it read as loaded and being served.
+    """
+    return [i.model_id for i in instances if getattr(i, "state", None) != "failed"]
 
 
 def _install_error_handlers(app: FastAPI) -> None:
@@ -1316,11 +1470,15 @@ def _install_error_handlers(app: FastAPI) -> None:
 
     @app.exception_handler(RequestValidationError)
     async def _validation_error(request: Request, exc: RequestValidationError) -> JSONResponse:
+        errors: Any = exc.errors()
+        if request_path(request).startswith("/api/users"):
+            # Pydantic quotes the offending input, which here is a password (D101).
+            errors = [{k: v for k, v in e.items() if k not in ("input", "ctx")} for e in errors]
         return error_response(
             request,
             {
                 "error": {
-                    "message": f"Invalid request: {exc.errors()}",
+                    "message": f"Invalid request: {errors}",
                     "type": "invalid_request_error",
                     "code": "invalid_request",
                     "param": None,

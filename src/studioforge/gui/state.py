@@ -6595,6 +6595,8 @@ CONFIG_FIELD_HELP: Final[Mapping[str, str]] = {
         "'latest' the newest bNNNN build this box can install (D62)."
     ),
     "engine.keep_versions": "How many old engine directories to keep when pruning.",
+    "engine.auto_select": "Use another installed engine when the default cannot load a model.",
+    "engine.custom_engines": "Who may add engines that are not official releases.",
     "engine.allow_source_build": "Fall back to building llama.cpp when no prebuilt asset fits.",
     "engine.cache_ram_mb": (
         "Host-RAM prompt cache (--cache-ram), in MiB. 'auto' = 25% of RAM up to 32 GiB; "

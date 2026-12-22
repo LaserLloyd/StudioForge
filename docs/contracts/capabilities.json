@@ -44,12 +44,38 @@
         "method": "GET",
         "path": "/api/audit"
       },
-      "cli": null,
+      "cli": "audit",
       "description": "Read the append-only audit log of admin mutations.",
       "id": "audit.read",
       "mcp": null,
-      "notes": "The file itself is logs/audit.jsonl.",
+      "notes": "Filters: actor, action, result, surface, peer, text, since, until. The file itself is logs/audit.jsonl.",
       "panel": "Advanced > Accounts & keys: audit log",
+      "sfctl": null
+    },
+    {
+      "api": {
+        "method": "DELETE",
+        "path": "/api/auth/lockouts/{address}"
+      },
+      "cli": null,
+      "description": "Let a locked-out address try again now.",
+      "id": "auth.lockout_clear",
+      "mcp": null,
+      "notes": "",
+      "panel": "Advanced > Accounts & keys: Let it try again",
+      "sfctl": null
+    },
+    {
+      "api": {
+        "method": "GET",
+        "path": "/api/auth/lockouts"
+      },
+      "cli": null,
+      "description": "Which addresses are locked out for wrong credentials, and for how long.",
+      "id": "auth.lockouts",
+      "mcp": null,
+      "notes": "Shown only while an address is locked out. The watchdog keeps its own.",
+      "panel": "Advanced > Accounts & keys: Locked out",
       "sfctl": null
     },
     {
@@ -63,6 +89,58 @@
       "mcp": null,
       "notes": "`studioforge doctor` reports the same posture as findings.",
       "panel": "Advanced > Accounts & keys: security posture",
+      "sfctl": null
+    },
+    {
+      "api": {
+        "method": "GET",
+        "path": "/api/whoami"
+      },
+      "cli": null,
+      "description": "Which key am I, what may it do, and when does it stop working? Any valid key may ask.",
+      "id": "auth.whoami",
+      "mcp": null,
+      "notes": "401 missing_api_key and invalid_api_key tell a missing key from a wrong one.",
+      "panel": null,
+      "sfctl": "keys test"
+    },
+    {
+      "api": {
+        "method": "POST",
+        "path": "/api/backup"
+      },
+      "cli": "backup create",
+      "description": "A zip of config.yaml, per-model settings, virtual models and benchmarks; no secrets.",
+      "id": "backup.create",
+      "mcp": null,
+      "notes": "Deliberately not an MCP tool: what bounds an agent is in these settings.",
+      "panel": "Advanced > Config: Download a backup",
+      "sfctl": null
+    },
+    {
+      "api": {
+        "method": "POST",
+        "path": "/api/backup/inspect"
+      },
+      "cli": "backup inspect",
+      "description": "Check a settings backup and show what restoring it would change.",
+      "id": "backup.inspect",
+      "mcp": null,
+      "notes": "",
+      "panel": "Advanced > Config: Restore from a backup",
+      "sfctl": null
+    },
+    {
+      "api": {
+        "method": "POST",
+        "path": "/api/backup/restore"
+      },
+      "cli": "backup restore",
+      "description": "Restore a settings backup, all or nothing, after backing up the current state.",
+      "id": "backup.restore",
+      "mcp": null,
+      "notes": "",
+      "panel": "Advanced > Config: Restore from a backup",
       "sfctl": null
     },
     {
@@ -376,7 +454,7 @@
         "tool": "update_engine"
       },
       "notes": "",
-      "panel": "Advanced > Engines: activate + reload",
+      "panel": "Advanced > Engines: Make default",
       "sfctl": null
     },
     {
@@ -393,7 +471,7 @@
       },
       "notes": "",
       "panel": "Advanced > Engines: Install",
-      "sfctl": "update --engine"
+      "sfctl": "engine install"
     },
     {
       "api": {
@@ -419,7 +497,7 @@
       "mcp": null,
       "notes": "",
       "panel": null,
-      "sfctl": null
+      "sfctl": "engine releases"
     },
     {
       "api": {
@@ -446,6 +524,162 @@
       "notes": "",
       "panel": null,
       "sfctl": null
+    },
+    {
+      "api": {
+        "method": "POST",
+        "path": "/api/engines/add"
+      },
+      "cli": null,
+      "description": "Install a fork's release, an archive from a URL or a local build beside the others.",
+      "id": "engines.add",
+      "mcp": null,
+      "notes": "",
+      "panel": "Advanced > Engines: Add custom engine",
+      "sfctl": "engine add"
+    },
+    {
+      "api": {
+        "method": "POST",
+        "path": "/api/engines/{tag}/check"
+      },
+      "cli": null,
+      "description": "Check that an engine is intact and runs here.",
+      "id": "engines.check",
+      "mcp": null,
+      "notes": "",
+      "panel": "Advanced > Engines: Check",
+      "sfctl": "engine check"
+    },
+    {
+      "api": {
+        "method": "PATCH",
+        "path": "/api/engines/{tag}"
+      },
+      "cli": null,
+      "description": "Rename an engine or write a note on it.",
+      "id": "engines.describe",
+      "mcp": null,
+      "notes": "",
+      "panel": "Advanced > Engines: Details",
+      "sfctl": "engine edit"
+    },
+    {
+      "api": {
+        "method": "GET",
+        "path": "/api/engines/{tag}"
+      },
+      "cli": null,
+      "description": "One engine in full: files with checksums, size, options.",
+      "id": "engines.get",
+      "mcp": null,
+      "notes": "",
+      "panel": "Advanced > Engines: Details",
+      "sfctl": "engine show"
+    },
+    {
+      "api": {
+        "method": "GET",
+        "path": "/api/engines"
+      },
+      "cli": null,
+      "description": "Every installed engine with its source, health, users and the default (D98).",
+      "id": "engines.list",
+      "mcp": null,
+      "notes": "",
+      "panel": "Advanced > Engines: installed engines",
+      "sfctl": "engine list"
+    },
+    {
+      "api": {
+        "method": "POST",
+        "path": "/api/engines/prune"
+      },
+      "cli": null,
+      "description": "Remove old official engines nothing uses, to free disk space.",
+      "id": "engines.prune",
+      "mcp": null,
+      "notes": "",
+      "panel": null,
+      "sfctl": null
+    },
+    {
+      "api": {
+        "method": "DELETE",
+        "path": "/api/engines/{tag}"
+      },
+      "cli": null,
+      "description": "Delete an installed engine nothing uses.",
+      "id": "engines.remove",
+      "mcp": null,
+      "notes": "",
+      "panel": "Advanced > Engines: Remove",
+      "sfctl": "engine remove"
+    },
+    {
+      "api": {
+        "method": "POST",
+        "path": "/api/engines/rollback"
+      },
+      "cli": null,
+      "description": "Go back to the previous default engine.",
+      "id": "engines.rollback",
+      "mcp": null,
+      "notes": "",
+      "panel": "Advanced > Engines: Back to previous",
+      "sfctl": "engine rollback"
+    },
+    {
+      "api": {
+        "method": "POST",
+        "path": "/api/engines/rules"
+      },
+      "cli": null,
+      "description": "Give every model of an architecture or name pattern an engine.",
+      "id": "engines.rules_add",
+      "mcp": null,
+      "notes": "",
+      "panel": "Advanced > Engines: Rules",
+      "sfctl": "engine rules add"
+    },
+    {
+      "api": {
+        "method": "GET",
+        "path": "/api/engines/rules"
+      },
+      "cli": null,
+      "description": "The rules that give matching models an engine.",
+      "id": "engines.rules_list",
+      "mcp": null,
+      "notes": "",
+      "panel": "Advanced > Engines: Rules",
+      "sfctl": "engine rules list"
+    },
+    {
+      "api": {
+        "method": "DELETE",
+        "path": "/api/engines/rules/{rule_id}"
+      },
+      "cli": null,
+      "description": "Remove an engine rule.",
+      "id": "engines.rules_remove",
+      "mcp": null,
+      "notes": "",
+      "panel": "Advanced > Engines: Rules",
+      "sfctl": "engine rules remove"
+    },
+    {
+      "api": {
+        "method": "POST",
+        "path": "/api/engines/{tag}/default"
+      },
+      "cli": null,
+      "description": "Make an engine the default for every model without a pin or rule.",
+      "id": "engines.set_default",
+      "mcp": null,
+      "notes": "",
+      "panel": "Advanced > Engines: Make default",
+      "sfctl": "engine default"
     },
     {
       "api": {
@@ -665,7 +899,7 @@
       "mcp": null,
       "notes": "",
       "panel": "Advanced > Accounts & keys: Create key",
-      "sfctl": null
+      "sfctl": "keys create"
     },
     {
       "api": {
@@ -678,7 +912,20 @@
       "mcp": null,
       "notes": "Deliberately not an MCP tool: an agent must not manage the keys that bound it.",
       "panel": "Advanced > Accounts & keys: keys table",
-      "sfctl": null
+      "sfctl": "keys list"
+    },
+    {
+      "api": {
+        "method": "POST",
+        "path": "/api/keys/{key_id}/renew"
+      },
+      "cli": "keys renew",
+      "description": "Extend a key's life; the key itself, its scope and its leases stay the same.",
+      "id": "keys.renew",
+      "mcp": null,
+      "notes": "Works for a lapsed key, not for a revoked one (D101).",
+      "panel": "Advanced > Accounts & keys: Renew",
+      "sfctl": "keys renew"
     },
     {
       "api": {
@@ -691,7 +938,33 @@
       "mcp": null,
       "notes": "",
       "panel": "Advanced > Accounts & keys: Revoke",
-      "sfctl": null
+      "sfctl": "keys revoke"
+    },
+    {
+      "api": {
+        "method": "POST",
+        "path": "/api/keys/{key_id}/rotate"
+      },
+      "cli": "keys rotate",
+      "description": "Give a key a new secret; the old one keeps working for an overlap (24 h by default).",
+      "id": "keys.rotate",
+      "mcp": null,
+      "notes": "The key keeps its id, scope and leases (D101).",
+      "panel": "Advanced > Accounts & keys: New secret",
+      "sfctl": "keys rotate"
+    },
+    {
+      "api": {
+        "method": "PATCH",
+        "path": "/api/keys/{key_id}"
+      },
+      "cli": "keys update",
+      "description": "Rename a key, change its expiry or rate limit, or end a rotation's overlap.",
+      "id": "keys.update",
+      "mcp": null,
+      "notes": "",
+      "panel": "Advanced > Accounts & keys: Edit",
+      "sfctl": "keys update"
     },
     {
       "api": {
@@ -772,6 +1045,32 @@
       "notes": "",
       "panel": null,
       "sfctl": "leases touch"
+    },
+    {
+      "api": {
+        "method": "GET",
+        "path": "/api/library/disk"
+      },
+      "cli": null,
+      "description": "Disk use per model, per library folder and per drive.",
+      "id": "library.disk",
+      "mcp": null,
+      "notes": "",
+      "panel": "Models tab: Disk use",
+      "sfctl": "models disk"
+    },
+    {
+      "api": {
+        "method": "GET",
+        "path": "/api/library/tags"
+      },
+      "cli": null,
+      "description": "The tags in use, with how many models carry each.",
+      "id": "library.tags",
+      "mcp": null,
+      "notes": "",
+      "panel": "Models tab: Tag filter",
+      "sfctl": null
     },
     {
       "api": {
@@ -892,6 +1191,42 @@
     {
       "api": {
         "method": "GET",
+        "path": "/api/models/{model_id}/engine"
+      },
+      "cli": null,
+      "description": "Which engine a model uses, why, and which others could load it.",
+      "id": "models.engine_get",
+      "mcp": null,
+      "notes": "",
+      "panel": "Models tab: details drawer, Engine",
+      "sfctl": "engine for"
+    },
+    {
+      "api": {
+        "method": "PUT",
+        "path": "/api/models/{model_id}/engine"
+      },
+      "cli": null,
+      "description": "Pin a model to an engine.",
+      "id": "models.engine_set",
+      "mcp": null,
+      "notes": "",
+      "panel": "Models tab: details drawer, Engine",
+      "sfctl": "engine pin"
+    },
+    {
+      "api": null,
+      "cli": null,
+      "description": "Let a pinned model use the default engine, or a rule's, again.",
+      "id": "models.engine_unset",
+      "mcp": null,
+      "notes": "REST: the route of models.engine_set, with {\"engine_tag\": null}.",
+      "panel": "Models tab: details drawer, Engine",
+      "sfctl": "engine unpin"
+    },
+    {
+      "api": {
+        "method": "GET",
         "path": "/api/models/{model_id}/introspect"
       },
       "cli": null,
@@ -964,6 +1299,45 @@
       "mcp": null,
       "notes": "",
       "panel": null,
+      "sfctl": null
+    },
+    {
+      "api": {
+        "method": "GET",
+        "path": "/api/models/{model_id}/notes"
+      },
+      "cli": null,
+      "description": "A model's own tags and free-text note.",
+      "id": "models.notes_get",
+      "mcp": null,
+      "notes": "",
+      "panel": "Models tab: details drawer, Files & notes",
+      "sfctl": "models note"
+    },
+    {
+      "api": {
+        "method": "PATCH",
+        "path": "/api/models/{model_id}/notes"
+      },
+      "cli": null,
+      "description": "Add or remove tags, or change only the note.",
+      "id": "models.notes_patch",
+      "mcp": null,
+      "notes": "",
+      "panel": null,
+      "sfctl": "models tag"
+    },
+    {
+      "api": {
+        "method": "PUT",
+        "path": "/api/models/{model_id}/notes"
+      },
+      "cli": null,
+      "description": "Replace a model's tags and note.",
+      "id": "models.notes_replace",
+      "mcp": null,
+      "notes": "",
+      "panel": "Models tab: details drawer, Files & notes, Save",
       "sfctl": null
     },
     {
@@ -1188,6 +1562,71 @@
       "notes": "",
       "panel": "Advanced > Watchdog & recovery: Unload all models",
       "sfctl": null
+    },
+    {
+      "api": {
+        "method": "POST",
+        "path": "/api/models/{model_id}/verify"
+      },
+      "cli": null,
+      "description": "Re-hash a model's files against their recorded sha256, as a background job.",
+      "id": "models.verify",
+      "mcp": null,
+      "notes": "No recorded hash: a structural GGUF check, reported as no_recorded_hash (D100).",
+      "panel": "Models tab: details drawer, Files & notes, Verify files",
+      "sfctl": "models verify"
+    },
+    {
+      "api": {
+        "method": "DELETE",
+        "path": "/api/verify/jobs/{job_id}"
+      },
+      "cli": null,
+      "description": "Cancel a verification.",
+      "id": "models.verify_cancel",
+      "mcp": null,
+      "notes": "",
+      "panel": "Models tab: details drawer, Files & notes, Stop",
+      "sfctl": "models verify --cancel"
+    },
+    {
+      "api": {
+        "method": "GET",
+        "path": "/api/verify/jobs/{job_id}"
+      },
+      "cli": null,
+      "description": "One verification job: progress, files, verdict.",
+      "id": "models.verify_job",
+      "mcp": null,
+      "notes": "",
+      "panel": "Models tab: details drawer, Files & notes",
+      "sfctl": "models verify --wait"
+    },
+    {
+      "api": {
+        "method": "GET",
+        "path": "/api/verify/jobs"
+      },
+      "cli": null,
+      "description": "Every verification of this server session, with progress.",
+      "id": "models.verify_jobs",
+      "mcp": null,
+      "notes": "",
+      "panel": null,
+      "sfctl": null
+    },
+    {
+      "api": {
+        "method": "GET",
+        "path": "/api/models/{model_id}/verify"
+      },
+      "cli": null,
+      "description": "The last verification of a model, file by file, and the job in flight.",
+      "id": "models.verify_status",
+      "mcp": null,
+      "notes": "",
+      "panel": "Models tab: details drawer, Files & notes",
+      "sfctl": "models verify --last"
     },
     {
       "api": {
@@ -1800,6 +2239,19 @@
       "notes": "",
       "panel": "Advanced > About & updates: Roll back",
       "sfctl": null
+    },
+    {
+      "api": {
+        "method": "GET",
+        "path": "/api/usage"
+      },
+      "cli": null,
+      "description": "Requests, tokens and errors per API key, model and day (counts only, never text).",
+      "id": "usage.get",
+      "mcp": null,
+      "notes": "Deliberately not an MCP tool: who used what is the operator's to read.",
+      "panel": "Advanced > Accounts & keys: Usage by key",
+      "sfctl": "usage"
     },
     {
       "api": {

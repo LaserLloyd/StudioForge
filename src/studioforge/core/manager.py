@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import functools
 import re
 import time
 from collections import OrderedDict, deque
@@ -31,6 +32,7 @@ from studioforge.core.arch_support import (
 )
 from studioforge.core.attribution import attributed_source
 from studioforge.core.chat_template import MAX_TEMPLATE_BYTES, oversized_embedded_template
+from studioforge.core.engine_library import EngineChoice, EngineLibrary
 from studioforge.core.gpu import vram_processes
 from studioforge.core.harmony import effective_reasoning_format, record_uses_harmony
 from studioforge.core.instances import (
@@ -74,6 +76,7 @@ from studioforge.core.leases import (
     vacate_url_targets_self,
     validate_vacate_url,
 )
+from studioforge.core.load_failure import exit_code_words, is_crash_exit, mark_retried
 from studioforge.core.monitor import MonitorSpec
 from studioforge.core.monitor import parse_spec as parse_monitor_spec
 from studioforge.core.monitor_runner import MonitorRunner
@@ -379,6 +382,56 @@ def classify_load_failure(stderr_tail: Sequence[str]) -> str:
     if any(marker in blob for marker in TRANSIENT_LOAD_MARKERS):
         return "transient"
     return "unknown"
+
+
+#: Longest ``last_load_failure.message`` on a listing row.
+LOAD_FAILURE_MESSAGE_CHARS = 700
+
+
+def _listed_failure_fields(exit_code: Any, next_step: Any, retried: bool) -> dict[str, Any]:
+    """The additive keys of ``last_load_failure`` (D99); each only when it says something.
+
+    StudioForge's own words and a number: never the engine's output, which may
+    name paths and flags and stays off the open listings (D55/D66).
+    """
+    fields: dict[str, Any] = {}
+    if isinstance(exit_code, int):
+        fields["exit_code"] = exit_code
+        words = exit_code_words(exit_code)
+        if words:
+            fields["exit_reason"] = words
+    if next_step:
+        fields["next_step"] = str(next_step)
+    if retried:
+        fields["retried"] = True
+    return fields
+
+
+#: The transient markers that name the *card's* memory. A launch that says this is
+#: the eviction retry's business: with nothing to evict, the same plan meets the
+#: same full card (D99).
+VRAM_EXHAUSTED_MARKERS: tuple[str, ...] = ("out of memory", "cudamalloc", "failed to allocate")
+
+
+def startup_crash(details: Any) -> bool:
+    """Whether a failed launch is a crash worth one more identical attempt (D99).
+
+    The engine broke (an abnormal exit: an NTSTATUS, a fatal signal, a failed
+    ``GGML_ASSERT``) and nothing in its output says why a second launch would end
+    the same way: no configuration error, no unknown architecture, no exhausted
+    card. A child that exited by itself with an error, never became healthy or
+    was unloaded while loading is not a crash.
+    """
+    if not isinstance(details, dict):
+        return False
+    stderr = details.get("stderr")
+    tail = [str(line) for line in stderr] if isinstance(stderr, list) else []
+    if not is_crash_exit(details.get("exit_code"), tail):
+        return False
+    if classify_load_failure(tail) == "config" or startup_rejection(tail) is not None:
+        return False
+    blob = "\n".join(tail).lower()
+    return not any(marker in blob for marker in VRAM_EXHAUSTED_MARKERS)
 
 
 class ModelNotResidentError(ModelLoadError):
@@ -897,6 +950,9 @@ class ModelManager:
         #: (D66, core.arch_support). In memory by design: a restart clears it
         #: and the library probe answers again at the next load.
         self._arch_rejections = StartupRejectionMemo()
+        #: Which installed build each model uses (D98). Late-bound by
+        #: ``api.app.build_state``; without it, the model's pin or the default.
+        self.engine_library: EngineLibrary | None = None
         #: (model, build, name) the background passes -- pin reconciler,
         #: rebalancer, boot autoload -- already logged as unloadable, so a
         #: standing refusal is one WARNING rather than one per sweep (D66).
@@ -906,6 +962,8 @@ class ModelManager:
         #: and a listing that says only ``stopped`` hides why. Cleared by the
         #: next successful load of that model.
         self._last_load_failure: dict[str, dict[str, Any]] = {}
+        # Models waiting out the pause before a crashed launch's second try (D99).
+        self._crash_retries: set[str] = set()
         #: instance id -> ``{at, lease_id, why}`` for lease instances that ended
         #: (D91), newest last, bounded: what a request naming one is told.
         self._released_instances: OrderedDict[str, dict[str, Any]] = OrderedDict()
@@ -1282,6 +1340,42 @@ class ModelManager:
                 return None
         return float(marker) if isinstance(marker, int | float) else None
 
+    def engine_choice(
+        self, record: ModelRecord, memo: dict[Any, Any] | None = None
+    ) -> EngineChoice:
+        """Which build the next load of ``record`` uses, and why (D98).
+
+        Without an engine library (tests, the catalog's throwaway objects) that is
+        what it always was: the model's pin, else the default build.
+        """
+        pin = record.settings.engine_tag
+        if self.engine_library is not None:
+            try:
+                return self.engine_library.choose(record, memo=memo)
+            except Exception as exc:  # noqa: BLE001 - fall back to pin-or-default
+                log.warning("engine choice failed", model_id=record.id, error=str(exc))
+        if pin:
+            return EngineChoice(pin, pin, "pin", "this model is pinned to it")
+        return EngineChoice(None, None, "default", "it uses the default engine")
+
+    def _expected_engine_tag(self, model_id: str) -> str | None:
+        """The build a reload of ``model_id`` would land on; ``None`` = cannot tell."""
+        record = self.registry.get(model_id) if self.engine_library is not None else None
+        if record is not None:
+            chosen = self.engine_choice(record).tag
+            if chosen is not None:
+                return chosen
+        return self._active_engine_tag()
+
+    def _engine_suggestion(self, record: ModelRecord) -> dict[str, Any] | None:
+        if self.engine_library is None:
+            return None
+        try:
+            return self.engine_library.suggestion(record)
+        except Exception as exc:  # noqa: BLE001 - a hint must not replace the refusal
+            log.debug("engine suggestion failed", model_id=record.id, error=str(exc))
+            return None
+
     def arch_verdict(
         self, record: ModelRecord, *, memo: dict[Any, Any] | None = None
     ) -> ArchVerdict:
@@ -1301,7 +1395,7 @@ class ModelManager:
         if (not arch or arch == "unknown") and serving.meta is not None:
             arch = serving.meta.architecture
         pin = serving.settings.engine_tag
-        table, tag = self._arch_table_for(pin, memo)
+        table, tag = self._arch_table_for(self.engine_choice(serving, memo).tag, memo)
         known = table.knows(arch) if table is not None else None
         rejection = None
         if known is not False and len(self._arch_rejections):
@@ -1340,6 +1434,7 @@ class ModelManager:
                 first_failed_at=rejection.first_failed_at,
                 active_tag=active_tag,
                 active_supports=active_known,
+                suggestion=self._engine_suggestion(serving),
             )
         return ArchVerdict(
             model_id=serving.id,
@@ -1350,6 +1445,7 @@ class ModelManager:
             source="binary",
             active_tag=active_tag,
             active_supports=active_known,
+            suggestion=self._engine_suggestion(serving),
         )
 
     def arch_verdicts(self, records: Iterable[ModelRecord]) -> dict[str, ArchVerdict]:
@@ -1392,10 +1488,32 @@ class ModelManager:
         if verdict.supported is False:
             fields["engine_supported"] = False
             fields["unsupported_reason"] = verdict.message()
-        failure = self._last_load_failure.get(self.serving_record(record).id)
+        serving = self.serving_record(record)
+        failure = self._last_load_failure.get(serving.id) or self._crash_failure(serving)
         if failure is not None:
             fields["last_load_failure"] = dict(failure)
         return fields
+
+    def _crash_failure(self, record: ModelRecord) -> dict[str, Any] | None:
+        """The ``last_load_failure`` of a model that came up and later crashed for good (D99).
+
+        No load failed, so nothing was noted, and a listing read "unloaded" with
+        no reason for a model the supervisor had stopped restarting.
+        """
+        instance = self.supervisor.get(record.id)
+        if instance is None or instance.state != "failed":
+            return None
+        finder = getattr(self.supervisor, "last_failure", None)
+        failure = finder(record.id) if finder is not None else None
+        if failure is None:
+            return None
+        return {
+            "at": failure.at,
+            "code": ModelLoadError.code,
+            "message": redact_paths(failure.summary)[:LOAD_FAILURE_MESSAGE_CHARS],
+            "engine_tag": instance.resolved_engine_tag,
+            **_listed_failure_fields(failure.exit_code, failure.next_step, failure.retried),
+        }
 
     def forget_arch_rejections(self, tag: str | None = None, what: str = "") -> int:
         """Forget every remembered startup rejection (D66); the engine changed.
@@ -1407,6 +1525,11 @@ class ModelManager:
         dropped = self._arch_rejections.clear()
         self._arch_skip_logged.clear()
         self._catalog_cache = None
+        forget = getattr(self.supervisor, "forget_features", None)
+        if callable(forget):
+            forget()
+        if self.engine_library is not None:
+            self.engine_library.forget()
         if dropped:
             log.info(
                 "forgot remembered architecture rejections",
@@ -1446,10 +1569,36 @@ class ModelManager:
             instance = self.supervisor.get(record.id)
             if instance is not None and instance.state == "ready":
                 return
+        self._refuse_unavailable_files(record)
         verdict = self.arch_verdict(record)
         if verdict.supported is False:
             raise verdict.error()
         self._refuse_oversized_template(record)
+
+    @staticmethod
+    def _refuse_unavailable_files(record: ModelRecord) -> None:
+        """503 ``model_files_unavailable`` for a model whose drive is away (D100).
+
+        Only a record the last scan marked ``stale`` is looked at. Launching it
+        anyway evicted idle models to make room and then died on a missing file;
+        this says which folder is gone before anything is touched. The file is
+        checked now, so a drive that came back needs no rescan first.
+        """
+        if not record.stale:
+            return
+        try:
+            if record.path.is_file():
+                return
+        except OSError:
+            pass
+        raise ModelLoadError(
+            f"'{record.id}' cannot be loaded: its file is not reachable "
+            f"({record.stale_reason or 'the last scan could not read it'})",
+            code="model_files_unavailable",
+            param="model",
+            status_code=503,
+            details={"model_id": record.id, "stale_reason": record.stale_reason},
+        )
 
     @staticmethod
     def _refuse_oversized_template(record: ModelRecord) -> None:
@@ -1514,13 +1663,30 @@ class ModelManager:
         """
         lines = (exc.message or "").strip().splitlines()
         first = (lines[0] if lines else "").removesuffix(" Last output:")
-        _table, tag = self._arch_table_for(record.settings.engine_tag, None)
+        _table, tag = self._arch_table_for(self.engine_choice(record).tag, None)
         self._last_load_failure[record.id] = {
             "at": time.time(),
             "code": exc.code,
-            "message": redact_paths(first)[:500],
+            "message": redact_paths(first)[:LOAD_FAILURE_MESSAGE_CHARS],
             "engine_tag": tag,
+            **_listed_failure_fields(
+                exc.details.get("exit_code"),
+                exc.details.get("next_step"),
+                bool(exc.details.get("retried")),
+            ),
         }
+        # The one line to look for in the log: the error a caller got is in
+        # there too, but as thirty lines of output folded into one field, and
+        # a load nobody waited for (a pin, a restore) left only a warning (D99).
+        output = exc.details.get("relevant_output")
+        if output:
+            log.error(
+                "model did not load",
+                model_id=record.id,
+                reason=first,
+                output=output,
+                engine_tag=tag,
+            )
 
     def _raise_if_rejected_at_startup(self, record: ModelRecord, exc: ModelLoadError) -> None:
         """Turn a launch that died of "unknown architecture" into the typed refusal (D66).
@@ -1539,7 +1705,7 @@ class ModelManager:
         if found is None:
             return
         kind, name = found
-        table, tag = self._arch_table_for(record.settings.engine_tag, None)
+        table, tag = self._arch_table_for(self.engine_choice(record).tag, None)
         signature = file_signature(record.path)
         # Remembered against THIS file only when the rejection is its own: a
         # different architecture name, or a pre-tokenizer when a draft model
@@ -2362,8 +2528,8 @@ class ModelManager:
             )
         ):
             return False
-        active = self._active_engine_tag()
-        return active is not None and instance.resolved_engine_tag == active
+        expected = self._expected_engine_tag(instance.model_id)
+        return expected is not None and instance.resolved_engine_tag == expected
 
     async def reload_resident(
         self, *, only_stale_engine: bool = False, source: str
@@ -2411,10 +2577,16 @@ class ModelManager:
                 reason = "loading"
             elif instance.state != "ready":
                 continue
-            elif (
-                only_stale_engine and active is not None and instance.resolved_engine_tag == active
-            ):
-                reason = "already on the active engine"
+            elif only_stale_engine:
+                # Each model's own build (D98): one pinned elsewhere is not stale
+                # because the default changed, and reloading it would change nothing.
+                expected = self._expected_engine_tag(model_id)
+                if expected is not None and instance.resolved_engine_tag == expected:
+                    reason = (
+                        "already on the active engine"
+                        if expected == active
+                        else f"already on its own engine {expected}"
+                    )
             if reason is not None:
                 skipped.append(
                     {
@@ -4761,7 +4933,16 @@ class ModelManager:
                 )
             await self.supervisor.stop(victim)
 
-        engine_tag = record.settings.engine_tag
+        engine = self.engine_choice(record)
+        engine_tag = engine.tag
+        if engine.source in ("rule", "automatic"):
+            log.info(
+                "engine chosen for the model",
+                model_id=record.id,
+                engine_tag=engine.tag,
+                source=engine.source,
+                reason=engine.reason,
+            )
         try:
             instance = await self._start_with_retry(
                 record,
@@ -4789,13 +4970,16 @@ class ModelManager:
             except UnsupportedArchitectureError as typed:
                 self._note_load_failure(record, typed)
                 raise
-            self._note_load_failure(record, exc)
+            if not exc.details.get("cancelled"):
+                self._note_load_failure(record, exc)
             raise
         except StudioForgeError:
             raise
         except Exception as exc:  # pragma: no cover - defensive
             raise ModelLoadError(f"failed to start '{record.id}': {exc}") from exc
 
+        if self.engine_library is not None:
+            instance.engine_source = engine.source
         # A launch that worked supersedes the one that did not (D66).
         self._last_load_failure.pop(record.id, None)
         # The supervisor only knows the raw per-model setting, which is usually
@@ -5180,6 +5364,11 @@ class ModelManager:
         A configuration error (bad flag, missing file, unsupported
         architecture) is never retried -- see :func:`classify_load_failure`.
 
+        A **crash** that the eviction retry does not handle (:func:`startup_crash`)
+        gets one more launch of the same plan, evicting nothing: see
+        :meth:`_retry_after_crash` (D99). Either way a load launches at most
+        twice.
+
         A load planned with ``allow_evict=False`` (the D42 relocation) does
         not evict to retry either: the retry's whole point is to change the
         conditions by freeing a bystander, and that is exactly the licence
@@ -5203,9 +5392,25 @@ class ModelManager:
             stderr = exc.details.get("stderr")
             tail = [str(line) for line in stderr] if isinstance(stderr, list) else []
             kind = classify_load_failure(tail)
+            crashed = startup_crash(exc.details)
+            retry_crash = functools.partial(
+                self._retry_after_crash,
+                record,
+                plan,
+                exc,
+                engine_tag=engine_tag,
+                draft=draft,
+                adapters=adapters,
+                source=source,
+                priority=priority,
+            )
             if kind != "transient":
+                if crashed:
+                    return await retry_crash()
                 raise
             if allow_evict is False:
+                if crashed:
+                    return await retry_crash()
                 log.warning(
                     "transient load failure; a no-evict load does not evict to retry",
                     model_id=record.id,
@@ -5215,6 +5420,8 @@ class ModelManager:
                 exclude=record.id, for_priority=priority, devices=plan.devices
             )
             if victim is None:
+                if crashed:
+                    return await retry_crash()
                 log.warning(
                     "load failed transiently but nothing can be evicted; not retrying",
                     model_id=record.id,
@@ -5283,6 +5490,64 @@ class ModelManager:
             priority=priority,
         )
         log.info("load succeeded on retry", model_id=record.id)
+        return instance
+
+    async def _retry_after_crash(
+        self,
+        record: ModelRecord,
+        plan: LoadPlan,
+        crash: ModelLoadError,
+        *,
+        engine_tag: str | None,
+        draft: ModelRecord | None,
+        adapters: Sequence[tuple[AdapterRecord, float]],
+        source: str,
+        priority: int,
+    ) -> InstanceInfo:
+        """Launch the same plan once more after the engine crashed starting it (D99).
+
+        2026-12-22: a child died with ``0xC0000409`` on a failed ``GGML_ASSERT``
+        that had nothing to do with the card, the caller got a 502, and its own
+        retry of the load worked 0.2 s later. ``start`` has confirmed the dead
+        child is gone; this waits for its VRAM to come back, then launches the
+        plan it already has. Nothing is evicted or re-planned, and the second
+        failure is final: its message says there were two.
+        """
+        code = crash.details.get("exit_code")
+        log.warning(
+            "the engine crashed while loading; starting it once more",
+            model_id=record.id,
+            exit_code=code,
+            reason=exit_code_words(code),
+            output=crash.details.get("relevant_output"),
+        )
+        self._crash_retries.add(record.id)
+        try:
+            settle = getattr(self.supervisor, "settle_after_crash", None)
+            if settle is not None:
+                await settle(plan.devices)
+            else:
+                await self._settle_vram()
+            if self._draining or record.id not in self._crash_retries:
+                # Shut down, or unloaded by somebody, while it waited.
+                raise crash
+        finally:
+            self._crash_retries.discard(record.id)
+        try:
+            instance = await self.supervisor.start(
+                record,
+                plan,
+                engine_tag=engine_tag,
+                draft=draft,
+                adapters=adapters,
+                source=source,
+                priority=priority,
+            )
+        except ModelLoadError as exc:
+            if not exc.details.get("cancelled"):
+                mark_retried(exc)
+            raise
+        log.info("load succeeded on the second try after a crash", model_id=record.id)
         return instance
 
     async def _settle_vram(self) -> None:
@@ -5791,6 +6056,13 @@ class ModelManager:
             # whoever called this wants the model DOWN, not down-for-a-moment.
             self._restore_entries.pop(model_id, None)
         instance = self.supervisor.get(model_id)
+        if instance is None and model_id in self._crash_retries:
+            # Between a crashed launch and its second try there is no child to
+            # stop; the second try is what the caller does not want (D99).
+            self._crash_retries.discard(model_id)
+            if deliberate:
+                self._pin_suppressed.add(model_id)
+            return True
         if instance is None:
             return False
         if deliberate:

@@ -533,8 +533,34 @@ async def _run_action(ctx: GuiContext, action: str, refresh: Any) -> None:
     elif action == "open-data-dir":
         _open_path(ctx, ctx.config.data_dir)
     elif action == "reprobe":
-        ui.notify("re-probed", type="positive")
+        await _reprobe_gpus(ctx)
         refresh()
+
+
+async def _reprobe_gpus(ctx: GuiContext) -> int:
+    """Forget what the probe found and look again; how many GPUs there are now (D99).
+
+    The button used to repaint the card from the same remembered answer and
+    report success, so it could never find a card the first look had missed.
+    """
+
+    def look() -> int:
+        if ctx.probe is None:
+            return 0
+        ctx.probe.shutdown()
+        return len(ctx.probe.list_gpus())
+
+    count = await run_blocking(look)
+    if count:
+        ui.notify(f"Found {count} GPU(s)", type="positive")
+    else:
+        reason = getattr(ctx.probe, "blocked_reason", None)
+        ui.notify(
+            str(reason or "Still no GPU. Check that nvidia-smi lists the card, then try again."),
+            type="warning",
+            multi_line=True,
+        )
+    return count
 
 
 # ---------------------------------------------------------------------------
@@ -948,7 +974,9 @@ def _engine_body(ctx: GuiContext, refresh: Any) -> None:
         ).classes("text-xs font-mono opacity-70")
 
     installed = _safe(lambda: [info.model_dump(mode="json") for info in manager.installed()], [])
-    for line, info in zip(st.engine_install_rows(installed), installed, strict=False):
+    # The Installed engines list on the same page has a row and the actions for each (D98).
+    rows = st.engine_install_rows(installed) if ctx.engine_library is None else []
+    for line, info in zip(rows, installed, strict=False):
         with ui.row().classes("items-center gap-2 w-full no-wrap"):
             ui.label(line).classes("text-xs font-mono grow truncate")
             tag = str(info.get("tag") or "")
@@ -1408,7 +1436,7 @@ async def _set_autostart(ctx: GuiContext, enable: bool, refresh: Any) -> None:
         try:
             # A startup entry on the box, with no API route behind it: the
             # panel is its only surface, so the D32 rule is applied here.
-            require_local_admin(ctx, "autostart")
+            require_local_admin(ctx, "autostart", "on" if enable else "off")
             if enable:
                 status = await run_blocking(autostart.enable, ctx.config, tray=os.name == "nt")
             else:

@@ -23,6 +23,10 @@ If that line shows a directory you did not expect, stop and pass `--config` your
 | Change a password (also the way back in when you forgot it) | `studioforge users passwd <name> --password-stdin` |
 | Delete an account | `studioforge users delete <name>` (`--yes` skips the question; the last account that can sign in needs `--force`) |
 | List, create, revoke API keys | `studioforge keys list` · `keys create --name <label> --scope inference` · `keys revoke <id or name>` |
+| Replace a key's secret without downtime | `studioforge keys rotate <id or name>` (`--overlap-hours 0` if it leaked) |
+| Extend a key's life, also after it lapsed | `studioforge keys renew <id or name>` (`--days 90`) |
+| Rename a key, change its limit | `studioforge keys update <id or name> --name <label> --rate-limit-rpm 60` |
+| Who changed what, and what was refused | `studioforge audit --since 24h` (`--result denied`, `--actor`, `--action`, ...) |
 | Is `config.yaml` loadable? | `studioforge config check` |
 
 The password is read from `--password-stdin` (one line on stdin), `--password-env VAR` (an

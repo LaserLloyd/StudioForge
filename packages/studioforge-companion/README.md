@@ -22,7 +22,8 @@ pip install studioforge-companion
 Then point it at a rig:
 
 ```bash
-sfctl servers add rig http://100.x.y.z:1234 --api-key sf-your-key --use
+sfctl servers add rig http://100.x.y.z:1234 --api-key-stdin --use   # type or pipe the key
+sfctl keys test                                                     # does it work, what may it do?
 sfctl status
 ```
 
@@ -66,15 +67,28 @@ entirely — handy in CI.
 | `sfctl models test <model> [--prompt TEXT]` | Latency, tok/s and the reply |
 | `sfctl models plan <model> [--ctx N]` | Fit verdict, per-GPU projection, suggestions — loads nothing |
 | `sfctl models settings <model> [--set k=v ...]` | Per-model settings; server-side validation reported verbatim |
-| `sfctl models delete <model> [--files] [--yes]` | Destructive: needs confirmation. With `--files` also removes leftover `.part`/`.corrupt-*` files and emptied folders; exits non-zero and lists what failed when any path could not be removed |
+| `sfctl models delete <model> [--files] [--force] [--yes]` | Destructive: needs confirmation. With `--files` also removes leftover `.part`/`.corrupt-*` files and emptied folders; exits non-zero and lists what failed when any path could not be removed. `--force` deletes the files even though another model drafts with this one |
 | `sfctl models scan [--force]` | Rescan the model directories |
+| `sfctl models list --tag <tag>` | Only the models with that tag; repeat it, or use commas, for several |
+| `sfctl models verify <model> [--no-wait] [--last] [--cancel]` | Re-hash the model's files on the server against their recorded sha256 and wait for the result; exits 1 when a file is damaged, missing or unreadable. `--last` shows the last result, `--cancel` stops the running one |
+| `sfctl models tag <model> [tags...] [--remove <tag>] [--clear]` | Show or change the model's own tags |
+| `sfctl models note <model> [text] [--clear]` | Show or replace the note kept with the model |
+| `sfctl models disk [--top N]` | Disk use per model (largest first) and per library folder, with the space left |
 | `sfctl download <hf-repo> [--quant Q \| --file PATH \| --group-id ID] [--no-mmproj] [--wait [--timeout S]]` | Download with a live progress bar (MB/s + ETA). `--file`/`--group-id` pick one option exactly (a quant two options share is refused); `--json --wait` blocks until the files are finished (or paused), prints the final state, and exits `0` only when it completed (codes `7`-`9` below) |
+| `sfctl usage [--from D] [--to D] [--key K] [--model M] [--group-by day,key,model]` | Requests, tokens and errors per API key, model and day (needs an admin key on a keyed server) |
 | `sfctl downloads list\|pause\|resume\|cancel` | The server's download queue, with how each finished file was verified (`sha256` or `length-only`) |
 | `sfctl downloads leftovers [--delete --yes]` | Stale `.part` and `.corrupt-*` files no download owns; `--delete` removes them |
 | `sfctl logs [model] [--follow] [-n N] [--level L]` | Server ring buffer or one model's `llama-server` output |
 | `sfctl config get [key]` / `sfctl config set k=v ...` | **Server-side** config; secrets redacted |
 | `sfctl config-local set k=v` / `sfctl config-local path` | The **local** companion config |
 | `sfctl update [--engine TAG] [--check]` | Engine install / self-update; `--check` only reports |
+| `sfctl engine list\|show\|releases` | The installed llama.cpp engines, one in full, and the official builds that could be installed |
+| `sfctl engine install <tag> [--default] [--force]` | Install an official build beside the others, with progress |
+| `sfctl engine add --github R --release T \| --url U --sha256 H \| --path P` | Add a fork's build, an archive or a local build (by default only from the server's own machine) |
+| `sfctl engine default <tag>`, `sfctl engine rollback` | Change the default engine, or go back to the previous one |
+| `sfctl engine for <model>`, `pin <model> <tag>`, `unpin <model>` | Which engine a model uses and why; choose one for it, or stop |
+| `sfctl engine rules list\|add\|remove` | Engines by architecture or model name |
+| `sfctl engine check <tag> [--load-test]`, `edit <tag>`, `remove <tag> [--yes]` | Check, rename or annotate, delete |
 | `sfctl chat <model> [--system TEXT] [--temp F]` | Streaming terminal chat with a running tok/s |
 | `sfctl leases list\|add\|release\|touch` | The GPU lease book: who holds which card, for what, until when |
 | `sfctl tenants list` / `sfctl tenants warm <name>` | The other GPU programs on the box, with live health; ask a module to warm (never start it) |
@@ -82,6 +96,8 @@ entirely — handy in CI.
 | `sfctl openclaw-setup [--reveal-key]` | The snippets to paste into OpenClaw |
 | `sfctl mcp` | The stdio MCP server (see below) |
 | `sfctl servers list\|add\|remove\|use` | Local profiles |
+| `sfctl keys test` / `set` / `where` | Whether the key sfctl holds works and what it may do; set or replace it (prompt or `--stdin`); the file it is in |
+| `sfctl keys list\|create\|renew\|rename\|update\|rotate\|revoke` | The server's keys (needs an `admin` key). A new secret is shown once, or goes to `--out FILE`, readable by you only |
 
 Add `--json` to any command for machine-readable output. `--no-color` drops the styling.
 

@@ -26,17 +26,22 @@ import hmac
 import math
 import re
 import time
+from collections.abc import Mapping
 from typing import Any
 
 from fastapi import Request
+from starlette.routing import Match
 
 from studioforge.authkeys import (
     LOCAL_ADMIN,
     Principal,
     cross_site_origin,
     host_names_this_server,
+    is_issued_token,
     looks_like_key,
     origin_allowed,
+    origin_key,
+    passes_lockout,
 )
 from studioforge.config import (
     SECRET_CONFIG_PATHS,
@@ -45,6 +50,7 @@ from studioforge.config import (
     redact_config_dict,
     remote_services,
 )
+from studioforge.core.attribution import client_label
 from studioforge.credential_guard import CredentialGuard, client_key
 
 # Re-exported: these live in ``studioforge.config`` (a leaf the watchdog may import)
@@ -95,6 +101,9 @@ def is_public_brief_capabilities(path: str, query: Any, config: Any) -> bool:
     return raw in {"1", "true", "yes", "on"}
 
 
+#: "Which key am I, and what may I do?": any valid key may ask (D101).
+WHOAMI_PATH = "/api/whoami"
+
 #: Query values meaning "false" for the /health ``deep`` flag. Anything else
 #: (including junk) fails closed: ``/health?deep=true`` runs a real completion
 #: against every loaded model, which must never be reachable without the key.
@@ -109,6 +118,19 @@ GUARD = CredentialGuard()
 def _client_of(request: Any) -> str | None:
     client = getattr(request, "client", None)
     return client_key(getattr(client, "host", None) if client else None)
+
+
+def _used_from(request: Any) -> str | None:
+    """``address`` or ``address (label)``: where a key was used from, for the keys list.
+
+    The ``X-SF-Client`` label is the only thing that tells the programs of one
+    machine apart: every one of them is 127.0.0.1.
+    """
+    peer = _client_of(request)
+    label = client_label(request.headers.get("x-sf-client"))
+    if peer and label:
+        return f"{peer} ({label})"
+    return peer or label
 
 
 def _throttled(client: str | None) -> AuthError | None:
@@ -206,8 +228,11 @@ def is_mcp_path(path: str, config: Config) -> bool:
 #: mutating methods.
 _ADMIN_MUTATION_PREFIXES: tuple[str, ...] = (
     "/api/config",
+    # D102: a restore rewrites the config and the saved settings; a backup reads them all.
+    "/api/backup",
     "/api/restart/",
     "/api/engine/",
+    "/api/engines/",
     "/api/update/",
     "/api/vram/reclaim",
     "/api/downloads",
@@ -309,6 +334,115 @@ def is_admin_mutation(method: str, path: str) -> bool:
     if verb == "DELETE" and path.startswith("/api/models/") and path.endswith("/monitor"):
         return False  # D95: stops a live monitor; deletes nothing on disk
     return verb == "DELETE" and any(path.startswith(p) for p in _ADMIN_DELETE_PREFIXES)
+
+
+#: Admin-scope writes an install with NO credentials still takes from any caller.
+#: Residency and its upkeep (rescans, unload-all, benchmarks, restarting one
+#: model's child) have been open there since D32 for LM Studio parity. Everything
+#: else a scoped key would need ``admin`` or ``models`` for is refused to an
+#: untrusted caller, listed in ``_ADMIN_MUTATION_PREFIXES`` or not (D101).
+#: That list was the only gate, so a route added beside it was open until somebody
+#: remembered it -- ``POST /api/server/stop`` was, to any page that re-pointed its
+#: name at 127.0.0.1.
+_OPEN_INSTALL_ADMIN_ROUTES: tuple[tuple[str, re.Pattern[str]], ...] = (
+    ("POST", re.compile(r"/api/engine/validate-flags")),
+    ("POST", re.compile(r"/api/(models|adapters)/scan")),
+    ("POST", re.compile(r"/api/models/unload-all")),
+    (
+        "POST",
+        re.compile(r"/api/models/.+/(adapter-scales|benchmark|benchmark-parallel|probe|restart)"),
+    ),
+    ("DELETE", re.compile(r"/api/benchmark/jobs/[^/]+")),
+    ("POST", re.compile(r"/props")),  # only ever answers 405
+)
+
+
+def needs_trusted_caller(method: str, path: str, config: Config | None = None) -> bool:
+    """Whether an install with no credentials takes ``method path`` only from this machine.
+
+    The D32 list, plus (D101) every other write whose scope is ``models`` or
+    ``admin`` unless :data:`_OPEN_INSTALL_ADMIN_ROUTES` names it, plus the reads
+    that are ``admin`` or ``models`` with a key: accounts, keys, the audit log,
+    the doctor and the download leftovers say who may log in and how the disk is
+    laid out, which is nobody's business merely because no key exists yet.
+    """
+    verb = (method or "").upper()
+    if config is not None and is_mcp_path(path, config):
+        return verb in _MUTATING_METHODS
+    if verb not in _MUTATING_METHODS:
+        return path.startswith(_ADMIN_READ_PREFIXES)
+    if is_admin_mutation(verb, path):
+        return True
+    if any(verb == v and pattern.fullmatch(path) for v, pattern in _OPEN_INSTALL_ADMIN_ROUTES):
+        return False
+    return required_scope(verb, path, config) in {"models", "admin"}
+
+
+def _is_served(request: Any) -> bool:
+    """Whether some route answers this method and path; ``True`` when it cannot be told.
+
+    Nothing is behind a write no route takes, so the router says 404 or 405 as it
+    always did rather than this module saying 403: clients probe for endpoints.
+    """
+    try:
+        return any(
+            route.matches(request.scope)[0] is Match.FULL for route in request.app.router.routes
+        )
+    except Exception:  # noqa: BLE001 - a stand-in request, or a route type of its own mind
+        return True
+
+
+def request_path(request: Any) -> str:
+    """The path the router will match, straight from the ASGI scope.
+
+    ``request.url`` is rebuilt from the ``Host`` header and re-parsed, so its path
+    is only as good as that round trip; Starlette releases before the ``Host`` was
+    validated there let ``Host: x/health?`` turn any path into a public one. The
+    rule and the router must read the same string.
+    """
+    scope = getattr(request, "scope", None)
+    raw = scope.get("path") if isinstance(scope, Mapping) else None
+    return raw if isinstance(raw, str) and raw else str(request.url.path)
+
+
+def _is_ip_literal(host_header: str | None) -> bool:
+    """Whether a ``Host`` header is an address, which DNS cannot re-point."""
+    import ipaddress
+
+    key = origin_key(host_header, "http")
+    if key is None:
+        return False
+    try:
+        ipaddress.ip_address(key[0])
+    except ValueError:
+        return False
+    return True
+
+
+def foreign_page_request(request: Any, config: Config) -> bool:
+    """A web page of another site sending a write to an install with no credentials (D101).
+
+    Inference and residency are open there, and a browser sends a ``text/plain``
+    POST to ``http://127.0.0.1:1234`` for any page that asks: it cannot read the
+    answer, but the model has loaded and the GPU has run. ``Host``-based checks do
+    not see it. Allowed: no ``Origin`` (every non-browser client), a loopback page,
+    an origin listed in ``server.cors_origins`` (``*`` included: that setting means
+    any page may use the API), a page this server served itself under an address or
+    a name it answers to, and non-web origins such as a browser extension's.
+    """
+    headers = getattr(request, "headers", None)
+    origin = ((headers.get("origin") if headers is not None else None) or "").strip()
+    if not origin:
+        return False
+    if origin.lower() != "null" and not origin.lower().startswith(("http://", "https://")):
+        return False
+    allowed = list(config.server.cors_origins)
+    if any(entry.strip() == "*" for entry in allowed) or origin_allowed(origin, allowed):
+        return False
+    if cross_site_browser_request(request):
+        return True
+    host = headers.get("host") if headers is not None else None
+    return not (_is_ip_literal(host) or host_header_trusted(request, config))
 
 
 def is_local_request(request: Any) -> bool:
@@ -546,6 +680,10 @@ _ADMIN_READ_PREFIXES: tuple[str, ...] = (
     "/api/keys",
     "/api/users",
     "/api/audit",
+    # Who used which model how much (D102).
+    "/api/usage",
+    # Which addresses are locked out, and the button that clears one (D101).
+    "/api/auth/lockouts",
     "/api/doctor",
     "/api/support-bundle",
     # Absolute paths into the model directories (the username, the drive
@@ -784,6 +922,7 @@ def resolve_principal(
     *,
     on_mcp: bool = False,
     count: bool = True,
+    used_from: str | None = None,
 ) -> Principal | None:
     """Who a presented credential belongs to, or ``None`` if it is nobody's.
 
@@ -798,7 +937,7 @@ def resolve_principal(
             return accounts.authenticate_legacy(expected)
         return Principal("legacy", "", "legacy", "admin")
     if provided and accounts is not None and looks_like_key(provided):
-        found = accounts.authenticate(provided, count=count)
+        found = accounts.authenticate(provided, count=count, used_from=used_from)
         if found is not None:
             return found
     if on_mcp:
@@ -809,6 +948,25 @@ def resolve_principal(
                 _warn_pin_deprecated()
             return Principal("pin", "", "mcp-pin", "admin")
     return None
+
+
+def key_during_lockout(
+    provided: str | None, accounts: Any, *, used_from: str | None = None, count: bool = True
+) -> Principal | None:
+    """The scoped key a locked-out address presented, when it is a good one (D101).
+
+    ``None`` for everything else, a revoked or expired key included: the caller then
+    answers with the lockout. A key over its own rate limit raises that refusal.
+    """
+    if accounts is None or not is_issued_token(provided):
+        return None
+    try:
+        found = accounts.authenticate(provided, count=count, used_from=used_from)
+    except AuthError as exc:
+        if exc.code == "key_rate_limited":
+            raise
+        return None
+    return found if passes_lockout(provided, found) else None
 
 
 def key_owner_of(request: Any) -> str | None:
@@ -906,7 +1064,7 @@ def check_request(request: Request, config: Config, accounts: Any = None) -> Non
     ``PATCH /api/config`` -- same capability, same process -- demanded nothing,
     and anyone on the LAN could set ``server.api_key`` and lock the owner out.
     """
-    path = request.url.path
+    path = request_path(request)
     if request.method == "OPTIONS":
         return
     deep = False
@@ -935,25 +1093,34 @@ def check_request(request: Request, config: Config, accounts: Any = None) -> Non
     # product depends on), and counting those would let a chatty poller lock
     # the operator's own address out of a server neither of them was attacking.
     client = _client_of(request) if (provided or header_pin) else None
-    if client is not None:
-        throttled = _throttled(client)
-        if throttled is not None:
-            # Refused before any comparison, so a correct guess that lands
-            # during a lockout still buys nothing.
-            raise throttled
-
+    throttled = _throttled(client) if client is not None else None
     try:
-        principal = resolve_principal(
-            provided, header_pin, config, accounts, on_mcp=on_mcp, count=True
-        )
+        if throttled is not None:
+            # Nothing that can be guessed is compared, so a correct guess that lands
+            # during a lockout still buys nothing. A scoped key cannot be guessed and
+            # is let through (D101).
+            principal = key_during_lockout(provided, accounts, used_from=_used_from(request))
+            if principal is None:
+                raise throttled
+        else:
+            principal = resolve_principal(
+                provided,
+                header_pin,
+                config,
+                accounts,
+                on_mcp=on_mcp,
+                count=True,
+                used_from=_used_from(request),
+            )
     except AuthError as exc:
         # A revoked or expired key is a wrong credential for lockout purposes;
-        # a rate-limited one is a right credential used too fast.
-        if exc.code != "key_rate_limited":
+        # a rate-limited one is a right credential used too fast. An attempt made
+        # during a lockout does not lengthen it.
+        if throttled is None and exc.code != "key_rate_limited":
             GUARD.record_failure(client)
         raise
     if principal is not None:
-        if principal.allows("admin"):
+        if throttled is None and principal.allows("admin"):
             # Only a credential as strong as the ones being guessed (the PIN,
             # the owner password: both admin) forgives earlier failures. A
             # read or inference key clearing the record would let its holder
@@ -995,11 +1162,9 @@ def check_request(request: Request, config: Config, accounts: Any = None) -> Non
         # open install it opened set_config to the LAN with no credential at
         # all. It now relaxes same-machine callers only. The GET side (the SSE
         # stream) stays open, like every other read.
-        gated = is_admin_mutation(request.method, path) or (
-            on_mcp and (request.method or "").upper() in _MUTATING_METHODS
-        )
+        gated = needs_trusted_caller(request.method, path, config)
         local = trusted_local_request(request, config)
-        if gated and not local:
+        if gated and not local and (is_admin_mutation(request.method, path) or _is_served(request)):
             candidate = header_pin or provided
             if pin and candidate and _matches(candidate, str(pin)):
                 # D32: on an open install the PIN also opens the box-changing
@@ -1016,6 +1181,18 @@ def check_request(request: Request, config: Config, accounts: Any = None) -> Non
                 code="remote_admin_requires_credential",
                 status_code=403,
             )
+        writes = (request.method or "").upper() in _MUTATING_METHODS and not on_mcp
+        # ``GET /health?deep=true`` is the one read that runs the models, and an <img>
+        # tag sends it: no Origin on that, but the browser still says where it is from.
+        embedded = deep and request.headers.get("sec-fetch-site") == "cross-site"
+        if embedded or ((writes or deep) and foreign_page_request(request, config)):
+            origin = request.headers.get("origin") or "another site"
+            raise AuthError(
+                f"Refused: a page from '{origin}' may not send requests to this server. Add the "
+                "page's origin to server.cors_origins if it is an app you use.",
+                code="origin_not_allowed",
+                status_code=403,
+            )
         _remember(
             request,
             Principal("local", "", "unauthenticated", "admin")
@@ -1028,6 +1205,11 @@ def check_request(request: Request, config: Config, accounts: Any = None) -> Non
         # caller could walk the 8-digit PIN space through the header without
         # ever tripping the per-address lockout (only the bearer form counted).
         GUARD.record_failure(client)
+    if path == WHOAMI_PATH and not (provided or header_pin):
+        # The one route a program calls to find out what is wrong with its key, so "none
+        # arrived" and "that one is wrong" are different codes here. Every other route
+        # keeps ``invalid_api_key`` for both, which clients match on.
+        raise missing_key()
     if provided and looks_like_key(provided):
         message = "Incorrect API key provided."
     else:
@@ -1035,6 +1217,13 @@ def check_request(request: Request, config: Config, accounts: Any = None) -> Non
     raise AuthError(
         message + " Send it as 'Authorization: Bearer <key>' (or 'X-API-Key'). Create one with "
         "`studioforge keys create`, or in the panel under Users & Keys."
+    )
+
+
+def missing_key() -> AuthError:
+    return AuthError(
+        "No API key was sent. Send it as 'Authorization: Bearer <key>' (or 'X-API-Key').",
+        code="missing_api_key",
     )
 
 

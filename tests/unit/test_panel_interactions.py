@@ -8,6 +8,7 @@ key (one-time dialog), accounts, updates, diagnostics, serving and the wizard's 
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -548,3 +549,87 @@ async def test_the_setup_banner_opens_the_wizard(
         await user.should_see("Finish setup")
         user.find("Open the setup guide").click()
     assert opened == ["/setup"]
+
+
+# ---------------------------------------------------------------------------
+# Keys: new secret, edit, lockouts, and the audit log's filters (D101)
+# ---------------------------------------------------------------------------
+
+
+async def test_new_secret_and_edit_from_the_keys_table(
+    ctx: tabs.GuiContext, store: AccountStore, state: _FakeState
+) -> None:
+    record, old = store.create_key("bench", "inference")
+    async with panel(ctx, users_keys.render) as user:
+        user.find(kind=ui.table).trigger("rotate", args=record.id)
+        await user.should_see("New secret for 'bench'")
+        user.find("Make a new secret").click()
+        await user.should_see("The old secret keeps working until")
+        shown = labels_starting(user, "sf-i-")
+        assert len(shown) == 1 and shown[0] != old
+        assert store.authenticate(shown[0]) is not None and store.authenticate(old) is not None
+        await user.should_see("bench")
+
+        user.find("I have copied it").click()
+        user.find(kind=ui.table).trigger("edit", args=record.id)
+        await user.should_see("Edit 'bench'")
+        next(
+            e
+            for e in user.client.elements.values()
+            if isinstance(e, ui.input) and e.value == "bench"
+        ).set_value("bench-2")
+        user.find("Stop the old secret now").click()
+        user.find("Save").click()
+        await user.should_see("Key 'bench-2' saved.")
+    changed = store.find_key(record.id)
+    assert changed is not None and changed.name == "bench-2" and not changed.previous_active()
+    actions = [e["action"] for e in state.audit.tail(10)]  # type: ignore[attr-defined]
+    assert actions == ["panel.key.rotate", "panel.key.update"]
+
+
+async def test_a_locked_out_address_is_shown_and_let_back_in(ctx: tabs.GuiContext) -> None:
+    for _ in range(4):
+        GUARD.record_failure("192.168.1.50")
+    async with panel(ctx, users_keys.render) as user:
+        await user.should_see("192.168.1.50: 4 wrong attempts")
+        user.find("Let it try again").click()
+        await user.should_not_see("wrong attempts")
+    assert GUARD.locked() == []
+
+
+async def test_the_audit_log_is_filtered_in_place(ctx: tabs.GuiContext, state: _FakeState) -> None:
+    log: AuditLog = state.audit  # type: ignore[attr-defined]
+    log.record(actor="owner:pat", action="panel.key.create", target="bench")
+    log.record(actor="anonymous", action="api.GET /x", result="denied", peer="10.0.0.9")
+    async with panel(ctx, users_keys.render) as user:
+        assert "owner:pat" in all_text(user) and "10.0.0.9" in all_text(user)
+        next(
+            e
+            for e in user.client.elements.values()
+            if isinstance(e, ui.select) and e.props.get("label") == "Result"
+        ).set_value("denied")
+        for _ in range(50):
+            if "owner:pat" not in all_text(user):
+                break
+            await asyncio.sleep(0.05)
+        assert "owner:pat" not in all_text(user) and "10.0.0.9" in all_text(user)
+
+
+async def test_renew_from_the_keys_table(
+    ctx: tabs.GuiContext, store: AccountStore, state: _FakeState
+) -> None:
+    record, _token = store.create_key("bench", "inference", expires_in_days=5)
+    async with panel(ctx, users_keys.render) as user:
+        assert "It expires in" in all_text(user), "the 14-day warning"
+        user.find(kind=ui.table).trigger("renew", args=record.id)
+        await user.should_see("Renew 'bench'")
+        next(
+            e
+            for e in user.client.elements.values()
+            if isinstance(e, ui.number) and e.props.get("label") == "Days from now"
+        ).set_value(60)
+        user.find(kind=ui.button, content="Renew").click()
+        await user.should_see("It now lasts 60 days from now")
+        assert "It expires in" not in str(users_keys.key_rows(ctx))
+    [entry] = state.audit.tail(5)  # type: ignore[attr-defined]
+    assert entry["action"] == "panel.key.renew" and " -> " in entry["target"]

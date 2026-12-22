@@ -24,7 +24,7 @@ import json
 import os
 import re
 import time
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Annotated, Any, ClassVar, Literal
@@ -91,26 +91,23 @@ CACHE_RAM_MIN_GRANT_MIB = 4096
 APP_NAME = "studioforge"
 
 
-def explain_validation_error(exc: BaseException) -> str:
-    """The validator's own words, one ``key: reason`` per problem, no pydantic boilerplate.
+def explain_validation_error(exc: BaseException, lines: Mapping[str, int] | None = None) -> str:
+    """One ``key: reason [got X; allowed: Y; line N]`` per problem, no pydantic boilerplate.
 
-    ``str(ValidationError)`` carries the offending input dict and a docs URL; a
-    person fixing ``config.yaml`` by hand (or reading a panel toast) needs the key
-    and the reason. A model-level validator reports the section it guards
-    (``server``) and names the exact key in its own message.
+    ``str(ValidationError)`` carries the offending input dict (secrets included)
+    and a docs URL; a person fixing ``config.yaml`` by hand (or reading a panel
+    toast) needs the key, what was found, what is allowed and where. ``lines``
+    (:func:`studioforge.config_explain.map_file`) supplies the line numbers. A
+    model-level validator reports the section it guards (``server``) and names
+    the exact key in its own message.
     """
-    errors = getattr(exc, "errors", None)
-    if not callable(errors):
-        return str(exc)
-    lines: list[str] = []
     try:
-        for item in errors():
-            loc = ".".join(str(part) for part in item.get("loc", ())) or "(root)"
-            msg = str(item.get("msg", "")).removeprefix("Value error, ")
-            lines.append(f"{loc}: {msg}")
+        from studioforge.config_explain import problems
+
+        found = problems(exc, lines)
     except Exception:  # noqa: BLE001 - never let the explanation hide the error
         return str(exc)
-    return "; ".join(lines) or str(exc)
+    return "; ".join(f"{key}: {reason}" for key, reason in found) or str(exc)
 
 
 def _checkout_data_dir() -> Path | None:
@@ -534,6 +531,17 @@ class EngineConfig(BaseModel):
     keep_versions: PositiveInt = 3
     allow_source_build: bool = True
     repo: str = "ggml-org/llama.cpp"
+    #: Let a model whose architecture the default engine certainly does not
+    #: include use another installed build that does (D98). A model that loads on
+    #: the default engine is never moved. Off: such a model is refused, with the
+    #: build to pin named in the error.
+    auto_select: bool = True
+    #: Who may add an engine that is not an official release (a fork, a URL, a
+    #: build on this machine): ``local`` -- an admin on this machine, the default;
+    #: ``admin`` -- any admin key, also over the network; ``off`` -- nobody. An
+    #: engine is a program this server runs, so ``admin`` makes every admin key
+    #: able to run code here.
+    custom_engines: Literal["local", "admin", "off"] = "local"
     #: Which upstream release the update check recommends (D62). Upstream
     #: publishes two kinds of release: a ``bNNNN`` build for nearly every merge
     #: (every one flagged prerelease, D49-1) and, every few weeks, a ``vX.Y.Z``
@@ -1208,6 +1216,16 @@ class BenchmarkConfig(BaseModel):
         return v
 
 
+class UsageConfig(BaseModel):
+    """Per-key usage metering (``core/usage.py``, D102). Counts only, never text."""
+
+    #: Count requests and tokens per API key, model and UTC day. Off records
+    #: nothing new; what is already stored stays readable.
+    enabled: bool = True
+    #: Days of daily totals kept, today included; older rows are deleted.
+    retention_days: int = Field(default=400, ge=1, le=3650)
+
+
 class HfConfig(BaseModel):
     token: str | None = None
     #: Where parsed remote GGUF headers are cached between runs. Unset = the
@@ -1316,6 +1334,7 @@ class Config(BaseSettings):
     hf: HfConfig = Field(default_factory=HfConfig)
     logging: LoggingConfig = Field(default_factory=LoggingConfig)
     update: UpdateConfig = Field(default_factory=UpdateConfig)
+    usage: UsageConfig = Field(default_factory=UsageConfig)
 
     # Set when loaded from disk so save() knows where to write back.
     source_path: Path | None = Field(default=None, exclude=True)
@@ -1478,10 +1497,7 @@ class Config(BaseSettings):
         # owner-only ACL on Windows. The temp file is created that way before
         # the secrets go in, and the rename carries the permissions along.
         write_private(tmp, payload)
-        if target.is_file():
-            with contextlib.suppress(OSError):
-                backup = target.with_suffix(target.suffix + ".bak")
-                write_private(backup, target.read_bytes())
+        _keep_previous(target)
         last: OSError | None = None
         for attempt in range(_SAVE_RETRIES):
             try:
@@ -1497,6 +1513,29 @@ class Config(BaseSettings):
             f"could not write {target}: {last}. Another process (usually the "
             "watchdog) holds it open; retry in a moment."
         ) from last
+
+
+def _keep_previous(target: Path) -> None:
+    """Copy the file about to be replaced aside, without losing a better copy.
+
+    A file that loads goes to ``.bak``. One that does not (a half-finished hand
+    edit, a truncation after a power cut) goes to ``.broken``, so ``.bak`` still
+    holds the last good save; an empty file is not worth keeping. It used to
+    overwrite ``.bak`` unconditionally, which destroyed the good copy exactly
+    when the first-run path rewrote an emptied ``config.yaml``.
+    """
+    if not target.is_file():
+        return
+    with contextlib.suppress(OSError):
+        previous = target.read_bytes()
+        if not previous.strip():
+            return
+        try:
+            usable = isinstance(yaml.safe_load(previous), dict)
+        except (yaml.YAMLError, UnicodeDecodeError, ValueError, RecursionError):
+            usable = False
+        suffix = ".bak" if usable else ".broken"
+        write_private(target.with_suffix(target.suffix + suffix), previous)
 
 
 def tune_for_hardware(config: Config, gpus: Sequence[Any]) -> list[str]:
@@ -1588,13 +1627,26 @@ def load_config(path: Path | str | None = None, *, create: bool = False) -> Conf
     explicit = path is not None or bool(os.environ.get("SF_CONFIG"))
     data_dir = resolve_data_dir(config_path, explicit=explicit)
     raw: dict[str, Any] = {}
+    text = ""
     file_present = config_path.is_file()
     if file_present:
         try:
-            text = config_path.read_text(encoding="utf-8")
+            text = config_path.read_text(encoding="utf-8-sig")
             loaded = yaml.safe_load(text)
         except yaml.YAMLError as exc:
-            raise ConfigError(f"config file {config_path} is not valid YAML: {exc}") from exc
+            from studioforge.config_explain import yaml_problem
+
+            raise ConfigError(
+                f"config file {config_path} is not valid YAML: {yaml_problem(exc)}"
+                + _backup_hint(config_path),
+                code="invalid_config",
+            ) from exc
+        except (OSError, UnicodeDecodeError) as exc:
+            raise ConfigError(
+                f"config file {config_path} could not be read: {_read_problem(exc)}"
+                + _backup_hint(config_path),
+                code="invalid_config",
+            ) from exc
         if loaded is None:
             # An empty (0-byte or comment-only) file. This is what a crash in
             # the old non-fsync save window left behind, and it used to load
@@ -1628,19 +1680,25 @@ def load_config(path: Path | str | None = None, *, create: bool = False) -> Conf
                     using=str(data_dir),
                 )
 
-    _warn_unknown_keys(raw, config_path)
+    from studioforge.config_explain import drop_empty_entries, map_file
+
+    file_map = map_file(text)
+    _warn_unknown_keys(raw, config_path, file_map.lines)
+    if file_map.duplicates:
+        _log().warning(
+            "config.yaml names a key twice; only the last one counts",
+            path=str(config_path),
+            keys=[f"{key} (line {line})" for key, line in file_map.duplicates],
+        )
+    raw = drop_empty_entries(raw)
 
     try:
         config = Config(data_dir=data_dir, **raw)
     except Exception as exc:
         raise ConfigError(
-            f"invalid configuration in {config_path}: {explain_validation_error(exc)}. "
-            "Run `studioforge config check` for the details"
-            + (
-                f"; the last good save may be {config_path}.bak"
-                if config_path.with_name(config_path.name + ".bak").is_file()
-                else ""
-            ),
+            f"invalid configuration in {config_path}: "
+            f"{explain_validation_error(exc, file_map.lines)}. "
+            "Run `studioforge config check` for the details" + _backup_hint(config_path),
             code="invalid_config",
         ) from exc
 
@@ -1709,40 +1767,46 @@ def _log() -> Any:
     return get_logger(__name__)
 
 
-def _warn_unknown_keys(raw: dict[str, Any], config_path: Path) -> None:
-    """One WARNING per key in the file that no config model declares.
+def _backup_hint(config_path: Path) -> str:
+    backup = config_path.with_name(config_path.name + ".bak")
+    return f"; the last good save may be {backup}" if backup.is_file() else ""
+
+
+def _read_problem(exc: BaseException) -> str:
+    if isinstance(exc, UnicodeDecodeError):
+        return "it is not UTF-8 text; save it again with UTF-8 encoding"
+    return str(exc)
+
+
+def _warn_unknown_keys(
+    raw: dict[str, Any], config_path: Path, lines: Mapping[str, int] | None = None
+) -> None:
+    """One WARNING naming every key in the file that no config model declares.
 
     Unknown keys are ignored rather than fatal -- a file from a newer build, or
     a removed key like ``models.max_loaded``, must not stop the server -- but
     silently ignoring them is how a typo (``server.api_kye``) becomes "the key
-    does not work and nothing says why".
+    does not work and nothing says why". So each one says what was probably
+    meant.
     """
-    unknown: list[str] = []
-    top_fields = set(Config.model_fields) | {
-        info.serialization_alias
-        for info in Config.model_fields.values()
-        if info.serialization_alias
-    }
-    for key, value in raw.items():
-        if key not in top_fields:
-            unknown.append(key)
-            continue
-        section_info = Config.model_fields.get(key)
-        section_type = section_info.annotation if section_info is not None else None
-        fields = getattr(section_type, "model_fields", None)
-        if not isinstance(value, dict) or not isinstance(fields, dict):
-            continue
-        accepted = set(fields)
-        for info in fields.values():
-            if info.alias:
-                accepted.add(info.alias)
-        unknown.extend(f"{key}.{sub}" for sub in value if sub not in accepted)
-    if unknown:
-        _log().warning(
-            "config.yaml has keys this build does not know; they are ignored",
-            path=str(config_path),
-            keys=sorted(unknown),
-        )
+    from studioforge.config_explain import suggest_key, unknown_keys
+
+    unknown = unknown_keys(raw)
+    if not unknown:
+        return
+    hints = {}
+    for key in unknown:
+        meant = suggest_key(key)
+        line = (lines or {}).get(key)
+        where = f" (line {line})" if line else ""
+        if meant:
+            hints[f"{key}{where}"] = f"did you mean {meant}?"
+    _log().warning(
+        "config.yaml has keys this build does not know; they are ignored",
+        path=str(config_path),
+        keys=unknown,
+        **({"hints": hints} if hints else {}),
+    )
 
 
 def _register_secrets(config: Config) -> None:
@@ -1811,7 +1875,12 @@ def refuse_secret_writes(before: dict[str, Any], after: dict[str, Any]) -> None:
 #: panel checks its viewer, and every other write surface (the MCP ``set_config``
 #: tools, the watchdog's on-disk editor) refuses it outright. ``config.yaml`` is
 #: the way in for everything else -- whoever can edit that file owns the box.
-LOCAL_ONLY_CONFIG_PATHS: tuple[tuple[str, str], ...] = (("server", "min_password_length"),)
+LOCAL_ONLY_CONFIG_PATHS: tuple[tuple[str, str], ...] = (
+    ("server", "min_password_length"),
+    # D98: these two decide whose programs this server downloads and runs.
+    ("engine", "repo"),
+    ("engine", "custom_engines"),
+)
 
 LOCAL_ONLY_NOTE = (
     "it lowers or raises a security floor, so a running server accepts it only from this "
@@ -1914,6 +1983,9 @@ LIVE_SECTIONS: tuple[str, ...] = (
     "update",
     "engine",
     "mcp",
+    "usage",
+    # Read from the shared config on every monitor pass (core/monitor_runner.py).
+    "monitor",
 )
 
 #: ``server.*`` keys read per request. ``behind_proxy`` and ``allowed_hosts``
@@ -1946,6 +2018,34 @@ def apply_live(config: Config, updated: Config) -> None:
         setattr(config.server, field, getattr(updated.server, field))
 
 
+def saved_dump(config: Config) -> dict[str, Any]:
+    """The running config, with what is saved but not yet applied taken from the file.
+
+    :func:`apply_live` leaves restart-only values (ports, hosts, TLS, the gui,
+    watchdog, lease and tenant sections) as they were in memory, so the running
+    object is stale for exactly the keys a user has changed and not restarted
+    for. An update layered on it alone wrote the old values back: change the
+    panel port, then change anything else, and the port change was gone.
+    """
+    data = config.to_yaml_dict()
+    try:
+        on_disk = yaml.safe_load(config.config_path.read_text(encoding="utf-8-sig"))
+    except (OSError, ValueError, yaml.YAMLError, RecursionError):
+        return data
+    if not isinstance(on_disk, dict):
+        return data
+    for section, saved in on_disk.items():
+        current = data.get(section)
+        if section in LIVE_SECTIONS or not isinstance(saved, dict):
+            continue
+        if not isinstance(current, dict):
+            continue
+        for key, value in saved.items():
+            if key in current and not (section == "server" and key in LIVE_SERVER_FIELDS):
+                current[key] = value
+    return data
+
+
 def apply_overrides(
     config: Config, updates: dict[str, Any], *, accounts: Any = None, local_admin: bool = False
 ) -> Config:
@@ -1960,7 +2060,7 @@ def apply_overrides(
     caller's statement that it verified a caller on this machine with an admin
     credential; it defaults to False, so a surface that does not check refuses.
     """
-    before = config.to_yaml_dict()
+    before = saved_dump(config)
     data = _merge_dotted(before, updates)
     refuse_secret_writes(before, data)
     refuse_local_only_writes(before, data, local_admin=local_admin)
@@ -1979,8 +2079,35 @@ def apply_overrides(
 
 
 def _merge_dotted(base: dict[str, Any], updates: dict[str, Any]) -> dict[str, Any]:
-    """A deep copy of ``base`` with dotted-path ``updates`` applied; unknown keys raise."""
+    """A deep copy of ``base`` with dotted-path ``updates`` applied; unknown keys raise.
+
+    A *section* given as a mapping (``{"server": {"port": 9000}}``) changes the
+    keys it names and keeps the rest, exactly like the dotted form. It used to
+    replace the whole section, silently putting every unnamed key -- the API key
+    among them -- back to its default. Maps that are values themselves
+    (``models.ttl_by_priority``, ``planner.reserved_mb``) are still replaced.
+    """
+    from studioforge.config_explain import section_paths
+
+    sections = section_paths()
     data = copy.deepcopy(base)
+
+    def unknown(dotted: str) -> ConfigError:
+        from studioforge.config_explain import suggest_key
+
+        meant = suggest_key(dotted)
+        hint = f" (did you mean {meant}?)" if meant else ""
+        return ConfigError(f"unknown config key: {dotted}{hint}", param=dotted)
+
+    def assign(cursor: dict[str, Any], leaf: str, value: Any, dotted: str) -> None:
+        if dotted in sections and isinstance(value, dict):
+            for name, item in value.items():
+                if name not in cursor[leaf]:
+                    raise unknown(f"{dotted}.{name}")
+                assign(cursor[leaf], name, item, f"{dotted}.{name}")
+        else:
+            cursor[leaf] = value
+
     for dotted, value in updates.items():
         if dotted.split(".")[0] in Config.UNPERSISTED_KEYS:
             raise ConfigError(
@@ -1993,13 +2120,46 @@ def _merge_dotted(base: dict[str, Any], updates: dict[str, Any]) -> dict[str, An
         cursor: Any = data
         for part in parts[:-1]:
             if not isinstance(cursor, dict) or part not in cursor:
-                raise ConfigError(f"unknown config key: {dotted}")
+                raise unknown(dotted)
             cursor = cursor[part]
         leaf = parts[-1]
         if not isinstance(cursor, dict) or leaf not in cursor:
-            raise ConfigError(f"unknown config key: {dotted}")
-        cursor[leaf] = value
+            raise unknown(dotted)
+        assign(cursor, leaf, value, dotted)
     return data
+
+
+def restart_required_for(before: dict[str, Any], after: dict[str, Any]) -> list[str]:
+    """The keys that differ between two dumps and only take effect after a restart.
+
+    :data:`RESTART_REQUIRED_KEYS`, plus every key :func:`apply_live` does not
+    copy into the running config -- so a saved change is never reported as
+    applied when nothing applied it, however it was spelled in the request.
+    """
+    changed: list[str] = []
+
+    def walk(old: Any, new: Any, prefix: str) -> None:
+        for key, value in new.items():
+            dotted = f"{prefix}{key}"
+            previous = old.get(key) if isinstance(old, dict) else None
+            if value == previous:
+                continue
+            if isinstance(value, dict) and dotted in sections:
+                walk(previous, value, f"{dotted}.")
+                continue
+            section, _, rest = dotted.partition(".")
+            if section == "server":
+                live = rest.split(".")[0] in LIVE_SERVER_FIELDS
+            else:
+                live = section in LIVE_SECTIONS
+            if not live or dotted in RESTART_REQUIRED_KEYS:
+                changed.append(dotted)
+
+    from studioforge.config_explain import section_paths
+
+    sections = section_paths()
+    walk(before, after, "")
+    return sorted(changed)
 
 
 @dataclass
@@ -2011,6 +2171,9 @@ class ConfigCheck:
     exists: bool
     #: ``(key, reason)`` per problem, in the validator's own words. Empty = loads.
     problems: list[tuple[str, str]] = dataclasses.field(default_factory=list)
+    #: ``(key, reason)`` for things that load but are probably not what was
+    #: meant: a key nothing reads, a key written twice.
+    warnings: list[tuple[str, str]] = dataclasses.field(default_factory=list)
 
     @property
     def ok(self) -> bool:
@@ -2034,26 +2197,41 @@ def check_config_file(path: Path | str | None = None) -> ConfigCheck:
     result = ConfigCheck(path=config_path, exists=config_path.is_file())
     if not result.exists:
         return result
+    from studioforge.config_explain import (
+        drop_empty_entries,
+        map_file,
+        unknown_key_text,
+        unknown_keys,
+        yaml_problem,
+    )
+    from studioforge.config_explain import problems as explain_problems
+
     try:
-        loaded = yaml.safe_load(config_path.read_text(encoding="utf-8"))
-    except (yaml.YAMLError, OSError, UnicodeDecodeError) as exc:
-        result.problems.append(("(file)", f"not valid YAML: {exc}"))
+        text = config_path.read_text(encoding="utf-8-sig")
+        loaded = yaml.safe_load(text)
+    except yaml.YAMLError as exc:
+        result.problems.append(("(file)", f"not valid YAML: {yaml_problem(exc)}"))
+        return result
+    except (OSError, UnicodeDecodeError) as exc:
+        result.problems.append(("(file)", f"could not be read: {_read_problem(exc)}"))
         return result
     if loaded is None:
         return result  # empty: treated as missing, defaults apply (D31)
     if not isinstance(loaded, dict):
         result.problems.append(("(file)", "must contain a YAML mapping of settings"))
         return result
-    raw = {k: v for k, v in loaded.items() if k != "data_dir"}
+    file_map = map_file(text)
+    for key in unknown_keys(loaded):
+        line = file_map.lines.get(key)
+        where = f" [line {line}]" if line else ""
+        result.warnings.append((key, unknown_key_text(key) + where))
+    for key, line in file_map.duplicates:
+        result.warnings.append((key, f"written twice; the one on line {line} replaces the first"))
+    raw = drop_empty_entries({k: v for k, v in loaded.items() if k != "data_dir"})
     try:
         Config(data_dir=resolve_data_dir(config_path, explicit=explicit), **raw)
     except Exception as exc:  # noqa: BLE001 - pydantic ValidationError and friends
-        errors = getattr(exc, "errors", None)
-        if callable(errors):
-            for item in errors():
-                key = ".".join(str(part) for part in item.get("loc", ())) or "(root)"
-                reason = str(item.get("msg", "")).removeprefix("Value error, ")
-                result.problems.append((key, reason))
+        result.problems.extend(explain_problems(exc, file_map.lines))
         if not result.problems:
             result.problems.append(("(file)", str(exc)))
     return result
@@ -2089,9 +2267,16 @@ RESTART_REQUIRED_KEYS = frozenset(
         "server.tls.key_file",
         "mcp.path",
         "mcp.enabled",
-        # The log file handlers are built once, at start (D69 §15).
+        # Logging is configured once, at start: level, format, the log file
+        # handlers (D69 §15) and the audit log.
+        "logging.level",
+        "logging.json",
         "logging.file_max_mb",
         "logging.file_backups",
+        "logging.audit_file_max_mb",
+        "logging.audit_file_backups",
+        # Sizes the download semaphore when the downloader is built.
+        "hf.max_concurrent_downloads",
         # Installed into the lease module when the app is built (D84).
         "leases.holder_kinds",
     }
