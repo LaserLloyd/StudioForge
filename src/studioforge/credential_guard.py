@@ -38,6 +38,7 @@ box; this makes the default install defensible rather than perfect.
 
 from __future__ import annotations
 
+import ipaddress
 import threading
 import time
 from dataclasses import dataclass, field
@@ -173,6 +174,20 @@ class CredentialGuard:
 
 
 def client_key(host: str | None) -> str | None:
-    """Normalise a peer address into a bucket key."""
+    """Normalise a peer address into a bucket key.
+
+    A routed IPv6 address counts by its /64: that is what one subscriber is handed, so
+    per-address counting would give a single machine 2**64 fresh sets of free guesses
+    (D101). Link-local addresses share one /64 across the whole LAN and stay separate.
+    """
     text = (host or "").strip().lower()
+    if ":" in text:
+        try:
+            address = ipaddress.IPv6Address(text.split("%", 1)[0])
+        except ValueError:
+            return text
+        if address.ipv4_mapped is not None:
+            return str(address.ipv4_mapped)
+        if not (address.is_loopback or address.is_link_local):
+            return str(ipaddress.IPv6Network((address, 64), strict=False))
     return text or None

@@ -147,6 +147,15 @@ def _apply_login_reset(config: Config) -> None:
         _console(f"error: RESET_LOGIN was not applied: {exc}", err=True)
         return
     if result is not None:
+        from studioforge.auditlog import AuditLog
+
+        AuditLog(config.logs_dir).record(
+            actor="server",
+            action="login.reset",
+            target=result.username or "",
+            result="ok" if result.applied else "denied",
+            surface="internal",
+        )
         _console(result.describe(), err=not result.applied)
 
 

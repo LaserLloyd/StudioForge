@@ -26,9 +26,11 @@ import hmac
 import math
 import re
 import time
+from collections.abc import Mapping
 from typing import Any
 
 from fastapi import Request
+from starlette.routing import Match
 
 from studioforge.authkeys import (
     LOCAL_ADMIN,
@@ -37,6 +39,7 @@ from studioforge.authkeys import (
     host_names_this_server,
     looks_like_key,
     origin_allowed,
+    origin_key,
 )
 from studioforge.config import (
     SECRET_CONFIG_PATHS,
@@ -309,6 +312,115 @@ def is_admin_mutation(method: str, path: str) -> bool:
     if verb == "DELETE" and path.startswith("/api/models/") and path.endswith("/monitor"):
         return False  # D95: stops a live monitor; deletes nothing on disk
     return verb == "DELETE" and any(path.startswith(p) for p in _ADMIN_DELETE_PREFIXES)
+
+
+#: Admin-scope writes an install with NO credentials still takes from any caller.
+#: Residency and its upkeep (rescans, unload-all, benchmarks, restarting one
+#: model's child) have been open there since D32 for LM Studio parity. Everything
+#: else a scoped key would need ``admin`` or ``models`` for is refused to an
+#: untrusted caller, listed in ``_ADMIN_MUTATION_PREFIXES`` or not (D101).
+#: That list was the only gate, so a route added beside it was open until somebody
+#: remembered it -- ``POST /api/server/stop`` was, to any page that re-pointed its
+#: name at 127.0.0.1.
+_OPEN_INSTALL_ADMIN_ROUTES: tuple[tuple[str, re.Pattern[str]], ...] = (
+    ("POST", re.compile(r"/api/engine/validate-flags")),
+    ("POST", re.compile(r"/api/(models|adapters)/scan")),
+    ("POST", re.compile(r"/api/models/unload-all")),
+    (
+        "POST",
+        re.compile(r"/api/models/.+/(adapter-scales|benchmark|benchmark-parallel|probe|restart)"),
+    ),
+    ("DELETE", re.compile(r"/api/benchmark/jobs/[^/]+")),
+    ("POST", re.compile(r"/props")),  # only ever answers 405
+)
+
+
+def needs_trusted_caller(method: str, path: str, config: Config | None = None) -> bool:
+    """Whether an install with no credentials takes ``method path`` only from this machine.
+
+    The D32 list, plus (D101) every other write whose scope is ``models`` or
+    ``admin`` unless :data:`_OPEN_INSTALL_ADMIN_ROUTES` names it, plus the reads
+    that are ``admin`` or ``models`` with a key: accounts, keys, the audit log,
+    the doctor and the download leftovers say who may log in and how the disk is
+    laid out, which is nobody's business merely because no key exists yet.
+    """
+    verb = (method or "").upper()
+    if config is not None and is_mcp_path(path, config):
+        return verb in _MUTATING_METHODS
+    if verb not in _MUTATING_METHODS:
+        return path.startswith(_ADMIN_READ_PREFIXES)
+    if is_admin_mutation(verb, path):
+        return True
+    if any(verb == v and pattern.fullmatch(path) for v, pattern in _OPEN_INSTALL_ADMIN_ROUTES):
+        return False
+    return required_scope(verb, path, config) in {"models", "admin"}
+
+
+def _is_served(request: Any) -> bool:
+    """Whether some route answers this method and path; ``True`` when it cannot be told.
+
+    Nothing is behind a write no route takes, so the router says 404 or 405 as it
+    always did rather than this module saying 403: clients probe for endpoints.
+    """
+    try:
+        return any(
+            route.matches(request.scope)[0] is Match.FULL for route in request.app.router.routes
+        )
+    except Exception:  # noqa: BLE001 - a stand-in request, or a route type of its own mind
+        return True
+
+
+def request_path(request: Any) -> str:
+    """The path the router will match, straight from the ASGI scope.
+
+    ``request.url`` is rebuilt from the ``Host`` header and re-parsed, so its path
+    is only as good as that round trip; Starlette releases before the ``Host`` was
+    validated there let ``Host: x/health?`` turn any path into a public one. The
+    rule and the router must read the same string.
+    """
+    scope = getattr(request, "scope", None)
+    raw = scope.get("path") if isinstance(scope, Mapping) else None
+    return raw if isinstance(raw, str) and raw else str(request.url.path)
+
+
+def _is_ip_literal(host_header: str | None) -> bool:
+    """Whether a ``Host`` header is an address, which DNS cannot re-point."""
+    import ipaddress
+
+    key = origin_key(host_header, "http")
+    if key is None:
+        return False
+    try:
+        ipaddress.ip_address(key[0])
+    except ValueError:
+        return False
+    return True
+
+
+def foreign_page_request(request: Any, config: Config) -> bool:
+    """A web page of another site sending a write to an install with no credentials (D101).
+
+    Inference and residency are open there, and a browser sends a ``text/plain``
+    POST to ``http://127.0.0.1:1234`` for any page that asks: it cannot read the
+    answer, but the model has loaded and the GPU has run. ``Host``-based checks do
+    not see it. Allowed: no ``Origin`` (every non-browser client), a loopback page,
+    an origin listed in ``server.cors_origins`` (``*`` included: that setting means
+    any page may use the API), a page this server served itself under an address or
+    a name it answers to, and non-web origins such as a browser extension's.
+    """
+    headers = getattr(request, "headers", None)
+    origin = ((headers.get("origin") if headers is not None else None) or "").strip()
+    if not origin:
+        return False
+    if origin.lower() != "null" and not origin.lower().startswith(("http://", "https://")):
+        return False
+    allowed = list(config.server.cors_origins)
+    if any(entry.strip() == "*" for entry in allowed) or origin_allowed(origin, allowed):
+        return False
+    if cross_site_browser_request(request):
+        return True
+    host = headers.get("host") if headers is not None else None
+    return not (_is_ip_literal(host) or host_header_trusted(request, config))
 
 
 def is_local_request(request: Any) -> bool:
@@ -906,7 +1018,7 @@ def check_request(request: Request, config: Config, accounts: Any = None) -> Non
     ``PATCH /api/config`` -- same capability, same process -- demanded nothing,
     and anyone on the LAN could set ``server.api_key`` and lock the owner out.
     """
-    path = request.url.path
+    path = request_path(request)
     if request.method == "OPTIONS":
         return
     deep = False
@@ -944,7 +1056,12 @@ def check_request(request: Request, config: Config, accounts: Any = None) -> Non
 
     try:
         principal = resolve_principal(
-            provided, header_pin, config, accounts, on_mcp=on_mcp, count=True
+            provided,
+            header_pin,
+            config,
+            accounts,
+            on_mcp=on_mcp,
+            count=True,
         )
     except AuthError as exc:
         # A revoked or expired key is a wrong credential for lockout purposes;
@@ -995,11 +1112,9 @@ def check_request(request: Request, config: Config, accounts: Any = None) -> Non
         # open install it opened set_config to the LAN with no credential at
         # all. It now relaxes same-machine callers only. The GET side (the SSE
         # stream) stays open, like every other read.
-        gated = is_admin_mutation(request.method, path) or (
-            on_mcp and (request.method or "").upper() in _MUTATING_METHODS
-        )
+        gated = needs_trusted_caller(request.method, path, config)
         local = trusted_local_request(request, config)
-        if gated and not local:
+        if gated and not local and (is_admin_mutation(request.method, path) or _is_served(request)):
             candidate = header_pin or provided
             if pin and candidate and _matches(candidate, str(pin)):
                 # D32: on an open install the PIN also opens the box-changing
@@ -1014,6 +1129,18 @@ def check_request(request: Request, config: Config, accounts: Any = None) -> Non
             raise AuthError(
                 REMOTE_ADMIN_NOTE + note,
                 code="remote_admin_requires_credential",
+                status_code=403,
+            )
+        writes = (request.method or "").upper() in _MUTATING_METHODS and not on_mcp
+        # ``GET /health?deep=true`` is the one read that runs the models, and an <img>
+        # tag sends it: no Origin on that, but the browser still says where it is from.
+        embedded = deep and request.headers.get("sec-fetch-site") == "cross-site"
+        if embedded or ((writes or deep) and foreign_page_request(request, config)):
+            origin = request.headers.get("origin") or "another site"
+            raise AuthError(
+                f"Refused: a page from '{origin}' may not send requests to this server. Add the "
+                "page's origin to server.cors_origins if it is an app you use.",
+                code="origin_not_allowed",
                 status_code=403,
             )
         _remember(

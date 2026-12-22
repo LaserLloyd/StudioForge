@@ -41,7 +41,7 @@ from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 from pydantic import BaseModel, ConfigDict
 
-from studioforge.api.auth import require_admin_action
+from studioforge.api.auth import is_admin_caller, require_admin_action
 from studioforge.api.identity import autoload_requested, enforce_autoload, note_serving
 from studioforge.api.openai_routes import (
     SSE_HEADERS,
@@ -482,11 +482,34 @@ async def native_props_post(request: Request) -> Response:
     )
 
 
+#: The fields of a ``/slots`` row that carry what was said rather than how it runs.
+_SLOT_TEXT = frozenset({"prompt", "generated"})
+
+
 @router.get("/slots")
 async def native_slots(request: Request) -> Response:
-    """llama-server ``GET /slots`` for the selected model, the child's answer unchanged."""
+    """llama-server ``GET /slots`` for the selected model, the child's answer unchanged.
+
+    Except that a caller who is not an admin never gets the text: an engine started with
+    ``LLAMA_SERVER_SLOTS_DEBUG`` puts each slot's prompt and output in its row, and a
+    ``read`` key is for looking at the server, not at what its other clients say (D101).
+    """
     response, _record, _serving = await _proxy_get(request, "/slots")
-    return _passthrough(response)
+    if is_admin_caller(request, _state(request).config):
+        return _passthrough(response)
+    try:
+        rows = response.json()
+    except ValueError:
+        return _passthrough(response)
+    if not isinstance(rows, list) or not any(
+        isinstance(row, dict) and _SLOT_TEXT & row.keys() for row in rows
+    ):
+        return _passthrough(response)
+    clean = [
+        {k: v for k, v in row.items() if k not in _SLOT_TEXT} if isinstance(row, dict) else row
+        for row in rows
+    ]
+    return JSONResponse(clean, status_code=response.status_code)
 
 
 # ---------------------------------------------------------------------------

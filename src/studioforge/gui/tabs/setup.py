@@ -1408,7 +1408,7 @@ async def _set_autostart(ctx: GuiContext, enable: bool, refresh: Any) -> None:
         try:
             # A startup entry on the box, with no API route behind it: the
             # panel is its only surface, so the D32 rule is applied here.
-            require_local_admin(ctx, "autostart")
+            require_local_admin(ctx, "autostart", "on" if enable else "off")
             if enable:
                 status = await run_blocking(autostart.enable, ctx.config, tray=os.name == "nt")
             else:

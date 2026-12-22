@@ -138,7 +138,7 @@ def render(ctx: GuiContext) -> None:
         # Checked again here, not only in ``render``: the controls above live in
         # a page a websocket can re-enable, and this is the function that
         # actually reads the files.
-        require_local_admin(ctx, "reading the server and model logs")
+        require_local_admin(ctx, "reading the server and model logs", audit=False)
         # D50: a timer body that awaits file I/O, so the page can be rebuilt
         # underneath it mid-tick. Checked on entry (cheap, and this is also
         # reached from the source/level pickers) and again after the awaits,

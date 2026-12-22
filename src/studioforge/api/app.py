@@ -37,9 +37,12 @@ from studioforge.api import (
 )
 from studioforge.api.auth import (
     check_request,
+    extract_key,
+    extract_pin,
     is_mcp_path,
     origin_allowed,
     principal_of,
+    request_path,
     required_scope,
 )
 from studioforge.api.identity import IdentityMiddleware
@@ -247,6 +250,43 @@ def _audited(method: str, path: str, config: Config) -> bool:
     )
 
 
+#: Refusals of a credential itself. Audited on EVERY route when a credential was
+#: actually presented (D101): a wrong, revoked or expired key tried against
+#: ``GET /v1/models`` is the same event as one tried against ``PATCH /api/config``.
+_CREDENTIAL_REFUSALS = frozenset(
+    {
+        "invalid_api_key",
+        "invalid_mcp_pin",
+        "api_key_revoked",
+        "api_key_expired",
+        "too_many_credential_attempts",
+    }
+)
+
+
+def _audited_refusal(request: Request, exc: StudioForgeError) -> bool:
+    """Whether a refusal belongs in the audit log even though the route is a read.
+
+    A credential that was refused, and a known caller asking for more than its
+    scope. Not a request that simply carried no credential (a poller would fill
+    the log with nothing), and not a rate limit.
+    """
+    code = str(exc.code or "")
+    if code == "permission_denied":
+        return True
+    if code in _CREDENTIAL_REFUSALS:
+        return bool(extract_key(request) or extract_pin(request))
+    return False
+
+
+def _refusal_detail(exc: StudioForgeError) -> str:
+    """The refusal's code, plus the sentence naming the key for a key we know."""
+    code = str(exc.code or "")
+    if code in {"api_key_revoked", "api_key_expired"}:
+        return f"{code}: {exc.message}"
+    return code
+
+
 class AuthMiddleware(BaseHTTPMiddleware):
     """Applies authentication and scopes to every route in one place -- and holds
     every request but liveness until the boot's first library scan is in (D33),
@@ -267,10 +307,11 @@ class AuthMiddleware(BaseHTTPMiddleware):
             return
         principal = principal_of(request)
         client = request.client.host if request.client else None
-        target = getattr(request.state, "audit_target", None) or request.url.path
+        path = request_path(request)
+        target = getattr(request.state, "audit_target", None) or path
         audit.record(
             actor=principal.actor if principal else "anonymous",
-            action=f"api.{request.method} {request.url.path}",
+            action=f"api.{request.method} {path}",
             target=str(target),
             result=result,
             surface="api",
@@ -280,7 +321,7 @@ class AuthMiddleware(BaseHTTPMiddleware):
 
     async def dispatch(self, request: Request, call_next: Any) -> Any:
         method = request.method.upper()
-        path = request.url.path
+        path = request_path(request)
         if method != "OPTIONS" and is_mcp_path(path, self.config):
             origin = request.headers.get("origin")
             if not origin_allowed(origin, self.config.server.cors_origins):
@@ -309,14 +350,21 @@ class AuthMiddleware(BaseHTTPMiddleware):
                 # locked-out client gets the wait only in the JSON body.
                 headers["Retry-After"] = str(exc.details["retry_after_s"])
             log_auth_refusal(request, exc)
-            if audited:
-                self._audit(request, result="denied", detail=exc.code)
+            if audited or _audited_refusal(request, exc):
+                self._audit(request, result="denied", detail=_refusal_detail(exc))
             if metrics is not None:
                 metrics.observe(method, "(rejected)", exc.status_code, time.monotonic() - started)
             return error_response(request, exc.to_payload(), exc.status_code, headers)
-        if request.url.path not in _NO_BOOT_WAIT_PATHS:
+        if path not in _NO_BOOT_WAIT_PATHS:
             await wait_for_boot(request.app.state, timeout_s=SCAN_WAIT_S, scan_only=True)
-        response = await call_next(request)
+        try:
+            response = await call_next(request)
+        except Exception as exc:
+            # An unhandled error is answered outside this middleware, so without
+            # this line a change that crashed half way left no audit trail (D101).
+            if audited:
+                self._audit(request, result="error", detail=f"HTTP 500 {type(exc).__name__}")
+            raise
         if metrics is not None:
             metrics.observe(
                 method,
@@ -1316,11 +1364,15 @@ def _install_error_handlers(app: FastAPI) -> None:
 
     @app.exception_handler(RequestValidationError)
     async def _validation_error(request: Request, exc: RequestValidationError) -> JSONResponse:
+        errors: Any = exc.errors()
+        if request_path(request).startswith("/api/users"):
+            # Pydantic quotes the offending input, which here is a password (D101).
+            errors = [{k: v for k, v in e.items() if k not in ("input", "ctx")} for e in errors]
         return error_response(
             request,
             {
                 "error": {
-                    "message": f"Invalid request: {exc.errors()}",
+                    "message": f"Invalid request: {errors}",
                     "type": "invalid_request_error",
                     "code": "invalid_request",
                     "param": None,
