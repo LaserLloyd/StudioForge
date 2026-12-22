@@ -1,0 +1,20 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$comment": "SPDX-License-Identifier: MIT-0",
+  "title": "POST /api/broker/v1/preemptions",
+  "type": "object",
+  "required": [
+    "lease_id"
+  ],
+  "properties": {
+    "lease_id": {
+      "$ref": "common.schema.json#/$defs/lease_id"
+    },
+    "force_uncuttable": {
+      "type": "boolean",
+      "default": false,
+      "description": "Also end a lease that cannot be cut. Only a signed-in owner, else 403 owner_session_required."
+    }
+  },
+  "additionalProperties": false
+}

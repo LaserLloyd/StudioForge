@@ -1,0 +1,47 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$comment": "SPDX-License-Identifier: MIT-0",
+  "title": "PATCH /api/leases/{id}",
+  "description": "Every field is optional, at least one is needed. An unknown field is a 400 naming it, as in vt.1. The first PATCH after a grant claims the lease.",
+  "type": "object",
+  "minProperties": 1,
+  "properties": {
+    "renew_time": {
+      "description": "Any value; the server stamps its own clock."
+    },
+    "priority": {
+      "$ref": "common.schema.json#/$defs/priority"
+    },
+    "checkpoint": {
+      "type": "boolean",
+      "description": "Stopping here is cheap. A waiting preemption takes effect now; a new guard may be set afterwards."
+    },
+    "no_preempt_for_s": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 4500,
+      "description": "Class 2 only. 0 clears the guard."
+    },
+    "expected_remaining_s": {
+      "$ref": "common.schema.json#/$defs/nullable_seconds"
+    },
+    "release_devices": {
+      "$ref": "common.schema.json#/$defs/devices"
+    },
+    "usage": {
+      "type": "object",
+      "properties": {
+        "pids": {
+          "type": "array",
+          "maxItems": 64,
+          "items": {
+            "type": "integer",
+            "minimum": 1
+          }
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  "additionalProperties": false
+}

@@ -1,0 +1,38 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$comment": "SPDX-License-Identifier: MIT-0",
+  "title": "One line of the broker's audit log",
+  "type": "object",
+  "required": [
+    "at",
+    "actor",
+    "action",
+    "target"
+  ],
+  "properties": {
+    "at": {
+      "$ref": "common.schema.json#/$defs/epoch_s"
+    },
+    "actor": {
+      "type": "string",
+      "pattern": "^(key:[A-Za-z0-9_-]+|owner|local|broker)$"
+    },
+    "action": {
+      "type": "string",
+      "enum": [
+        "broker.policy_changed",
+        "broker.override_set",
+        "broker.override_cleared",
+        "broker.preempted_by_hand",
+        "broker.forced_unload",
+        "broker.request_cancelled"
+      ]
+    },
+    "target": {
+      "type": "string"
+    },
+    "old": {},
+    "new": {}
+  },
+  "additionalProperties": false
+}

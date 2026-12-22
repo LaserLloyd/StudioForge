@@ -1,0 +1,290 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$comment": "SPDX-License-Identifier: MIT-0",
+  "title": "Shared definitions of the vt.2 broker contract",
+  "$defs": {
+    "priority": {
+      "description": "1 interactive (a person is waiting now), 2 requested (a person started it), 3 background. Lower is better.",
+      "type": "integer",
+      "enum": [
+        1,
+        2,
+        3
+      ]
+    },
+    "priority_class_name": {
+      "type": "string",
+      "enum": [
+        "interactive",
+        "requested",
+        "background"
+      ]
+    },
+    "tenant": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9._-]{0,63}$"
+    },
+    "device": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 255
+    },
+    "devices": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/device"
+      },
+      "uniqueItems": true,
+      "maxItems": 16
+    },
+    "lease_id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{1,64}$"
+    },
+    "request_id": {
+      "type": "string",
+      "pattern": "^rq_[A-Za-z0-9_-]{1,60}$"
+    },
+    "override_id": {
+      "type": "string",
+      "pattern": "^ov_[A-Za-z0-9_-]{1,60}$"
+    },
+    "opaque_id": {
+      "description": "Chosen by the client. Opaque: a random id, never a title, file name or any other content.",
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{1,40}$"
+    },
+    "epoch_s": {
+      "type": "number",
+      "description": "Unix seconds on the server's clock"
+    },
+    "seconds": {
+      "type": "number",
+      "minimum": 0
+    },
+    "nullable_seconds": {
+      "type": [
+        "number",
+        "null"
+      ],
+      "minimum": 0
+    },
+    "gib": {
+      "type": "number",
+      "minimum": 0
+    },
+    "clamped_by": {
+      "description": "What lowered the priority asked for; null when nothing did.",
+      "type": [
+        "string",
+        "null"
+      ],
+      "enum": [
+        "tenant_ceiling",
+        "key_ceiling",
+        "rule_ceiling",
+        "on_behalf_of",
+        "presence",
+        null
+      ]
+    },
+    "reason_code": {
+      "description": "Why a lease is being preempted. Machine-readable; the broker never sends free text.",
+      "type": "string",
+      "enum": [
+        "higher_priority",
+        "term_ended",
+        "host_memory",
+        "owner_override",
+        "reservation",
+        "manual"
+      ]
+    },
+    "blocked_by": {
+      "type": "object",
+      "required": [
+        "code"
+      ],
+      "properties": {
+        "code": {
+          "type": "string",
+          "enum": [
+            "held",
+            "guarded",
+            "occupied",
+            "reserved",
+            "set_aside",
+            "host_memory",
+            "probe_unhealthy",
+            "settling",
+            "tenant_paused",
+            "tenant_not_released",
+            "resident_busy",
+            "resident_not_idle",
+            "resident_pinned",
+            "memory_not_free",
+            "ahead_in_queue",
+            "preempt_limit",
+            "no_fit"
+          ]
+        },
+        "devices": {
+          "$ref": "#/$defs/devices"
+        },
+        "tenant": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "priority": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/priority"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "until": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "description": "Unix seconds, when known"
+        },
+        "until_in_s": {
+          "$ref": "#/$defs/nullable_seconds"
+        }
+      }
+    },
+    "preemption": {
+      "description": "Present (non-null) from the notice on. An additional field of the renewal reply: a vt.1 client that ignores unknown fields is unaffected.",
+      "type": "object",
+      "required": [
+        "id",
+        "reason_code",
+        "resource",
+        "devices",
+        "deadline_at",
+        "deadline_in_s",
+        "at_deadline"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^pr_[A-Za-z0-9_-]{1,60}$"
+        },
+        "reason_code": {
+          "$ref": "#/$defs/reason_code"
+        },
+        "resource": {
+          "description": "host_memory means: end the process, freeing VRAM alone is not enough.",
+          "type": "string",
+          "enum": [
+            "gpu",
+            "host_memory"
+          ]
+        },
+        "devices": {
+          "$ref": "#/$defs/devices",
+          "description": "May be fewer than the lease holds; give back at least these."
+        },
+        "by_priority": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/priority"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "deadline_at": {
+          "$ref": "#/$defs/epoch_s"
+        },
+        "deadline_in_s": {
+          "$ref": "#/$defs/seconds"
+        },
+        "at_deadline": {
+          "description": "forced: the lease ends as preempted and the server unloads its own model instances under it. asked: nothing is taken (the notice of a term, or of a lease that cannot be cut).",
+          "type": "string",
+          "enum": [
+            "forced",
+            "asked"
+          ]
+        }
+      }
+    },
+    "claim": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "pattern": "^[a-z0-9_-]{1,24}$"
+        },
+        "devices": {
+          "$ref": "#/$defs/devices",
+          "description": "Exact cards. Honoured strictly."
+        },
+        "count": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 16,
+          "default": 1
+        },
+        "class_key": {
+          "type": "string",
+          "maxLength": 64,
+          "description": "Card class, e.g. sm_120-32g"
+        },
+        "min_free_gib": {
+          "$ref": "#/$defs/gib"
+        },
+        "prefer": {
+          "$ref": "#/$defs/devices"
+        },
+        "avoid": {
+          "$ref": "#/$defs/devices"
+        },
+        "mode": {
+          "type": "string",
+          "enum": [
+            "exclusive",
+            "shared"
+          ],
+          "default": "exclusive"
+        },
+        "vram_gib": {
+          "$ref": "#/$defs/gib",
+          "description": "Required when mode is shared"
+        },
+        "optional": {
+          "type": "boolean",
+          "default": false
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "mode": {
+                "const": "shared"
+              }
+            },
+            "required": [
+              "mode"
+            ]
+          },
+          "then": {
+            "required": [
+              "vram_gib"
+            ]
+          }
+        }
+      ],
+      "additionalProperties": false
+    }
+  }
+}

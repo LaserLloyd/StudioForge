@@ -1,0 +1,197 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$comment": "SPDX-License-Identifier: MIT-0",
+  "title": "POST /api/leases, vt.2 fields",
+  "description": "Every vt.1 field keeps its meaning. A caller opts in to queueing with `Prefer: respond-async` or `queue: true`; without either the answer is the vt.1 answer. Unknown fields are ignored, as in vt.1, and named in `warnings` of a vt.2 reply.",
+  "type": "object",
+  "properties": {
+    "protocol": {
+      "type": "string",
+      "enum": [
+        "vt.1",
+        "vt.2"
+      ]
+    },
+    "queue": {
+      "type": "boolean",
+      "default": false
+    },
+    "client_capabilities": {
+      "description": "What this client can handle. `preempt_notice`: reads `preemption` in every renewal reply and leaves by the deadline; ONLY this makes the lease preemptible by the broker. `shrink`: can give back some cards and go on.",
+      "type": "array",
+      "items": {
+        "type": "string",
+        "enum": [
+          "preempt_notice",
+          "shrink"
+        ]
+      },
+      "uniqueItems": true
+    },
+    "holder": {
+      "type": "string",
+      "maxLength": 128
+    },
+    "on_behalf_of": {
+      "$ref": "common.schema.json#/$defs/tenant"
+    },
+    "priority": {
+      "$ref": "common.schema.json#/$defs/priority"
+    },
+    "job_id": {
+      "$ref": "common.schema.json#/$defs/opaque_id"
+    },
+    "label": {
+      "type": "string",
+      "maxLength": 40,
+      "description": "Optional, shown to admins only. No content."
+    },
+    "claims": {
+      "description": "All required claims are granted together in one lease, or none is. Not beside devices/count/min_free_gib/prefer/avoid.",
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 8,
+      "items": {
+        "$ref": "common.schema.json#/$defs/claim"
+      }
+    },
+    "host_memory_gib": {
+      "$ref": "common.schema.json#/$defs/gib",
+      "description": "Commit charge the whole job will need."
+    },
+    "expected_duration_s": {
+      "$ref": "common.schema.json#/$defs/seconds"
+    },
+    "termination_grace_period_seconds": {
+      "type": "number",
+      "minimum": 5,
+      "maximum": 180,
+      "default": 45
+    },
+    "idle_ttl_s": {
+      "type": [
+        "number",
+        "null"
+      ],
+      "exclusiveMinimum": 0
+    },
+    "max_wait_s": {
+      "type": "number",
+      "exclusiveMinimum": 0,
+      "maximum": 604800,
+      "default": 86400
+    },
+    "exact": {
+      "type": "boolean",
+      "default": false,
+      "description": "Load exactly as asked or answer exact_load_unavailable."
+    },
+    "callback": {
+      "type": "object",
+      "required": [
+        "url",
+        "secret"
+      ],
+      "properties": {
+        "url": {
+          "type": "string",
+          "maxLength": 2048
+        },
+        "secret": {
+          "description": "Made by the client: whsec_ + base64 of 24-64 random bytes. Never shown, logged or returned.",
+          "type": "string",
+          "pattern": "^whsec_[A-Za-z0-9+/=]{32,128}$",
+          "writeOnly": true
+        }
+      },
+      "additionalProperties": false
+    },
+    "devices": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "auto"
+        },
+        {
+          "$ref": "common.schema.json#/$defs/devices"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "count": {
+      "type": [
+        "integer",
+        "null"
+      ],
+      "minimum": 1,
+      "maximum": 16
+    },
+    "min_free_gib": {
+      "type": [
+        "number",
+        "null"
+      ],
+      "minimum": 0
+    },
+    "prefer": {
+      "type": [
+        "array",
+        "null"
+      ],
+      "items": {
+        "$ref": "common.schema.json#/$defs/device"
+      }
+    },
+    "avoid": {
+      "type": [
+        "array",
+        "null"
+      ],
+      "items": {
+        "$ref": "common.schema.json#/$defs/device"
+      }
+    },
+    "model_ids": {
+      "type": [
+        "array",
+        "null"
+      ],
+      "items": {
+        "type": "string"
+      }
+    },
+    "instances": {
+      "type": [
+        "array",
+        "null"
+      ]
+    },
+    "exclusive": {
+      "type": "boolean",
+      "default": true
+    },
+    "force": {
+      "type": "boolean",
+      "description": "vt.1 only. Accepted and ignored on an opted-in request."
+    },
+    "reason": {
+      "type": "string",
+      "description": "vt.1 only. Dropped on an opted-in request (privacy)."
+    },
+    "vacate_url": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "vacate_token": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "writeOnly": true
+    }
+  }
+}

@@ -1,0 +1,159 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$comment": "SPDX-License-Identifier: MIT-0",
+  "title": "An owner's manual setting",
+  "description": "`reserve_devices` is the reservation: while it stands nobody but `tenant` gets the cards. `tenant: \"owner\"` is the person at the machine (their own programs hold no lease), null is nobody. A key must give `until` for it. A key can clear only what the same key made; what a person set at the panel can only be cleared there.",
+  "type": "object",
+  "required": [
+    "kind"
+  ],
+  "properties": {
+    "id": {
+      "$ref": "common.schema.json#/$defs/override_id",
+      "readOnly": true
+    },
+    "kind": {
+      "type": "string",
+      "enum": [
+        "reserve_devices",
+        "priority",
+        "outrank_all",
+        "pause_tenant"
+      ]
+    },
+    "devices": {
+      "$ref": "common.schema.json#/$defs/devices"
+    },
+    "tenant": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "target": {
+      "type": "object",
+      "properties": {
+        "tenant": {
+          "$ref": "common.schema.json#/$defs/tenant"
+        },
+        "request_id": {
+          "$ref": "common.schema.json#/$defs/request_id"
+        },
+        "lease_id": {
+          "$ref": "common.schema.json#/$defs/lease_id"
+        }
+      },
+      "additionalProperties": false,
+      "minProperties": 1,
+      "maxProperties": 1
+    },
+    "priority": {
+      "$ref": "common.schema.json#/$defs/priority"
+    },
+    "preempt": {
+      "type": "boolean",
+      "default": false,
+      "description": "Also move present holders off the reserved cards, with notice and grace. Leases that cannot be cut stay until they end."
+    },
+    "from": {
+      "type": [
+        "number",
+        "null"
+      ]
+    },
+    "until": {
+      "type": [
+        "number",
+        "null"
+      ]
+    },
+    "until_in_s": {
+      "type": [
+        "number",
+        "null"
+      ]
+    },
+    "client_ref": {
+      "$ref": "common.schema.json#/$defs/opaque_id",
+      "description": "The caller's own name for it, so that the caller can find it again."
+    },
+    "origin": {
+      "type": "string",
+      "enum": [
+        "panel",
+        "key"
+      ],
+      "readOnly": true
+    },
+    "created_at": {
+      "type": "number",
+      "readOnly": true
+    },
+    "set_by": {
+      "type": "string",
+      "readOnly": true,
+      "description": "Admins only"
+    },
+    "mine": {
+      "type": "boolean",
+      "readOnly": true
+    },
+    "waiting_for": {
+      "type": "array",
+      "readOnly": true,
+      "items": {
+        "$ref": "common.schema.json#/$defs/lease_id"
+      },
+      "description": "Leases still on the reserved cards"
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "kind": {
+            "const": "reserve_devices"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "devices",
+          "tenant"
+        ]
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "kind": {
+            "const": "priority"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "target",
+          "priority"
+        ]
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "kind": {
+            "enum": [
+              "outrank_all",
+              "pause_tenant"
+            ]
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "target"
+        ]
+      }
+    }
+  ]
+}

@@ -1,0 +1,336 @@
+{
+  "$comment": "SPDX-License-Identifier: MIT-0",
+  "schema": "studioforge.broker.errors/v1",
+  "type_prefix": "urn:studioforge:error:",
+  "errors": [
+    {
+      "code": "preempted",
+      "status": 503,
+      "retryable": true,
+      "where": "lease",
+      "meaning": "The lease was preempted. Given for renewals, loads and inference made under that lease; carries successor_request.",
+      "client_action": "Not a fault. Save, free the card, wait for the successor request.",
+      "since": "vt.2"
+    },
+    {
+      "code": "priority_hold",
+      "status": 503,
+      "retryable": true,
+      "where": "inference",
+      "meaning": "Better-class work is loading (vt.1).",
+      "client_action": "Wait and retry.",
+      "since": "vt.1"
+    },
+    {
+      "code": "model_busy",
+      "status": 503,
+      "retryable": true,
+      "where": "lease",
+      "meaning": "A model on the card is in use (vt.1). Never sent to a caller that opted in.",
+      "client_action": "Wait and retry.",
+      "since": "vt.1"
+    },
+    {
+      "code": "broker_not_ready",
+      "status": 503,
+      "retryable": true,
+      "where": "any",
+      "meaning": "The broker is starting, or the GPU reading is broken.",
+      "client_action": "Wait.",
+      "since": "vt.2"
+    },
+    {
+      "code": "queue_unavailable",
+      "status": 503,
+      "retryable": true,
+      "where": "queue",
+      "meaning": "The queue cannot be saved, so a place in it would not survive a restart.",
+      "client_action": "Retry later, or ask without queueing.",
+      "since": "vt.2"
+    },
+    {
+      "code": "queue_limit",
+      "status": 429,
+      "retryable": true,
+      "where": "queue",
+      "meaning": "Too many waiting requests for this tenant, or in total.",
+      "client_action": "Wait; reuse the ticket you have.",
+      "since": "vt.2"
+    },
+    {
+      "code": "stream_limit",
+      "status": 429,
+      "retryable": true,
+      "where": "events",
+      "meaning": "Too many event streams are open.",
+      "client_action": "Poll instead.",
+      "since": "vt.2"
+    },
+    {
+      "code": "lease_conflict",
+      "status": 409,
+      "retryable": false,
+      "where": "lease",
+      "meaning": "The card is held (vt.1). Never sent to a caller that opted in and whose request can be queued.",
+      "client_action": "As in vt.1.",
+      "since": "vt.1"
+    },
+    {
+      "code": "lease_vacating",
+      "status": 409,
+      "retryable": true,
+      "where": "lease",
+      "meaning": "The holder has been asked to leave (vt.1).",
+      "client_action": "Ask again.",
+      "since": "vt.1"
+    },
+    {
+      "code": "would_hold_and_wait",
+      "status": 409,
+      "retryable": false,
+      "where": "queue",
+      "meaning": "A holder tried to queue for required cards while keeping its own.",
+      "client_action": "Release first, or make the new claim optional in one request.",
+      "since": "vt.2"
+    },
+    {
+      "code": "idempotency_in_progress",
+      "status": 409,
+      "retryable": true,
+      "where": "any",
+      "meaning": "The same idempotency key is still being answered.",
+      "client_action": "Retry shortly.",
+      "since": "vt.2"
+    },
+    {
+      "code": "exact_load_unavailable",
+      "status": 409,
+      "retryable": false,
+      "where": "load",
+      "meaning": "An exact load cannot be done as asked.",
+      "client_action": "Report it. Nothing was loaded differently.",
+      "since": "vt.2"
+    },
+    {
+      "code": "load_failed",
+      "status": 409,
+      "retryable": false,
+      "where": "load",
+      "meaning": "The same exact load failed twice in a row; the queue does not try it again.",
+      "client_action": "Look at the load error, then ask again.",
+      "since": "vt.2"
+    },
+    {
+      "code": "not_preemptible",
+      "status": 409,
+      "retryable": false,
+      "where": "owner",
+      "meaning": "This lease cannot be cut: its client did not opt in.",
+      "client_action": "Wait for it, or end it at the panel.",
+      "since": "vt.2"
+    },
+    {
+      "code": "override_conflict",
+      "status": 409,
+      "retryable": false,
+      "where": "owner",
+      "meaning": "Another reservation already covers one of these cards.",
+      "client_action": "Clear that one first, or choose other cards.",
+      "since": "vt.2"
+    },
+    {
+      "code": "idempotency_mismatch",
+      "status": 422,
+      "retryable": false,
+      "where": "any",
+      "meaning": "The idempotency key was used with a different body.",
+      "client_action": "A bug in the client: make a new key per operation.",
+      "since": "vt.2"
+    },
+    {
+      "code": "unsatisfiable",
+      "status": 422,
+      "retryable": false,
+      "where": "queue",
+      "meaning": "This machine can never meet the request.",
+      "client_action": "Do not retry unchanged.",
+      "since": "vt.2"
+    },
+    {
+      "code": "missing_api_key",
+      "status": 401,
+      "retryable": false,
+      "where": "any",
+      "meaning": "No key was sent and this server needs one.",
+      "client_action": "Set the key where this program keeps it.",
+      "since": "vt.2"
+    },
+    {
+      "code": "invalid_api_key",
+      "status": 401,
+      "retryable": false,
+      "where": "any",
+      "meaning": "The key is unknown, revoked or expired (vt.1).",
+      "client_action": "Replace the key where this program keeps it. Do not retry in a loop.",
+      "since": "vt.1"
+    },
+    {
+      "code": "permission_denied",
+      "status": 403,
+      "retryable": false,
+      "where": "any",
+      "meaning": "The key's scope is too weak for this (vt.1).",
+      "client_action": "Use a key with the scope named in the message.",
+      "since": "vt.1"
+    },
+    {
+      "code": "not_your_lease",
+      "status": 403,
+      "retryable": false,
+      "where": "lease",
+      "meaning": "Another key or tenant holds this lease or request.",
+      "client_action": "Do not retry.",
+      "since": "vt.2"
+    },
+    {
+      "code": "priority_not_allowed",
+      "status": 403,
+      "retryable": false,
+      "where": "lease",
+      "meaning": "A guard was asked for on a lease that is not class 2. A priority that is too high is lowered, never refused.",
+      "client_action": "Do not retry.",
+      "since": "vt.2"
+    },
+    {
+      "code": "owner_session_required",
+      "status": 403,
+      "retryable": false,
+      "where": "owner",
+      "meaning": "Only a person signed in at the panel may do this.",
+      "client_action": "Do it at the panel.",
+      "since": "vt.2"
+    },
+    {
+      "code": "not_your_override",
+      "status": 403,
+      "retryable": false,
+      "where": "owner",
+      "meaning": "Another key, or a person at the panel, made this override.",
+      "client_action": "Leave it. Clear only your own.",
+      "since": "vt.2"
+    },
+    {
+      "code": "insecure_transport",
+      "status": 403,
+      "retryable": false,
+      "where": "any",
+      "meaning": "Broker routes answer only this machine, a private overlay network, or TLS.",
+      "client_action": "Use one of those.",
+      "since": "vt.2"
+    },
+    {
+      "code": "request_not_found",
+      "status": 404,
+      "retryable": false,
+      "where": "queue",
+      "meaning": "No such ticket, or it ended more than 7 days ago.",
+      "client_action": "Ask again with a new request.",
+      "since": "vt.2"
+    },
+    {
+      "code": "lease_not_found",
+      "status": 404,
+      "retryable": false,
+      "where": "lease",
+      "meaning": "No such standing lease (vt.1). For a vt.2 lease that ended without preemption the body also has phase and successor_request.",
+      "client_action": "Treat the cards as gone.",
+      "since": "vt.1"
+    },
+    {
+      "code": "override_not_found",
+      "status": 404,
+      "retryable": false,
+      "where": "owner",
+      "meaning": "No such override; it may have ended by itself.",
+      "client_action": "Nothing to clear.",
+      "since": "vt.2"
+    },
+    {
+      "code": "key_not_found",
+      "status": 404,
+      "retryable": false,
+      "where": "owner",
+      "meaning": "No key with this id.",
+      "client_action": "Look at the key list.",
+      "since": "vt.2"
+    },
+    {
+      "code": "tenant_not_found",
+      "status": 404,
+      "retryable": false,
+      "where": "owner",
+      "meaning": "No such tenant (vt.1).",
+      "client_action": "Look at the tenant list.",
+      "since": "vt.1"
+    },
+    {
+      "code": "no_preempt_too_long",
+      "status": 400,
+      "retryable": false,
+      "where": "lease",
+      "meaning": "The guard is over 75 minutes, or there was no checkpoint since the last one.",
+      "client_action": "Fix the request.",
+      "since": "vt.2"
+    },
+    {
+      "code": "credential_in_query",
+      "status": 400,
+      "retryable": false,
+      "where": "any",
+      "meaning": "A credential was put in the URL. It was refused, not logged, and should be replaced.",
+      "client_action": "Send it in the Authorization header.",
+      "since": "vt.2"
+    },
+    {
+      "code": "callback_refused",
+      "status": 400,
+      "retryable": false,
+      "where": "lease",
+      "meaning": "The callback URL is not on this tenant's allow-list or fails the address guard.",
+      "client_action": "Use events, or ask an admin to allow the host.",
+      "since": "vt.2"
+    },
+    {
+      "code": "invalid_policy",
+      "status": 400,
+      "retryable": false,
+      "where": "owner",
+      "meaning": "The policy document has a mistake; nothing was changed.",
+      "client_action": "Fix what param names.",
+      "since": "vt.2"
+    },
+    {
+      "code": "invalid_request_error",
+      "status": 400,
+      "retryable": false,
+      "where": "any",
+      "meaning": "A field is wrong; param names it (vt.1).",
+      "client_action": "Fix the request.",
+      "since": "vt.1"
+    }
+  ],
+  "operation_errors": [
+    {
+      "code": "request_expired",
+      "meaning": "max_wait_s passed, or nobody asked for 15 minutes."
+    },
+    {
+      "code": "request_cancelled",
+      "meaning": "Cancelled by its owner or an admin."
+    },
+    {
+      "code": "broker_disabled",
+      "meaning": "The broker was switched off while the request waited. Fall back to asking again."
+    }
+  ]
+}

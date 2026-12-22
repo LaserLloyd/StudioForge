@@ -1,0 +1,74 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$comment": "SPDX-License-Identifier: MIT-0",
+  "title": "Error body: RFC 9457 application/problem+json",
+  "description": "Broker routes always answer errors in this shape. /api/leases answers it only when the caller's Accept lists it. The vt.1 `error` object rides along.",
+  "type": "object",
+  "required": [
+    "type",
+    "title",
+    "status",
+    "detail",
+    "code"
+  ],
+  "properties": {
+    "type": {
+      "type": "string",
+      "pattern": "^(urn:studioforge:error:[a-z0-9_]+|about:blank)$"
+    },
+    "title": {
+      "type": "string"
+    },
+    "status": {
+      "type": "integer",
+      "minimum": 400,
+      "maximum": 599
+    },
+    "detail": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "instance": {
+      "type": "string"
+    },
+    "code": {
+      "type": "string",
+      "description": "One of errors.json, or a vt.1 code"
+    },
+    "param": {
+      "type": "string"
+    },
+    "fix": {
+      "type": "string"
+    },
+    "docs": {
+      "type": "string"
+    },
+    "retry_after_s": {
+      "$ref": "common.schema.json#/$defs/seconds"
+    },
+    "successor_request": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "phase": {
+      "type": "string"
+    },
+    "blocked_by": {
+      "type": "array",
+      "items": {
+        "$ref": "common.schema.json#/$defs/blocked_by"
+      }
+    },
+    "studioforge": {
+      "type": "object"
+    },
+    "error": {
+      "type": "object"
+    }
+  }
+}

@@ -1,0 +1,173 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$comment": "SPDX-License-Identifier: MIT-0",
+  "title": "GET /api/broker/v1/whoami",
+  "description": "What the presented key is and may do: all a program's Test key button needs. Never the key or any part of it.",
+  "type": "object",
+  "required": [
+    "schema",
+    "authenticated",
+    "principal",
+    "scope",
+    "scopes",
+    "tenant",
+    "tenants",
+    "default_priority",
+    "priority_ceiling",
+    "server"
+  ],
+  "properties": {
+    "schema": {
+      "const": "studioforge.broker.whoami/v1"
+    },
+    "authenticated": {
+      "type": "boolean",
+      "description": "false: no key was sent, and this server let the caller in without one"
+    },
+    "principal": {
+      "type": "object",
+      "required": [
+        "kind"
+      ],
+      "properties": {
+        "kind": {
+          "type": "string",
+          "enum": [
+            "key",
+            "owner",
+            "local",
+            "anonymous"
+          ]
+        },
+        "key_id": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Public id, as in the admin key list"
+        },
+        "key_name": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "expires_in_s": {
+          "$ref": "common.schema.json#/$defs/nullable_seconds"
+        },
+        "replaced_by_rotation": {
+          "type": "boolean",
+          "description": "true: a newer key exists; this one stops working at expires_in_s"
+        }
+      }
+    },
+    "scope": {
+      "type": "string",
+      "enum": [
+        "read",
+        "inference",
+        "models",
+        "admin"
+      ]
+    },
+    "scopes": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "enum": [
+          "read",
+          "inference",
+          "models",
+          "admin"
+        ]
+      },
+      "description": "Every scope this caller has; scope is the strongest"
+    },
+    "tenant": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "The tenant this call counted as (X-SF-Client, else the key's default)"
+    },
+    "tenants": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "name",
+          "default_priority",
+          "priority_ceiling"
+        ],
+        "properties": {
+          "name": {
+            "$ref": "common.schema.json#/$defs/tenant"
+          },
+          "default_priority": {
+            "$ref": "common.schema.json#/$defs/priority"
+          },
+          "priority_ceiling": {
+            "$ref": "common.schema.json#/$defs/priority",
+            "description": "After the key's own cap"
+          }
+        }
+      }
+    },
+    "default_priority": {
+      "$ref": "common.schema.json#/$defs/priority"
+    },
+    "priority_ceiling": {
+      "$ref": "common.schema.json#/$defs/priority"
+    },
+    "model_rules": {
+      "type": "boolean",
+      "description": "true: inference calls of this key may count as another tenant, by model id"
+    },
+    "may": {
+      "description": "In plain terms, for a user interface",
+      "type": "object",
+      "required": [
+        "read_state",
+        "take_leases",
+        "change_policy"
+      ],
+      "properties": {
+        "read_state": {
+          "type": "boolean"
+        },
+        "take_leases": {
+          "type": "boolean"
+        },
+        "change_policy": {
+          "type": "boolean"
+        }
+      }
+    },
+    "server": {
+      "type": "object",
+      "required": [
+        "protocols",
+        "mode"
+      ],
+      "properties": {
+        "version": {
+          "type": "string"
+        },
+        "protocols": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "mode": {
+          "type": "string",
+          "enum": [
+            "off",
+            "observe",
+            "enforce"
+          ]
+        }
+      }
+    }
+  }
+}

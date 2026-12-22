@@ -1,0 +1,273 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$comment": "SPDX-License-Identifier: MIT-0",
+  "title": "The policy document",
+  "description": "Default priority and ceiling belong to the TENANT. A key says which tenants it may act as. One shared key with `model_rules`, and one key per group of callers, are both plain data here; changing over needs no client change.",
+  "type": "object",
+  "required": [
+    "schema",
+    "tenants"
+  ],
+  "properties": {
+    "$comment": {
+      "type": "string"
+    },
+    "schema": {
+      "const": "studioforge.broker.policy/v1"
+    },
+    "tenants": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/tenant_policy"
+      }
+    },
+    "keys": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/key_policy"
+      }
+    },
+    "windows": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/window"
+      }
+    },
+    "settings": {
+      "type": "object",
+      "description": "Overrides of the limits in BROKER.md section 12, by name",
+      "additionalProperties": {
+        "type": [
+          "number",
+          "boolean",
+          "null"
+        ]
+      }
+    }
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "tenant_policy": {
+      "type": "object",
+      "required": [
+        "name"
+      ],
+      "properties": {
+        "name": {
+          "$ref": "common.schema.json#/$defs/tenant"
+        },
+        "role": {
+          "description": "interactive_chat sets idle_evict_after to 1800; benchmark sets preemption to opt_in. Explicit fields win.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "enum": [
+            "interactive_chat",
+            "benchmark",
+            null
+          ]
+        },
+        "default_priority": {
+          "$ref": "common.schema.json#/$defs/priority",
+          "default": 3
+        },
+        "priority_ceiling": {
+          "$ref": "common.schema.json#/$defs/priority",
+          "default": 3,
+          "description": "Best class this tenant can reach"
+        },
+        "preemption": {
+          "description": "notified (default): a strictly better class may have the server unload this tenant's models after notice and grace. opt_in: nothing under this tenant's leases is ever cut unless the client sent preempt_notice.",
+          "type": "string",
+          "enum": [
+            "notified",
+            "opt_in"
+          ]
+        },
+        "idle_evict_after": {
+          "description": "Seconds. This tenant's idle models stay loaded until they have been idle this long, then the broker unloads them by timer. Before that only a strictly better class can move them. null: never for being idle. Absent: the class rule (on demand).",
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 60
+        },
+        "idle_priority": {
+          "description": "The class an idle model of this tenant counts as before its timer ends. null (default): its own class.",
+          "anyOf": [
+            {
+              "$ref": "common.schema.json#/$defs/priority"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "presence_rule": {
+          "type": "boolean",
+          "default": false,
+          "description": "Clamp this tenant to class 3 while nobody is present"
+        },
+        "callback_hosts": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": []
+        }
+      },
+      "additionalProperties": false
+    },
+    "key_policy": {
+      "type": "object",
+      "required": [
+        "key_id",
+        "tenants",
+        "default_tenant"
+      ],
+      "properties": {
+        "key_id": {
+          "type": "string",
+          "description": "The public id of a key, never the key"
+        },
+        "tenants": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "common.schema.json#/$defs/tenant"
+          }
+        },
+        "default_tenant": {
+          "$ref": "common.schema.json#/$defs/tenant"
+        },
+        "priority_ceiling": {
+          "anyOf": [
+            {
+              "$ref": "common.schema.json#/$defs/priority"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Optional extra cap"
+        },
+        "networks": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "loopback",
+              "tailnet",
+              "lan-tls"
+            ]
+          }
+        },
+        "model_rules": {
+          "description": "First match wins. Only for inference and load calls that are not made under a lease; never for lease requests. A matching rule replaces the key's cap.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "models",
+              "tenant"
+            ],
+            "properties": {
+              "models": {
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                  "type": "string"
+                },
+                "description": "Model ids; * and ? are wildcards"
+              },
+              "tenant": {
+                "$ref": "common.schema.json#/$defs/tenant"
+              },
+              "default_priority": {
+                "$ref": "common.schema.json#/$defs/priority"
+              },
+              "priority_ceiling": {
+                "$ref": "common.schema.json#/$defs/priority"
+              }
+            },
+            "additionalProperties": false
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "window": {
+      "description": "A guaranteed minimum for class 3 work of these tenants, not their only time.",
+      "type": "object",
+      "required": [
+        "from",
+        "to",
+        "tenants"
+      ],
+      "properties": {
+        "days": {
+          "oneOf": [
+            {
+              "const": "daily"
+            },
+            {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "enum": [
+                  "mon",
+                  "tue",
+                  "wed",
+                  "thu",
+                  "fri",
+                  "sat",
+                  "sun"
+                ]
+              }
+            }
+          ],
+          "default": "daily"
+        },
+        "from": {
+          "type": "string",
+          "pattern": "^[0-2][0-9]:[0-5][0-9]$"
+        },
+        "to": {
+          "type": "string",
+          "pattern": "^[0-2][0-9]:[0-5][0-9]$"
+        },
+        "utc_offset_minutes": {
+          "type": "integer",
+          "minimum": -720,
+          "maximum": 840,
+          "default": 0
+        },
+        "tenants": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "common.schema.json#/$defs/tenant"
+          }
+        },
+        "counts_as": {
+          "type": "integer",
+          "enum": [
+            2
+          ],
+          "default": 2
+        },
+        "turn_s": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 300,
+          "default": 7200,
+          "description": "Longest hold while other class 3 work waits for a turn. null: no limit"
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}

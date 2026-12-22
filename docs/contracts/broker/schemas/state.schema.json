@@ -1,0 +1,522 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$comment": "SPDX-License-Identifier: MIT-0",
+  "title": "GET /api/broker/v1/state",
+  "description": "Versioned on its own. /api/status does not change. Rows of other tenants carry no job_id or label.",
+  "type": "object",
+  "required": [
+    "schema",
+    "generated_at",
+    "mode",
+    "ready",
+    "epoch",
+    "devices",
+    "host_memory",
+    "leases",
+    "requests",
+    "tenants",
+    "residents",
+    "unleased",
+    "overrides",
+    "windows"
+  ],
+  "properties": {
+    "schema": {
+      "const": "studioforge.broker.state/v1"
+    },
+    "generated_at": {
+      "$ref": "common.schema.json#/$defs/epoch_s"
+    },
+    "mode": {
+      "type": "string",
+      "enum": [
+        "off",
+        "observe",
+        "enforce"
+      ]
+    },
+    "ready": {
+      "type": "boolean"
+    },
+    "not_ready_reason": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "enum": [
+        "probe_unhealthy",
+        "settling",
+        "starting",
+        null
+      ]
+    },
+    "epoch": {
+      "type": "integer",
+      "description": "Goes up at every start of the server"
+    },
+    "devices": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "index",
+          "status",
+          "total_gib",
+          "lease_ids",
+          "occupied"
+        ],
+        "properties": {
+          "index": {
+            "$ref": "common.schema.json#/$defs/device"
+          },
+          "class_key": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "status": {
+            "description": "occupied: memory is in use on this card that no lease explains. Nothing is granted there. unknown: it cannot be read; nothing is granted there either.",
+            "type": "string",
+            "enum": [
+              "free",
+              "resident",
+              "leased",
+              "reserved",
+              "occupied",
+              "unknown"
+            ]
+          },
+          "total_gib": {
+            "$ref": "common.schema.json#/$defs/gib"
+          },
+          "free_gib": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "lease_ids": {
+            "type": "array",
+            "items": {
+              "$ref": "common.schema.json#/$defs/lease_id"
+            }
+          },
+          "reserved_by_override": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "set_aside_for": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Request id the card is being collected for"
+          },
+          "occupied": {
+            "description": "Non-null exactly when memory is in use that no lease explains, also while a lease stands on the card.",
+            "type": [
+              "object",
+              "null"
+            ],
+            "required": [
+              "by",
+              "gib",
+              "attributed",
+              "since"
+            ],
+            "properties": {
+              "by": {
+                "const": "outside_broker"
+              },
+              "gib": {
+                "$ref": "common.schema.json#/$defs/gib"
+              },
+              "attributed": {
+                "type": "boolean",
+                "description": "false: no process explains it"
+              },
+              "since": {
+                "$ref": "common.schema.json#/$defs/epoch_s"
+              },
+              "processes": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "Admins only"
+              }
+            }
+          }
+        }
+      }
+    },
+    "host_memory": {
+      "type": "object",
+      "required": [
+        "level"
+      ],
+      "properties": {
+        "commit_limit_gib": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "commit_free_gib": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "available_gib": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "description": "commit_free - declared but unused - reserve"
+        },
+        "reserve_gib": {
+          "$ref": "common.schema.json#/$defs/gib"
+        },
+        "level": {
+          "type": "string",
+          "enum": [
+            "ok",
+            "low",
+            "short",
+            "critical",
+            "unknown"
+          ]
+        }
+      }
+    },
+    "leases": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "tenant",
+          "priority",
+          "phase",
+          "protocol",
+          "devices",
+          "preempt_mode",
+          "mine"
+        ],
+        "properties": {
+          "id": {
+            "$ref": "common.schema.json#/$defs/lease_id"
+          },
+          "tenant": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "on_behalf_of": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "priority": {
+            "$ref": "common.schema.json#/$defs/priority"
+          },
+          "phase": {
+            "type": "string"
+          },
+          "protocol": {
+            "type": "string",
+            "enum": [
+              "vt.1",
+              "vt.2"
+            ]
+          },
+          "devices": {
+            "$ref": "common.schema.json#/$defs/devices"
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "exclusive",
+              "shared"
+            ]
+          },
+          "host_memory_gib": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "acquire_time": {
+            "$ref": "common.schema.json#/$defs/epoch_s"
+          },
+          "expires_in_s": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "no_preempt_until": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "preempt_mode": {
+            "type": "string",
+            "enum": [
+              "requeue",
+              "unload",
+              "ask"
+            ]
+          },
+          "preemption": {
+            "anyOf": [
+              {
+                "$ref": "common.schema.json#/$defs/preemption"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "usage_mismatch": {
+            "type": "boolean"
+          },
+          "mine": {
+            "type": "boolean"
+          },
+          "job_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "label": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      }
+    },
+    "requests": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "tenant",
+          "priority",
+          "phase",
+          "position",
+          "age_s",
+          "claims",
+          "blocked_by",
+          "mine"
+        ],
+        "properties": {
+          "id": {
+            "$ref": "common.schema.json#/$defs/request_id"
+          },
+          "tenant": {
+            "type": "string"
+          },
+          "on_behalf_of": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "priority": {
+            "$ref": "common.schema.json#/$defs/priority"
+          },
+          "phase": {
+            "type": "string",
+            "enum": [
+              "queued",
+              "preparing"
+            ]
+          },
+          "position": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "age_s": {
+            "$ref": "common.schema.json#/$defs/seconds"
+          },
+          "aged": {
+            "type": "boolean"
+          },
+          "reserved": {
+            "type": "boolean"
+          },
+          "claims": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            }
+          },
+          "estimated_wait_s": {
+            "$ref": "common.schema.json#/$defs/nullable_seconds"
+          },
+          "blocked_by": {
+            "type": "array",
+            "items": {
+              "$ref": "common.schema.json#/$defs/blocked_by"
+            }
+          },
+          "mine": {
+            "type": "boolean"
+          },
+          "job_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "label": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      }
+    },
+    "tenants": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "name",
+          "default_priority",
+          "priority_ceiling"
+        ],
+        "properties": {
+          "name": {
+            "$ref": "common.schema.json#/$defs/tenant"
+          },
+          "default_priority": {
+            "$ref": "common.schema.json#/$defs/priority"
+          },
+          "priority_ceiling": {
+            "$ref": "common.schema.json#/$defs/priority"
+          },
+          "preemption": {
+            "type": "string",
+            "enum": [
+              "notified",
+              "opt_in"
+            ]
+          },
+          "idle_evict_after": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "present": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "null: this tenant does not report presence"
+          }
+        }
+      }
+    },
+    "residents": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "devices",
+          "priority",
+          "idle_s"
+        ],
+        "properties": {
+          "tenant": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "priority": {
+            "$ref": "common.schema.json#/$defs/priority"
+          },
+          "devices": {
+            "$ref": "common.schema.json#/$defs/devices"
+          },
+          "busy": {
+            "type": "boolean"
+          },
+          "pinned": {
+            "type": "boolean"
+          },
+          "idle_s": {
+            "$ref": "common.schema.json#/$defs/seconds"
+          },
+          "yields_in_s": {
+            "$ref": "common.schema.json#/$defs/nullable_seconds",
+            "description": "null: does not yield for being idle"
+          },
+          "evict_deadline_in_s": {
+            "$ref": "common.schema.json#/$defs/nullable_seconds"
+          },
+          "model_id": {
+            "type": "string",
+            "description": "Admins only"
+          }
+        }
+      }
+    },
+    "unleased": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "device",
+          "gib",
+          "attributed"
+        ],
+        "properties": {
+          "device": {
+            "$ref": "common.schema.json#/$defs/device"
+          },
+          "gib": {
+            "$ref": "common.schema.json#/$defs/gib"
+          },
+          "attributed": {
+            "type": "boolean"
+          },
+          "processes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Admins only"
+          }
+        }
+      }
+    },
+    "overrides": {
+      "type": "array",
+      "items": {
+        "$ref": "override.schema.json"
+      }
+    },
+    "windows": {
+      "type": "array",
+      "items": {
+        "$ref": "policy.schema.json#/$defs/window"
+      }
+    }
+  }
+}

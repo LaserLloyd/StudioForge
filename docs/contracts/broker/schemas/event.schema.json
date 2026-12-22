@@ -1,0 +1,155 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$comment": "SPDX-License-Identifier: MIT-0",
+  "title": "An event: CloudEvents 1.0, JSON",
+  "description": "Same body in the SSE stream and in a webhook. Events are hints; the resources are the truth.",
+  "type": "object",
+  "required": [
+    "specversion",
+    "id",
+    "source",
+    "type",
+    "time",
+    "datacontenttype",
+    "data"
+  ],
+  "properties": {
+    "specversion": {
+      "const": "1.0"
+    },
+    "id": {
+      "type": "string",
+      "pattern": "^[0-9]+$",
+      "description": "Rising number; also the SSE id"
+    },
+    "source": {
+      "const": "/studioforge/broker"
+    },
+    "type": {
+      "type": "string",
+      "enum": [
+        "com.laserlloyd.studioforge.request.queued",
+        "com.laserlloyd.studioforge.request.updated",
+        "com.laserlloyd.studioforge.request.ended",
+        "com.laserlloyd.studioforge.lease.granted",
+        "com.laserlloyd.studioforge.lease.grown",
+        "com.laserlloyd.studioforge.lease.preempt_notice",
+        "com.laserlloyd.studioforge.lease.preempted",
+        "com.laserlloyd.studioforge.lease.released",
+        "com.laserlloyd.studioforge.lease.expired",
+        "com.laserlloyd.studioforge.lease.usage_mismatch",
+        "com.laserlloyd.studioforge.resident.evict_notice",
+        "com.laserlloyd.studioforge.resident.evicted",
+        "com.laserlloyd.studioforge.device.occupied",
+        "com.laserlloyd.studioforge.device.free",
+        "com.laserlloyd.studioforge.host_memory.low",
+        "com.laserlloyd.studioforge.policy.changed",
+        "com.laserlloyd.studioforge.sync.required"
+      ]
+    },
+    "subject": {
+      "type": "string",
+      "pattern": "^(leases|requests|devices|overrides|tenants)/[A-Za-z0-9._-]{1,64}$"
+    },
+    "time": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "datacontenttype": {
+      "const": "application/json"
+    },
+    "data": {
+      "type": "object",
+      "properties": {
+        "tenant": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "priority": {
+          "anyOf": [
+            {
+              "$ref": "common.schema.json#/$defs/priority"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "devices": {
+          "$ref": "common.schema.json#/$defs/devices"
+        },
+        "lease_id": {
+          "type": "string"
+        },
+        "request_id": {
+          "type": "string"
+        },
+        "phase": {
+          "type": "string"
+        },
+        "resource": {
+          "type": "string",
+          "enum": [
+            "gpu",
+            "host_memory"
+          ]
+        },
+        "reason_code": {
+          "$ref": "common.schema.json#/$defs/reason_code"
+        },
+        "by_priority": {
+          "anyOf": [
+            {
+              "$ref": "common.schema.json#/$defs/priority"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "deadline_in_s": {
+          "$ref": "common.schema.json#/$defs/seconds"
+        },
+        "claim_in_s": {
+          "$ref": "common.schema.json#/$defs/seconds"
+        },
+        "position": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "estimated_wait_s": {
+          "$ref": "common.schema.json#/$defs/nullable_seconds"
+        },
+        "successor_request": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "end_reason": {
+          "type": "string"
+        },
+        "forced": {
+          "type": "boolean"
+        },
+        "gib": {
+          "$ref": "common.schema.json#/$defs/gib"
+        },
+        "level": {
+          "type": "string",
+          "enum": [
+            "ok",
+            "low",
+            "short",
+            "critical"
+          ]
+        }
+      }
+    }
+  },
+  "additionalProperties": false
+}

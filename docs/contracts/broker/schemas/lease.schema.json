@@ -1,0 +1,243 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$comment": "SPDX-License-Identifier: MIT-0",
+  "title": "A lease (vt.1 record plus the vt.2 fields)",
+  "description": "Additional to the vt.1 record: no vt.1 field changes name, type or meaning. Unknown fields must be ignored.",
+  "type": "object",
+  "required": [
+    "id",
+    "devices",
+    "holder",
+    "priority",
+    "state",
+    "phase",
+    "protocol",
+    "preempt_mode",
+    "preemption"
+  ],
+  "properties": {
+    "id": {
+      "$ref": "common.schema.json#/$defs/lease_id"
+    },
+    "devices": {
+      "$ref": "common.schema.json#/$defs/devices"
+    },
+    "holder": {
+      "type": "string"
+    },
+    "holder_family": {
+      "type": "string"
+    },
+    "priority": {
+      "$ref": "common.schema.json#/$defs/priority"
+    },
+    "state": {
+      "type": "string",
+      "enum": [
+        "active",
+        "idle",
+        "expiring",
+        "vacating"
+      ],
+      "description": "vt.1 field, same four values. vacating while phase is preempting."
+    },
+    "idle_ttl_s": {
+      "type": [
+        "number",
+        "null"
+      ]
+    },
+    "expires_at": {
+      "type": [
+        "number",
+        "null"
+      ]
+    },
+    "expires_in_s": {
+      "type": [
+        "number",
+        "null"
+      ]
+    },
+    "protocol": {
+      "type": "string",
+      "enum": [
+        "vt.1",
+        "vt.2"
+      ]
+    },
+    "tenant": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "on_behalf_of": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "phase": {
+      "type": "string",
+      "enum": [
+        "pending_claim",
+        "active",
+        "preempting",
+        "released",
+        "expired",
+        "preempted"
+      ]
+    },
+    "priority_class_name": {
+      "$ref": "common.schema.json#/$defs/priority_class_name"
+    },
+    "priority_requested": {
+      "$ref": "common.schema.json#/$defs/priority"
+    },
+    "priority_clamped_by": {
+      "$ref": "common.schema.json#/$defs/clamped_by"
+    },
+    "claim_in_s": {
+      "$ref": "common.schema.json#/$defs/nullable_seconds",
+      "description": "While pending_claim: renew within this time or the cards go back."
+    },
+    "placement": {
+      "type": "object",
+      "properties": {
+        "claims": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "name",
+              "devices",
+              "optional"
+            ],
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "devices": {
+                "$ref": "common.schema.json#/$defs/devices"
+              },
+              "optional": {
+                "type": "boolean"
+              },
+              "mode": {
+                "type": "string",
+                "enum": [
+                  "exclusive",
+                  "shared"
+                ]
+              }
+            }
+          }
+        },
+        "missing": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Optional claims not granted (yet)."
+        }
+      }
+    },
+    "host_memory_gib": {
+      "type": [
+        "number",
+        "null"
+      ]
+    },
+    "termination_grace_period_seconds": {
+      "type": [
+        "number",
+        "null"
+      ]
+    },
+    "preempt_mode": {
+      "description": "requeue: the client accepted preemption; at the deadline the lease ends and a successor request is queued. unload: the holder can only be asked, but the models under the lease are the server's own, so the server may unload them after notice and grace. ask: the lease is never taken (a client that did not opt in).",
+      "type": "string",
+      "enum": [
+        "requeue",
+        "unload",
+        "ask"
+      ]
+    },
+    "preemption": {
+      "anyOf": [
+        {
+          "$ref": "common.schema.json#/$defs/preemption"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "no_preempt_until": {
+      "type": [
+        "number",
+        "null"
+      ]
+    },
+    "no_preempt_in_s": {
+      "$ref": "common.schema.json#/$defs/nullable_seconds"
+    },
+    "term_ends_in_s": {
+      "$ref": "common.schema.json#/$defs/nullable_seconds"
+    },
+    "job_id": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "usage_mismatch": {
+      "type": "boolean"
+    },
+    "ended_at": {
+      "type": [
+        "number",
+        "null"
+      ]
+    },
+    "end_reason": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "enum": [
+        "released",
+        "yielded",
+        "ttl_expired",
+        "claim_missed",
+        "holder_gone",
+        "preempted",
+        "grant_failed",
+        null
+      ]
+    },
+    "successor_request": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "The request queued in this lease's place, with its original time."
+    },
+    "predecessor_lease": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "epoch": {
+      "type": "integer"
+    },
+    "warnings": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    }
+  }
+}

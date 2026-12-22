@@ -1,0 +1,13 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$comment": "SPDX-License-Identifier: MIT-0",
+  "title": "PATCH /api/broker/v1/requests/{id}",
+  "type": "object",
+  "minProperties": 1,
+  "properties": {
+    "priority": {
+      "$ref": "common.schema.json#/$defs/priority"
+    }
+  },
+  "additionalProperties": false
+}

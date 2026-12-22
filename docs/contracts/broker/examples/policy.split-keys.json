@@ -1,0 +1,117 @@
+{
+  "$comment": "SPDX-License-Identifier: MIT-0. Example: one key per group of callers.",
+  "schema": "studioforge.broker.policy/v1",
+  "tenants": [
+    {
+      "name": "chat-app",
+      "role": "interactive_chat",
+      "default_priority": 1,
+      "priority_ceiling": 1
+    },
+    {
+      "name": "voice-server",
+      "default_priority": 3,
+      "priority_ceiling": 1
+    },
+    {
+      "name": "video-pipeline",
+      "default_priority": 2,
+      "priority_ceiling": 1
+    },
+    {
+      "name": "image-frontend",
+      "default_priority": 3,
+      "priority_ceiling": 1,
+      "presence_rule": true
+    },
+    {
+      "name": "bench",
+      "role": "benchmark",
+      "default_priority": 3,
+      "priority_ceiling": 2
+    },
+    {
+      "name": "bench-judge",
+      "role": "benchmark",
+      "default_priority": 3,
+      "priority_ceiling": 2
+    },
+    {
+      "name": "translator",
+      "default_priority": 3,
+      "priority_ceiling": 3
+    },
+    {
+      "name": "chat-fallback",
+      "default_priority": 1,
+      "priority_ceiling": 1
+    },
+    {
+      "name": "doc-assistant",
+      "default_priority": 2,
+      "priority_ceiling": 1
+    },
+    {
+      "name": "embedder",
+      "default_priority": 3,
+      "priority_ceiling": 1
+    }
+  ],
+  "keys": [
+    {
+      "key_id": "k-bench",
+      "tenants": [
+        "bench",
+        "bench-judge"
+      ],
+      "default_tenant": "bench",
+      "priority_ceiling": 2
+    },
+    {
+      "key_id": "k-translator",
+      "tenants": [
+        "translator"
+      ],
+      "default_tenant": "translator",
+      "priority_ceiling": 3
+    },
+    {
+      "key_id": "k-interactive",
+      "tenants": [
+        "chat-fallback",
+        "doc-assistant",
+        "embedder"
+      ],
+      "default_tenant": "chat-fallback",
+      "priority_ceiling": 1,
+      "model_rules": [
+        {
+          "models": [
+            "example/embed-*"
+          ],
+          "tenant": "embedder"
+        },
+        {
+          "models": [
+            "example/doc-*"
+          ],
+          "tenant": "doc-assistant"
+        }
+      ]
+    }
+  ],
+  "windows": [
+    {
+      "days": "daily",
+      "from": "01:00",
+      "to": "06:00",
+      "utc_offset_minutes": 540,
+      "tenants": [
+        "bench",
+        "bench-judge"
+      ],
+      "counts_as": 2,
+      "turn_s": 7200
+    }
+  ]
+}

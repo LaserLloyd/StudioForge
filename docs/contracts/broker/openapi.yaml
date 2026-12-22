@@ -1,0 +1,476 @@
+# SPDX-License-Identifier: MIT-0
+openapi: 3.1.0
+info:
+  title: StudioForge broker (vt.2)
+  version: "1.0.0-rc1"
+  summary: Priorities, a queue and polite preemption for the GPUs of one machine.
+  description: >-
+    The normative text is docs/BROKER.md. Leases stay at /api/leases; everything new is under /api/broker/v1.
+    A caller that does not opt in gets the vt.1 answers of docs/TENANTS.md, unchanged.
+  license: {name: MIT No Attribution, identifier: MIT-0}
+servers:
+  - {url: "http://127.0.0.1:1234", description: The default local listener}
+security:
+  - bearer: []
+tags:
+  - {name: leases}
+  - {name: queue}
+  - {name: status}
+  - {name: owner, description: Admin scope}
+paths:
+  /api/leases:
+    get:
+      tags: [leases]
+      operationId: listLeases
+      summary: Standing leases (vt.1 list, unchanged). Ended leases are not listed.
+      responses:
+        "200":
+          description: The book
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [leases, count]
+                properties:
+                  leases: {type: array, items: {type: object}}
+                  count: {type: integer}
+    post:
+      tags: [leases]
+      operationId: acquireLease
+      summary: Take cards now, or (opted in) queue for them
+      parameters:
+        - $ref: "#/components/parameters/Client"
+        - name: Prefer
+          in: header
+          description: "RFC 7240. `respond-async` opts in to queueing. `wait=N` holds the answer up to N seconds (at most 60)."
+          schema: {type: string}
+          example: respond-async, wait=5
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: schemas/lease-request.schema.json}
+      responses:
+        "200":
+          description: Granted. The lease, at the top level and again under `lease`, as in vt.1.
+          headers:
+            Preference-Applied: {schema: {type: string}}
+          content:
+            application/json:
+              schema: {$ref: schemas/lease.schema.json}
+        "202":
+          description: Queued (only for a caller that opted in)
+          headers:
+            Location: {required: true, schema: {type: string}, description: The ticket}
+            Retry-After: {required: true, schema: {type: integer}, description: When to poll next}
+            Preference-Applied: {schema: {type: string}}
+          content:
+            application/json:
+              schema: {$ref: schemas/operation.schema.json}
+        "400": {$ref: "#/components/responses/LeaseError"}
+        "401": {$ref: "#/components/responses/LeaseError"}
+        "403": {$ref: "#/components/responses/LeaseError"}
+        "409": {$ref: "#/components/responses/LeaseError"}
+        "422": {$ref: "#/components/responses/LeaseError"}
+        "429": {$ref: "#/components/responses/LeaseError"}
+        "503": {$ref: "#/components/responses/LeaseError"}
+        "507": {$ref: "#/components/responses/LeaseError"}
+  /api/leases/{lease_id}:
+    parameters:
+      - $ref: "#/components/parameters/LeaseId"
+      - $ref: "#/components/parameters/Client"
+    get:
+      tags: [leases]
+      operationId: getLease
+      summary: One lease, readable for 24 h after it ended
+      responses:
+        "200":
+          description: The lease
+          content: {application/json: {schema: {$ref: schemas/lease.schema.json}}}
+        "404": {$ref: "#/components/responses/LeaseError"}
+    patch:
+      tags: [leases]
+      operationId: renewLease
+      summary: Renew; claim a grant; hear about a preemption; guard; checkpoint; give back cards
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: schemas/lease-patch.schema.json}
+            examples:
+              renew: {value: {renew_time: now, usage: {pids: [4321]}, expected_remaining_s: 900}}
+              guard: {value: {renew_time: now, no_preempt_for_s: 3600}}
+              shrink: {value: {renew_time: now, release_devices: [1]}}
+      responses:
+        "200":
+          description: The lease. Read `preemption` in every reply.
+          content: {application/json: {schema: {$ref: schemas/lease.schema.json}}}
+        "400": {$ref: "#/components/responses/LeaseError"}
+        "401": {$ref: "#/components/responses/LeaseError"}
+        "403": {$ref: "#/components/responses/LeaseError"}
+        "404": {$ref: "#/components/responses/LeaseError"}
+        "503": {$ref: "#/components/responses/LeaseError"}
+    delete:
+      tags: [leases]
+      operationId: releaseLease
+      summary: Release; with requeue=true go back to the queue with the original time
+      parameters:
+        - {name: requeue, in: query, schema: {type: boolean, default: false}}
+        - {name: unload, in: query, schema: {type: boolean, default: true}}
+      responses:
+        "200":
+          description: Released
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [released]
+                properties:
+                  released: {type: object}
+                  successor_request: {type: [string, "null"]}
+        "401": {$ref: "#/components/responses/LeaseError"}
+        "403": {$ref: "#/components/responses/LeaseError"}
+        "404": {$ref: "#/components/responses/LeaseError"}
+  /api/broker/v1/whoami:
+    get:
+      tags: [status]
+      operationId: whoami
+      summary: What the presented key is and may do
+      parameters: [{$ref: "#/components/parameters/Client"}]
+      responses:
+        "200":
+          description: The caller
+          content: {application/json: {schema: {$ref: schemas/whoami.schema.json}}}
+        "401": {$ref: "#/components/responses/Problem"}
+  /api/broker/v1/state:
+    get:
+      tags: [status]
+      operationId: getState
+      summary: The whole picture, in a document with its own version
+      parameters:
+        - {name: If-None-Match, in: header, schema: {type: string}}
+      responses:
+        "200":
+          description: The state
+          headers: {ETag: {schema: {type: string}}}
+          content: {application/json: {schema: {$ref: schemas/state.schema.json}}}
+        "304": {description: Not modified}
+        "401": {$ref: "#/components/responses/Problem"}
+        "403": {$ref: "#/components/responses/Problem"}
+  /api/broker/v1/requests:
+    get:
+      tags: [queue]
+      operationId: listRequests
+      summary: The queue, best rank first
+      responses:
+        "200":
+          description: Waiting requests
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [requests, count]
+                properties:
+                  requests: {type: array, items: {$ref: schemas/operation.schema.json}}
+                  count: {type: integer}
+        "401": {$ref: "#/components/responses/Problem"}
+  /api/broker/v1/requests/{request_id}:
+    parameters:
+      - $ref: "#/components/parameters/RequestId"
+      - $ref: "#/components/parameters/Client"
+    get:
+      tags: [queue]
+      operationId: getRequest
+      summary: One ticket. Asking keeps it alive.
+      parameters:
+        - {name: wait, in: query, description: Hold the answer until something changes or this many seconds passed, schema: {type: number, minimum: 0, maximum: 60, default: 0}}
+      responses:
+        "200":
+          description: The ticket
+          headers: {Retry-After: {schema: {type: integer}}}
+          content: {application/json: {schema: {$ref: schemas/operation.schema.json}}}
+        "404": {$ref: "#/components/responses/Problem"}
+    patch:
+      tags: [queue]
+      operationId: patchRequest
+      summary: Change its priority (clamped like the first time)
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: schemas/request-patch.schema.json}}}
+      responses:
+        "200":
+          description: The ticket
+          content: {application/json: {schema: {$ref: schemas/operation.schema.json}}}
+        "400": {$ref: "#/components/responses/Problem"}
+        "403": {$ref: "#/components/responses/Problem"}
+        "404": {$ref: "#/components/responses/Problem"}
+    delete:
+      tags: [queue]
+      operationId: cancelRequest
+      summary: Cancel. Cancelling an ended ticket answers it unchanged.
+      responses:
+        "200":
+          description: The ended ticket
+          content: {application/json: {schema: {$ref: schemas/operation.schema.json}}}
+        "403": {$ref: "#/components/responses/Problem"}
+        "404": {$ref: "#/components/responses/Problem"}
+  /api/broker/v1/events:
+    get:
+      tags: [status]
+      operationId: streamEvents
+      summary: Server-sent events
+      parameters:
+        - {name: Last-Event-ID, in: header, schema: {type: string, pattern: "^[0-9]+$"}}
+      responses:
+        "200":
+          description: "Each `data:` is one JSON object of schemas/event.schema.json; `event:` is its type, `id:` its id."
+          content: {text/event-stream: {schema: {type: string}}}
+        "401": {$ref: "#/components/responses/Problem"}
+        "429": {$ref: "#/components/responses/Problem"}
+  /api/broker/v1/presence:
+    put:
+      tags: [leases]
+      operationId: putPresence
+      summary: Say whether a person is present in this tenant's app
+      parameters: [{$ref: "#/components/parameters/Client"}]
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: schemas/presence.schema.json}}}
+      responses:
+        "200":
+          description: Noted
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [tenant, present, expires_in_s]
+                properties:
+                  tenant: {type: string}
+                  present: {type: boolean}
+                  expires_in_s: {type: number}
+        "401": {$ref: "#/components/responses/Problem"}
+        "403": {$ref: "#/components/responses/Problem"}
+  /api/broker/v1/tenants:
+    get:
+      tags: [status]
+      operationId: listTenantPolicies
+      summary: Tenants with default priority and ceiling
+      responses:
+        "200":
+          description: Tenants
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [tenants, count]
+                properties:
+                  tenants: {type: array, items: {$ref: "schemas/policy.schema.json#/$defs/tenant_policy"}}
+                  count: {type: integer}
+  /api/broker/v1/tenants/{name}:
+    patch:
+      tags: [owner]
+      operationId: patchTenantPolicy
+      summary: Set a tenant's default priority, ceiling and rules (admin)
+      parameters:
+        - {name: name, in: path, required: true, schema: {type: string}}
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: schemas/tenant-patch.schema.json}}}
+      responses:
+        "200":
+          description: The tenant as stored
+          content: {application/json: {schema: {$ref: "schemas/policy.schema.json#/$defs/tenant_policy"}}}
+        "400": {$ref: "#/components/responses/Problem"}
+        "403": {$ref: "#/components/responses/Problem"}
+  /api/broker/v1/policy:
+    get:
+      tags: [owner]
+      operationId: getPolicy
+      summary: The whole policy document (admin)
+      responses:
+        "200":
+          description: The policy
+          content: {application/json: {schema: {$ref: schemas/policy.schema.json}}}
+        "403": {$ref: "#/components/responses/Problem"}
+    put:
+      tags: [owner]
+      operationId: putPolicy
+      summary: Replace the policy document; all of it is checked first (admin)
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: schemas/policy.schema.json}}}
+      responses:
+        "200":
+          description: The policy as stored
+          content: {application/json: {schema: {$ref: schemas/policy.schema.json}}}
+        "400": {$ref: "#/components/responses/Problem"}
+        "403": {$ref: "#/components/responses/Problem"}
+  /api/broker/v1/keys/{key_id}/policy:
+    parameters:
+      - {name: key_id, in: path, required: true, description: The public id of a key, schema: {type: string}}
+    get:
+      tags: [owner]
+      operationId: getKeyPolicy
+      summary: Which tenants a key may act as (admin)
+      responses:
+        "200":
+          description: The row; the built-in default row when none is stored
+          content: {application/json: {schema: {$ref: "schemas/policy.schema.json#/$defs/key_policy"}}}
+        "403": {$ref: "#/components/responses/Problem"}
+        "404": {$ref: "#/components/responses/Problem"}
+    put:
+      tags: [owner]
+      operationId: putKeyPolicy
+      summary: Set it (admin). Contains no secret.
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: "schemas/policy.schema.json#/$defs/key_policy"}}}
+      responses:
+        "200":
+          description: The row as stored
+          content: {application/json: {schema: {$ref: "schemas/policy.schema.json#/$defs/key_policy"}}}
+        "400": {$ref: "#/components/responses/Problem"}
+        "403": {$ref: "#/components/responses/Problem"}
+        "404": {$ref: "#/components/responses/Problem"}
+  /api/broker/v1/overrides:
+    get:
+      tags: [status]
+      operationId: listOverrides
+      responses:
+        "200":
+          description: Standing overrides
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [overrides, count]
+                properties:
+                  overrides: {type: array, items: {$ref: schemas/override.schema.json}}
+                  count: {type: integer}
+    post:
+      tags: [owner]
+      operationId: createOverride
+      summary: Reserve cards, lift or pause something (admin)
+      parameters: [{$ref: "#/components/parameters/IdempotencyKey"}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: schemas/override.schema.json}
+            examples:
+              lendToOwner: {value: {kind: reserve_devices, devices: [2, 3], tenant: owner, until: 1797980000, preempt: true, client_ref: lend-7f3a}}
+      responses:
+        "201":
+          description: Set
+          headers: {Location: {schema: {type: string}}}
+          content: {application/json: {schema: {$ref: schemas/override.schema.json}}}
+        "400": {$ref: "#/components/responses/Problem"}
+        "403": {$ref: "#/components/responses/Problem"}
+        "409": {$ref: "#/components/responses/Problem"}
+  /api/broker/v1/overrides/{override_id}:
+    delete:
+      tags: [owner]
+      operationId: deleteOverride
+      summary: Clear one. A key clears only what the same key made.
+      parameters:
+        - {name: override_id, in: path, required: true, schema: {$ref: "schemas/common.schema.json#/$defs/override_id"}}
+      responses:
+        "200":
+          description: Cleared
+          content: {application/json: {schema: {$ref: schemas/override.schema.json}}}
+        "403": {$ref: "#/components/responses/Problem"}
+        "404": {$ref: "#/components/responses/Problem"}
+  /api/broker/v1/preemptions:
+    post:
+      tags: [owner]
+      operationId: preemptByHand
+      summary: Start a preemption with the normal notice and grace (admin)
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: schemas/preemption-request.schema.json}}}
+      responses:
+        "202":
+          description: Notice given
+          content: {application/json: {schema: {$ref: schemas/lease.schema.json}}}
+        "403": {$ref: "#/components/responses/Problem"}
+        "404": {$ref: "#/components/responses/Problem"}
+        "409": {$ref: "#/components/responses/Problem"}
+  /api/broker/v1/audit:
+    get:
+      tags: [owner]
+      operationId: getAudit
+      parameters:
+        - {name: limit, in: query, schema: {type: integer, minimum: 1, maximum: 1000, default: 100}}
+      responses:
+        "200":
+          description: Newest first
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [entries, count]
+                properties:
+                  entries: {type: array, items: {$ref: schemas/audit-entry.schema.json}}
+                  count: {type: integer}
+        "403": {$ref: "#/components/responses/Problem"}
+webhooks:
+  brokerEvent:
+    post:
+      summary: Optional push to a callback given on acquire (Standard Webhooks signature)
+      parameters:
+        - {name: webhook-id, in: header, required: true, schema: {type: string}}
+        - {name: webhook-timestamp, in: header, required: true, schema: {type: string, pattern: "^[0-9]+$"}}
+        - {name: webhook-signature, in: header, required: true, description: "Space-separated `v1,<base64 HMAC-SHA256 of id.timestamp.body>`", schema: {type: string}}
+      requestBody:
+        content: {application/json: {schema: {$ref: schemas/event.schema.json}}}
+      responses:
+        "2XX": {description: Received}
+        "410": {description: Stop sending to this callback}
+components:
+  securitySchemes:
+    bearer:
+      type: http
+      scheme: bearer
+      description: "A StudioForge key. Only ever in this header; a credential in a query string is refused."
+  parameters:
+    Client:
+      name: X-SF-Client
+      in: header
+      description: The tenant this call acts as. It can only choose among the tenants the key allows.
+      schema: {type: string, maxLength: 64}
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      description: "A quoted string, kept 24 h per API key and route. Same key and body: same answer."
+      schema: {type: string, maxLength: 255}
+      example: '"7c1f0e5e-2b0b-4c55-9b53-3f6f0a8f9a11"'
+    LeaseId: {name: lease_id, in: path, required: true, schema: {$ref: "schemas/common.schema.json#/$defs/lease_id"}}
+    RequestId: {name: request_id, in: path, required: true, schema: {$ref: "schemas/common.schema.json#/$defs/request_id"}}
+  responses:
+    Problem:
+      description: RFC 9457 problem details; `code` is in errors.json
+      headers: {Retry-After: {schema: {type: integer}}}
+      content:
+        application/problem+json:
+          schema: {$ref: schemas/problem.schema.json}
+    LeaseError:
+      description: "The vt.1 error object, or problem details when Accept lists application/problem+json. The code is the same in both."
+      headers: {Retry-After: {schema: {type: integer}}}
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [error]
+            properties:
+              error:
+                type: object
+                required: [message, code]
+                properties:
+                  message: {type: string}
+                  type: {type: [string, "null"]}
+                  code: {type: [string, "null"]}
+                  param: {type: [string, "null"]}
+                  studioforge: {type: object}
+        application/problem+json:
+          schema: {$ref: schemas/problem.schema.json}

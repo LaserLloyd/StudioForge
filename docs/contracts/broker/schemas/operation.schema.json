@@ -1,0 +1,223 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$comment": "SPDX-License-Identifier: MIT-0",
+  "title": "A waiting request (ticket), shaped like AIP-151",
+  "description": "`done: false` while it waits. `done: true` with `response.lease` once cards are granted, or with `error`. `done` never goes back to false: a grant nobody claimed, and a preempted lease, continue as a NEW request (`successor_request`).",
+  "type": "object",
+  "required": [
+    "name",
+    "done",
+    "metadata"
+  ],
+  "properties": {
+    "name": {
+      "type": "string",
+      "pattern": "^requests/rq_[A-Za-z0-9_-]{1,60}$"
+    },
+    "done": {
+      "type": "boolean"
+    },
+    "metadata": {
+      "type": "object",
+      "required": [
+        "phase",
+        "tenant",
+        "priority",
+        "created_at",
+        "age_s"
+      ],
+      "properties": {
+        "phase": {
+          "type": "string",
+          "enum": [
+            "queued",
+            "preparing",
+            "granted",
+            "cancelled",
+            "expired"
+          ]
+        },
+        "tenant": {
+          "type": "string"
+        },
+        "on_behalf_of": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "priority": {
+          "$ref": "common.schema.json#/$defs/priority"
+        },
+        "priority_class_name": {
+          "$ref": "common.schema.json#/$defs/priority_class_name"
+        },
+        "priority_requested": {
+          "$ref": "common.schema.json#/$defs/priority"
+        },
+        "priority_clamped_by": {
+          "$ref": "common.schema.json#/$defs/clamped_by"
+        },
+        "position": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 1
+        },
+        "ahead_of_you": {
+          "type": "object",
+          "properties": {
+            "1": {
+              "type": "integer"
+            },
+            "2": {
+              "type": "integer"
+            },
+            "3": {
+              "type": "integer"
+            }
+          }
+        },
+        "created_at": {
+          "$ref": "common.schema.json#/$defs/epoch_s",
+          "description": "Original time; kept by a successor."
+        },
+        "age_s": {
+          "$ref": "common.schema.json#/$defs/seconds"
+        },
+        "aged": {
+          "type": "boolean",
+          "description": "Class 3 that has waited long enough to rank among class 2."
+        },
+        "reserved": {
+          "type": "boolean",
+          "description": "Waited 12 h: cards are set aside. Never above class 1."
+        },
+        "estimated_wait_s": {
+          "$ref": "common.schema.json#/$defs/nullable_seconds"
+        },
+        "estimate_quality": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "enum": [
+            "low",
+            "medium",
+            "high",
+            null
+          ]
+        },
+        "blocked_by": {
+          "type": "array",
+          "items": {
+            "$ref": "common.schema.json#/$defs/blocked_by"
+          }
+        },
+        "expires_in_s": {
+          "$ref": "common.schema.json#/$defs/nullable_seconds"
+        },
+        "job_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "predecessor_lease": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "successor_request": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "mine": {
+          "type": "boolean"
+        },
+        "warnings": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "response": {
+      "type": "object",
+      "required": [
+        "lease"
+      ],
+      "properties": {
+        "lease": {
+          "$ref": "lease.schema.json"
+        }
+      }
+    },
+    "error": {
+      "type": "object",
+      "required": [
+        "code",
+        "message"
+      ],
+      "properties": {
+        "code": {
+          "type": "string",
+          "enum": [
+            "request_expired",
+            "request_cancelled",
+            "broker_disabled"
+          ]
+        },
+        "message": {
+          "type": "string"
+        }
+      }
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "done": {
+            "const": true
+          }
+        }
+      },
+      "then": {
+        "oneOf": [
+          {
+            "required": [
+              "response"
+            ]
+          },
+          {
+            "required": [
+              "error"
+            ]
+          }
+        ]
+      },
+      "else": {
+        "not": {
+          "anyOf": [
+            {
+              "required": [
+                "response"
+              ]
+            },
+            {
+              "required": [
+                "error"
+              ]
+            }
+          ]
+        }
+      }
+    }
+  ]
+}

@@ -1,0 +1,22 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$comment": "SPDX-License-Identifier: MIT-0",
+  "title": "PUT /api/broker/v1/presence",
+  "description": "One yes/no per tenant. No page, user or content information.",
+  "type": "object",
+  "required": [
+    "present"
+  ],
+  "properties": {
+    "present": {
+      "type": "boolean"
+    },
+    "ttl_s": {
+      "type": "number",
+      "minimum": 10,
+      "maximum": 300,
+      "default": 90
+    }
+  },
+  "additionalProperties": false
+}

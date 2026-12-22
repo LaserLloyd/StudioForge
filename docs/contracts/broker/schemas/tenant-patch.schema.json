@@ -1,0 +1,43 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$comment": "SPDX-License-Identifier: MIT-0",
+  "title": "PATCH /api/broker/v1/tenants/{name}",
+  "type": "object",
+  "minProperties": 1,
+  "properties": {
+    "default_priority": {
+      "$ref": "common.schema.json#/$defs/priority"
+    },
+    "priority_ceiling": {
+      "$ref": "common.schema.json#/$defs/priority"
+    },
+    "preemption": {
+      "type": "string",
+      "enum": [
+        "notified",
+        "opt_in"
+      ]
+    },
+    "idle_evict_after": {
+      "type": [
+        "number",
+        "null"
+      ],
+      "minimum": 60
+    },
+    "idle_priority": {
+      "anyOf": [
+        {
+          "$ref": "common.schema.json#/$defs/priority"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "presence_rule": {
+      "type": "boolean"
+    }
+  },
+  "additionalProperties": false
+}
