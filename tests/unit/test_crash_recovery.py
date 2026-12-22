@@ -34,7 +34,6 @@ from studioforge.errors import ModelLoadError
 from studioforge.types import ModelRecord, ModelSettings
 from tests.unit.test_load_retry import StubPlanner, StubRegistry
 from tests.unit.test_supervisor import (  # noqa: F401 - the fixtures
-    TEST_PORT_START,
     config,
     fake_binary,
     fake_sup,
@@ -54,6 +53,14 @@ INCIDENT_TAIL = [
     "D:/a/llama.cpp/ggml/src/ggml-backend.cpp:2518: "
     "GGML_ASSERT(sched->context_buffer != NULL) failed",
 ]
+
+
+@pytest.fixture(autouse=True)
+def _own_ports(config: Config) -> None:  # noqa: F811
+    """A port range per test process: the stubs of a second checkout's run answer to
+    the same alias, and a slow child would be taken for healthy on their word."""
+    config.gateway.child_port_start = 20_000 + (os.getpid() % 1000) * 10
+    config.gateway.child_port_end = config.gateway.child_port_start + 9
 
 
 @pytest.fixture(autouse=True)
@@ -234,8 +241,8 @@ async def test_a_model_given_up_on_keeps_its_reason_and_the_next_request_brings_
 
         _record, instance = await manager.ensure_loaded(record.id)
         assert instance.state == "ready"
-        assert instance.port == TEST_PORT_START
-        assert supervisor._ports_in_use == {TEST_PORT_START}
+        assert instance.port == config.gateway.child_port_start
+        assert supervisor._ports_in_use == {instance.port}
         assert "last_load_failure" not in manager.load_support_fields(record)
     finally:
         await supervisor.aclose()

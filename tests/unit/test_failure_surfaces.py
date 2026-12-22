@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import threading
 import time
 from pathlib import Path
@@ -38,6 +39,14 @@ from tests.unit.test_supervisor import (  # noqa: F401 - the fixtures
 )
 
 OUTPUT = r"C:\Users\operator\src\ggml-backend.cpp:2518: GGML_ASSERT(x) failed"  # scrub-ok: fixture
+
+
+@pytest.fixture(autouse=True)
+def _own_ports(config: Any) -> None:  # noqa: F811
+    """A port range per test process: the stubs of a second checkout's run answer to
+    the same alias, and a slow child would be taken for healthy on their word."""
+    config.gateway.child_port_start = 20_000 + (os.getpid() % 1000) * 10
+    config.gateway.child_port_end = config.gateway.child_port_start + 9
 
 
 def failure(model_id: str = "vendor/m", **kwargs: Any) -> LoadFailure:
