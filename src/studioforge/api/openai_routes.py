@@ -17,9 +17,12 @@ Route handlers stay thin: resolution/loading lives in
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
+import re
+import sys
 import time
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable
 from dataclasses import dataclass
 from typing import Any
 
@@ -27,6 +30,7 @@ import httpx
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 
+from studioforge.api.compat_stream import closing
 from studioforge.api.holder import routed_serving
 from studioforge.api.identity import enforce_autoload, note_serving
 from studioforge.api.vision import prepare_messages
@@ -395,7 +399,9 @@ async def chat_completions(request: Request) -> Any:
         serving.id, source=attributed_source("jit:/v1/chat/completions", client), priority=priority
     )
     _apply_ttl_override(state, serving.id, prepared.ttl_override)
-    return await _forward(state, serving, "/v1/chat/completions", payload, client=client)
+    return await while_connected(
+        request, _forward(state, serving, "/v1/chat/completions", payload, client=client)
+    )
 
 
 @dataclass
@@ -408,6 +414,7 @@ class PreparedChat:
     implementation of "what happens before the load".
     """
 
+    request: Request
     state: Any
     record: ModelRecord
     serving: ModelRecord
@@ -468,7 +475,7 @@ async def prepare_chat(request: Request, body: dict[str, Any]) -> PreparedChat:
     # ``source`` and on the in-flight record for this request (D70).
     client = client_of(request)
     _repair_for_template(payload, serving, client)
-    return PreparedChat(state, record, serving, payload, ttl_override, priority, client)
+    return PreparedChat(request, state, record, serving, payload, ttl_override, priority, client)
 
 
 def _repair_for_template(payload: dict[str, Any], serving: ModelRecord, client: str | None) -> None:
@@ -548,8 +555,9 @@ async def chat_json(prepared: PreparedChat, *, route: str) -> dict[str, Any]:
         priority=prepared.priority,
     )
     _apply_ttl_override(state, serving.id, prepared.ttl_override)
-    response = await _forward(
-        state, serving, "/v1/chat/completions", prepared.payload, client=prepared.client
+    response = await while_connected(
+        prepared.request,
+        _forward(state, serving, "/v1/chat/completions", prepared.payload, client=prepared.client),
     )
     data = json.loads(bytes(response.body)) if isinstance(response, JSONResponse) else response
     if not isinstance(data, dict):
@@ -673,10 +681,13 @@ async def _stream_with_jit_load(
         return
 
     started = time.perf_counter()
-    async for chunk in _stream_upstream(
-        state, record, f"{base}/v1/chat/completions", payload, started, client=client
-    ):
-        yield chunk
+    async with closing(
+        _stream_upstream(
+            state, record, f"{base}/v1/chat/completions", payload, started, client=client
+        )
+    ) as upstream:
+        async for chunk in upstream:
+            yield chunk
 
 
 def _released_error(state: Any, model_id: str) -> StudioForgeError | None:
@@ -730,7 +741,9 @@ async def completions(request: Request) -> Any:
         serving.id, source=attributed_source("jit:/v1/completions", client), priority=priority
     )
     _apply_ttl_override(state, serving.id, ttl_override)
-    return await _forward(state, serving, "/v1/completions", payload, client=client)
+    return await while_connected(
+        request, _forward(state, serving, "/v1/completions", payload, client=client)
+    )
 
 
 @router.post("/v1/embeddings")
@@ -766,7 +779,9 @@ async def embeddings(request: Request) -> Any:
     await state.manager.ensure_loaded(
         serving.id, source=attributed_source("jit:/v1/embeddings", client)
     )
-    return await _forward(state, serving, "/v1/embeddings", payload, client=client)
+    return await while_connected(
+        request, _forward(state, serving, "/v1/embeddings", payload, client=client)
+    )
 
 
 @router.post("/v1/rerank")
@@ -787,7 +802,9 @@ async def rerank(request: Request) -> Any:
     await state.manager.ensure_loaded(
         serving.id, source=attributed_source("jit:/v1/rerank", client)
     )
-    return await _forward(state, serving, "/v1/rerank", payload, client=client)
+    return await while_connected(
+        request, _forward(state, serving, "/v1/rerank", payload, client=client)
+    )
 
 
 @router.post("/v1/tokenize")
@@ -807,7 +824,9 @@ async def tokenize(request: Request) -> Any:
     await state.manager.ensure_loaded(
         serving.id, source=attributed_source("jit:/v1/tokenize", client)
     )
-    return await _forward(state, serving, "/tokenize", payload, client=client)
+    return await while_connected(
+        request, _forward(state, serving, "/tokenize", payload, client=client)
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -1153,6 +1172,41 @@ def _validate_response_format(payload: dict[str, Any]) -> None:
 # ---------------------------------------------------------------------------
 
 
+async def while_connected[T](request: Any, work: Awaitable[T]) -> T:
+    """Await ``work``, and cancel it when the client hangs up first.
+
+    Nothing cancels a handler whose client has gone, so a reply that is not
+    streamed used to be generated to its last token for nobody, holding its slot
+    for up to ``server.request_timeout_s``; a client that times out and tries again
+    filled every slot that way. Cancelling closes the connection to the engine,
+    which stops there.
+    """
+    task = asyncio.ensure_future(work)
+    task.add_done_callback(_observe)
+    gone = asyncio.ensure_future(_hang_up(request))
+    try:
+        await asyncio.wait({task, gone}, return_when=asyncio.FIRST_COMPLETED)
+        if task.done():
+            return task.result()
+        task.cancel()
+        await asyncio.wait({task})
+        raise StudioForgeError(
+            "the client closed the connection before the answer was ready", status_code=499
+        )
+    finally:
+        task.cancel()
+        gone.cancel()
+
+
+async def _hang_up(request: Any) -> None:
+    """Return when the client has disconnected; never, for a caller inside this process."""
+    try:
+        while (await request.receive())["type"] != "http.disconnect":
+            pass
+    except Exception:  # noqa: BLE001 - no connection behind this request to watch
+        await asyncio.Event().wait()
+
+
 async def _forward(
     state: Any,
     record: ModelRecord,
@@ -1261,7 +1315,8 @@ def _merge_reasoning(data: Any, model_id: str) -> None:
         if not isinstance(message, dict):
             continue
         content = message.get("content")
-        if content:
+        if content or message.get("tool_calls"):
+            # A tool call is an answer: ``content: null`` beside one says nothing is missing.
             continue
         reasoning = message.get("reasoning_content") or message.get("reasoning")
         if isinstance(reasoning, str) and reasoning.strip():
@@ -1275,6 +1330,82 @@ def _merge_reasoning(data: Any, model_id: str) -> None:
                 model_id=model_id,
                 chars=len(reasoning),
             )
+
+
+_DONE_LINE = re.compile(rb"^data: ?\[DONE\]\s*$", re.MULTILINE)
+_ERROR_LINE = re.compile(rb'^data: ?\{\s*"error"\s*:', re.MULTILINE)
+#: Not found inside generated text: there the quotes are escaped.
+_FINISH_REASON = re.compile(rb'"finish_reason"\s*:\s*"')
+
+
+class _SseTail:
+    """Passes the engine's bytes through, except a last line that is not complete yet.
+
+    What was sent cannot be taken back. An engine that dies in the middle of a line
+    left half a JSON object on the client's side, and the error frame that followed
+    was glued to it: the ``openai`` SDK raised ``JSONDecodeError``, and the translated
+    front doors read neither and called the cut answer complete.
+    """
+
+    def __init__(self) -> None:
+        self.held = b""  # the unfinished line
+        self._between_events = True
+        self.done = False  # the engine sent [DONE]
+        self.finished = False  # ... or a finish_reason
+        self.failed = False  # ... or an error object
+
+    def feed(self, chunk: bytes) -> bytes:
+        whole, newline, self.held = (self.held + chunk).rpartition(b"\n")
+        return self._note(whole + newline)
+
+    def close(self) -> bytes:
+        """The rest at a clean end: a last event without its newline, never half of one."""
+        rest, self.held = self.held.strip(), b""
+        if rest.startswith(b"data:") and rest != b"data: [DONE]":
+            try:
+                json.loads(rest[5:])
+            except ValueError:
+                return b""
+        elif not rest.startswith(b"data:"):
+            return b""
+        return self._note(rest + b"\n\n")
+
+    def own(self, frame: bytes) -> bytes:
+        """A frame of ours, never as another line of an event the engine left open."""
+        return frame if self._between_events else b"\n" + frame
+
+    def _note(self, out: bytes) -> bytes:
+        if out:
+            self._between_events = out.endswith((b"\n\n", b"\n\r\n"))
+            self.done = self.done or _DONE_LINE.search(out) is not None
+            self.finished = self.finished or _FINISH_REASON.search(out) is not None
+            self.failed = self.failed or _ERROR_LINE.search(out) is not None
+        return out
+
+
+async def _open_stream(manager: Any) -> tuple[Any, AsyncIterator[bytes], bytes | None]:
+    """Enter ``manager`` and read as far as the first chunk (``None``: there is none).
+
+    One task for both, because the engine sends its headers only when the request has
+    a slot: on a server with every slot busy that is most of the wait. A cancelled
+    open closes what it opened.
+    """
+    response = await manager.__aenter__()
+    try:
+        if response.status_code >= 400:
+            await response.aread()
+            return response, _nothing(), None
+        stream = response.aiter_raw()
+        return response, stream, await anext(stream, None)
+    except BaseException:
+        with contextlib.suppress(Exception):
+            await manager.__aexit__(None, None, None)
+        raise
+
+
+async def _nothing() -> AsyncIterator[bytes]:
+    return
+    yield b""
 
 
 async def _stream_upstream(
@@ -1293,89 +1424,85 @@ async def _stream_upstream(
     sentinel.
     """
     completion_tokens = 0
-    sent_done = False
-    closing = False
-    #: The pending read of the first upstream chunk while keep-alives run. Held
-    #: at function scope so the finally can cancel it if the client disconnects
-    #: mid-prefill -- an orphaned read task would hold the httpx stream open.
-    first: asyncio.Task[bytes] | None = None
+    terminated = False
+    tail = _SseTail()
     request_id = state.supervisor.mark_request_start(record.id, client=client)
     usage_call = begin_upstream(record.id)
+    manager = state.client.stream(
+        "POST",
+        url,
+        # ``true`` and nothing else: the engine reads ``"stream": 1`` as false.
+        json={**payload, "stream": True},
+        timeout=state.config.server.request_timeout_s,
+    )
+    #: Held at function scope so the finally can end it if the client disconnects
+    #: before the first byte -- orphaned, it would hold the httpx stream open.
+    opening = asyncio.ensure_future(_open_stream(manager))
+    opening.add_done_callback(_observe)
     try:
-        async with state.client.stream(
-            "POST", url, json=payload, timeout=state.config.server.request_timeout_s
-        ) as response:
-            if response.status_code >= 400:
-                note_failure()
-                await response.aread()
-                # The same mapping as the non-streaming path: a stream must not
-                # be the reason a client cannot tell a prompt that is too long
-                # from an engine that fell over.
-                overflow = _context_overflow(response, record, state)
-                if overflow is not None:
-                    yield _sse_error(
-                        overflow.message,
-                        code="context_exceeded",
-                        details=overflow.details,
-                    )
-                    yield b"data: [DONE]\n\n"
-                    sent_done = True
-                    return
+        # Keep the socket warm until the FIRST byte. On a busy server that
+        # first byte is the end of prefill, and prefill grows with
+        # concurrency (eight cold slots re-processing a shared prompt can be
+        # tens of seconds); a silent socket that whole time trips a client's
+        # read timeout, and a retrying client piles more prefill onto an
+        # already-saturated batch -- the self-amplifying failure behind
+        # "trouble with 8 concurrent". A ``:`` comment is valid SSE every
+        # parser ignores. Only until the first chunk: after that the stream
+        # is flowing, so there is no per-chunk timer overhead.
+        interval = state.config.gateway.stream_keepalive_interval_s
+        waited = 0.0
+        while True:
+            # ``wait`` does NOT cancel the read when its time is up; the same
+            # task is still pending and we re-wait on it.
+            done, _ = await asyncio.wait({opening}, timeout=interval)
+            if done:
+                break
+            waited += interval
+            yield f": prefilling {record.id} ({waited:.0f}s)\n\n".encode()
+        response, stream, chunk = opening.result()
+        if response.status_code >= 400:
+            note_failure()
+            # The same mapping as the non-streaming path: a stream must not
+            # be the reason a client cannot tell a prompt that is too long
+            # from an engine that fell over.
+            overflow = _context_overflow(response, record, state)
+            if overflow is not None:
+                yield _sse_error(
+                    overflow.message,
+                    code="context_exceeded",
+                    details=overflow.details,
+                )
+            else:
                 message = _upstream_message(response, record.id, state)
                 yield _sse_error(message, code=_upstream_code(message))
-                yield b"data: [DONE]\n\n"
-                sent_done = True
-                return
-            stream = response.aiter_raw()
-            # Keep the socket warm until the FIRST byte. On a busy server that
-            # first byte is the end of prefill, and prefill grows with
-            # concurrency (eight cold slots re-processing a shared prompt can be
-            # tens of seconds); a silent socket that whole time trips a client's
-            # read timeout, and a retrying client piles more prefill onto an
-            # already-saturated batch -- the self-amplifying failure behind
-            # "trouble with 8 concurrent". A ``:`` comment is valid SSE every
-            # parser ignores. Only until the first chunk: after that the stream
-            # is flowing, so there is no per-chunk timer overhead.
-            interval = state.config.gateway.stream_keepalive_interval_s
-            first = asyncio.ensure_future(stream.__anext__())
-            waited = 0.0
-            while True:
-                done, _ = await asyncio.wait({first}, timeout=interval)
-                if done:
-                    break
-                # ``wait`` did NOT cancel the read; the same task is still
-                # pending and we re-wait on it. Cancelling it here would abort
-                # the httpx read mid-flight and corrupt the stream.
-                waited += interval
-                yield f": prefilling {record.id} ({waited:.0f}s)\n\n".encode()
-            try:
-                first_chunk = first.result()
-            except StopAsyncIteration:
-                first_chunk = None
-            if first_chunk:
-                if b"[DONE]" in first_chunk:
-                    sent_done = True
-                completion_tokens += first_chunk.count(b'"delta"')
-                if usage_call is not None:
-                    usage_call.chunk(first_chunk)
-                yield first_chunk
-            if not sent_done:
-                async for chunk in stream:
-                    if not chunk:
-                        continue
-                    if b"[DONE]" in chunk:
-                        sent_done = True
-                    completion_tokens += chunk.count(b'"delta"')
-                    if usage_call is not None:
-                        usage_call.chunk(chunk)
-                    yield chunk
-    except GeneratorExit:
-        # The client went away. Nothing may be yielded during this unwind --
-        # doing so raises RuntimeError("async generator ignored GeneratorExit")
-        # out of aclose(), which is noise at best and can mask the real reason
-        # the connection ended.
-        closing = True
-        raise
+            yield b"data: [DONE]\n\n"
+            terminated = True
+            return
+        while chunk is not None:
+            completion_tokens += chunk.count(b'"delta"')
+            if usage_call is not None:
+                usage_call.chunk(chunk)
+            out = tail.feed(chunk)
+            if out:
+                yield out
+            chunk = await anext(stream, None)
+        rest = tail.close()
+        if rest:
+            yield rest
+        if tail.failed:
+            note_failure()
+        elif not tail.done and not tail.finished:
+            # An answer that stops with no finish_reason was cut, however tidily the
+            # connection ended; without this it reads as a complete one.
+            note_failure()
+            log.warning("stream ended before its answer was finished", model_id=record.id)
+            yield tail.own(
+                _sse_error(
+                    f"llama-server for '{record.id}' ended the stream before the answer was "
+                    f"finished. {_stderr_hint(state, record.id)}",
+                    code="upstream_error",
+                )
+            )
     except httpx.HTTPError as exc:
         note_failure()
         released = _released_error(state, record.id)
@@ -1383,21 +1510,19 @@ async def _stream_upstream(
             # D91: the lease that owned this instance ended mid-stream -- its own
             # code, so a client can tell "released" from "the engine fell over".
             log.info("stream cut: its instance was released", model_id=record.id)
-            yield _sse_error_frame(released, default_code="instance_released")
+            yield tail.own(_sse_error_frame(released, default_code="instance_released"))
         else:
             log.warning("stream failed", model_id=record.id, error=_exc_text(exc))
             gone = await _interruption(state, record.id)
-            yield _sse_error(
-                f"llama-server for '{record.id}' failed mid-stream: {_exc_text(exc)}. "
-                f"{gone or ''}{_stderr_hint(state, record.id)}",
-                code="upstream_error",
-                details={"retry_after_s": CRASH_RETRY_AFTER_S} if gone else None,
+            yield tail.own(
+                _sse_error(
+                    f"llama-server for '{record.id}' failed mid-stream: {_exc_text(exc)}. "
+                    f"{gone or ''}{_stderr_hint(state, record.id)}",
+                    code="upstream_error",
+                    details={"retry_after_s": CRASH_RETRY_AFTER_S} if gone else None,
+                )
             )
     finally:
-        # Cancel a first-chunk read still pending when the client vanished
-        # mid-prefill, so it does not hold the httpx stream open after us.
-        if first is not None and not first.done():
-            first.cancel()
         # Release the request slot FIRST. When a client disconnects, this
         # generator is closed with GeneratorExit, and yielding during that
         # unwind raises RuntimeError("async generator ignored GeneratorExit") --
@@ -1408,10 +1533,26 @@ async def _stream_upstream(
         elapsed = time.perf_counter() - started
         tps = round(completion_tokens / elapsed, 2) if elapsed > 0 and completion_tokens else None
         state.supervisor.mark_request_end(record.id, tokens_per_second=tps, request_id=request_id)
+        # Then the engine's connection, which is what stops it generating.
+        if not opening.done():
+            opening.cancel()
+        elif not opening.cancelled() and opening.exception() is None:
+            with contextlib.suppress(Exception):
+                await manager.__aexit__(None, None, None)
         # Only terminate the stream if there is still a client to terminate it
-        # for. Yielding during a GeneratorExit unwind raises RuntimeError.
-        if not sent_done and not closing:
-            yield b"data: [DONE]\n\n"
+        # for. Nothing may be yielded once it is gone, whether this generator was
+        # closed or cancelled, and wherever it stood: doing so raises
+        # RuntimeError("async generator ignored GeneratorExit") out of aclose(),
+        # which is noise at best and can mask the real reason the connection ended.
+        gone_away = isinstance(sys.exception(), (GeneratorExit, asyncio.CancelledError))
+        if not terminated and not tail.done and not gone_away:
+            yield tail.own(b"data: [DONE]\n\n")
+
+
+def _observe(task: asyncio.Future[Any]) -> None:
+    """Take a task's exception, so that one nobody waits for is not reported at GC."""
+    if not task.cancelled():
+        task.exception()
 
 
 def _sse_error_frame(exc: StudioForgeError, *, default_code: str) -> bytes:

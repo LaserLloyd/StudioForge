@@ -33,7 +33,6 @@ message, type}``); problem+json negotiation is for the management routes only.
 from __future__ import annotations
 
 import asyncio
-import contextlib
 from typing import Any
 
 import httpx
@@ -54,9 +53,12 @@ from studioforge.api.openai_routes import (
     _resolve_loaded_alias,
     _resolve_or_404,
     _serves_want,
+    _sse_error,
+    _SseTail,
     _stderr_hint,
     _wait_for_scan,
     architecture_modalities,
+    while_connected,
 )
 from studioforge.core.attribution import attributed_source, client_of
 from studioforge.core.usage import begin_upstream, note_failure
@@ -280,50 +282,67 @@ async def _forward_stream(
     """A streamed native answer, bytes untouched (no ``[DONE]`` is added).
 
     The upstream is opened first so a child refusal (a 400 for a bad grammar) is
-    a real status the client can read; the request is counted in flight inside the
-    generator, which is the only place a disconnect is guaranteed to reach.
+    a real status the client can read. The generator below does the opening too, so
+    that the request is counted in flight from the start (the engine answers only
+    when it has a slot free) and a disconnect at any point ends both.
     """
-    manager = state.client.stream(
-        "POST", url, json=payload, timeout=state.config.server.request_timeout_s
-    )
+
+    async def relay() -> Any:
+        tail = _SseTail()
+        request_id = state.supervisor.mark_request_start(serving.id, client=client)
+        try:
+            async with state.client.stream(
+                "POST", url, json=payload, timeout=state.config.server.request_timeout_s
+            ) as upstream:
+                yield upstream  # taken below, before the answer begins
+                usage_call = begin_upstream(serving.id)
+                try:
+                    async for chunk in upstream.aiter_raw():
+                        if usage_call is not None:
+                            usage_call.chunk(chunk)
+                        out = tail.feed(chunk)
+                        if out:
+                            yield out
+                    if tail.held:
+                        yield tail.held
+                    if tail.failed:
+                        note_failure()
+                except httpx.HTTPError as exc:
+                    note_failure()
+                    log.warning("native stream failed", model_id=serving.id, error=_exc_text(exc))
+                    # The frame the engine itself sends when an answer fails half-way:
+                    # to a client, a body that merely ends is an answer that is finished.
+                    failure = await _upstream_failure(state, serving, exc)
+                    yield tail.own(
+                        _sse_error(
+                            failure.message,
+                            code=failure.code or "upstream_error",
+                            details=failure.details,
+                        )
+                    )
+        finally:
+            state.supervisor.mark_request_end(serving.id, request_id=request_id)
+
+    body = relay()
     try:
-        upstream = await manager.__aenter__()
+        upstream = await anext(body)
     except httpx.HTTPError as exc:
         raise await _upstream_failure(state, serving, exc) from exc
     content_type = upstream.headers.get("content-type") or "text/event-stream"
     if upstream.status_code >= 400:
         try:
-            body = await upstream.aread()
+            content = await upstream.aread()
+        except httpx.HTTPError as exc:
+            raise await _upstream_failure(state, serving, exc) from exc
         finally:
-            with contextlib.suppress(Exception):
-                await manager.__aexit__(None, None, None)
+            await body.aclose()
         return Response(
-            content=body,
+            content=content,
             status_code=upstream.status_code,
             headers={"content-type": content_type},
         )
-
-    async def relay() -> Any:
-        request_id = state.supervisor.mark_request_start(serving.id, client=client)
-        usage_call = begin_upstream(serving.id)
-        try:
-            async for chunk in upstream.aiter_raw():
-                if chunk:
-                    if usage_call is not None:
-                        usage_call.chunk(chunk)
-                    yield chunk
-        except httpx.HTTPError as exc:
-            note_failure()
-            # Nothing can be added to a stream that has started; the truncated
-            # body is the signal, the log has the reason.
-            log.warning("native stream failed", model_id=serving.id, error=_exc_text(exc))
-        finally:
-            state.supervisor.mark_request_end(serving.id, request_id=request_id)
-            with contextlib.suppress(Exception):
-                await manager.__aexit__(None, None, None)
-
     return StreamingResponse(
-        relay(),
+        body,
         status_code=upstream.status_code,
         media_type=content_type,
         headers=SSE_HEADERS,
@@ -341,7 +360,9 @@ async def _native_post(request: Request, path: str, *, want: str | None, apply_p
         payload["model"] = record.id
     if apply_preset and record.preset is not None:
         record.preset.apply_to_payload(payload, chat=False)
-    return await _forward_post(state, serving, path, payload, client=client)
+    return await while_connected(
+        request, _forward_post(state, serving, path, payload, client=client)
+    )
 
 
 @router.post("/tokenize")
