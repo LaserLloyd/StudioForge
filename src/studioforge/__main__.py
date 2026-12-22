@@ -15,10 +15,12 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import logging
 import os
 import signal
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -106,11 +108,44 @@ def serve(
     _preflight_ports(config)
     _apply_login_reset(config)
     _enforce_security_start(config)
-    exit_code = asyncio.run(_serve(config, open_gui=open_gui))
+    exit_code = asyncio.run(_serve_and_leave(config, open_gui=open_gui))
     if exit_code:
         # A restart the server left to whoever launched it (D28): the tray
         # reads EXIT_RESTART_REQUESTED and respawns without counting a crash.
         raise typer.Exit(exit_code)
+
+
+#: Seconds a finished server waits for its worker threads before it ends without them.
+THREAD_GRACE_S = 5.0
+
+
+async def _serve_and_leave(config: Config, *, open_gui: bool) -> int:
+    """Run the server; once it is down, end the process whatever its threads are doing.
+
+    Everything is closed by then, but ``asyncio.run`` and the interpreter both join
+    every pool thread: one that hashes a finished download, or that hangs in a dead
+    driver or drive, kept the process there for minutes or for good, with its ports
+    closed. The tray waits for that exit before it starts the server again.
+    """
+    exit_code = 1
+    try:
+        exit_code = await _serve(config, open_gui=open_gui)
+        return exit_code
+    finally:
+        threading.Thread(
+            target=_leave_after, args=(exit_code, asyncio.get_running_loop()), daemon=True
+        ).start()
+
+
+def _leave_after(exit_code: int, loop: asyncio.AbstractEventLoop) -> None:
+    deadline = time.monotonic() + THREAD_GRACE_S
+    while time.monotonic() < deadline:
+        if loop.is_closed():
+            return  # asyncio.run has joined the threads: the ordinary way out
+        time.sleep(0.05)
+    log.warning("leaving with a worker thread still busy", exit_code=exit_code)
+    logging.shutdown()
+    os._exit(exit_code)
 
 
 def _apply_login_reset(config: Config) -> None:
@@ -313,6 +348,8 @@ def _preflight_ports(config: Config) -> None:
                 waited_s=timeout_s,
             )
     if not conflicts:
+        if parent is not None:
+            _wait_for_data_dir(config, respawn_wait_s())
         return
     message = describe_conflicts(conflicts)
     log.error("startup port conflict", ports=[c.port for c in conflicts])
@@ -320,6 +357,29 @@ def _preflight_ports(config: Config) -> None:
     # The tray reads this code back: a port conflict is not a crash, and a
     # respawn cannot fix it (D28).
     raise typer.Exit(EXIT_PORT_CONFLICT)
+
+
+def _wait_for_data_dir(config: Config, timeout_s: float) -> None:
+    """Wait until the process being replaced has let go of the data directory.
+
+    It closes its ports first and only then drains, unloads its models and releases
+    the instance lock. A replacement that started in between found the ports free and
+    the lock held, and ran as a *secondary* for as long as it lived: no idle unload,
+    no downloads, no pinned models (D24). Running out of time changes nothing: the
+    app then takes that same decision, and logs it.
+    """
+    from studioforge.core.instance_lock import InstanceLock
+
+    lock = InstanceLock(config.data_dir)
+    try:
+        if not lock.acquire(blocking=True, timeout_s=timeout_s):
+            log.error(
+                "the process being replaced still owns the data directory", waited_s=timeout_s
+            )
+    except OSError:
+        pass  # no working locks here; create_app says so
+    finally:
+        lock.release()
 
 
 #: Seconds uvicorn waits for open connections at shutdown when no inference

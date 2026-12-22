@@ -137,15 +137,23 @@ def start_server(config: Config, *, wait_s: float = 90.0) -> ServerStatus:
     )
 
 
-def stop_server(config: Config, *, wait_s: float = 30.0, client: Any = None) -> bool:
+#: What a stop needs beyond the drain: unloading the models, the last writes.
+STOP_MARGIN_S = 30.0
+
+
+def stop_server(config: Config, *, wait_s: float | None = None, client: Any = None) -> bool:
     """End the server. ``True`` if one was running and is now gone.
 
     Asks politely first (``POST /api/server/stop``: the server drains and shuts
     both listeners down), then ends the process found through the instance lock
-    if it is still there after ``wait_s``.
+    if it is still there after ``wait_s`` (default: the server's own drain and a
+    margin; ending it sooner cuts the answer it is waiting for, loses its last
+    writes and leaves its watchdog running).
     """
     import psutil
 
+    if wait_s is None:
+        wait_s = config.server.drain_timeout_s + STOP_MARGIN_S
     current = server_status(config)
     if not current.running and current.pid is None:
         return False
@@ -161,6 +169,11 @@ def stop_server(config: Config, *, wait_s: float = 30.0, client: Any = None) -> 
             with contextlib.suppress(psutil.Error):
                 process.terminate()
                 process.wait(timeout=10)
+            if process.is_running():
+                raise CliError(
+                    f"The server (pid {pid}) did not stop and could not be ended.",
+                    "End it from the account that started it.",
+                ) from None
         except psutil.NoSuchProcess:
             pass
         return True
