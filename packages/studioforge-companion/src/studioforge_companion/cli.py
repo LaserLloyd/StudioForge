@@ -661,9 +661,12 @@ def models_list(
     kind: str | None = typer.Option(
         None, "--kind", help=f"Filter by kind: {', '.join(_MODEL_KINDS)}."
     ),
+    tag: list[str] | None = typer.Option(
+        None, "--tag", help="Only models with this tag (see 'models tag'); repeat for several."
+    ),
     json_out: bool = JSON_OPTION,
 ) -> None:
-    """List registry models with capability badges."""
+    """List registry models with capability badges and your own tags."""
     if kind is not None and kind.lower() not in _MODEL_KINDS:
         # An unknown kind silently returned zero rows and exit 0, so a typo was
         # indistinguishable from "the registry has none of those".
@@ -682,12 +685,19 @@ def models_list(
         records = [r for r in records if (r.get("capabilities") or {}).get("vision")]
     if kind:
         records = [r for r in records if str(r.get("kind")) == kind]
+    wanted = {" ".join(t.split()).lower() for value in tag or [] for t in value.split(",")} - {""}
+    if wanted:
+        # Filtered here like the other options, so it also works on the full payload.
+        records = [r for r in records if wanted <= set(r.get("tags") or [])]
 
     if want_json(json_out):
         emit({"models": records, "count": len(records)})
         return
 
-    table = _table("Model", "Kind", "Quant", "Size", "Caps", "Loaded", "Port", "TTL left")
+    # The Tags column only when there is something in it: the table is wide already.
+    tagged = any(r.get("tags") for r in records)
+    columns = ["Model", "Kind", "Quant", "Size", "Caps", "Loaded", "Port", "TTL left"]
+    table = _table(*columns, *(["Tags"] if tagged else []))
     for record in sorted(records, key=lambda r: str(r.get("id"))):
         table.add_row(
             str(record.get("id")),
@@ -700,6 +710,7 @@ def models_list(
             fmt_duration(record.get("ttl_remaining_s"))
             if record.get("ttl_remaining_s") is not None
             else "-",
+            *([", ".join(record.get("tags") or []) or "-"] if tagged else []),
         )
     STATE.console.print(table)
     STATE.console.print(f"{len(records)} model(s)")
@@ -751,6 +762,10 @@ def models_info(model: str, json_out: bool = JSON_OPTION) -> None:
             value = fmt_bytes(value)
         facts.add_row(key, str(value) if value is not None else "-")
     facts.add_row("capabilities", _badges(record))
+    if record.get("tags"):
+        facts.add_row("tags", ", ".join(record["tags"]))
+    if record.get("note"):
+        facts.add_row("note", str(record["note"]))
     console.print(facts)
 
     # Requested vs actual, side by side: llama-server silently clamps some
@@ -1344,6 +1359,9 @@ def models_test(
 def models_delete(
     model: str,
     files: bool = typer.Option(False, "--files", help="Also delete the GGUF files from disk."),
+    force: bool = typer.Option(
+        False, "--force", help="Delete the files even though another model drafts with this one."
+    ),
     yes: bool = typer.Option(False, "--yes", help="Skip the confirmation prompt."),
     json_out: bool = JSON_OPTION,
 ) -> None:
@@ -1352,7 +1370,8 @@ def models_delete(
     _confirm(f"{what}?", yes=yes)
 
     async def work(client: StudioForgeClient) -> Any:
-        return await client.delete_model(model, delete_files=files, confirm=True)
+        extra = {"force": True} if force else {}
+        return await client.delete_model(model, delete_files=files, confirm=True, **extra)
 
     result = with_client(work)
     # A server answers 500 delete_incomplete when a path could not be removed
@@ -1368,6 +1387,8 @@ def models_delete(
     STATE.console.print(f"deleted {result.get('model_id')}")
     for path in removed:
         STATE.console.print(f"  removed {path}")
+    for copy in result.get("virtual_models_removed") or []:
+        STATE.console.print(f"  removed virtual model {copy}")
     for entry in failed:
         STATE.err.print(f"  NOT removed {entry.get('path')}: {entry.get('reason')}")
     if failed:
@@ -1401,8 +1422,224 @@ def models_scan(
         console.print(f"  + {item}")
     for item in result.get("removed") or []:
         console.print(f"  - {item}")
+    for item in result.get("stale") or []:
+        console.print(f"  ? {item}: kept, but it could not be reached or read this time")
     for error in result.get("errors") or []:
         console.print(f"  ! {error.get('path')}: {error.get('error')}")
+
+
+#: What each verdict of a verification means, in one sentence.
+_VERDICTS: dict[str, str] = {
+    "verified": "verified: every file matches the sha256 recorded when it was downloaded",
+    "partly_verified": "partly verified: some files have no recorded sha256 and only passed the "
+    "structural check",
+    "no_recorded_hash": "no recorded hash: nothing to compare with. The GGUF structure is "
+    "complete, but that does not prove the contents",
+    "damaged": "DAMAGED: download it again (sfctl download --force)",
+    "unavailable": "unavailable: a file is missing or cannot be read",
+}
+_VERIFY_POLL_S = 1.0
+
+
+def _print_verify(payload: dict[str, Any]) -> None:
+    table = _table("File", "Result", "Size", "Detail", title=str(payload.get("model_id")))
+    for entry in payload.get("files") or []:
+        table.add_row(
+            str(entry.get("file")),
+            str(entry.get("status")).replace("_", " "),
+            fmt_bytes(entry.get("size_bytes")) if entry.get("size_bytes") else "-",
+            str(entry.get("detail") or "-"),
+        )
+    STATE.console.print(table)
+    verdict = payload.get("verdict")
+    if verdict:
+        STATE.console.print(_VERDICTS.get(str(verdict), str(verdict)))
+    if payload.get("error"):
+        STATE.err.print(f"error: {payload['error']}")
+
+
+async def _wait_verify(client: StudioForgeClient, job: dict[str, Any], *, quiet: bool) -> Any:
+    """Poll a verify job until it ends, with a progress bar unless ``quiet``."""
+    with Progress(
+        TextColumn("[progress.description]{task.description}"),
+        BarColumn(),
+        DownloadColumn(),
+        TransferSpeedColumn(),
+        TimeRemainingColumn(),
+        console=STATE.err,
+        disable=quiet,
+    ) as progress:
+        task = progress.add_task("verify", total=None)
+        while True:
+            state = job.get("progress") or {}
+            progress.update(
+                task,
+                description=str(state.get("file") or job.get("state")),
+                total=state.get("bytes_total") or None,
+                completed=state.get("bytes_done") or 0,
+            )
+            if job.get("state") not in ("queued", "running"):
+                return job
+            await asyncio.sleep(_VERIFY_POLL_S)
+            job = await client.verify_job(str(job["job_id"]))
+
+
+@models_app.command("verify")
+def models_verify(
+    model: str,
+    wait: bool = typer.Option(
+        True, "--wait/--no-wait", help="Wait for the result, or only start the job."
+    ),
+    last: bool = typer.Option(False, "--last", help="Show the last result; start nothing."),
+    cancel: bool = typer.Option(False, "--cancel", help="Stop the verification running now."),
+    json_out: bool = JSON_OPTION,
+) -> None:
+    """Re-read a model's files on the server and compare them with their recorded sha256.
+
+    A file with no recorded hash only gets a structural GGUF check, and the
+    result says so. Interrupting this command leaves the job running on the
+    server. Exits 1 when a file is damaged, missing or unreadable, or the job
+    did not finish.
+    """
+    if last and cancel:
+        raise typer.BadParameter("--last and --cancel cannot be combined")
+    use_json = want_json(json_out)
+
+    async def work(client: StudioForgeClient) -> Any:
+        if last or cancel:
+            status = await client.verify_status(model)
+            if last:
+                return status
+            job = status.get("job")
+            return await client.cancel_verify(str(job["job_id"])) if job else {**status, "job": {}}
+        job = await client.start_verify(model)
+        return await _wait_verify(client, job, quiet=use_json) if wait else job
+
+    result = with_client(work)
+    ended_badly = result.get("verdict") in ("damaged", "unavailable")
+    if not (last or cancel) and wait:
+        ended_badly = ended_badly or result.get("state") != "completed"
+    if use_json:
+        emit(result)
+    elif cancel:
+        STATE.console.print(
+            f"{result.get('model_id')}: "
+            + ("nothing is being verified" if result.get("job") == {} else "cancel requested")
+        )
+        return
+    elif last and result.get("checked_at") is None and not result.get("verdict"):
+        STATE.console.print(f"{result.get('model_id')}: never verified as a whole")
+        _print_verify(result)
+    elif not last and not wait:
+        STATE.console.print(f"job {result.get('job_id')}: {result.get('state')}")
+        STATE.console.print(f"result with: sfctl models verify --last {model}")
+    else:
+        _print_verify(result)
+        if last and result.get("changed_since"):
+            STATE.console.print("a file has changed since this check; run it again")
+        if not last and result.get("state") != "completed":
+            STATE.err.print(f"verification {result.get('state')}")
+    if ended_badly:
+        raise typer.Exit(1)
+
+
+@models_app.command("tag")
+def models_tag(
+    model: str,
+    tags: list[str] = typer.Argument(None, help="Tags to add. None: show the current ones."),
+    remove: list[str] | None = typer.Option(None, "--remove", help="Tag to remove; repeatable."),
+    clear: bool = typer.Option(False, "--clear", help="Remove every tag first."),
+    json_out: bool = JSON_OPTION,
+) -> None:
+    """Show or change a model's own tags, e.g. 'sfctl models tag MODEL coding vietnamese'.
+
+    Tags are yours, stored on the server beside the saved settings: they are
+    never a launch setting and nothing reloads. Filter with 'models list --tag'.
+    """
+
+    async def work(client: StudioForgeClient) -> Any:
+        if not (tags or remove or clear):
+            return await client.notes(model)
+        changes: dict[str, Any] = {"add_tags": list(tags or []), "remove_tags": list(remove or [])}
+        if clear:
+            changes["tags"] = []
+        return await client.patch_notes(model, changes)
+
+    result = with_client(work)
+    if want_json(json_out):
+        emit(result)
+        return
+    STATE.console.print(
+        f"{result.get('model_id')}: {', '.join(result.get('tags') or []) or 'no tags'}"
+    )
+
+
+@models_app.command("note")
+def models_note(
+    model: str,
+    text: str | None = typer.Argument(None, help="The new note. Omit to show the current one."),
+    clear: bool = typer.Option(False, "--clear", help="Remove the note."),
+    json_out: bool = JSON_OPTION,
+) -> None:
+    """Show or replace the free-text note kept with a model."""
+    if clear and text:
+        raise typer.BadParameter("give either a note or --clear")
+
+    async def work(client: StudioForgeClient) -> Any:
+        if text is None and not clear:
+            return await client.notes(model)
+        return await client.patch_notes(model, {"note": "" if clear else text})
+
+    result = with_client(work)
+    if want_json(json_out):
+        emit(result)
+        return
+    STATE.console.print(f"{result.get('model_id')}: {result.get('note') or 'no note'}")
+
+
+@models_app.command("disk")
+def models_disk(
+    top: int = typer.Option(0, "--top", min=0, help="Only the N largest models (0: all)."),
+    json_out: bool = JSON_OPTION,
+) -> None:
+    """Disk use per model (largest first), per library folder, and the space left."""
+
+    async def work(client: StudioForgeClient) -> Any:
+        return await client.library_disk()
+
+    payload = with_client(work)
+    models = payload.get("models") or []
+    shown = models[:top] if top else models
+    if want_json(json_out):
+        emit({**payload, "models": shown})
+        return
+    table = _table("Model", "Files", "Size", "Freed by delete")
+    for row in shown:
+        table.add_row(
+            str(row.get("model_id")) + ("" if row.get("available") else " (unavailable)"),
+            str(row.get("files")),
+            fmt_bytes(row.get("total_bytes")),
+            fmt_bytes(row.get("freed_by_delete_bytes")),
+        )
+    STATE.console.print(table)
+    if len(shown) < len(models):
+        STATE.console.print(f"{len(models) - len(shown)} more not shown")
+    folders = _table(
+        "Folder", "Models", "Adapters", "Leftovers", "Other", "Total", "Drive free", title="library"
+    )
+    for row in payload.get("folders") or []:
+        folders.add_row(
+            str(row.get("path")),
+            fmt_bytes(row.get("models_bytes")),
+            fmt_bytes(row.get("adapters_bytes")),
+            fmt_bytes(row.get("leftovers_bytes")),
+            fmt_bytes(row.get("other_bytes")),
+            fmt_bytes(row.get("total_bytes")),
+            (fmt_bytes(row.get("drive_free_bytes")) + (" LOW" if row.get("low") else ""))
+            if row.get("available")
+            else "not available",
+        )
+    STATE.console.print(folders)
 
 
 def _coerce_like(current: Any, raw: str) -> Any:

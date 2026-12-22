@@ -30,6 +30,7 @@ from studioforge.api import (
     health_routes,
     lmstudio_routes,
     mgmt_routes,
+    model_files_routes,
     native_routes,
     openai_routes,
     responses_routes,
@@ -444,7 +445,14 @@ def _file_in_use_check(supervisor: Any, registry: Any) -> Any:
                 continue
             if record is None:
                 continue
-            for candidate in [*getattr(record, "shards", []), record.mmproj_path]:
+            files = [*getattr(record, "shards", []), record.mmproj_path]
+            # A speculative-decoding child holds its draft model's files open too.
+            settings = getattr(record, "settings", None)
+            files.append(getattr(settings, "mtp_draft_file", None))
+            draft = getattr(settings, "draft_model_id", None)
+            draft_record = registry.resolve(draft) if draft else None
+            files.extend(getattr(draft_record, "shards", None) or [])
+            for candidate in files:
                 if candidate is None:
                     continue
                 try:
@@ -1019,6 +1027,10 @@ def create_app(
                 boot_task.cancel()
                 with contextlib.suppress(BaseException):
                     await boot_task
+            # Stops the hashing thread (D100); it may be hours into a 200 GB model.
+            if getattr(app.state, "verify_jobs", None) is not None:
+                with contextlib.suppress(Exception):
+                    await asyncio.to_thread(app.state.verify_jobs.close)
             with contextlib.suppress(Exception):
                 await app.state.downloader.stop()
             tenants = getattr(app.state, "tenants", None)
@@ -1135,6 +1147,7 @@ def create_app(
     app.include_router(anthropic_routes.router, tags=["anthropic"])
     app.include_router(responses_routes.router, tags=["openai"])
     app.include_router(mgmt_routes.router, prefix="/api", tags=["management"])
+    app.include_router(model_files_routes.router, prefix="/api", tags=["management"])
     app.include_router(admin_routes.router, prefix="/api", tags=["admin"])
     app.include_router(health_routes.router, prefix="/api", tags=["health"])
     app.include_router(security_routes.router, prefix="/api", tags=["security"])

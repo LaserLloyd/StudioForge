@@ -459,10 +459,34 @@ class StudioForgeClient:
     async def pin(self, model: str, pinned: bool) -> Any:
         return await self.post(f"models/{_path_segment(model)}/pin", {"pinned": pinned})
 
-    async def delete_model(self, model: str, *, delete_files: bool, confirm: bool) -> Any:
+    async def delete_model(
+        self, model: str, *, delete_files: bool, confirm: bool, force: bool = False
+    ) -> Any:
+        extra = {"force": True} if force else {}
         return await self.delete(
-            f"models/{_path_segment(model)}", delete_files=delete_files, confirm=confirm
+            f"models/{_path_segment(model)}", delete_files=delete_files, confirm=confirm, **extra
         )
+
+    async def start_verify(self, model: str) -> Any:
+        return await self.post(f"models/{_path_segment(model)}/verify")
+
+    async def verify_status(self, model: str) -> Any:
+        return await self.get(f"models/{_path_segment(model)}/verify")
+
+    async def verify_job(self, job_id: str) -> Any:
+        return await self.get(f"verify/jobs/{_path_segment(job_id)}")
+
+    async def cancel_verify(self, job_id: str) -> Any:
+        return await self.delete(f"verify/jobs/{_path_segment(job_id)}")
+
+    async def notes(self, model: str) -> Any:
+        return await self.get(f"models/{_path_segment(model)}/notes")
+
+    async def patch_notes(self, model: str, changes: dict[str, Any]) -> Any:
+        return await self.patch(f"models/{_path_segment(model)}/notes", changes)
+
+    async def library_disk(self) -> Any:
+        return await self.get("library/disk")
 
     async def settings(self, model: str) -> Any:
         return await self.get(f"models/{_path_segment(model)}/settings")

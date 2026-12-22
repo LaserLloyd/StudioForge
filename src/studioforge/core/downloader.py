@@ -69,6 +69,7 @@ from typing import Any, Final, Literal, cast
 import httpx
 
 from studioforge.config import Config
+from studioforge.core.diskspace import dir_available
 from studioforge.core.gguf import looks_like_mmproj as _looks_like_mmproj
 from studioforge.core.hf_search import (
     DEFAULT_HF_ENDPOINT,
@@ -81,6 +82,7 @@ from studioforge.core.hf_search import (
     safe_filename,
     validate_revision,
 )
+from studioforge.core.model_files import path_key, recorded_hashes, remember_hashes
 from studioforge.core.planner import Planner, kv_alloc_bytes
 from studioforge.core.registry import PART_SUFFIX, model_id_for
 from studioforge.db import Database
@@ -770,6 +772,9 @@ class Downloader:
         # Before loading state, so pruned history is never hydrated at all.
         # Failure is non-fatal: pruning is hygiene, not a startup dependency.
         try:
+            # The published checksums go first: a verify asks for them long after
+            # the download itself is history (D100).
+            remember_hashes(self.db)
             self.db.prune_downloads(older_than_s=TERMINAL_ROW_RETENTION_S)
         except Exception as exc:
             log.warning("downloader.prune_failed", error=str(exc))
@@ -1085,7 +1090,7 @@ class Downloader:
                 root_resolved = Path(root).resolve()
             except OSError:  # pragma: no cover
                 continue
-            if not root_resolved.is_dir():
+            if not dir_available(root_resolved):
                 continue
             for folder, dirnames, filenames in os.walk(root_resolved, followlinks=False):
                 dirnames[:] = [d for d in dirnames if not d.startswith(".")]
@@ -1212,11 +1217,14 @@ class Downloader:
         refusal = item.subfolder_refusal
         if refusal is not None:
             raise BadRequestError(refusal, param="filename")
+        self._refuse_unreachable_library()
         group_id = item.group_id
         dests = [self.dest_for(item.repo_id, info.filename) for info in files]
         await self._refuse_dest_collisions(item, files, dests, force=force)
         self._refuse_foreign_group(item, group_id)
 
+        if force:
+            self._clear_for_force(group_id, files, dests)
         ids: list[str] = []
         base_time = time.time()
         for index, (info, dest) in enumerate(zip(files, dests, strict=True)):
@@ -1233,24 +1241,6 @@ class Downloader:
                 # throw that proof away. Keep the row as it is.
                 ids.append(file_id)
                 continue
-
-            if force and dest.is_file():
-                # The docstring above is explicit that overwriting a file while
-                # llama-server has it mmapped is worse than refusing -- but the
-                # force path did it unconditionally. On POSIX the running model
-                # keeps serving from an unlinked inode and its next load fails;
-                # on Windows the unlink raises mid-loop, leaving files already
-                # queued in the DB while `self._groups[group_id]` is never
-                # assigned, so the next start() resurrects downloads nobody
-                # asked for. Fail before touching anything.
-                if self._is_in_use is not None and self._is_in_use(dest):
-                    raise BadRequestError(
-                        f"{dest.name} belongs to a model that is loaded right now. "
-                        "Unload it first, then download with force again.",
-                        code="model_loaded",
-                    )
-                log.warning("downloader.force_overwrite", download_id=file_id)
-                dest.unlink()
 
             state = _FileState(
                 id=file_id,
@@ -1271,6 +1261,11 @@ class Downloader:
             # a wrong-size file at the destination is simply not adopted here
             # and is dealt with when the transfer actually starts.
             await self._adopt_complete(state, quarantine=False)
+            if state.status == "queued":
+                # What an earlier attempt already fetched: a Range request picks
+                # it up, so it is neither missing progress nor space still needed.
+                have = _stat_size(_part_path(dest))
+                state.downloaded_bytes = have if have <= state.total_bytes else 0
             self._files[file_id] = state
             self.db.upsert_download(state.row())
             ids.append(file_id)
@@ -1291,6 +1286,67 @@ class Downloader:
             total_bytes=item.total_bytes,
         )
         return group_id
+
+    def _refuse_unreachable_library(self) -> None:
+        """409 ``library_unavailable`` when the models folder's device does not answer (D100).
+
+        A folder that simply does not exist yet is fine: the first download
+        creates it.
+        """
+        root = self.models_dir()
+        try:
+            root.stat()
+        except FileNotFoundError:
+            return
+        except OSError as exc:
+            raise BadRequestError(
+                f"the model folder {root} is not available right now ({_describe(exc)}); "
+                "nothing was queued. Reconnect the drive and try again",
+                param="models.dir",
+                code="library_unavailable",
+                status_code=409,
+                details={"root": str(root)},
+            ) from exc
+
+    def _clear_for_force(
+        self, group_id: str, files: Sequence[GgufFileInfo], dests: Sequence[Path]
+    ) -> None:
+        """Delete the files ``force`` replaces, before any row is written.
+
+        400 ``model_loaded`` when a running model has one of them open: on POSIX
+        it would keep serving from an unlinked inode and its next load fail; on
+        Windows the unlink raises. Every file is checked before the first is
+        touched -- this used to be asked file by file, so a loaded projector was
+        found out after the weights had been deleted, with the rows queued so
+        far left in the database without a group (D100).
+        """
+        targets: list[Path] = []
+        for info, dest in zip(files, dests, strict=True):
+            existing = self._files.get(f"{group_id}:{info.filename}")
+            if existing is not None and existing.status in ("running", "queued"):
+                continue
+            if dest.is_file():
+                targets.append(dest)
+        for dest in targets:
+            if self._is_in_use is not None and self._is_in_use(dest):
+                raise BadRequestError(
+                    f"{dest.name} belongs to a model that is loaded right now. "
+                    "Unload it first, then download with force again.",
+                    code="model_loaded",
+                )
+        for dest in targets:
+            log.warning("downloader.force_overwrite", group_id=group_id, path=str(dest))
+            try:
+                dest.unlink()
+            except OSError as exc:
+                raise BadRequestError(
+                    f"{dest.name} cannot be replaced ({type(exc).__name__}: "
+                    f"{exc.strerror or exc}); another program has it open. Nothing was queued.",
+                    code="dest_collision",
+                    status_code=409,
+                    param="filename",
+                    details={"dest": str(dest)},
+                ) from exc
 
     def _refuse_foreign_group(self, item: LogicalDownload, group_id: str) -> None:
         """409 ``download_group_conflict`` when ``group_id`` already holds another download's rows.
@@ -1653,7 +1709,13 @@ class Downloader:
                 state.attempt = 0
                 state.next_retry_at = None
                 state.part_bytes = 0
+                have = _stat_size(_part_path(state.dest))
+                state.downloaded_bytes = have if have <= state.total_bytes else 0
                 self._set_status(state, "queued")
+        # The usual reason to be here is a disk that was full: asking again costs
+        # nothing, and running into it again costs the hour it took last time.
+        if group_id not in self._tasks:
+            self._refuse_if_disk_cannot_hold(ids)
         self._launch(group_id)
 
     async def pause(self, group_id: str) -> None:
@@ -1694,10 +1756,23 @@ class Downloader:
                 # Best effort: on Windows the .part may still be open by a
                 # sibling group sharing this destination, and a failed unlink
                 # must not abort the finalize loop for the rest of the group.
-                with contextlib.suppress(OSError):
-                    _part_path(state.dest).unlink(missing_ok=True)
+                # And not at all while another group still wants it (one
+                # projector shared by two quants): on POSIX the unlink succeeds
+                # under the writer, whose finished file then has no name.
+                if not self._wanted_elsewhere(state):
+                    with contextlib.suppress(OSError):
+                        _part_path(state.dest).unlink(missing_ok=True)
                 state.downloaded_bytes = 0
             self._set_status(state, target)
+
+    def _wanted_elsewhere(self, state: _FileState) -> bool:
+        """Whether a live download of another group writes the same destination."""
+        return any(
+            other.dest == state.dest
+            and other.group_id != state.group_id
+            and other.status in _PENDING
+            for other in self._files.values()
+        )
 
     # ------------------------------------------------------------------
     # Transfer
@@ -2220,8 +2295,18 @@ class Downloader:
             )
 
     def _describe_os_error(self, state: _FileState, exc: OSError) -> str:
-        """``ENOSPC`` names the drive and how far short it is; the rest is generic."""
+        """Plain words for a full disk and for a library folder that is away; else generic."""
         if exc.errno not in (errno.ENOSPC, getattr(errno, "EDQUOT", -1)):
+            root = next(
+                (r for r in map(Path, self.config.model_dirs()) if state.dest.is_relative_to(r)),
+                None,
+            )
+            if root is not None and not dir_available(root):
+                return (
+                    f"the model folder {root} is not available right now (is the drive "
+                    f"connected?). What was already downloaded is kept there; reconnect it, "
+                    f"then Resume. ({_describe(exc)})"
+                )
             return _describe(exc)
         try:
             from studioforge.core.diskspace import clear_cache, disk_report
@@ -2290,6 +2375,10 @@ class Downloader:
                 verified=_as_verified(row.get("verified")),
                 revision=_as_revision(row.get("revision")),
             )
+            if state.status == "failed":
+                # Not stored on the row, and "Resume will restart from the
+                # beginning" is the wrong thing to say over a 19 GB partial.
+                state.part_bytes = _stat_size(_part_path(state.dest))
             self._files[state.id] = state
             self._groups.setdefault(state.group_id, []).append(state.id)
 
@@ -2308,21 +2397,12 @@ def _as_revision(value: Any) -> str | None:
     return value if isinstance(value, str) and (value == "main" or is_commit_sha(value)) else None
 
 
-def _path_key(path: Path | str) -> str:
-    return os.path.normcase(os.path.normpath(str(path)))
-
-
 def completed_download_index(db: Database) -> dict[str, dict[str, Any]]:
-    """Completed download rows keyed by normalised destination path (D93).
+    """What the finished downloads recorded, keyed by normalised destination path (D93).
 
-    When one destination was completed more than once (a forced re-download)
-    the newest row wins: rows come back oldest first.
+    Past the 30 days a download row is kept, from ``file_hashes`` (D100).
     """
-    return {
-        _path_key(row["dest_path"]): row
-        for row in db.list_downloads(statuses=["completed"])
-        if row.get("dest_path")
-    }
+    return recorded_hashes(db)
 
 
 def file_integrity(record: Any, index: Mapping[str, Mapping[str, Any]]) -> list[dict[str, Any]]:
@@ -2332,14 +2412,13 @@ def file_integrity(record: Any, index: Mapping[str, Mapping[str, Any]]) -> list[
     ``sha256`` is the checksum the hub published, ``verified`` how the download
     checked it (``"sha256"`` or ``"length-only"``) and ``revision`` the commit
     it came from -- all three from the completed download row of that exact
-    path, and ``null`` for a file this server did not download (or whose row
-    has aged out, see ``TERMINAL_ROW_RETENTION_S``). Only the file name is
+    path, and ``null`` for a file this server did not download. Only the file name is
     given: the listing is open to anyone who can reach the port (D55).
     """
     out: list[dict[str, Any]] = []
     mmproj = getattr(record, "mmproj_path", None)
     for path in list(getattr(record, "all_files", None) or []):
-        row = index.get(_path_key(path)) or {}
+        row = index.get(path_key(path)) or {}
         out.append(
             {
                 "file": Path(path).name,

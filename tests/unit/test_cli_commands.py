@@ -619,6 +619,7 @@ def test_migrate_dry_run_changes_nothing(scratch: Path) -> None:
         {"version": 14, "name": "014_download_verified.sql"},
         {"version": 15, "name": "015_download_revision.sql"},
         {"version": 16, "name": "016_api_key_models_scope.sql"},
+        {"version": 17, "name": "017_model_files.sql"},
         {"version": 19, "name": "019_api_key_rotation.sql"},
     ]
     assert summary["dry_run"] is True and "backup" not in summary
@@ -633,7 +634,7 @@ def test_migrate_applies_after_taking_a_backup(scratch: Path) -> None:
     old_database(db)
     result = invoke(scratch, "migrate", "--json")
     summary = json.loads(result.stdout)
-    assert summary["applied"] == [10, 11, 12, 13, 14, 15, 16, 19]
+    assert summary["applied"] == [10, 11, 12, 13, 14, 15, 16, 17, 19]
     assert summary["current"] == 19
     backup = Path(summary["backup"])
     assert backup.is_file() and backup.name == "registry.sqlite3"

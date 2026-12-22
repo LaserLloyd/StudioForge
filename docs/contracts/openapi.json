@@ -1357,6 +1357,7 @@
     },
     "/api/adapters/{adapter_id}": {
       "delete": {
+        "description": "Forget a LoRA adapter, and with ``delete_file`` its GGUF too.\n\n409 ``adapter_in_use`` (D100) while a loaded model has it applied and,\nunless ``force=true``, while any model's saved settings attach it: that\nmodel would refuse to load afterwards.",
         "operationId": "delete_adapter_api_adapters__adapter_id__delete",
         "parameters": [
           {
@@ -1385,6 +1386,18 @@
             "schema": {
               "default": false,
               "title": "Confirm",
+              "type": "boolean"
+            }
+          },
+          {
+            "description": "Delete it even though saved settings attach it",
+            "in": "query",
+            "name": "force",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Delete it even though saved settings attach it",
+              "title": "Force",
               "type": "boolean"
             }
           }
@@ -3295,6 +3308,54 @@
         ]
       }
     },
+    "/api/library/disk": {
+      "get": {
+        "description": "Disk use per model (largest first), per library folder and per drive.\n\n``freed_by_delete_bytes`` is what deleting the model with its files gives\nback: a projector another model also uses stays. A folder's\n``leftovers_bytes`` is unfinished and moved-aside downloads (live ones\nincluded; ``GET /api/downloads/leftovers`` lists the stale ones) and\n``other_bytes`` everything that belongs to no listed model.",
+        "operationId": "library_disk_api_library_disk_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Library Disk Api Library Disk Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Library Disk",
+        "tags": [
+          "management"
+        ]
+      }
+    },
+    "/api/library/tags": {
+      "get": {
+        "description": "The tags in use and how many models of the library carry each, most used first.",
+        "operationId": "library_tags_api_library_tags_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Library Tags Api Library Tags Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Library Tags",
+        "tags": [
+          "management"
+        ]
+      }
+    },
     "/api/logs": {
       "get": {
         "description": "The server's own log ring buffer.\n\nOpen, because a log is how a client finds out why its load failed -- but\n**path-redacted for a caller who is not an admin** (D55). Absolute paths in\na log line name the operator's username and the whole disk layout, and this\nroute had no credential in front of it at all. ``redacted: true`` says which\nanswer this is, so a client is never guessing.",
@@ -3572,7 +3633,7 @@
     },
     "/api/models": {
       "get": {
-        "description": "The whole library, each row's saved record plus what it is doing now.\n\nAdditive per-row keys on top of the stored ``ModelRecord``: ``loaded`` /\n``state`` / ``port`` (is there a child, and where), ``ttl_remaining_s`` and\n``effective_ttl_s`` (0 means pinned), ``active_requests`` and\n``last_tokens_per_second``, and ``priority`` -- the tier this model would\nload at right now (D46/D48): the running instance if there is one, else the\nin-memory memo of what clients have been asking for, else the saved\n``settings.priority``, else background.\n\n``priority`` and ``effective_ttl_s`` share a caveat: both are **soft\nanswers** about the *next* load, not promises. A request may still name its\nown tier, and a tier that outranks the standing one wins.\n\n``effective`` (D54) is the opposite kind of answer: the launch settings a\n*running* child was really started with -- prompt cache, continuous\nbatching, KV pool shape, slots -- parsed from its argv with the engine's\ndefaults filled in. ``null`` for anything not loaded.\n\n``arch_supported`` (D66): whether the llama.cpp build that would serve the\nnext load (the model's ``engine_tag`` pin, else the active build) can load\nits architecture -- ``false`` with a short ``arch_note``, ``engine_supported:\nfalse`` and the full ``unsupported_reason`` when it certainly cannot, ``null``\nwhen that cannot be told. Every load of a ``false`` model is refused ``400\nunsupported_architecture``. ``last_load_failure`` (``{at, code, message,\nengine_tag}``) is the last launch of the model that died, until one works:\nthe failed child is gone, so ``state`` alone would just say ``stopped``.\n\n``file_integrity`` (D93): one ``{file, role, sha256, verified, revision}``\nper file a load reads, from the completed download row of that path --\n``null`` values for a file this server did not download.\n\n``gpu_bytes`` / ``cpu_bytes`` (D94): the weight bytes a load puts on GPUs\nand the bytes llama.cpp keeps in host memory (the per-layer n-gram /\ntoken-embedding lookup table, D73), from the GGUF tensor table. They sum to\n``size_bytes``; ``mmproj_bytes`` and the KV cache are separate.",
+        "description": "The whole library, each row's saved record plus what it is doing now.\n\nAdditive per-row keys on top of the stored ``ModelRecord``: ``loaded`` /\n``state`` / ``port`` (is there a child, and where), ``ttl_remaining_s`` and\n``effective_ttl_s`` (0 means pinned), ``active_requests`` and\n``last_tokens_per_second``, and ``priority`` -- the tier this model would\nload at right now (D46/D48): the running instance if there is one, else the\nin-memory memo of what clients have been asking for, else the saved\n``settings.priority``, else background.\n\n``priority`` and ``effective_ttl_s`` share a caveat: both are **soft\nanswers** about the *next* load, not promises. A request may still name its\nown tier, and a tier that outranks the standing one wins.\n\n``effective`` (D54) is the opposite kind of answer: the launch settings a\n*running* child was really started with -- prompt cache, continuous\nbatching, KV pool shape, slots -- parsed from its argv with the engine's\ndefaults filled in. ``null`` for anything not loaded.\n\n``arch_supported`` (D66): whether the llama.cpp build that would serve the\nnext load (the model's ``engine_tag`` pin, else the active build) can load\nits architecture -- ``false`` with a short ``arch_note``, ``engine_supported:\nfalse`` and the full ``unsupported_reason`` when it certainly cannot, ``null``\nwhen that cannot be told. Every load of a ``false`` model is refused ``400\nunsupported_architecture``. ``last_load_failure`` (``{at, code, message,\nengine_tag}``) is the last launch of the model that died, until one works:\nthe failed child is gone, so ``state`` alone would just say ``stopped``.\n\n``file_integrity`` (D93): one ``{file, role, sha256, verified, revision}``\nper file a load reads, from the completed download row of that path --\n``null`` values for a file this server did not download.\n\n``gpu_bytes`` / ``cpu_bytes`` (D94): the weight bytes a load puts on GPUs\nand the bytes llama.cpp keeps in host memory (the per-layer n-gram /\ntoken-embedding lookup table, D73), from the GGUF tensor table. They sum to\n``size_bytes``; ``mmproj_bytes`` and the KV cache are separate.\n\n``tags`` / ``note`` (D100): the owner's own, from ``/api/models/{id}/notes``;\n``?tag=`` keeps the rows that have every tag named.",
         "operationId": "list_models_api_models_get",
         "parameters": [
           {
@@ -3585,6 +3646,27 @@
               "description": "Also list the instances leases created (<model>:<n>, <model>@<tag>; D91).",
               "title": "Include Ephemeral",
               "type": "boolean"
+            }
+          },
+          {
+            "description": "Only models with this tag; repeat it, or use commas, for several.",
+            "in": "query",
+            "name": "tag",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only models with this tag; repeat it, or use commas, for several.",
+              "title": "Tag"
             }
           }
         ],
@@ -3717,6 +3799,18 @@
             "schema": {
               "default": false,
               "title": "Confirm",
+              "type": "boolean"
+            }
+          },
+          {
+            "description": "Delete the files even though another model names this one as its draft",
+            "in": "query",
+            "name": "force",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Delete the files even though another model names this one as its draft",
+              "title": "Force",
               "type": "boolean"
             }
           }
@@ -4383,6 +4477,160 @@
           }
         },
         "summary": "Monitor Check",
+        "tags": [
+          "management"
+        ]
+      }
+    },
+    "/api/models/{model_id}/notes": {
+      "get": {
+        "operationId": "get_notes_api_models__model_id__notes_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "model_id",
+            "required": true,
+            "schema": {
+              "title": "Model Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Get Notes Api Models  Model Id  Notes Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Notes",
+        "tags": [
+          "management"
+        ]
+      },
+      "patch": {
+        "description": "Change only what is named: ``tags`` (replace), ``add_tags``, ``remove_tags``, ``note``.\n\n``\"\"`` clears the note and ``[]`` the tags; an absent field or ``null`` is left alone.",
+        "operationId": "patch_notes_api_models__model_id__notes_patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "model_id",
+            "required": true,
+            "schema": {
+              "title": "Model Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "title": "Payload",
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Patch Notes Api Models  Model Id  Notes Patch",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Patch Notes",
+        "tags": [
+          "management"
+        ]
+      },
+      "put": {
+        "description": "Replace a model's tags and note: ``{\"tags\": [...], \"note\": \"...\"}``.\n\nWhat the payload leaves out is cleared; use PATCH to change one of them.\nTags are stored in lower case. Never a launch setting: nothing reloads.",
+        "operationId": "put_notes_api_models__model_id__notes_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "model_id",
+            "required": true,
+            "schema": {
+              "title": "Model Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "title": "Payload",
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Put Notes Api Models  Model Id  Notes Put",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Put Notes",
         "tags": [
           "management"
         ]
@@ -5342,6 +5590,94 @@
           }
         },
         "summary": "Unload Model",
+        "tags": [
+          "management"
+        ]
+      }
+    },
+    "/api/models/{model_id}/verify": {
+      "get": {
+        "description": "The last verification of this model, file by file, and the job in flight.\n\n``verdict`` and ``checked_at`` are ``null`` when a file has never been\nchecked. ``changed_since: true`` means a file's size or modification time\nmoved after its check, so the result describes the file that was there then.",
+        "operationId": "verify_status_api_models__model_id__verify_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "model_id",
+            "required": true,
+            "schema": {
+              "title": "Model Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Verify Status Api Models  Model Id  Verify Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Verify Status",
+        "tags": [
+          "management"
+        ]
+      },
+      "post": {
+        "description": "Check a downloaded model's files against the sha256 recorded for them.\n\nAnswers at once with a job; poll ``GET /api/verify/jobs/{job_id}``. Jobs run\none at a time. Asking for a model that is already queued or running returns\nthat job. When it is ``completed``, ``verdict`` is one of:\n\n* ``verified``: every file has a recorded sha256 and matches it;\n* ``partly_verified``: the files with a recorded sha256 match, the others\n  (``structure_ok``) only passed the structural check;\n* ``no_recorded_hash``: nothing to compare with -- a file this server did not\n  download, or a repository that publishes none. The GGUF structure is\n  complete, which a flipped bit in the weights would not disturb;\n* ``damaged``: a hash differs, or a file is not a complete GGUF;\n* ``unavailable``: a file is missing or cannot be read.",
+        "operationId": "verify_model_api_models__model_id__verify_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "model_id",
+            "required": true,
+            "schema": {
+              "title": "Model Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Verify Model Api Models  Model Id  Verify Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Verify Model",
         "tags": [
           "management"
         ]
@@ -6380,6 +6716,116 @@
         "summary": "V1 Unload Model",
         "tags": [
           "lmstudio"
+        ]
+      }
+    },
+    "/api/verify/jobs": {
+      "get": {
+        "operationId": "list_verify_jobs_api_verify_jobs_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response List Verify Jobs Api Verify Jobs Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "List Verify Jobs",
+        "tags": [
+          "management"
+        ]
+      }
+    },
+    "/api/verify/jobs/{job_id}": {
+      "delete": {
+        "description": "Stop a job. Files already checked keep their result; a finished job is left as it is.",
+        "operationId": "cancel_verify_job_api_verify_jobs__job_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "title": "Job Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Cancel Verify Job Api Verify Jobs  Job Id  Delete",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Cancel Verify Job",
+        "tags": [
+          "management"
+        ]
+      },
+      "get": {
+        "operationId": "get_verify_job_api_verify_jobs__job_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "title": "Job Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Get Verify Job Api Verify Jobs  Job Id  Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Verify Job",
+        "tags": [
+          "management"
         ]
       }
     },

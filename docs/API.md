@@ -273,8 +273,49 @@ before migration 015).
 projector; `role` is `"model"` or `"mmproj"`, `file` the file name). The other three come from the
 completed download row of that exact path -- `sha256` (the hash the repository published),
 `verified` (`"sha256"`, `"length-only"`) and `revision` (the commit) -- and are `null` for a file this
-server did not download, or whose row has aged out (finished rows are kept 30 days).
-`studioforge ls --json` passes the rows through unchanged.
+server did not download. Finished download rows are kept 30 days; what they recorded is kept after
+that (D100). `studioforge ls --json` passes the rows through unchanged.
+
+**Verify on demand (D100).** `POST /api/models/{id}/verify` (admin) re-reads the model's files in the
+background and compares them with their recorded sha256. It answers with a job at once: `job_id`,
+`state` (`queued`, `running`, `completed`, `failed`, `canceled`), `progress` (`fraction`, `bytes_done`,
+`bytes_total`, `file`, `speed_bps`, `eta_s`), `files[]` and `verdict`. Poll
+`GET /api/verify/jobs/{job_id}`; `DELETE` it to cancel; `GET /api/verify/jobs` lists this server
+session's jobs, newest first. Jobs run one at a time, and asking again for a model that is queued or
+running returns that job. A virtual model is checked as its base. The `verdict` of a completed job:
+
+| `verdict` | Means |
+| --- | --- |
+| `verified` | every file has a recorded sha256 and matches it |
+| `partly_verified` | the files with a recorded sha256 match it; the others only passed the structural check |
+| `no_recorded_hash` | nothing to compare with: the header is readable and no tensor is cut off, which does not prove the contents |
+| `damaged` | a hash differs, or a file is not a complete GGUF |
+| `unavailable` | a file is missing or cannot be read |
+
+Each file's `status` is `ok`, `mismatch`, `structure_ok`, `structure_bad`, `missing`, `unreadable` or
+`not_checked`, with `detail`, `expected_sha256` and `actual_sha256`.
+`GET /api/models/{id}/verify` gives the last result after a restart too, with `checked_at`,
+`changed_since` (a file's size or modification time has moved since) and the `job` in flight.
+
+**Tags and a note per model (D100).** `GET /api/models/{id}/notes` answers `{"model_id", "tags",
+"note", "updated_at"}`. `PUT` replaces both; `PATCH` changes what it names: `tags`, `add_tags`,
+`remove_tags`, `note` (writes are admin). Tags are stored in lower case, at most 32 per model and 40
+characters each; a note is at most 4000 characters. They survive rescans and restarts, are never a
+launch setting, and never cause a reload. `GET /api/models` rows carry `tags` and `note`, and
+`?tag=coding&tag=fast` (or `?tag=coding,fast`) keeps the models that have all of them.
+`GET /api/library/tags` lists the tags in use with counts. These are the owner's own words; the tags
+of `GET /api/model-gate` are derived from the model.
+
+**Disk use (D100).** `GET /api/library/disk` answers `models[]` (largest first: `weights_bytes`,
+`mmproj_bytes`, `total_bytes`, and `freed_by_delete_bytes`, which leaves out a projector another model
+uses), `folders[]` (one per library folder: `models_bytes`, `adapters_bytes`, `leftovers_bytes`,
+`other_bytes`, `drive_free_bytes`, `available`) and `drives[]`, each drive once.
+
+**A library folder that is away (D100).** Models under a folder or drive that cannot be reached stay
+listed with `stale: true` and `stale_reason`, also when the server was started in the meantime. Loading
+one answers `503 model_files_unavailable` before anything is evicted, and deleting its files
+`409 library_unavailable`. The file is looked at when it is needed, so a drive that is back works at
+once; `POST /api/models/scan` clears the mark.
 
 **Where the weights live (D94).** Each `GET /api/models` row and every `GET /api/models/{id}/plan`
 answer carry `gpu_bytes` and `cpu_bytes`: the weight bytes a load puts on the GPUs, and the bytes
@@ -294,7 +335,16 @@ refused with `409 model_leased`, as a loaded one is with `model_loaded`; deletin
 model whose file, or another shard of whose set, a queued/running/paused download writes is refused
 with `409 download_active` (`error.studioforge.downloads`). The panel's delete takes the same path.
 A `.part` that any download row other than a completed one names (failed and canceled rows keep
-theirs for a Resume) is never removed.
+theirs for a Resume) is never removed. `virtual_models_removed` names the virtual copies that went
+with their base; no rescan brings those back.
+
+Deleting the files of a model that others name as their `draft_model_id` answers `409 model_in_use`
+(`error.studioforge.draft_for`); `force=true` deletes them anyway, unless one of those models is
+loaded (`model_loaded`). `DELETE /api/adapters/{id}` answers `409 adapter_in_use` for an adapter a
+model's saved settings attach (`force=true` overrides) or a loaded model has applied (nothing
+overrides). A model file that is a symlink is unlinked; what it points to stays. When none of a
+model's files could be deleted, its saved settings, note and virtual copies are kept for the next
+scan (D100).
 
 **Leftovers.** `GET /api/downloads/leftovers` (admin: it shows absolute paths) lists stale
 `<name>.gguf.part` and `<name>.gguf.corrupt-YYYYmmdd-HHMMSS[-n]` files under the model directories
