@@ -491,7 +491,7 @@ GET /api/usage?from=2026-12-01&to=2026-12-31&key=laptop&model=org/model-Q4_K_M&g
 - `GET /metrics` carries the same counters since start, per key:
   `studioforge_key_requests_total`, `_errors_total`, `_prompt_tokens_total`,
   `_completion_tokens_total`, `_unknown_usage_total` (`key` and `name` labels; past 100 keys the rest
-  share `key="other"`). `/metrics` is `read` scope.
+  share `key="other"`), for an `admin` caller only, like `GET /api/usage`. The rest of `/metrics` is `read`.
 
 `sfctl usage [--from] [--to] [--key] [--model] [--group-by]` prints it; in the panel:
 Advanced, Accounts & keys, Usage by key.

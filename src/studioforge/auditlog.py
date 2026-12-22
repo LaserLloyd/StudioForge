@@ -43,6 +43,8 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+from studioforge.authkeys import mask_tokens
+from studioforge.credential_guard import client_key
 from studioforge.logfiles import MB, backups_of, rotate_if_large
 from studioforge.secure_files import restrict_to_owner
 
@@ -160,8 +162,11 @@ class AuditLog:
     def _admit_denied(self, peer: str) -> int | None:
         """Refusals suppressed since this address's last line, or ``None``: do not write.
 
-        Called with ``self._lock`` held.
+        Addresses are grouped as the lockout groups them (``client_key``), or one machine
+        with an IPv6 network of its own would have 2**64 budgets. Called with
+        ``self._lock`` held.
         """
+        peer = client_key(peer) or peer
         now = time.monotonic()
         bucket = self._denied.pop(peer, None) or [float(DENIED_BURST), now, 0.0]
         bucket[0] = min(float(DENIED_BURST), bucket[0] + (now - bucket[1]) / DENIED_REFILL_S)
@@ -187,6 +192,9 @@ class AuditLog:
         peer: str | None = None,
         detail: str | None = None,
     ) -> None:
+        # Before anything is cut to length: half a key is no longer recognised as one.
+        actor, action, target = mask_tokens(actor), mask_tokens(action), mask_tokens(target)
+        detail = mask_tokens(detail) if detail else detail
         now = time.time()  # read once: two reads can straddle a second and step back
         entry: dict[str, Any] = {
             "ts": time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime(now))

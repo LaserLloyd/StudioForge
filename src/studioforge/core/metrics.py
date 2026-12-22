@@ -106,7 +106,9 @@ def _gauge(lines: list[str], name: str, help_text: str, rows: list[tuple[str, fl
         lines.append(f"{name}{labels} {value:g}")
 
 
-async def render_metrics(state: Any, *, include_children: bool = True) -> str:
+async def render_metrics(
+    state: Any, *, include_children: bool = True, per_key: bool = False
+) -> str:
     """The full ``/metrics`` page for a composed app ``state``."""
     from studioforge import __version__
     from studioforge.build import build_id
@@ -231,7 +233,7 @@ async def render_metrics(state: Any, *, include_children: bool = True) -> str:
             pass
 
     usage = getattr(state, "usage", None)
-    if usage is not None:
+    if usage is not None and per_key:  # names keys and what each did: for an admin
         lines += usage.metric_lines()
 
     if include_children and loaded:

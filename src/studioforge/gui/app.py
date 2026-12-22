@@ -54,7 +54,7 @@ from starlette.datastructures import Headers
 
 from studioforge import __version__
 from studioforge.api.auth import GUARD, key_during_lockout, panel_sign_in_required
-from studioforge.authkeys import looks_like_key, scope_at_least
+from studioforge.authkeys import is_issued_token, looks_like_key, scope_at_least
 from studioforge.config import Config
 from studioforge.credential_guard import client_key
 from studioforge.errors import AuthError
@@ -271,7 +271,9 @@ def _legacy_still_valid(accounts: Any, api_key: str) -> bool:
     if accounts is None:
         return True
     try:
-        return accounts.authenticate_legacy(api_key) is not None
+        found = accounts.authenticate_legacy(api_key, count=False)
+        # A value that was rotated out is an issued key's old secret, with that key's scope.
+        return found is not None and found.kind == "legacy"
     except AuthError:
         return False
     except Exception:  # noqa: BLE001 - bookkeeping trouble must not lock the owner out
@@ -305,27 +307,49 @@ def authorize(
     config: Config,
     accounts: Any,
     secret_for: Callable[[], str],
+    *,
+    client: str | None = None,
+    accepted: set[str] | None = None,
 ) -> str | None:
     """The actor a request is signed in as (``legacy``, ``owner:<name>``, ``key:<id>``).
 
     ``None`` means not signed in. Only admin credentials open the panel: it can
     change the box, so a read or inference key is not enough.
+
+    ``server.api_key`` may be a word somebody chose, and both ways to present it here
+    (the header, and the cookie derived from it) are guesses at it, on any page, as
+    often as one likes. So a wrong one feeds the lockout of ``client`` (each value once:
+    a browser sends its stale cookie with every request) and none is compared during a
+    lockout, except a cookie that was right before (``accepted``): the owner stays signed
+    in (D101).
     """
     legacy = config.server.api_key
     presented = _presented_key(headers)
+    locked = GUARD.retry_after(client) > 0
     if presented:
-        if legacy and _safe_eq(presented, legacy) and _legacy_still_valid(accounts, legacy):
-            return "legacy"
         actor, _problem = _admin_key_actor(accounts, presented)
         if actor:
             return actor
+        if legacy and not locked:
+            if _safe_eq(presented, legacy):
+                if _legacy_still_valid(accounts, legacy):
+                    return "legacy"
+            elif not is_issued_token(presented):
+                GUARD.record_guess(client, presented)
     cookie = _cookie_value(headers)
     if not cookie:
         return None
-    if legacy and _safe_eq(cookie, session_token(legacy)) and _legacy_still_valid(accounts, legacy):
-        return "legacy"
-    if "." in cookie:
+    if "." in cookie:  # signed with a random secret: nothing to guess
         return _session_actor(cookie, secret_for(), accounts)
+    if legacy and (not locked or (accepted is not None and cookie in accepted)):
+        if _safe_eq(cookie, session_token(legacy)):
+            if _legacy_still_valid(accounts, legacy):
+                if accepted is not None:
+                    accepted.clear()  # there is one right value at a time
+                    accepted.add(cookie)
+                return "legacy"
+        elif not locked:
+            GUARD.record_guess(client, cookie)
     return None
 
 
@@ -449,6 +473,8 @@ class GuiAuthGate:
         self.config = config
         self.api_state = api_state
         self._secret: str | None = None
+        #: The ``server.api_key`` session cookie that was last found right.
+        self._accepted: set[str] = set()
 
     @property
     def accounts(self) -> Any:
@@ -518,7 +544,15 @@ class GuiAuthGate:
         ):
             await self.app(scope, receive, send)
             return
-        actor = authorize(headers, self.config, self.accounts, self.secret)
+        peer = scope.get("client")
+        actor = authorize(
+            headers,
+            self.config,
+            self.accounts,
+            self.secret,
+            client=client_key(str(peer[0])) if peer else None,
+            accepted=self._accepted,
+        )
         if actor is not None:
             # Page code reads this back (``viewer_actor``) for the audit log.
             scope.setdefault("state", {})["panel_actor"] = actor

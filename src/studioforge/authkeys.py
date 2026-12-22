@@ -29,9 +29,11 @@ import hmac
 import ipaddress
 import json
 import os
+import re
 import secrets
 import threading
 import time
+from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
@@ -60,6 +62,7 @@ __all__ = [
     "key_warnings",
     "lapse_notice",
     "looks_like_key",
+    "mask_tokens",
     "origin_allowed",
     "origin_key",
     "passes_lockout",
@@ -68,6 +71,8 @@ __all__ = [
     "scope_at_least",
     "scopes_of",
     "snapshot_path",
+    "snapshot_payload",
+    "snapshot_says",
     "write_snapshot",
 ]
 
@@ -117,6 +122,20 @@ def generate_token(scope: str) -> str:
 def hash_token(token: str) -> str:
     """SHA-256 hex of the whole token."""
     return hashlib.sha256(token.encode("utf-8", "surrogateescape")).hexdigest()
+
+
+#: An issued key inside other text, whole or cut short, with its random part long enough
+#: to be worth hiding.
+_TOKEN_IN_TEXT = re.compile(r"\bsf-([rima])-[0-9A-Za-z]{12,}", re.IGNORECASE)
+
+
+def mask_tokens(text: str) -> str:
+    """``text`` with every issued key in it reduced to ``sf-i-***`` (D101).
+
+    People paste a key where its id belongs, and a path, a target or an error message
+    then carries it into a log.
+    """
+    return _TOKEN_IN_TEXT.sub(lambda m: f"sf-{m.group(1).lower()}-***", text)
 
 
 def looks_like_key(value: str | None) -> bool:
@@ -600,19 +619,19 @@ def snapshot_path(data_dir: Path) -> Path:
     return Path(data_dir) / SNAPSHOT_NAME
 
 
-def write_snapshot(
-    data_dir: Path, records: list[KeyRecord], *, revoked_legacy: list[str] | None = None
-) -> None:
-    """Write the active keys (hash, scope, expiry -- no secrets) for the watchdog.
+def snapshot_payload(
+    records: list[KeyRecord], *, revoked_legacy: Iterable[str] = (), now: float | None = None
+) -> dict[str, Any]:
+    """What the watchdog's file should say: the active keys (hash, scope, expiry -- no secrets).
 
-    Only keys that could still authenticate are written; a revoked key simply
+    Only keys that could still authenticate are in it; a revoked key simply
     disappears, so the watchdog needs no revocation logic of its own -- except
     for the legacy ``server.api_key``, which the watchdog compares against
-    ``config.yaml`` rather than this file. ``revoked_legacy`` lists the hashes of
-    revoked ``legacy`` mirrors so ``keys revoke legacy`` disables the config key
-    on the watchdog too.
+    ``config.yaml`` rather than this file. ``revoked_legacy`` lists the hashes that
+    must not be accepted there: revoked ``legacy`` mirrors, so ``keys revoke legacy``
+    disables the config key on the watchdog too, and secrets a rotation replaced.
     """
-    now = time.time()
+    moment = time.time() if now is None else now
 
     def row(r: KeyRecord, key_hash: str, expires_at: float | None) -> dict[str, Any]:
         return {
@@ -623,31 +642,59 @@ def write_snapshot(
             "expires_at": expires_at,
         }
 
-    rows = [row(r, r.key_hash, r.expires_at) for r in records if r.active(now)]
+    rows = [row(r, r.key_hash, r.expires_at) for r in records if r.active(moment)]
     # The old secret of a rotated key is one more row that expires on its own, so a
     # watchdog from before D101 honours the overlap without knowing about it.
     for r in records:
-        if r.previous_active(now) and r.prev_hash and r.prev_expires_at is not None:
+        if r.previous_active(moment) and r.prev_hash and r.prev_expires_at is not None:
             ends = min(r.prev_expires_at, r.expires_at or r.prev_expires_at)
             rows.append(row(r, r.prev_hash, ends))
-    payload = {
+    return {
         "version": 1,
-        "written_at": now,
-        "revoked_legacy": sorted(set(revoked_legacy or [])),
+        "written_at": moment,
+        "revoked_legacy": sorted(set(revoked_legacy)),
         "keys": rows,
     }
+
+
+def snapshot_says(data_dir: Path, payload: dict[str, Any]) -> bool:
+    """Whether the file already holds ``payload`` (its time of writing aside)."""
+    try:
+        found = json.loads(snapshot_path(data_dir).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    if not isinstance(found, dict):
+        return False
+    return {**found, "written_at": 0} == {**json.loads(json.dumps(payload)), "written_at": 0}
+
+
+def write_snapshot(data_dir: Path, payload: dict[str, Any]) -> bool:
+    """Replace the watchdog's file; ``False`` when it could not be changed.
+
+    The caller serialises writers (``AccountStore.sync_snapshot``). On Windows a file
+    another process has open cannot be replaced; after a second of trying it is
+    rewritten in place instead, which an ordinary reader does allow. A reader that
+    catches it half written finds no valid JSON and accepts nobody until the next look.
+    """
     target = snapshot_path(data_dir)
-    # Per-process temp name: the CLI and the server may write the snapshot at once.
-    tmp = target.with_name(f"{target.name}.{os.getpid()}.tmp")
-    write_private(tmp, json.dumps(payload, indent=1))
-    for attempt in range(6):
-        try:
-            tmp.replace(target)
-            return
-        except PermissionError:  # Windows: the watchdog has it open for a read
-            time.sleep(0.05 * (attempt + 1))
-    with contextlib.suppress(OSError):
-        tmp.unlink()
+    text = json.dumps(payload, indent=1)
+    # Per-process and thread: a writer that gave up waiting for the lock may be here too.
+    tmp = target.with_name(f"{target.name}.{os.getpid()}-{threading.get_ident()}.tmp")
+    try:
+        write_private(tmp, text)
+        for attempt in range(6):
+            try:
+                tmp.replace(target)
+                return True
+            except PermissionError:  # Windows: the watchdog has it open for a read
+                time.sleep(0.05 * (attempt + 1))
+        write_private(target, text)
+        return True
+    except OSError:
+        return False
+    finally:
+        with contextlib.suppress(OSError):
+            tmp.unlink(missing_ok=True)
 
 
 class SnapshotVerifier:

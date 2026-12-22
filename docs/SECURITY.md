@@ -163,6 +163,15 @@ that holds the key is told as well: responses carry `X-SF-Key-Notice` (`sfctl` p
 `GET /api/auth/status` has a `you` block with the caller's own scope and `valid_until`. *Last used*
 includes the address and the `X-SF-Client` label it came from.
 
+**The watchdog's copy.** The watchdog knows keys from `keys.snapshot.json`, which is rewritten with every
+change, under a lock shared with the command line. If it cannot be written the answer says so
+(`watchdog_updated: false` and a `warning`; a warning in the CLI and the panel), and the running server
+compares the file with its key table every five seconds and puts it right. A secret that a rotation replaced
+is refused for good, also when the same value stands in `server.api_key`.
+
+**A key is not an id.** Commands and routes that take a key's id refuse a pasted key without repeating it,
+and the audit log and the server log reduce anything shaped like a key to `sf-i-***`.
+
 The names `legacy` and `local-cli` belong to keys the server manages itself and cannot be given to others.
 
 Creating the first key turns authentication on (clients on this machine too). The CLI, the tray and
@@ -179,7 +188,11 @@ Two rules answer 429, and they are easy to confuse from the client side:
   one machine with a stale key in one config locks out the machine, except for clients with a valid scoped
   key: those are 256 random bits, nobody is guessing them, and they are let through (D101) without ending
   the lockout. `server.api_key`, the PIN and passwords wait, right or wrong. The panel lists locked-out addresses with a **Let it try again** button
-  (`GET /api/auth/lockouts`, `DELETE /api/auth/lockouts/{address}`). An IPv6 client counts by its /64.
+  (`GET /api/auth/lockouts`, `DELETE /api/auth/lockouts/{address}`). An IPv6 client counts by its /64, except private addresses (`fc00::/7`, a tailnet's) and link-local ones,
+  which count one by one.
+- Where a credential is optional (the watchdog's `/health`, listings that say more to an admin, the panel's
+  pages) a wrong PIN or `server.api_key` counts as well, each different value once, and none is compared
+  during a lockout (D101).
 - `key_rate_limited` is **per key**, a sliding 60-second window of `--rate-limit-rpm` requests. It
   never counts toward the lockout.
 
@@ -363,7 +376,8 @@ What a key *counts as* (its tenants and priority) can be decided by a separate l
 on `app.state.key_policy`. The interface, `KeyPolicyHook`, is documented in `src/studioforge/key_policy.py`:
 `describe_key`, `get_policy`, `set_policy`, `key_rotated` and `key_revoked`, and `key_info(key_id)` in the
 other direction. Only a key's public id is shared. A rotation keeps the id, so `key_rotated` receives the
-same id twice and nothing has to be moved. StudioForge stores no policy itself; with no layer installed
+same id twice and nothing has to be moved. `key_revoked` is for revocation only: an expired key can be
+renewed under the same id and must then find its policy again. StudioForge stores no policy itself; with no layer installed
 nothing about it is shown, and one that fails never stops a key from being created, rotated or revoked.
 
 ## Rate limiting

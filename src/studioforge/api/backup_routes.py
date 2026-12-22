@@ -14,7 +14,7 @@ from fastapi.responses import Response
 
 from studioforge.api.auth import is_local_admin_caller
 from studioforge.api.usage_routes import require_operator
-from studioforge.config import apply_live
+from studioforge.config import CONFIG_EDIT_LOCK, apply_live
 from studioforge.core import backup as backups
 from studioforge.errors import StudioForgeError
 from studioforge.logging import get_logger
@@ -131,15 +131,16 @@ async def restore_on(state: Any, plan: backups.Plan) -> dict[str, Any]:
             before = await asyncio.to_thread(backups.auto_backup, state.config, state.db)
         # On the loop on purpose, with no await from here to the write: the
         # configuration is rebuilt from what is there now, and no settings request
-        # can change it in between.
-        result = backups.apply_restore(plan, state.config, state.db, pre_restore=before)
+        # can change it in between. The lock keeps out the edits made in threads (D101).
+        with CONFIG_EDIT_LOCK:
+            result = backups.apply_restore(plan, state.config, state.db, pre_restore=before)
+            if result["applied"] and plan.updated is not None:
+                apply_live(state.config, plan.updated)
     except OSError as exc:  # the backup taken first, or the write, failed
         _backup_notice(state, exc)
         raise
     if not result["applied"]:
         return result
-    if plan.updated is not None:
-        apply_live(state.config, plan.updated)
     # Settings rows and virtual models are read into memory by a scan.
     try:
         await asyncio.to_thread(state.registry.scan)

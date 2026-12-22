@@ -19,8 +19,10 @@ For the same reason ``replaced_by`` in :meth:`KeyPolicy.key_info` is always ``No
 
 **``key_revoked``** is called once for a key that was revoked, whichever process did it
 (the ``studioforge keys revoke`` command writes the database itself, and the server
-notices within seconds), and for one that expired. After a restart it is called again for
-the keys that are dead by then, so the hook must take an id it has already forgotten.
+notices within seconds). After a restart it is called again for the keys that are revoked
+by then, so the hook must take an id it has already forgotten. It is *not* called for a
+key that merely expired: that key can be renewed, with the same id, and must then find its
+policy where it was. ``key_info(key_id)["active"]`` is ``False`` in the meantime.
 
 **A hook cannot break key management.** Every call is made through :class:`KeyPolicy`,
 which turns a raised exception into a log line and "nothing to show". Only
@@ -67,7 +69,7 @@ class KeyPolicyHook(Protocol):
         """A key has a new secret; the old one still works for its overlap."""
 
     def key_revoked(self, key_id: str) -> None:
-        """A key was revoked or has expired."""
+        """A key was revoked, which is final. Not called for one that expired."""
 
 
 class KeyPolicy:
@@ -150,14 +152,12 @@ class KeyPolicy:
         self._told.add(key_id)
         self._call("key_revoked", key_id)
 
-    def notice_ended(self, records: list[KeyRecord], now: float) -> None:
-        """Tell the hook about keys that ended without this process being asked."""
+    def notice_revoked(self, records: list[KeyRecord]) -> None:
+        """Tell the hook about keys that were revoked without this process being asked."""
         if self._hook is None:
             return
         for record in records:
-            if record.active(now):
-                self._told.discard(record.id)  # renewed since
-            elif record.id not in self._told:
+            if record.revoked and record.id not in self._told:
                 self.revoked(record.id)
 
     # -- the safety ----------------------------------------------------------

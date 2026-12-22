@@ -22,6 +22,7 @@ When a credential *is* presented its scope is enforced whatever the posture:
 
 from __future__ import annotations
 
+import contextlib
 import hmac
 import math
 import re
@@ -566,10 +567,10 @@ def is_admin_caller(request: Any, config: Config) -> bool:
 
     Used where the answer *shapes* a response rather than refusing it -- how
     much of a log or a process listing this caller may see, whether a
-    lease-held model may be unloaded. Deliberately records nothing in the
-    credential lockout: these callers are not attempting a credential, they are
-    being measured, and counting a read against the operator's own address
-    would lock them out of a server nobody was attacking.
+    lease-held model may be unloaded. The difference in that answer says whether
+    a PIN was right, so a wrong one feeds the lockout and none is compared
+    during one (D101, :func:`_pin_opens`). A caller that sends no PIN, which is
+    nearly all of them, is being measured and counts as nothing.
     """
     established = principal_of(request)
     if established is not None and established.kind in _CREDENTIAL_KINDS:
@@ -580,12 +581,39 @@ def is_admin_caller(request: Any, config: Config) -> bool:
         return True
     if trusted_local_request(request, config):
         return True
+    return _pin_opens(request, config)
+
+
+def _pin_opens(request: Any, config: Config) -> bool:
+    """Whether this request carries the pairing PIN, for :func:`is_admin_caller`.
+
+    A program that needs no key often sends a made-up one (``Bearer lm-studio``), and an
+    open install serves it; only something that looks like a PIN is taken for a guess.
+    Asked several times per request by some routes, so the answer is kept on it.
+    """
     mcp_config = getattr(config, "mcp", None)
-    pin = getattr(mcp_config, "pin", None) if mcp_config else None
+    pin = str(getattr(mcp_config, "pin", None) or "") if mcp_config else ""
     if not pin:
         return False
-    candidate = extract_pin(request) or extract_key(request)
-    return bool(candidate and _matches(candidate, str(pin)))
+    candidate = extract_pin(request)
+    if candidate is None:
+        bearer = extract_key(request)
+        if bearer and (bearer.isdigit() or not pin.isdigit()):
+            candidate = bearer
+    if not candidate:
+        return False
+    state = getattr(request, "state", None)
+    known = getattr(state, "pin_opens", None) if state is not None else None
+    if isinstance(known, bool):
+        return known
+    client = _client_of(request)
+    opens = GUARD.retry_after(client) <= 0 and _matches(candidate, pin)
+    if not opens and GUARD.retry_after(client) <= 0:
+        GUARD.record_guess(client, candidate)
+    if state is not None:
+        with contextlib.suppress(Exception):
+            state.pin_opens = opens
+    return opens
 
 
 def is_local_admin_caller(request: Any, config: Config) -> bool:
@@ -941,7 +969,7 @@ def resolve_principal(
     expected = config.server.api_key
     if expected and provided and _matches(provided, expected):
         if accounts is not None:
-            return accounts.authenticate_legacy(expected)
+            return accounts.authenticate_legacy(expected, count=count, used_from=used_from)
         return Principal("legacy", "", "legacy", "admin")
     if provided and accounts is not None and looks_like_key(provided):
         found = accounts.authenticate(provided, count=count, used_from=used_from)

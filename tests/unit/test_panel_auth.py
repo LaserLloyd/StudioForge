@@ -150,7 +150,7 @@ def test_owner_signs_in_with_a_password_and_the_session_names_them(
     page = client.get("/?section=Advanced&page=accounts", cookies={COOKIE_NAME: cookie})
     assert page.status_code == 200
     # viewer_actor() read the actor the gate put on the ASGI scope.
-    assert "signed in as: owner:alice" in page.text
+    assert "signed in as: alice (owner account)" in page.text
     audit = state.audit.tail(10)  # type: ignore[attr-defined]
     assert any(e["action"] == "panel.login" and e["result"] == "ok" for e in audit)
 

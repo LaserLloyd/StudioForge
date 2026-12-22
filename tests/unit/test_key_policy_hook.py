@@ -132,15 +132,17 @@ def test_the_hook_hears_of_rotation_with_the_same_id_and_of_the_end_once(
     ]
 
 
-def test_an_expiry_and_a_revocation_by_another_process_are_noticed(
+def test_a_revocation_by_another_process_is_noticed_and_an_expiry_is_not_one(
     tmp_path: Path, store: AccountStore
 ) -> None:
+    """An expired key can be renewed under the same id, and must find its policy again."""
     hook = FakeHook()
     store.policy.install(hook)
     lapsing, _t = store.create_key("lapsing", "read", expires_in_days=1)
     revoked, _t = store.create_key("revoked", "read")
+    store.policy.set_policy(lapsing.id, hook.get_policy(lapsing.id), "owner:pat")
     store.posture()
-    assert hook.calls == []
+    hook.calls.clear()
 
     other = AccountStore(Database(tmp_path / "registry.sqlite3"), tmp_path)  # the CLI
     other.revoke_key("revoked")
@@ -149,13 +151,10 @@ def test_an_expiry_and_a_revocation_by_another_process_are_noticed(
     for _ in range(3):  # asked on every request; told once
         now[0] += 5
         store.posture()
-    assert sorted(hook.calls) == sorted([("key_revoked", lapsing.id), ("key_revoked", revoked.id)])
-    # Renewed and lapsed again: a new end.
+    assert hook.calls == [("key_revoked", revoked.id)]
     store.renew_key("lapsing", days=1)
     store.posture()
-    now[0] += 2 * 86400
-    store.posture()
-    assert hook.calls.count(("key_revoked", lapsing.id)) == 2
+    assert hook.calls == [("key_revoked", revoked.id)] and lapsing.id in hook.rows
 
 
 def test_a_hook_that_raises_breaks_nothing(tmp_path: Path) -> None:
