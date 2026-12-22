@@ -147,6 +147,11 @@ class Client:
             return
         if path == "/api/capabilities":
             assert isinstance(body["implemented"]["features"], list)
+        elif path == "/api/status":
+            for lease in body["leases"]:
+                self.check_lease(lease)
+        elif path.startswith(("/api/models/", "/v1/")):
+            assert body.get("status") == "loaded" or body["object"] == "chat.completion"
         elif path.startswith("/api/leases"):
             self.check_leases(method, path, response.status_code, body)
         else:
@@ -161,7 +166,15 @@ class Client:
             code = body["code"]
         else:
             assert set(body["error"]) <= {"message", "type", "code", "param", "studioforge"}
-            assert set(body) <= {"error", "phase", "successor_request"}
+            extra = {
+                "phase",
+                "successor_request",
+                "lease_id",
+                "request_id",
+                "override_id",
+                "preemption",
+            }
+            assert set(body) <= {"error"} | extra
             code = body["error"]["code"]
         if code in ERROR_CODES and self.fake.protocol == "vt.2":
             assert ERROR_CODES[code] == response.status_code, code
@@ -434,7 +447,7 @@ def test_long_poll_answers_as_soon_as_the_ticket_changes(fake: FakeBroker) -> No
     assert again["done"] is False
 
 
-def test_an_unclaimed_grant_is_requeued_once(fake: FakeBroker) -> None:
+def test_unclaimed_grants_requeue_and_then_wait_for_their_owner(fake: FakeBroker) -> None:
     held = fake.hold([0, 1, 2, 3])
     client = Client(fake, tenant="tenant-a")
     first = client.queue(devices=[0])
@@ -450,10 +463,15 @@ def test_an_unclaimed_grant_is_requeued_once(fake: FakeBroker) -> None:
     renewal = client.renew(lease["id"], 404)
     assert renewal["successor_request"] == gone["successor_request"]
     fake.advance(61)
-    assert (
-        client.get(f"/api/leases/{second['response']['lease']['id']}")["successor_request"] is None
-    )
-    assert client.broker("GET", "requests")["count"] == 0
+    again = client.get(f"/api/leases/{second['response']['lease']['id']}")
+    third = next(t for t in fake.tickets() if t["name"].endswith(again["successor_request"]))
+    assert third["metadata"]["dormant"] and not third["done"]
+    assert third["metadata"]["blocked_by"] == [{"code": "dormant"}]
+    fake.advance(5)
+    assert not fake.tickets()[-1]["done"]  # kept, and passed over
+    woken = client.ticket(again["successor_request"])
+    assert woken["done"] and woken["metadata"]["created_at"] == created
+    assert woken["metadata"]["waited_total_s"] > 0
 
 
 def test_queueing_refusals(fake: FakeBroker) -> None:
@@ -563,13 +581,36 @@ def test_guard_and_checkpoint(fake: FakeBroker) -> None:
     assert render.renew(lease["id"])["preemption"] is None
     assert render.renew(lease["id"], checkpoint=True)["preemption"]["devices"] == [0, 1, 2, 3]
 
-    low = Client(fake, tenant="tenant-a")
-    other = low.acquire(202, ASYNC, devices=[1], priority=3)
-    assert other["metadata"]["priority"] == 3
     fake.end(lease["id"])
-    third = low.ticket(other["name"].split("/")[1])["response"]["lease"]
-    refused = low.renew(third["id"], 403, no_preempt_for_s=60)
-    assert refused["error"]["code"] == "priority_not_allowed"
+    client = chat.ticket(ticket)["response"]["lease"]
+    refused = chat.renew(client["id"], 403, no_preempt_for_s=60)
+    assert refused["error"]["code"] == "priority_not_allowed"  # class 1 takes no guard
+
+
+def test_a_class_3_guard_is_short_and_holds_against_class_2_only(fake: FakeBroker) -> None:
+    low = Client(fake, tenant="tenant-a")
+    lease = low.acquire(200, ASYNC, devices=[0, 1, 2, 3], priority=3, client_capabilities=NOTICE)
+    assert low.renew(lease["id"], 400, no_preempt_for_s=1201)["error"]["code"] == (
+        "no_preempt_too_long"
+    )
+    low.renew(lease["id"], no_preempt_for_s=1200)
+    fake.advance(601)
+    render = Client(fake, tenant="video-pipeline").queue(devices=[0])
+    assert fake.tickets()[0]["metadata"]["blocked_by"][0]["code"] == "guarded"
+    Client(fake, tenant="chat-app").queue(devices=[1])
+    notice = fake.lease(lease["id"])["preemption"]
+    assert notice["by_priority"] == 1 and render
+
+
+def test_checkpoints_are_numbered_and_count_before_the_guard(fake: FakeBroker) -> None:
+    render = Client(fake, tenant="video-pipeline")
+    lease = render.acquire(200, ASYNC, devices=[0, 1, 2, 3], client_capabilities=NOTICE)
+    render.renew(lease["id"], no_preempt_for_s=3600, checkpoint=True, checkpoint_seq=5)
+    late = render.renew(lease["id"], checkpoint=True, checkpoint_seq=5)
+    assert late["no_preempt_in_s"] > 3000  # it arrived late: the guard stands
+    Client(fake, tenant="chat-app").queue(devices=[0])
+    both = render.renew(lease["id"], checkpoint=True, checkpoint_seq=6, no_preempt_for_s=600)
+    assert both["preemption"]["at_deadline"] == "forced" and both["no_preempt_until"] is None
 
 
 def test_shrink_gives_back_some_cards(fake: FakeBroker) -> None:
@@ -729,15 +770,17 @@ def test_a_named_pid_makes_an_occupied_card_free_for_its_program(fake: FakeBroke
 def test_vt1_callers_and_the_two_settings(fake: FakeBroker) -> None:
     client = Client(fake, tenant="tenant-a")
     fake.set_occupied(0, 30)
-    refused = client.acquire(409, devices=[0])
-    assert refused["error"]["code"] == "lease_conflict"
-    assert refused["error"]["studioforge"]["code"] == "occupied"
+    before = client.acquire(holder="x", devices=[0])  # as today, until the owner says otherwise
+    client.release(before["id"])
     assert client.acquire(holder="x", devices=[1], priority=1)["priority"] == 1
     admin = Client(fake)
     policy = admin.broker("GET", "policy")
-    settings = {"clamp_vt1": True, "vt1_refuse_occupied": False}
+    settings = {"clamp_vt1": True, "vt1_refuse_occupied": True}
     admin.broker("PUT", "policy", json={**policy, "settings": settings})
-    assert client.acquire(holder="x", devices=[0])["priority"] == 3
+    fake.advance(61)  # the reacquire hold on card 0 is over
+    refused = client.acquire(409, holder="x", devices=[0])
+    assert refused["error"]["code"] == "lease_conflict"
+    assert refused["error"]["studioforge"]["code"] == "occupied"
     clamped = Client(fake, tenant="bench").acquire(holder="x", devices=[2], priority=1)
     assert (clamped["priority"], clamped["priority_clamped_by"]) == (2, "tenant_ceiling")
     # One vt.2 field is enough to be treated as vt.2: the tenant's default, not vt.1's 3.
@@ -825,7 +868,8 @@ def test_priority_clamps_presence_and_whoami() -> None:
         me = a.broker("GET", "whoami", headers={"X-SF-Client": "chat-app"})
         assert me["tenant"] == "tenant-a"  # a label the key does not allow counts as the default
         assert me["authenticated"] and me["scopes"] == ["read", "inference"]
-        assert me["may"] == {"read_state": True, "take_leases": True, "change_policy": False}
+        assert me["may"]["take_leases"] and me["may"]["pause_own_tenants"]
+        assert not me["may"]["change_policy"] and me["tenant_matched_by"] == "default"
         bench = a.acquire(200, ASYNC, devices=[0], priority=1)
         assert (bench["priority"], bench["priority_requested"]) == (1, 1)
 
@@ -857,7 +901,7 @@ def test_idempotency(fake: FakeBroker) -> None:
     client = Client(fake, tenant="tenant-a")
     headers = {**ASYNC, "Idempotency-Key": '"one"'}
     first = client.acquire(200, headers, devices=[0])
-    assert client.acquire(200, headers, devices=[0]) == first
+    assert client.acquire(200, headers, devices=[0])["id"] == first["id"]
     other = client.acquire(422, headers, devices=[1])
     assert other["error"]["code"] == "idempotency_mismatch"
 
@@ -866,13 +910,14 @@ def test_idempotency(fake: FakeBroker) -> None:
     body = {"devices": [1], "job_id": "x"}
     other_tenant = Client(fake, tenant="chat-app")
     ticket = other_tenant.acquire(202, queued, **body)
-    assert other_tenant.acquire(202, queued, **body) == ticket
+    assert other_tenant.acquire(202, queued, **body)["name"] == ticket["name"]
     assert len(fake.tickets()) == 1
 
     override = {"kind": "reserve_devices", "devices": [2], "tenant": None}
     key = {"Idempotency-Key": '"three"'}
     made = client.broker("POST", "overrides", 201, json=override, headers=key)
-    assert client.broker("POST", "overrides", 201, json=override, headers=key) == made
+    again = client.broker("POST", "overrides", 201, json=override, headers=key)
+    assert again["id"] == made["id"]
 
 
 # -- owner controls ----------------------------------------------------------------------------
@@ -894,13 +939,14 @@ def test_reservations_and_not_your_override() -> None:
         refused = two.broker("DELETE", f"overrides/{made['id']}", 403)
         assert refused["code"] == "not_your_override"
         assert two.broker("GET", "overrides")["overrides"][0]["mine"] is False
+        Client(fake, "a").renew(holder["id"])  # the holder sees the notice: the grace runs
         fake.advance(46)
         assert fake.lease(holder["id"])["phase"] == "preempted"
         assert fake.lease(stuck)["phase"] == "active"
         one.broker("DELETE", f"overrides/{made['id']}")
         assert one.broker("DELETE", f"overrides/{made['id']}", 404)["code"] == "override_not_found"
         actions = [e["action"] for e in one.broker("GET", "audit")["entries"]]
-        assert actions == ["broker.override_cleared", "broker.override_set"]
+        assert actions == ["broker.override_cleared", "broker.preempted", "broker.override_set"]
 
 
 def test_policy_overrides_and_preemption_by_hand(fake: FakeBroker) -> None:
@@ -938,6 +984,299 @@ def test_policy_overrides_and_preemption_by_hand(fake: FakeBroker) -> None:
     chat = Client(fake, tenant="chat-app")
     waiting = chat.queue(devices=[2])
     assert chat.ticket(waiting)["metadata"]["blocked_by"][0]["code"] == "tenant_paused"
+
+
+# -- rc2: lending ----------------------------------------------------------------------------
+
+
+def test_a_pause_keeps_some_tenants_off_some_cards() -> None:
+    with broker(keys=KEYS) as fake:
+        admin, a, b = Client(fake, "admin"), Client(fake, "a"), Client(fake, "b")
+        lease = a.acquire(200, ASYNC, devices=[0], client_capabilities=NOTICE)
+        mine = {"kind": "pause_tenant", "target": {"tenants": ["tenant-a", "bench"]}}
+        mine |= {"devices": [0, 1], "for_s": 7200, "preempt": True, "client_ref": "lend-1"}
+        made = a.broker("POST", "overrides", 201, json=mine)
+        assert made["waiting_for"] == [lease["id"]] and made["mine"]
+        assert a.renew(lease["id"])["preemption"]["reason_code"] == "reservation"
+        assert a.acquire(409, devices=[1])["error"]["studioforge"]["code"] == "tenant_paused"
+        a.acquire(holder="x", devices=[2])  # other cards are untouched
+        b.acquire(200, ASYNC, devices=[1])  # and so is everybody else
+
+        for target in ({"tenants": ["video-pipeline"]}, {"tenant": "other"}):
+            body = {**mine, "target": target}
+            assert a.broker("POST", "overrides", 403, json=body)["code"] == "permission_denied"
+        reserve = {"kind": "reserve_devices", "devices": [3], "tenant": "tenant-a", "for_s": 60}
+        a.broker("POST", "overrides", 403, json=reserve)
+        b.broker("PATCH", f"overrides/{made['id']}", 403, json={"for_s": 60})
+        longer = a.broker("PATCH", f"overrides/{made['id']}", json={"for_s": 9000, "devices": [0]})
+        assert longer["devices"] == [0] and longer["id"] == made["id"]
+        assert longer["until"] - longer["server_time"] == pytest.approx(9000, abs=1)
+        for wrong in ({"until": time.time() - 5}, {"for_s": 8 * 86400}):
+            refused = a.broker("PATCH", f"overrides/{made['id']}", 400, json=wrong)
+            assert refused["param"] == "until"
+        assert admin.broker("DELETE", f"overrides/{made['id']}", 403)["code"] == "not_your_override"
+        a.broker("DELETE", f"overrides/{made['id']}")
+        assert not a.broker("GET", "whoami")["may"]["change_policy"]
+
+        lines = a.broker("GET", "audit")
+        found = {(line["tenant"], line["action"]) for line in lines["entries"]}
+        assert ("tenant-a", "broker.override_set") in found and len({t for t, _ in found}) == 2
+        all_lines = admin.broker("GET", "audit?limit=2")
+        assert all_lines["next_cursor"] and all_lines["count"] == 2
+        older = admin.broker("GET", f"audit?cursor={all_lines['next_cursor']}")
+        assert older["entries"] and older["entries"][0]["id"] < all_lines["next_cursor"]
+
+
+# -- rc2: labels and ownership ---------------------------------------------------------------
+
+
+def test_labels_map_to_tenants_and_a_holder_is_more_than_a_key() -> None:
+    policy = {
+        "schema": "studioforge.broker.policy/v1",
+        "tenants": [
+            {"name": "shared-default", "default_priority": 3},
+            {"name": "bench", "role": "benchmark", "labels": ["lane-?"], "priority_ceiling": 2},
+        ],
+        "keys": [
+            {
+                "key_id": "k-a",
+                "tenants": ["shared-default", "bench"],
+                "default_tenant": "shared-default",
+            }
+        ],
+    }
+    with broker(keys=KEYS, policy=policy) as fake:
+        lane = Client(fake, "a", tenant="lane-1")
+        me = lane.broker("GET", "whoami")
+        assert (me["tenant"], me["tenant_matched_by"]) == ("bench", "label")
+        stray = Client(fake, "a", tenant="something-new").broker("GET", "whoami")
+        assert (stray["tenant"], stray["tenant_matched_by"]) == ("shared-default", "default")
+
+        lease = lane.acquire(200, ASYNC, devices=[0], job_id="job1", holder="lanes-main")
+        assert (lease["kind"], lease["tenant_matched_by"]) == ("benchmark", "label")
+        other = Client(fake, "a", tenant="lane-2")
+        assert other.renew(lease["id"], 403)["error"]["code"] == "not_your_lease"
+        other.call("DELETE", f"/api/leases/{lease['id']}", 403)
+        named = {"X-SF-Job": "job1"}
+        other.call("PATCH", f"/api/leases/{lease['id']}", json={"renew_time": 1}, headers=named)
+        for label in ("lanes", "lanes-main", "lane-1"):  # family, holder, the label it used
+            Client(fake, "a", tenant=label).renew(lease["id"])
+        Client(fake, "a").renew(lease["id"])  # no label at all is allowed
+        stranger = Client(fake, "b")
+        assert stranger.renew(lease["id"], 403)["error"]["code"] == "not_your_lease"
+        row = next(x for x in stranger.broker("GET", "state")["leases"] if x["id"] == lease["id"])
+        assert "holder" not in row and row["job_id"] is None and row["kind"] == "benchmark"
+
+        fake.continue_key("k-a", "k-b")  # a new key under the same name
+        stranger.renew(lease["id"])
+        stranger.release(lease["id"])
+
+
+def test_only_the_holders_own_delete_queues_a_successor() -> None:
+    with broker(keys=KEYS) as fake:
+        a, admin = Client(fake, "a"), Client(fake, "admin")
+        for who, queued in ((admin, False), (a, True)):
+            lease = a.acquire(200, ASYNC, devices=[0], client_capabilities=NOTICE)
+            fake.preempt(lease["id"])
+            gone = who.release(lease["id"])
+            assert bool(gone["successor_request"]) is queued
+            again = who.release(lease["id"], 404)
+            assert again["successor_request"] == gone["successor_request"]
+            if queued:
+                a.broker("DELETE", f"requests/{gone['successor_request']}")
+
+
+# -- rc2: vt.1 beside the queue -------------------------------------------------------------
+
+
+def test_vt1_calls_are_ranked_among_the_tickets(fake: FakeBroker) -> None:
+    fake.hold([0, 2, 3])
+    render = Client(fake, tenant="video-pipeline")
+    old = Client(fake, tenant="tenant-a")
+    render.queue(devices=[0, 1])
+    refused = old.acquire(409, holder="x", devices=[1])
+    assert refused["error"]["studioforge"]["code"] == "queued_ahead"
+    assert old.acquire(holder="x", devices=[1], priority=1)["priority"] == 1
+
+
+def test_vt1_is_told_when_a_card_is_set_aside(fake: FakeBroker) -> None:
+    fake.hold([0], cuttable=True)
+    fake.hold([2, 3])
+    fake.advance(121)
+    Client(fake, tenant="chat-app").queue(devices=[0, 1])
+    refused = Client(fake).acquire(409, holder="x", devices=[1])
+    assert refused["error"]["studioforge"]["code"] == "set_aside"
+
+
+def test_a_released_vt1_card_is_held_for_its_holder(fake: FakeBroker) -> None:
+    bench = Client(fake, tenant="bench")
+    lease = bench.acquire(holder="bench-lane", devices=[0])
+    fake.hold([1, 2, 3])
+    bench.release(lease["id"])
+    chat = Client(fake, tenant="video-pipeline")
+    ticket = chat.queue(devices=[0])
+    blocked = chat.ticket(ticket)["metadata"]["blocked_by"][0]
+    assert blocked["code"] == "reacquire_hold" and 299 < blocked["until_in_s"] <= 300
+    refused = chat.acquire(409, holder="other", devices=[0])
+    assert refused["error"]["studioforge"]["code"] in ("reacquire_hold", "queued_ahead")
+    again = bench.acquire(holder="bench-lane", devices=[0], priority=1)
+    assert again["devices"] == [0]
+
+
+def test_vt1_leases_never_count_for_hold_and_wait(fake: FakeBroker) -> None:
+    client = Client(fake, tenant="tenant-a")
+    client.acquire(holder="tenant-a", devices=[0])
+    fake.hold([1])
+    client.queue(devices=[1])
+
+
+# -- rc2: modes ------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(("mode", "flags"), [("enforce", 3), ("observe", 1), ("off", 0)])
+def test_the_flags_say_what_is_enforced(mode: str, flags: int) -> None:
+    with broker(mode=mode) as fake:
+        client = Client(fake, tenant="tenant-a")
+        features = client.get("/api/capabilities")["implemented"]["features"]
+        found = {"broker_v1", "lease_queue", "lease_preempt"} & set(features)
+        assert len(found) == flags and client.broker("GET", "state")["mode"] == mode
+        if mode == "enforce":
+            client.acquire(200, ASYNC, devices=[0])
+        else:
+            refused = client.acquire(409, ASYNC, devices=[0])  # also when the card is free
+            assert refused["error"]["code"] == "broker_disabled"
+
+
+def test_switching_off_and_other_failures_end_tickets_as_failed(fake: FakeBroker) -> None:
+    fake.hold([0, 1, 2, 3])
+    client = Client(fake, tenant="tenant-a")
+    first = client.queue(devices=[0], job_id="1")
+    fake.fail_request(first, "load_failed")
+    assert client.ticket(first)["error"]["code"] == "load_failed"
+    second = client.queue(devices=[0], job_id="2")
+    fake.set_mode("observe")
+    done = client.ticket(second)
+    assert (done["metadata"]["phase"], done["error"]["code"]) == ("failed", "broker_disabled")
+
+
+# -- rc2: notices, terms ---------------------------------------------------------------------
+
+
+def test_asked_then_forced_and_the_grace_runs_from_delivery(fake: FakeBroker) -> None:
+    render = Client(fake, tenant="tenant-a")
+    lease = render.acquire(200, ASYNC, devices=[0], client_capabilities=NOTICE, idle_ttl_s=None)
+    assert lease["renew_within_s"] == 20 and lease["kind"] == "other"
+    fake.preempt(lease["id"], reason_code="term_ended")
+    asked = render.renew(lease["id"])
+    assert asked["state"] == "active" and asked["phase"] == "preempting"
+    notice = asked["preemption"]
+    assert (notice["at_deadline"], notice["delivered"], notice["seq"]) == ("asked", True, 1)
+    fake.preempt(lease["id"], grace_s=30)
+    unseen = fake.lease(lease["id"])
+    assert unseen["state"] == "vacating" and unseen["preemption"]["delivered"] is False
+    assert unseen["preemption"]["seq"] == 2 and unseen["preemption"]["id"] != notice["id"]
+    fake.advance(45)  # over the grace, inside the 20 s an unseen notice waits longer
+    seen = render.renew(lease["id"])
+    assert 4 < seen["preemption"]["deadline_in_s"] <= 30
+    fake.advance(31)
+    assert fake.lease(lease["id"])["phase"] == "preempted"
+
+
+def test_class_3_terms_ask_to_hand_over_while_somebody_waits(fake: FakeBroker) -> None:
+    low = Client(fake, tenant="tenant-a")
+    lease = low.acquire(
+        200, ASYNC, devices=[0, 1, 2, 3], priority=3, client_capabilities=NOTICE, idle_ttl_s=None
+    )
+    assert 43199 < lease["term_ends_in_s"] <= 43200
+    fake.advance(43201)
+    assert low.renew(lease["id"])["preemption"] is None  # nobody wants the cards
+    other = Client(fake, tenant="video-pipeline")
+    ticket = other.queue(devices=[0], priority=3)
+    notice = low.renew(lease["id"])["preemption"]
+    assert (notice["reason_code"], notice["at_deadline"]) == ("term_ended", "asked")
+    other.broker("DELETE", f"requests/{ticket}")
+    assert low.renew(lease["id"])["preemption"] is None
+
+
+def test_the_benchmark_role_runs_10_minutes_before_a_cut(fake: FakeBroker) -> None:
+    lane = Client(fake, tenant="bench")
+    lease = lane.acquire(200, ASYNC, devices=[0, 1, 2, 3], client_capabilities=NOTICE)
+    Client(fake, tenant="video-pipeline").queue(devices=[0])
+    fake.advance(599)
+    assert fake.lease(lease["id"])["preemption"] is None
+    fake.advance(2)
+    assert fake.lease(lease["id"])["preemption"]["at_deadline"] == "forced"
+
+
+# -- rc2: repeats ----------------------------------------------------------------------------
+
+
+def test_a_repeat_answers_with_the_present_state(fake: FakeBroker) -> None:
+    client = Client(fake, tenant="video-pipeline")
+    post = {**ASYNC, "Idempotency-Key": '"lease"'}
+    body = {"devices": [0], "client_capabilities": NOTICE}
+    fake.drop_next_reply("/api/leases")
+    with pytest.raises(httpx.TransportError):
+        client.http.post("/api/leases", json=body, headers=post)
+    lease = client.acquire(200, post, **body)
+    assert [x["id"] for x in client.get("/api/leases")["leases"]] == [lease["id"]]
+
+    guard = {"Idempotency-Key": '"guard"'}
+    path = f"/api/leases/{lease['id']}"
+    for _ in range(2):
+        kept = client.call("PATCH", path, json={"no_preempt_for_s": 600}, headers=guard)
+        assert kept.json()["no_preempt_in_s"] > 500
+    client.release(lease["id"])
+    ended = client.acquire(409, post, **body)
+    assert ended["error"]["code"] == "idempotency_ended"
+    assert (ended["lease_id"], ended["phase"]) == (lease["id"], "released")
+
+
+# -- rc2: stubs ------------------------------------------------------------------------------
+
+
+def test_calls_under_a_lease_never_load_what_they_should_not(fake: FakeBroker) -> None:
+    engine = Client(fake, tenant="tenant-a")
+    lease = engine.acquire(
+        200, ASYNC, devices=[0, 1], client_capabilities=NOTICE, model_ids=["example/a"]
+    )
+    assert fake.loaded == []  # a grant never loads
+    under = {"X-SF-Lease": lease["id"]}
+    engine.call("POST", "/api/models/example/a/load", json={"lease_id": lease["id"]})
+    fake.preempt(lease["id"])
+    refused = engine.call("POST", "/api/models/example/b/load", 503, json={}, headers=under)
+    assert refused.json()["error"]["code"] == "preempting"
+    assert refused.json()["preemption"]["at_deadline"] == "forced"
+    engine.call("POST", "/v1/chat/completions", json={"model": "example/a"}, headers=under)
+    engine.renew(lease["id"])
+    Client(fake, tenant="chat-app").queue(devices=[0, 1])  # who the cards are for
+    fake.advance(46)
+    for headers in (under, {}):  # by the lease's name, and by key and label alone
+        gone = engine.call(
+            "POST", "/v1/chat/completions", 503, json={"model": "example/a"}, headers=headers
+        ).json()
+        assert gone["error"]["code"] == "preempted" and gone["successor_request"]
+    assert fake.loaded == ["example/a"]
+
+    other = Client(fake, tenant="chat-app")
+    other.call("POST", "/v1/chat/completions", json={"model": "example/c"})
+    fake.hold([d for d in range(4) if d not in _cards_of(other)])
+    full = other.call("POST", "/v1/chat/completions", 507, json={"model": "example/d"}).json()
+    assert full["error"]["studioforge"]["lease"]["kind"] == "other"
+    assert fake.loaded == ["example/a", "example/c"]
+
+
+def _cards_of(client: Client) -> list[int]:
+    return [d for x in client.get("/api/status")["leases"] for d in x["devices"]]
+
+
+def test_no_usable_card_without_a_lease_is_a_priority_hold(fake: FakeBroker) -> None:
+    for device in range(4):
+        fake.set_occupied(device, 20)
+    reply = Client(fake).call("POST", "/v1/chat/completions", 503, json={"model": "example/a"})
+    assert reply.json()["error"]["code"] == "priority_hold" and fake.loaded == []
+    fake.set_model_disk(None)
+    assert Client(fake).broker("GET", "state")["model_disk"]["level"] == "unknown"
 
 
 # -- events, webhooks, restarts ------------------------------------------------------------

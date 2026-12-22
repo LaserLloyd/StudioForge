@@ -14,12 +14,19 @@ every ``..._in_s`` value is the real number of seconds left. Configured duration
 strictly worse class is preempted, and only a lease that accepted it (``preempt_notice``, or the
 ``unload`` case of BROKER.md section 4). Cards being freed for a request are set aside for it.
 
-**Left out:** aging (``aged``/``reserved``), windows (stored and listed, never applied), idle and
-resident models (``residents`` is empty), terms, shared claims (given a whole card, with a
-warning), growing a lease when an optional claim becomes free, setting cards aside for a big request
-that has nothing to preempt, ``preempt_limit_per_hour``, wait estimates, ``usage_mismatch``,
-instances (D91), the tenant registry (``/api/tenants``), key rotation and the network rules
-(it only listens on loopback).
+**Modes.** ``mode="enforce"`` is the broker. ``"observe"`` and ``"off"`` grant like ``vt.1``, take
+no tickets and cut nothing; ``observe`` still lists ``broker_v1``.
+
+**Models.** ``POST /api/models/{id}/load`` and ``POST /v1/chat/completions`` are stubs that follow
+the "under a lease" rules of BROKER.md section 4; :attr:`FakeBroker.loaded` lists every load they
+did. A grant never loads anything.
+
+**Left out:** aging (``aged``/``reserved``), and with it the term of a class 2 lease (class 3
+terms work), windows (stored and listed, never applied), idle and resident models (``residents``
+is empty), shared claims (given a whole card, with a warning), growing a lease when an
+optional claim becomes free, setting cards aside for a big request that has nothing to preempt,
+``preempt_limit_per_hour``, wait estimates, ``usage_mismatch``, instances (D91), the tenant registry
+(``/api/tenants``), the mid-stream error frame and the network rules (it only listens on loopback).
 """
 
 from __future__ import annotations
@@ -28,6 +35,7 @@ import base64
 import binascii
 import contextlib
 import copy
+import fnmatch
 import hashlib
 import hmac
 import http.client
@@ -49,14 +57,33 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
-from urllib.parse import parse_qsl, urlsplit
+from urllib.parse import parse_qsl, unquote, urlsplit
 
 __all__ = ["Call", "FakeBroker", "FakeCard", "FakeKey"]
 
 PROTOCOLS = ("vt.1", "vt.2")
+MODES = ("enforce", "observe", "off")
 _REDACTED = "<redacted>"
 _VT1_FEATURES = ("lease_auto_placement", "lease_persistence", "lease_vacate")
-_VT2_FEATURES = ("broker_v1", "lease_preempt", "lease_queue")
+_ENFORCE_FEATURES = ("lease_preempt", "lease_queue")
+#: The retry advice of errors.json for the cases of a 409 ``lease_conflict``.
+_CASE_WAIT_S = {
+    "occupied": 60,
+    "reserved": 300,
+    "queued_ahead": 30,
+    "set_aside": 30,
+    "reacquire_hold": 30,
+    "tenant_paused": 300,
+}
+_OPERATION_ERRORS = (
+    "request_expired",
+    "request_cancelled",
+    "broker_disabled",
+    "load_failed",
+    "exact_load_unavailable",
+    "unsatisfiable",
+    "key_revoked",
+)
 _SCOPES = ("read", "inference", "models", "admin")
 _CLASS_NAMES = {1: "interactive", 2: "requested", 3: "background"}
 _DEPRECATED = (
@@ -104,7 +131,9 @@ _VT2_ONLY_FIELDS = (
     "exact",
     "callback",
     "usage",
+    "keepalive_s",
 )
+_KEEP_AUDIT_S = 180 * 86400.0
 _VACATE_WINDOW_S = 180.0
 _RETRY_CAP_S = 300.0
 _KEEP_LEASES_S = 86400.0
@@ -128,6 +157,7 @@ _REQUEST_FIELDS = frozenset(
         "termination_grace_period_seconds",
         "idle_ttl_s",
         "max_wait_s",
+        "keepalive_s",
         "exact",
         "callback",
         "devices",
@@ -150,6 +180,13 @@ _SETTINGS: dict[str, float] = {
     "request_keepalive_s": 900,
     "min_runtime_s": 120,
     "guard_max_s": 4500,
+    "guard_class3_max_s": 1200,
+    "term_class2_s": 14400,
+    "term_class3_s": 43200,
+    "cut_yield_s": 1800,
+    "notice_delivery_s": 20,
+    "reacquire_hold_s": 60,
+    "override_max_s": 604800,
     "grace_default_s": 45,
     "settling_s": 120,
     "presence_away_after_s": 300,
@@ -204,7 +241,11 @@ DEFAULT_CARDS = (
 
 @dataclass(frozen=True)
 class FakeKey:
-    """What a token stands for. The token itself is the key of the ``keys`` dict."""
+    """What a token stands for. The token itself is the key of the ``keys`` dict.
+
+    ``tenants`` / ``default_tenant`` become the key's stored policy row when the policy has none
+    for this id; a key without a row acts as any tenant and may pause none.
+    """
 
     id: str
     scope: str
@@ -264,8 +305,9 @@ class _Principal:
     kind: str
     key_id: str | None
     scope: str
-    tenants: tuple[str, ...] | None = None
-    default_tenant: str | None = None
+    #: ``X-SF-Client`` and ``X-SF-Job`` of this call.
+    client: str = ""
+    job: str | None = None
 
     def allows(self, need: str) -> bool:
         return _SCOPES.index(self.scope) >= _SCOPES.index(need)
@@ -319,6 +361,10 @@ class _Spec:
     pids: tuple[int, ...] = ()
     #: A ``hold()`` lease: it never gets a successor, there is nobody to claim one.
     simulated: bool = False
+    #: The ``X-SF-Client`` the request came with: part of who the holder is.
+    client_label: str | None = None
+    matched_by: str = "name"
+    keepalive_s: float | None = None
 
 
 @dataclass
@@ -328,9 +374,16 @@ class _Notice:
     resource: str
     devices: list[int]
     by_priority: int | None
-    deadline: float
+    created: float
     total_s: float
     forced: bool
+    seq: int = 1
+    #: When the holder saw it; the grace runs from then.
+    delivered_at: float | None = None
+    #: A ``vt.1`` vacate request that could not be delivered ends the window.
+    cut_short: float | None = None
+    #: The ticket the cards are wanted for.
+    for_request: str | None = None
 
 
 @dataclass
@@ -352,7 +405,12 @@ class _Lease:
     end_reason: str | None = None
     successor: str | None = None
     predecessor: str | None = None
-    claim_retry: bool = False
+    #: Waiting time of the tickets this lease came from.
+    waited: float = 0.0
+    claim_misses: int = 0
+    checkpoint_seq: int | None = None
+    #: Time held before the preemptions that led here; it counts towards the term.
+    held: float = 0.0
     missing: list[str] = field(default_factory=list)
     placed: list[dict[str, Any]] = field(default_factory=list)
     auto: dict[str, Any] | None = None
@@ -393,13 +451,21 @@ class _Ticket:
     position: int | None = None
     ahead: dict[str, int] = field(default_factory=dict)
     predecessor: str | None = None
-    claim_retry: bool = False
+    #: What it is ranked by: ``created_at``, or later after ``term_ended``.
+    rank_at: float = 0.0
+    waited_before: float = 0.0
+    held: float = 0.0
+    claim_misses: int = 0
+    dormant: bool = False
+    #: A successor stays behind the request it was cut for, until ``yield_until``.
+    yields_to: str | None = None
+    yield_until: float = 0.0
     #: Answered directly with 200: there is no ticket anybody can see.
     direct: bool = False
 
     @property
     def done(self) -> bool:
-        return self.phase in ("granted", "cancelled", "expired")
+        return self.phase in ("granted", "cancelled", "expired", "failed")
 
 
 @dataclass
@@ -410,6 +476,18 @@ class _Override:
     key_id: str | None
     set_by: str
     created_at: float
+    #: The leases already asked to leave for it.
+    asked: set[str] = field(default_factory=set)
+
+
+@dataclass
+class _Hold:
+    """Cards kept for a ``vt.1`` holder that has just released them (``reacquire_hold_s``)."""
+
+    devices: set[int]
+    key_id: str | None
+    family: str
+    until: float
 
 
 # -- the HTTP layer -------------------------------------------------------------------
@@ -496,6 +574,9 @@ class _Handler(BaseHTTPRequestHandler):
             self.close_connection = True
             return None
         if isinstance(outcome, _Reply):
+            if broker._take_drop(self.path):
+                self.close_connection = True
+                return _reset(self.connection)
             return self._send(outcome)
         return outcome(self)
 
@@ -629,6 +710,9 @@ def _check_policy(doc: Any) -> None:
             "idle_priority": nullable(_is_class),
             "presence_rule": lambda v: isinstance(v, bool),
             "callback_hosts": strings,
+            "labels": lambda v: strings(v) and len(v) <= 32 and all(1 <= len(s) <= 64 for s in v),
+            "min_runtime_s": lambda v: _is_num(v) and 0 <= v <= 3600,
+            "reacquire_hold_s": lambda v: _is_num(v) and 0 <= v <= 900,
         },
     )
     names = [t["name"] for t in doc["tenants"]]
@@ -675,12 +759,18 @@ def _check_policy(doc: Any) -> None:
             "tenants": tenants_list,
             "counts_as": lambda v: v == 2,
             "turn_s": nullable(lambda v: _is_num(v) and v >= 300),
+            "tail_s": lambda v: _is_num(v) and 0 <= v <= 7200,
         },
     )
     settings = doc.get("settings", {})
     need(isinstance(settings, dict), "settings")
     for name, value in settings.items():
         need(value is None or isinstance(value, bool) or _is_num(value), f"settings.{name}")
+
+
+def _paused_tenants(doc: Mapping[str, Any]) -> list[str]:
+    target = doc.get("target") or {}
+    return list(target.get("tenants") or ([target["tenant"]] if "tenant" in target else []))
 
 
 # -- the broker -----------------------------------------------------------------------
@@ -691,7 +781,8 @@ class FakeBroker:
 
     ``keys`` maps a token to :class:`FakeKey`; ``None`` means no key is needed and every caller is
     ``local`` with the admin scope. Only hashes of the tokens are kept. ``local`` counts as the
-    person at the panel for overrides (no ``until`` needed, may clear any).
+    person at the panel for overrides (no end needed, may change any). ``mode`` is the broker's:
+    ``enforce``, ``observe`` or ``off``.
     """
 
     def __init__(
@@ -702,12 +793,16 @@ class FakeBroker:
         keys: Mapping[str, FakeKey] | None = None,
         policy: dict[str, Any] | None = None,
         speed: float = 1.0,
+        mode: str = "enforce",
     ) -> None:
+        if mode not in MODES:
+            raise ValueError(f"mode must be one of {MODES}")
         if protocol not in PROTOCOLS:
             raise ValueError(f"protocol must be one of {PROTOCOLS}")
         if not speed > 0:
             raise ValueError("speed must be above 0")
         self.protocol = protocol
+        self.mode = mode
         self.speed = float(speed)
         self.cards = {c.index: c for c in (DEFAULT_CARDS if cards is None else cards)}
         self._keys: dict[bytes, FakeKey] | None = None
@@ -716,6 +811,16 @@ class FakeBroker:
                 raise ValueError(f"a key scope is one of {_SCOPES}")
             self._keys = {hashlib.sha256(t.encode()).digest(): k for t, k in keys.items()}
         document = copy.deepcopy(policy) if policy is not None else _default_policy()
+        try:
+            _check_policy(document)
+        except _Refuse as exc:
+            raise ValueError(exc.message) from None
+        for key in (keys or {}).values():
+            if key.tenants and all(r["key_id"] != key.id for r in document.get("keys", [])):
+                names = list(key.tenants)
+                default = key.default_tenant or names[0]
+                row = {"key_id": key.id, "tenants": names, "default_tenant": default}
+                document.setdefault("keys", []).append(row)
         try:
             _check_policy(document)
         except _Refuse as exc:
@@ -740,13 +845,22 @@ class FakeBroker:
         self._commit_free = 128.0
         self._commit_limit = 192.0
         self._disk_free = 500.0
+        self._model_disk_free: float | None = 500.0
+        self._holds: list[_Hold] = []
+        #: new key id -> the id it continues
+        self._continued: dict[str, str] = {}
+        #: model id -> {"lease": id or None, "device": card}
+        self._models: dict[str, dict[str, Any]] = {}
+        self._loads: list[str] = []
+        self._drops: list[str] = []
+        self._audit_id = 0
         self._memory_level = "ok"
         self._queue_writable = True
         self._settle_until = 0.0
         self._events: list[tuple[int, float, dict[str, Any]]] = []
         self._event_id = 0
         self._streams: dict[int, str | None] = {}
-        self._idempotency: dict[tuple[str | None, str, str], dict[str, Any]] = {}
+        self._idempotency: dict[tuple[str | None, str, str, str], dict[str, Any]] = {}
         self._audit: list[dict[str, Any]] = []
         self._calls: list[Call] = []
         #: Tracebacks of bugs in the fake itself (each one was answered with a 500).
@@ -799,7 +913,11 @@ class FakeBroker:
         return f"http://127.0.0.1:{self._port}"
 
     def __repr__(self) -> str:
-        return f"FakeBroker(url={self.url!r}, protocol={self.protocol!r})"
+        return f"FakeBroker(url={self.url!r}, protocol={self.protocol!r}, mode={self.mode!r})"
+
+    @property
+    def _enforcing(self) -> bool:
+        return self.protocol == "vt.2" and self.mode == "enforce"
 
     # -- test controls ------------------------------------------------------------------
 
@@ -839,9 +957,9 @@ class FakeBroker:
             return lease.id
 
     def end(self, lease_id: str) -> None:
-        """The holder leaves, as with a ``DELETE`` without ``requeue``."""
+        """The holder itself leaves, as with a ``DELETE`` without ``requeue``."""
         with self._lock:
-            self._let_go(self._standing(lease_id), None)
+            self._let_go(self._standing(lease_id), None, by_holder=True)
             self._tick()
 
     def preempt(
@@ -855,6 +973,10 @@ class FakeBroker:
         vanish: bool = False,
     ) -> str | None:
         """Give a notice, whatever the classes, guard or runtime. Returns its id.
+
+        As for any notice the grace runs from its delivery: a lease whose holder neither renews
+        nor streams gets ``notice_delivery_s`` (20 s) longer. A ``hold()`` lease has nobody to
+        deliver to, so its grace runs at once.
 
         ``term_ended`` is only ever ``asked``. ``vanish=True`` gives no notice: the lease ends
         as ``preempted`` at once, without a successor, and ``None`` is returned.
@@ -873,10 +995,13 @@ class FakeBroker:
                 self._lease_event("lease.preempted", lease, successor_request=None, forced=True)
                 self._tick()
                 return None
-            lease.preemption = None
+            old, lease.preemption = lease.preemption, None
             self._notice(lease, wanted, reason_code, by_priority, grace_s=grace_s)
-            assert lease.preemption is not None
-            notice_id = lease.preemption.id
+            notice = lease.preemption
+            assert notice is not None
+            if old is not None:
+                notice.seq = old.seq + 1
+            notice_id = notice.id
             self._tick()
             return notice_id
 
@@ -918,6 +1043,65 @@ class FakeBroker:
         with self._lock:
             self._disk_free = float(free_gib)
 
+    def set_model_disk(self, free_gib: float | None) -> None:
+        """The free space on the model disk; ``None``: the disk is gone (``unknown``)."""
+        with self._lock:
+            self._model_disk_free = None if free_gib is None else float(free_gib)
+            self._version += 1
+
+    def set_mode(self, mode: str) -> None:
+        """Switch the broker. Leaving ``enforce`` ends tickets and withdraws notices."""
+        if mode not in MODES:
+            raise ValueError(f"mode must be one of {MODES}")
+        with self._lock:
+            self.mode = mode
+            if mode != "enforce":
+                for ticket in [t for t in self._tickets.values() if not t.done]:
+                    self._end_ticket(ticket, "failed", "broker_disabled")
+                for lease in self._standing_leases():
+                    lease.preemption = None
+                    if lease.phase == "preempting":
+                        lease.phase = "active" if lease.claim_deadline is None else "pending_claim"
+                self._holds.clear()
+                self._set_aside = {}
+            self._version += 1
+            self._tick()
+
+    def fail_request(self, request_id: str, code: str = "load_failed") -> None:
+        """End a waiting ticket as ``failed`` with one of the ticket error codes."""
+        if code not in _OPERATION_ERRORS or code.startswith("request_"):
+            raise ValueError(f"not a failure code: {code}")
+        with self._lock:
+            ticket = self._tickets.get(request_id)
+            if ticket is None or ticket.done:
+                raise KeyError(f"no waiting request {request_id}")
+            self._end_ticket(ticket, "failed", code)
+            self._tick()
+
+    def continue_key(self, old_id: str, new_id: str) -> None:
+        """``new_id`` continues ``old_id`` (a rotation, or a new key under the same name)."""
+        with self._lock:
+            root = self._root(old_id)
+            if root is None or root == self._root(new_id):
+                return
+            self._continued[new_id] = root
+            row = self._key_row(old_id)
+            if row is not None and self._key_row(new_id) is None:
+                rows = self._policy.setdefault("keys", [])
+                rows.append({**copy.deepcopy(row), "key_id": new_id})
+            self._version += 1
+
+    def drop_next_reply(self, path: str = "") -> None:
+        """Do the work of the next request whose path starts with ``path``, then say nothing."""
+        with self._lock:
+            self._drops.append(path)
+
+    @property
+    def loaded(self) -> list[str]:
+        """Every model the stubs loaded, in order. A grant never loads one."""
+        with self._lock:
+            return list(self._loads)
+
     def set_queue_writable(self, writable: bool) -> None:
         with self._lock:
             self._queue_writable = bool(writable)
@@ -930,15 +1114,18 @@ class FakeBroker:
             self._cond.notify_all()
 
     def restart(self) -> None:
-        """A server restart: the epoch rises, streams drop, notices start again."""
+        """A server restart: the epoch rises, streams drop, notices start again under new ids."""
         with self._lock:
             now = self._now()
             self._epoch += 1
             self._settle_until = now + self._duration("settling_s")
             for lease in self._standing_leases():
                 lease.restored_at = now
-                if lease.preemption is not None:
-                    lease.preemption.deadline = now + lease.preemption.total_s
+                notice = lease.preemption
+                if notice is not None:
+                    notice.id = self._new_id("pr_")
+                    notice.created, notice.cut_short = now, None
+                    notice.delivered_at = now if lease.spec.simulated else None
             self._version += 1
             self._tick()
             self._cond.notify_all()
@@ -1004,6 +1191,15 @@ class FakeBroker:
         value = (self._policy.get("settings") or {}).get(name)
         return value if isinstance(value, bool) else default
 
+    def _take_drop(self, target: str) -> bool:
+        with self._lock:
+            path = urlsplit(target).path
+            for index, wanted in enumerate(self._drops):
+                if path.startswith(wanted):
+                    del self._drops[index]
+                    return True
+            return False
+
     def _duration(self, name: str) -> float:
         return self._setting(name) / self.speed
 
@@ -1023,12 +1219,15 @@ class FakeBroker:
         """A tenant's policy with role and schema defaults filled in."""
         row = self._tenant_row(name) or {}
         role = row.get("role")
+        bench = role == "benchmark"
         return {
             "default_priority": 3,
             "priority_ceiling": 3,
-            "preemption": "opt_in" if role == "benchmark" else "notified",
+            "preemption": "opt_in" if bench else "notified",
             "idle_evict_after": 1800 if role == "interactive_chat" else None,
             "presence_rule": False,
+            "min_runtime_s": 600 if bench else self._setting("min_runtime_s"),
+            "reacquire_hold_s": 300 if bench else self._setting("reacquire_hold_s"),
             **row,
         }
 
@@ -1040,19 +1239,57 @@ class FakeBroker:
                 return row
         return None
 
-    def _caller_tenant(self, who: _Principal, headers: Mapping[str, str], holder: str = "") -> str:
-        label = (headers.get("x-sf-client") or "").strip().lower()
+    def _stored_tenants(self, who: _Principal) -> tuple[str, ...]:
+        """The tenants of the key's own stored row; none for a key with the built-in one."""
         row = self._key_row(who.key_id)
-        allowed = tuple(row["tenants"]) if row else who.tenants
-        if allowed:
-            if label in allowed:
-                return label
-            default = row["default_tenant"] if row else who.default_tenant
-            return default or allowed[0]
+        return tuple(row["tenants"]) if row else ()
+
+    def _match_tenant(self, who: _Principal, holder: str = "") -> tuple[str, str]:
+        """``X-SF-Client`` to (tenant, ``tenant_matched_by``): a name, a label, else the default."""
+        label = who.client.lower()
+        allowed = self._stored_tenants(who)
+        names = allowed or tuple(t["name"] for t in self._policy.get("tenants", []))
+        if label in names:
+            return label, "name"
+        if label:
+            for name in names:
+                patterns = (self._tenant_row(name) or {}).get("labels") or []
+                if any(fnmatch.fnmatchcase(label, p.lower()) for p in patterns):
+                    return name, "label"
+        row = self._key_row(who.key_id)
+        if row is not None:
+            return row["default_tenant"], "default"
         for name in (label, holder.strip().lower()):
             if _is_tenant(name):
-                return name
-        return "local"
+                return name, "default"
+        return "local", "default"
+
+    def _root(self, key_id: str | None) -> str | None:
+        while key_id is not None and key_id in self._continued:
+            key_id = self._continued[key_id]
+        return key_id
+
+    def _same_principal(self, one: str | None, other: str | None) -> bool:
+        return self._root(one) == self._root(other)
+
+    def _is_holder(self, who: _Principal, spec: _Spec, lease: _Lease | None = None) -> bool:
+        """BROKER.md section 10: the same principal, and not another holder's label."""
+        if not self._same_principal(who.key_id, spec.key_id):
+            return False
+        client = who.client.lower()
+        if not client or (who.job and who.job == spec.job_id):
+            return True
+        if client in (spec.holder.lower(), (spec.client_label or "").lower()):
+            return True
+        if client != _family(spec.holder):
+            return False
+        others = self._standing_leases()
+        return not any(x is not lease and x.spec.holder.lower() == client for x in others)
+
+    def _kind_of(self, spec: _Spec) -> str:
+        if self.protocol == "vt.2" and self._tenant(spec.tenant).get("role") == "benchmark":
+            return "benchmark"
+        return _kind(spec.holder)
 
     def _present(self, tenant: str) -> bool:
         sign, until = self._presence.get(tenant, (None, 0.0))
@@ -1154,9 +1391,49 @@ class FakeBroker:
         }
         self._emit(name, f"requests/{ticket.id}", data, ticket.spec)
 
-    def _record(self, actor: str, action: str, target: str, **change: Any) -> None:
-        entry = {"at": self._now(), "actor": actor, "action": f"broker.{action}", "target": target}
-        self._audit.append({**entry, **change})
+    def _record(
+        self,
+        actor: str,
+        action: str,
+        target: str,
+        *,
+        old: dict[str, Any] | None = None,
+        new: dict[str, Any] | None = None,
+        tenant: str | None = None,
+    ) -> None:
+        """One audit line: closed fields, never a model id, holder text or key name."""
+        self._audit_id += 1
+        kind, _, name = target.partition("/")
+        if name:
+            target = f"{kind}/{re.sub(r'[^A-Za-z0-9._-]', '-', name)[:64]}"
+        self._audit.append(
+            {
+                "id": self._audit_id,
+                "at": self._now(),
+                "actor": actor,
+                "action": f"broker.{action}",
+                "target": target,
+                "old": old,
+                "new": new,
+                "tenant": tenant,
+            }
+        )
+
+    def _record_cut(self, lease: _Lease, devices: list[int], *, forced: bool) -> None:
+        notice = lease.preemption
+        self._record(
+            "broker",
+            "preempted",
+            f"leases/{lease.id}",
+            old={"priority": lease.priority, "devices": list(devices)},
+            new={
+                "reason_code": notice.reason_code if notice else "manual",
+                "by_priority": notice.by_priority if notice else None,
+                "for_request": notice.for_request if notice else None,
+                "forced": forced,
+            },
+            tenant=lease.spec.tenant,
+        )
 
     # -- background threads -------------------------------------------------------------
 
@@ -1230,6 +1507,7 @@ class FakeBroker:
             lease.vacate_delivery_status = str(status or "unreachable")
             if 200 <= status < 300:
                 lease.vacate_delivery = "delivered"
+                self._deliver(lease)
                 return
             lease.vacate_delivery = "failed"
             now = self._now()
@@ -1237,7 +1515,7 @@ class FakeBroker:
             lease.vacate_reask_at = now + _VACATE_WINDOW_S / self.speed
             notice = lease.preemption
             if notice is not None and not notice.forced and notice.reason_code != "term_ended":
-                notice.deadline = now
+                notice.cut_short = now
             self._version += 1
 
     def _ask_to_vacate(self, lease: _Lease, requester: str, priority: int) -> None:
@@ -1262,14 +1540,14 @@ class FakeBroker:
         spec = lease.spec
         assert spec.vacate_url and spec.vacate_token
         self._outbox.put(("vacate", (lease.id, spec.vacate_url, spec.vacate_token, body)))
-        if self.protocol == "vt.2" and lease.preemption is None:
+        if self._enforcing and lease.preemption is None:
             lease.preemption = _Notice(
                 id=self._new_id("pr_"),
                 reason_code="higher_priority",
                 resource="gpu",
                 devices=list(lease.devices),
                 by_priority=priority,
-                deadline=now + window,
+                created=now,
                 total_s=window,
                 forced=False,
             )
@@ -1308,6 +1586,19 @@ class FakeBroker:
             ttl_real=(spec.idle_ttl_s or 0.0) / self.speed,
         )
         self._leases[lease.id] = lease
+        for model, where in list(self._models.items()):
+            if where["lease"] is None and where["device"] in devices:
+                del self._models[model]  # an idle model gives way to the grant
+        family = _family(spec.holder)
+        self._holds = [
+            h
+            for h in self._holds
+            if not (
+                h.family == family
+                and self._same_principal(h.key_id, spec.key_id)
+                and h.devices & set(devices)
+            )
+        ]
         return lease
 
     def _preempt_mode(self, lease: _Lease) -> str:
@@ -1315,7 +1606,9 @@ class FakeBroker:
         if "preempt_notice" in spec.caps:
             return "requeue"
         own_models = bool(spec.vacate_url and spec.model_ids)
-        if own_models and self._tenant(spec.tenant)["preemption"] == "notified":
+        # Never a tenant that was only guessed.
+        listed = self._tenant_row(spec.tenant) is not None and spec.matched_by != "default"
+        if own_models and listed and self._tenant(spec.tenant)["preemption"] == "notified":
             return "unload"
         return "ask"
 
@@ -1327,11 +1620,13 @@ class FakeBroker:
         by_priority: int | None,
         *,
         grace_s: float | None = None,
+        for_request: str | None = None,
     ) -> None:
         mode = self._preempt_mode(lease)
         forced = mode != "ask" and reason_code != "term_ended"
+        old = lease.preemption
         # A forced notice replaces an asked one; nothing replaces a forced one.
-        if lease.preemption is not None and (lease.preemption.forced or not forced):
+        if old is not None and (old.forced or not forced):
             return
         if "shrink" not in lease.spec.caps:
             devices = list(lease.devices)
@@ -1339,21 +1634,38 @@ class FakeBroker:
             grace_s = lease.spec.grace_s or self._setting("grace_default_s")
             if mode != "requeue" and lease.spec.vacate_url:
                 grace_s = _VACATE_WINDOW_S
-        total = grace_s / self.speed
+        now = self._now()
         lease.preemption = _Notice(
             id=self._new_id("pr_"),
             reason_code=reason_code,
             resource="host_memory" if reason_code == "host_memory" else "gpu",
             devices=sorted(devices),
             by_priority=by_priority,
-            deadline=self._now() + total,
-            total_s=total,
+            created=now,
+            total_s=grace_s / self.speed,
             forced=forced,
+            seq=1 if old is None else old.seq + 1,
+            delivered_at=now if lease.spec.simulated else None,
+            for_request=for_request,
         )
         lease.phase = "preempting"
         if mode != "requeue" and lease.spec.vacate_url and lease.spec.vacate_token:
             self._ask_to_vacate(lease, "studioforge", by_priority or 1)
         self._notice_event(lease)
+
+    def _deadline(self, notice: _Notice) -> float:
+        """The grace in full from delivery; an unseen notice waits a little longer for that."""
+        start = notice.delivered_at
+        if start is None:
+            start = min(self._now(), notice.created + self._duration("notice_delivery_s"))
+        deadline = start + notice.total_s
+        return deadline if notice.cut_short is None else min(deadline, notice.cut_short)
+
+    def _deliver(self, lease: _Lease) -> None:
+        notice = lease.preemption
+        if notice is not None and notice.delivered_at is None:
+            notice.delivered_at = self._now()
+            self._version += 1
 
     def _notice_event(self, lease: _Lease) -> None:
         notice = lease.preemption
@@ -1364,55 +1676,100 @@ class FakeBroker:
             resource=notice.resource,
             reason_code=notice.reason_code,
             by_priority=notice.by_priority,
-            deadline_in_s=round(max(0.0, notice.deadline - self._now()), 3),
+            deadline_in_s=round(max(0.0, self._deadline(notice) - self._now()), 3),
         )
 
-    def _end_lease(self, lease: _Lease, phase: str, end_reason: str) -> None:
+    def _end_lease(
+        self, lease: _Lease, phase: str, end_reason: str, *, forced: bool = True
+    ) -> None:
+        if phase == "preempted":
+            self._record_cut(lease, lease.devices, forced=forced)
         lease.ended_at = self._now()
         lease.phase = phase
         lease.end_reason = end_reason
         lease.claim_deadline = None
         lease.preemption = None
+        for model, where in list(self._models.items()):
+            if where["lease"] == lease.id:
+                del self._models[model]
         if phase != "preempted":
             name = "lease.expired" if phase == "expired" else "lease.released"
             self._lease_event(name, lease, end_reason=end_reason)
 
-    def _successor(self, lease: _Lease, *, claim_retry: bool = False) -> str | None:
+    def _successor(
+        self, lease: _Lease, *, claim_missed: bool = False, notice: _Notice | None = None
+    ) -> str | None:
         """Queue the same request again with its original time; its id."""
-        if lease.spec.simulated:
+        if lease.spec.simulated or not self._enforcing:
             return None
         ticket = self._new_ticket(lease.spec, lease.origin_at)
         ticket.predecessor = lease.id
-        ticket.claim_retry = claim_retry
+        ticket.waited_before = lease.waited
+        if notice is None or notice.reason_code != "term_ended":
+            ticket.held = lease.held + max(0.0, self._now() - lease.created_at)
+        if claim_missed:
+            ticket.claim_misses = lease.claim_misses + 1
+            ticket.dormant = ticket.claim_misses >= 2
+        if notice is not None and notice.reason_code == "term_ended":
+            ticket.rank_at = self._now()
+        elif notice is not None and notice.for_request:
+            ticket.yields_to = notice.for_request
+            ticket.yield_until = self._now() + self._duration("cut_yield_s")
         self._tickets[ticket.id] = ticket
         lease.successor = ticket.id
         self._request_event("request.queued", ticket)
         return ticket.id
 
-    def _let_go(self, lease: _Lease, requeue: bool | None) -> str | None:
-        """The holder gives the lease up (BROKER.md section 4, "Leaving in time")."""
+    def _let_go(self, lease: _Lease, requeue: bool | None, *, by_holder: bool) -> str | None:
+        """A lease is given up (BROKER.md section 4, "Leaving in time")."""
         vt2 = self.protocol == "vt.2"
-        if vt2 and lease.preemption is not None and self._preempt_mode(lease) == "requeue":
-            self._end_lease(lease, "preempted", "preempted")
-            successor = None if requeue is False else self._successor(lease)
+        notice = lease.preemption
+        if vt2 and notice is not None and self._preempt_mode(lease) == "requeue":
+            self._end_lease(lease, "preempted", "preempted", forced=False)
+            wanted = by_holder if requeue is None else requeue
+            successor = self._successor(lease, notice=notice) if wanted else None
             self._lease_event("lease.preempted", lease, successor_request=successor, forced=False)
             return successor
-        again = vt2 and requeue is True
+        again = self._enforcing and requeue is True
         self._end_lease(lease, "released", "yielded" if again else "released")
-        return self._successor(lease) if again else None
+        if again:
+            return self._successor(lease)
+        self._hold_for_reacquire(lease)
+        return None
+
+    def _hold_for_reacquire(self, lease: _Lease) -> None:
+        spec = lease.spec
+        if not self._enforcing or spec.protocol != "vt.1" or spec.simulated:
+            return
+        seconds = self._tenant(spec.tenant)["reacquire_hold_s"] / self.speed
+        if seconds > 0:
+            until = self._now() + seconds
+            hold = _Hold(set(lease.devices), spec.key_id, _family(spec.holder), until)
+            self._holds.append(hold)
 
     def _force_end(self, lease: _Lease) -> None:
         mode = self._preempt_mode(lease)
+        notice = lease.preemption
         if lease.spec.model_ids:
-            self._record("broker", "forced_unload", f"leases/{lease.id}")
+            self._record(
+                "broker",
+                "forced_unload",
+                f"leases/{lease.id}",
+                new={
+                    "devices": list(lease.devices),
+                    "reason_code": notice.reason_code if notice else "manual",
+                },
+                tenant=lease.spec.tenant,
+            )
         self._end_lease(lease, "preempted", "preempted")
-        successor = self._successor(lease) if mode == "requeue" else None
+        successor = self._successor(lease, notice=notice) if mode == "requeue" else None
         self._lease_event("lease.preempted", lease, successor_request=successor, forced=True)
 
     def _state_word(self, lease: _Lease) -> str:
         if not lease.standing:
             return {"preempted": "vacating", "expired": "expiring"}.get(lease.phase, "idle")
-        if lease.phase == "preempting" or self._vacating(lease):
+        forced = lease.preemption is not None and lease.preemption.forced
+        if forced or self._vacating(lease):
             return "vacating"
         expires = lease.expires_at
         cap = 300.0 / self.speed
@@ -1429,7 +1786,7 @@ class FakeBroker:
         extended = self.protocol == "vt.2" if extended is None else extended
         spec = lease.spec
         now = self._now()
-        mine = who.admin or spec.key_id == who.key_id
+        mine = who.admin or self._is_holder(who, spec, lease)
         hidden = extended and not mine
         expires = lease.expires_at
         left = None if expires is None or not lease.standing else max(0.0, expires - now)
@@ -1450,7 +1807,7 @@ class FakeBroker:
             "expires_at": expires,
             "state": self._state_word(lease),
             "holder_family": _family(spec.holder),
-            "kind": _kind(spec.holder),
+            "kind": self._kind_of(spec),
             "retry_after_s": retry,
             "vacate_registered": bool(spec.vacate_url),
             "vacate_requested_at": lease.vacate_requested_at,
@@ -1483,6 +1840,9 @@ class FakeBroker:
             },
             protocol=spec.protocol,
             tenant=spec.tenant,
+            tenant_matched_by=spec.matched_by,
+            renew_within_s=self._renew_within(lease),
+            server_time=now,
             on_behalf_of=spec.on_behalf_of,
             phase=lease.phase,
             priority_class_name=_CLASS_NAMES[lease.priority],
@@ -1495,7 +1855,9 @@ class FakeBroker:
             preemption=None if notice is None else self._notice_view(notice),
             no_preempt_until=guard,
             no_preempt_in_s=self._left(guard),
-            term_ends_in_s=None,
+            term_ends_in_s=None
+            if self._term_left(lease) is None
+            else round(self._term_left(lease) or 0.0, 3),
             job_id=None if hidden else spec.job_id,
             usage_mismatch=False,
             ended_at=lease.ended_at,
@@ -1508,16 +1870,28 @@ class FakeBroker:
         return view
 
     def _notice_view(self, notice: _Notice) -> dict[str, Any]:
+        deadline = self._deadline(notice)
         return {
             "id": notice.id,
+            "seq": notice.seq,
             "reason_code": notice.reason_code,
             "resource": notice.resource,
             "devices": list(notice.devices),
             "by_priority": notice.by_priority,
-            "deadline_at": notice.deadline,
-            "deadline_in_s": self._left(notice.deadline),
+            "deadline_at": deadline,
+            "deadline_in_s": self._left(deadline),
             "at_deadline": "forced" if notice.forced else "asked",
+            "delivered": notice.delivered_at is not None,
         }
+
+    def _renew_within(self, lease: _Lease) -> float | None:
+        """A quarter of the TTL, and at most 20 s while the holder has no event stream open."""
+        if not lease.standing:
+            return None
+        bounds = [] if lease.spec.idle_ttl_s is None else [lease.ttl_real / 4]
+        if not any(self._same_principal(k, lease.spec.key_id) for k in self._streams.values()):
+            bounds.append(20.0 / self.speed)
+        return round(min(bounds), 3) if bounds else None
 
     # -- cards and placement ------------------------------------------------------------
 
@@ -1535,6 +1909,31 @@ class FakeBroker:
         """Whether what occupies this card is one of ``pids``."""
         return device in self._occupied and self._occupied[device][2] in pids
 
+    def _active(self, doc: Mapping[str, Any]) -> bool:
+        return doc.get("from") is None or doc["from"] <= self._now()
+
+    def _paused_on(self, tenant: str, device: int) -> _Override | None:
+        for override in self._overrides.values():
+            doc = override.doc
+            if doc["kind"] != "pause_tenant" or tenant not in _paused_tenants(doc):
+                continue
+            if self._active(doc) and (not doc.get("devices") or device in doc["devices"]):
+                return override
+        return None
+
+    def _held_for(self, device: int, spec: _Spec) -> _Hold | None:
+        """Another holder's ``reacquire_hold`` on the card; only class 1 passes it."""
+        now = self._now()
+        for hold in self._holds:
+            if device not in hold.devices or hold.until <= now:
+                continue
+            if hold.family == _family(spec.holder) and self._same_principal(
+                hold.key_id, spec.key_id
+            ):
+                continue
+            return None if self._effective(spec)[0] == 1 else hold
+        return None
+
     def _barred(
         self,
         device: int,
@@ -1546,15 +1945,46 @@ class FakeBroker:
         """Why ``spec`` cannot have this card, holders aside."""
         if not self._probe_healthy:
             return "probe_unhealthy"
+        if not self._enforcing:
+            return None
+        if self._paused_on(spec.tenant, device) is not None:
+            return "tenant_paused"
         taken = device in self._occupied and not self._own_memory(device, spec.pids)
         if taken and not allow_occupied:
             return "occupied"
         override = self._reservation(device)
         if override is not None and override.doc["tenant"] != spec.tenant:
             return "reserved"
+        if self._held_for(device, spec) is not None:
+            return "reacquire_hold"
         if device in set_aside:
             return "set_aside"
         return None
+
+    def _wants(self, spec: _Spec, device: int) -> bool:
+        card = self.cards[device]
+        return any(
+            device in c["devices"]
+            if c.get("devices")
+            else c.get("class_key") in (None, card.class_key)
+            for c in spec.claims
+            if not c.get("optional")
+        )
+
+    def _waiting_first(self, device: int, priority: int) -> str | None:
+        """Why a ``vt.1`` call of this class may not have the card: a ticket ranks before it."""
+        found = None
+        for ticket in self._tickets.values():
+            if ticket.done or ticket.dormant:
+                continue
+            boost = self._override_for("outrank_all", ticket.spec.tenant, ticket.id, None)
+            if boost is None and ticket.priority > priority:
+                continue
+            if self._set_aside.get(device) == ticket.id:
+                return "set_aside"
+            if self._wants(ticket.spec, device) and not self._barred(device, ticket.spec, {}):
+                found = "queued_ahead"
+        return found
 
     def _free_gib(self, device: int, pids: tuple[int, ...] = ()) -> float:
         used = 0.0
@@ -1641,9 +2071,6 @@ class FakeBroker:
             return True
         return spec.host_memory_gib > self._memory_available()
 
-    def _paused(self, tenant: str) -> bool:
-        return self._override_for("pause_tenant", tenant, None, None) is not None
-
     # -- the scheduler ------------------------------------------------------------------
 
     def _tick(self) -> None:
@@ -1653,9 +2080,12 @@ class FakeBroker:
             if until is not None and until <= now:
                 del self._overrides[override.id]
                 self._version += 1
+        if any(h.until <= now for h in self._holds):
+            self._holds = [h for h in self._holds if h.until > now]
+            self._version += 1
         for lease in self._standing_leases():
             self._tick_lease(lease, now)
-        if self.protocol == "vt.2":
+        if self._enforcing:
             self._tick_memory()
             for ticket in [t for t in self._tickets.values() if not t.done]:
                 self._tick_ticket(ticket, now)
@@ -1668,20 +2098,19 @@ class FakeBroker:
             lease.priority, lease.clamped_by = priority, clamped
             self._version += 1
         notice = lease.preemption
+        due = notice is not None and now >= self._deadline(notice)
         if lease.claim_deadline is not None and now >= lease.claim_deadline:
             self._end_lease(lease, "expired", "claim_missed")
-            if not lease.claim_retry:
-                self._successor(lease, claim_retry=True)
-        elif notice is not None and notice.forced and now >= notice.deadline:
+            self._successor(lease, claim_missed=True)
+        elif notice is not None and notice.forced and due:
             self._force_end(lease)
         elif lease.expires_at is not None and now >= lease.expires_at:
             self._end_lease(lease, "expired", "ttl_expired")
-        elif notice is not None and now >= notice.deadline:
+        elif notice is not None and due and notice.reason_code != "term_ended":
             # An asked notice nobody followed: a term stays, a vt.1 window is over.
-            if not notice.forced and notice.reason_code != "term_ended":
-                lease.preemption = None
-                lease.phase = "active" if lease.claim_deadline is None else "pending_claim"
-                self._version += 1
+            lease.preemption = None
+            lease.phase = "active" if lease.claim_deadline is None else "pending_claim"
+            self._version += 1
 
     def _tick_memory(self) -> None:
         level = self._level()
@@ -1716,7 +2145,7 @@ class FakeBroker:
             ticket.asked_at = now
         if (
             now - ticket.queued_at >= spec.max_wait_s / self.speed
-            or now - ticket.asked_at >= self._duration("request_keepalive_s")
+            or now - ticket.asked_at >= self._keepalive(spec)
         ):
             self._end_ticket(ticket, "expired", "request_expired")
 
@@ -1728,20 +2157,40 @@ class FakeBroker:
         ticket.blocked_by = []
         self._request_event("request.ended", ticket)
 
+    def _keepalive(self, spec: _Spec) -> float:
+        return (spec.keepalive_s or self._setting("request_keepalive_s")) / self.speed
+
     def _rank(self, ticket: _Ticket) -> tuple[Any, ...]:
         boost = self._override_for("outrank_all", ticket.spec.tenant, ticket.id, None)
-        return (0 if boost else 1, ticket.priority, ticket.created_at, ticket.seq)
+        return (0 if boost else 1, ticket.priority, ticket.rank_at, ticket.seq)
+
+    def _ordered(self) -> list[_Ticket]:
+        """The queue, best first; a successor stays behind the request it was cut for."""
+        waiting = sorted((t for t in self._tickets.values() if not t.done), key=self._rank)
+        now = self._now()
+        for ticket in list(waiting):
+            if not ticket.yields_to or now >= ticket.yield_until:
+                continue
+            target = next((x for x in waiting if x.id == ticket.yields_to), None)
+            if target is not None and waiting.index(target) > waiting.index(ticket):
+                waiting.remove(ticket)
+                waiting.insert(waiting.index(target) + 1, ticket)
+        return waiting
 
     def _schedule(self, now: float) -> None:
-        waiting = sorted((t for t in self._tickets.values() if not t.done), key=self._rank)
+        waiting = self._ordered()
         set_aside: dict[int, str] = {}
-        self._reservation_notices()
+        self._override_notices()
         for ticket in waiting:
+            if ticket.dormant:
+                self._blocked(ticket, [{"code": "dormant"}])
+                continue
             phase = self._place(ticket, set_aside, now)
             if phase is not None and phase != ticket.phase:
                 ticket.phase = phase
                 self._request_event("request.updated", ticket)
         self._set_aside = set_aside
+        self._term_notices([t for t in waiting if not t.done and not t.dormant])
         ahead: dict[str, int] = {"1": 0, "2": 0, "3": 0}
         position = 0
         for ticket in waiting:
@@ -1753,27 +2202,67 @@ class FakeBroker:
                 self._version += 1
             ahead[str(ticket.priority)] += 1
 
-    def _reservation_notices(self) -> None:
+    def _leaving(self, override: _Override, lease: _Lease) -> list[int]:
+        """The cards a standing lease is in the way of an override on."""
+        doc = override.doc
+        if doc["kind"] == "reserve_devices":
+            if lease.spec.tenant == doc["tenant"]:
+                return []
+            return sorted(set(lease.devices) & set(doc["devices"]))
+        if doc["kind"] != "pause_tenant" or lease.spec.tenant not in _paused_tenants(doc):
+            return []
+        return sorted(set(lease.devices) & set(doc.get("devices") or lease.devices))
+
+    def _override_notices(self) -> None:
         for override in self._overrides.values():
-            doc = override.doc
-            if doc["kind"] != "reserve_devices" or not doc.get("preempt"):
-                continue
-            if doc.get("from") is not None and doc["from"] > self._now():
+            if not override.doc.get("preempt") or not self._active(override.doc):
                 continue
             for lease in self._standing_leases():
-                cards = sorted(set(lease.devices) & set(doc["devices"]))
-                asked = f"{override.id}:{lease.id}"
-                if not cards or lease.spec.tenant == doc["tenant"]:
+                cards = self._leaving(override, lease)
+                asked = f"{lease.id}:{cards}"
+                notice = lease.preemption
+                if not cards or asked in override.asked or (notice is not None and notice.forced):
                     continue
-                if lease.preemption is None and asked not in doc.setdefault("_asked", set()):
-                    doc["_asked"].add(asked)
-                    self._notice(lease, cards, "reservation", None)
+                override.asked.add(asked)
+                self._notice(lease, cards, "reservation", None)
+
+    def _term_left(self, lease: _Lease) -> float | None:
+        """Real seconds of its term a class 2 or 3 lease has left; class 1 has none."""
+        if lease.priority == 1 or not lease.standing:
+            return None
+        term = self._setting(f"term_class{lease.priority}_s") / self.speed
+        return max(0.0, term - lease.held - (self._now() - lease.created_at))
+
+    def _term_notices(self, waiting: list[_Ticket]) -> None:
+        """Ask a class 3 lease past its term to hand over, while somebody waits for its cards."""
+        for lease in self._standing_leases():
+            wanting = next(
+                (
+                    t
+                    for t in waiting
+                    if t.phase != "preparing"
+                    and any(
+                        self._wants(t.spec, d) and not self._barred(d, t.spec, {})
+                        for d in lease.devices
+                    )
+                ),
+                None,
+            )
+            notice = lease.preemption
+            if notice is None:
+                due = lease.priority == 3 and self._term_left(lease) == 0
+                cuttable = self._preempt_mode(lease) == "requeue"
+                if due and wanting and cuttable and not self._guarded(lease, wanting.priority):
+                    cards = list(lease.devices)
+                    self._notice(lease, cards, "term_ended", None, for_request=wanting.id)
+            elif notice.reason_code == "term_ended" and notice.for_request and not wanting:
+                lease.preemption = None  # nobody wants the cards any more
+                lease.phase = "active" if lease.claim_deadline is None else "pending_claim"
+                self._version += 1
 
     def _place(self, ticket: _Ticket, set_aside: dict[int, str], now: float) -> str | None:
         """Grant ``ticket``, start freeing cards for it, or say what is in the way."""
         spec = ticket.spec
-        if self._paused(spec.tenant):
-            return self._blocked(ticket, [{"code": "tenant_paused", "tenant": spec.tenant}])
         if not self._probe_healthy:
             return self._blocked(
                 ticket, [{"code": "probe_unhealthy", "devices": sorted(self.cards)}]
@@ -1817,11 +2306,12 @@ class FakeBroker:
             return self._blocked(ticket, [entry])
         reason = "owner_override" if boost else "higher_priority"
         for lease_id, cards in cut.items():
-            self._notice(self._leases[lease_id], cards, reason, ticket.priority)
+            lease = self._leases[lease_id]
+            self._notice(lease, cards, reason, ticket.priority, for_request=ticket.id)
         blocked = []
         for lease_id in sorted({holders[d].id for d in chosen if d in holders}):
             lease = self._leases[lease_id]
-            until = lease.preemption.deadline if lease.preemption else None
+            until = self._deadline(lease.preemption) if lease.preemption else None
             blocked.append(
                 self._held("held", lease, sorted(set(chosen) & set(lease.devices)), until)
             )
@@ -1830,16 +2320,21 @@ class FakeBroker:
         self._blocked(ticket, blocked)
         return "preparing"
 
+    def _guarded(self, lease: _Lease, priority: int) -> bool:
+        """A class 3 guard holds against class 2 only; a class 2 guard against every class."""
+        if lease.guard_until is None or self._now() >= lease.guard_until:
+            return False
+        return not (lease.priority == 3 and priority == 1)
+
     def _may_cut(self, lease: _Lease, priority: int, boost: bool, now: float) -> bool:
         if self._preempt_mode(lease) == "ask":
             return False
         if boost:
             return self._override_for("outrank_all", lease.spec.tenant, None, lease.id) is None
-        if lease.priority <= priority:
+        if lease.priority <= priority or self._guarded(lease, priority):
             return False
-        if lease.guard_until is not None and now < lease.guard_until:
-            return False
-        return priority == 1 or now - lease.created_at >= self._duration("min_runtime_s")
+        minimum = self._tenant(lease.spec.tenant)["min_runtime_s"] / self.speed
+        return priority == 1 or now - lease.created_at >= minimum
 
     def _ask_holders(self, ticket: _Ticket, holders: Mapping[int, _Lease]) -> None:
         for lease in {x.id: x for x in holders.values()}.values():
@@ -1870,34 +2365,36 @@ class FakeBroker:
         plain: dict[str, list[int]] = {}
         out: list[dict[str, Any]] = []
         leased: dict[str, list[int]] = {}
-        claims = [c for c in ticket.spec.claims if not c.get("optional")]
-        for d, card in sorted(self.cards.items()):
-            if not any(
-                d in c["devices"]
-                if c.get("devices")
-                else c.get("class_key") in (None, card.class_key)
-                for c in claims
-            ):
+        for d in sorted(self.cards):
+            if not self._wants(ticket.spec, d):
                 continue
             why = self._barred(d, ticket.spec, set_aside)
-            if d in holders and why != "occupied":
+            if d in holders and why not in ("occupied", "tenant_paused"):
                 leased.setdefault(holders[d].id, []).append(d)
             elif why:
                 plain.setdefault(why, []).append(d)
         for code, devices in plain.items():
             entry: dict[str, Any] = {"code": code, "devices": devices}
+            until = None
             if code == "reserved":
                 override = self._reservation(devices[0])
                 until = override.doc.get("until") if override else None
+            elif code == "tenant_paused":
+                paused = self._paused_on(ticket.spec.tenant, devices[0])
+                until = paused.doc.get("until") if paused else None
+                entry["tenant"] = ticket.spec.tenant
+            elif code == "reacquire_hold":
+                hold = self._held_for(devices[0], ticket.spec)
+                until = hold.until if hold else None
+            if code in ("reserved", "tenant_paused", "reacquire_hold"):
                 entry.update(until=until, until_in_s=self._left(until))
             out.append(entry)
         for lease_id, devices in leased.items():
             lease = self._leases[lease_id]
-            guard = lease.guard_until
-            if guard is not None and guard > self._now() and lease.priority > ticket.priority:
-                out.append(self._held("guarded", lease, devices, guard))
+            if self._guarded(lease, ticket.priority) and lease.priority > ticket.priority:
+                out.append(self._held("guarded", lease, devices, lease.guard_until))
             else:
-                until = lease.preemption.deadline if lease.preemption else None
+                until = self._deadline(lease.preemption) if lease.preemption else None
                 out.append(self._held("held", lease, devices, until))
         return out or [{"code": "no_fit"}]
 
@@ -1934,7 +2431,9 @@ class FakeBroker:
         lease = self._new_lease(spec, devices, ticket.created_at)
         lease.priority, lease.clamped_by = ticket.priority, ticket.clamped_by
         lease.predecessor = ticket.predecessor
-        lease.claim_retry = ticket.claim_retry
+        lease.waited = ticket.waited_before + max(0.0, self._now() - ticket.queued_at)
+        lease.claim_misses = ticket.claim_misses
+        lease.held = ticket.held
         lease.missing = missing
         lease.placed = [
             {
@@ -1968,6 +2467,8 @@ class FakeBroker:
         for ticket_id, ticket in list(self._tickets.items()):
             if ticket.ended_at is not None and now - ticket.ended_at > _KEEP_TICKETS_S / self.speed:
                 del self._tickets[ticket_id]
+        while self._audit and now - self._audit[0]["at"] > _KEEP_AUDIT_S / self.speed:
+            del self._audit[0]
         while self._events and now - self._events[0][1] > _KEEP_EVENTS_S / self.speed:
             del self._events[0]
         for key, entry in list(self._idempotency.items()):
@@ -1989,21 +2490,28 @@ class FakeBroker:
             priority=priority,
             clamped_by=clamped,
             seq=self._seq,
+            rank_at=created_at,
         )
 
     def _operation(self, ticket: _Ticket, who: _Principal) -> dict[str, Any]:
         spec = ticket.spec
         now = self._now()
-        mine = spec.key_id == who.key_id
+        mine = self._is_holder(who, spec)
         expires = None
         if not ticket.done:
             expires = min(
                 ticket.queued_at + spec.max_wait_s / self.speed,
-                ticket.asked_at + self._duration("request_keepalive_s"),
+                ticket.asked_at + self._keepalive(spec),
             )
+        waited_until = ticket.ended_at if ticket.ended_at is not None else now
+        waited = ticket.waited_before + max(0.0, waited_until - ticket.queued_at)
         metadata = {
             "phase": ticket.phase,
             "tenant": spec.tenant,
+            "tenant_matched_by": spec.matched_by,
+            "server_time": now,
+            "waited_total_s": round(waited, 3),
+            "dormant": ticket.dormant,
             "on_behalf_of": spec.on_behalf_of,
             "priority": ticket.priority,
             "priority_class_name": _CLASS_NAMES[ticket.priority],
@@ -2060,7 +2568,7 @@ class FakeBroker:
                 if unparsed:
                     raise _bad("the body is not JSON")
                 self._tick()
-                return self._route(method, path, query, headers, body)
+                return self._idempotent(method, path, query, headers, body)
             except _Refuse as exc:
                 return self._error(exc, path, headers, is_broker)
             except Exception:  # noqa: BLE001 - a bug in the fake is a 500, and visible in .errors
@@ -2141,8 +2649,10 @@ class FakeBroker:
         return _Reply(exc.status, body, extra_headers, "application/problem+json")
 
     def _authenticate(self, headers: Mapping[str, str], need: str) -> _Principal:
+        client = (headers.get("x-sf-client") or "").strip()
+        job = headers.get("x-sf-job") or None
         if self._keys is None:
-            return _Principal("local", None, "admin")
+            return _Principal("local", None, "admin", client=client, job=job)
         presented = headers.get("x-api-key", "")
         scheme, _, value = headers.get("authorization", "").partition(" ")
         if scheme.lower() == "bearer" and value.strip():
@@ -2153,8 +2663,7 @@ class FakeBroker:
         key = self._keys.get(hashlib.sha256(presented.encode(errors="replace")).digest())
         if key is None:
             raise _Refuse(401, "invalid_api_key", "Incorrect API key provided.")
-        tenants = tuple(key.tenants) if key.tenants else None
-        who = _Principal("key", key.id, key.scope, tenants, key.default_tenant)
+        who = _Principal("key", key.id, key.scope, client, job)
         if not who.allows(need):
             raise _Refuse(
                 403,
@@ -2186,6 +2695,18 @@ class FakeBroker:
             return _Reply(200, self._capabilities())
         if parts[:2] == ["api", "leases"]:
             return self._route_leases(method, parts[2:], query, headers, body)
+        if parts == ["api", "status"]:
+            if method != "GET":
+                return not_allowed
+            return self._status(self._authenticate(headers, "read"))
+        loads = parts[:2] == ["api", "models"] and len(parts) > 3 and parts[-1] == "load"
+        if loads or parts == ["v1", "chat", "completions"]:
+            if method != "POST":
+                return not_allowed
+            who = self._authenticate(headers, "inference")
+            if not loads:
+                return self._chat(who, headers, body)
+            return self._load_model(who, unquote("/".join(parts[2:-1])), query, headers, body)
         if parts[:3] != ["api", "broker", "v1"] or not vt2 or len(parts) < 4:
             return not_found
         name, rest = parts[3], parts[4:]
@@ -2201,10 +2722,10 @@ class FakeBroker:
             ("tenants", 1): {"PATCH": "admin"},
             ("policy", 0): {"GET": "admin", "PUT": "admin"},
             ("keys", 2): {"GET": "admin", "PUT": "admin"},
-            ("overrides", 0): {"GET": "read", "POST": "admin"},
-            ("overrides", 1): {"DELETE": "admin"},
+            ("overrides", 0): {"GET": "read", "POST": "inference"},
+            ("overrides", 1): {"PATCH": "inference", "DELETE": "inference"},
             ("preemptions", 0): {"POST": "admin"},
-            ("audit", 0): {"GET": "admin"},
+            ("audit", 0): {"GET": "inference"},
         }
         methods = table.get((name, len(rest)))
         if methods is None or (name == "keys" and rest[1] != "policy"):
@@ -2222,8 +2743,7 @@ class FakeBroker:
         if name == "requests":
             if rest:
                 return self._one_request(method, rest[0], query, who, body)
-            waiting = sorted((t for t in self._tickets.values() if not t.done), key=self._rank)
-            rows = [self._operation(t, who) for t in waiting]
+            rows = [self._operation(t, who) for t in self._ordered()]
             return _Reply(200, {"requests": rows, "count": len(rows)})
         if name == "events":
             return self._open_stream(headers, who)
@@ -2245,31 +2765,166 @@ class FakeBroker:
         if name == "keys":
             return self._key_policy(method, rest[0], who, body)
         if name == "overrides":
+            if rest and method == "PATCH":
+                return self._patch_override(rest[0], who, body)
             if rest:
                 return self._delete_override(rest[0], who)
             if method == "POST":
-                return self._idempotent(
-                    who,
-                    "POST overrides",
-                    headers,
-                    body,
-                    lambda: self._create_override(who, body),
-                )
+                return self._create_override(who, body)
             rows = [self._override_view(o, who) for o in self._overrides.values()]
             return _Reply(200, {"overrides": rows, "count": len(rows)})
         if name == "preemptions":
             return self._preempt_by_hand(who, body)
+        return self._audit_page(who, query)
+
+    def _audit_page(self, who: _Principal, query: Mapping[str, str]) -> _Reply:
+        """Newest first. Below admin: the lines of the key's own tenants, without the actor."""
         try:
             limit = min(1000, max(1, int(query.get("limit", 100))))
+            since = float(query.get("since", 0))
+            cursor = int(query["cursor"]) if "cursor" in query else None
         except ValueError:
-            raise _bad("limit is a number", "limit") from None
-        entries = self._audit[::-1][:limit]
-        return _Reply(200, {"entries": entries, "count": len(entries)})
+            raise _bad("limit, since and cursor are numbers", "limit") from None
+        entries = [
+            e
+            for e in reversed(self._audit)
+            if e["at"] >= since and (not cursor or e["id"] < cursor)
+        ]
+        if not who.admin:
+            own = set(self._stored_tenants(who))
+            entries = [
+                {k: v for k, v in e.items() if k != "actor"} for e in entries if e["tenant"] in own
+            ]
+        page = copy.deepcopy(entries[:limit])
+        following = page[-1]["id"] if len(entries) > limit else None
+        return _Reply(200, {"entries": page, "count": len(page), "next_cursor": following})
+
+    # -- the stubs: status, load, chat --------------------------------------------------
+
+    def _status(self, who: _Principal) -> _Reply:
+        rows = [self._view(x, who) for x in self._standing_leases()]
+        return _Reply(200, {"version": "0.0.0-fake", "leases": rows})
+
+    def _load_model(
+        self,
+        who: _Principal,
+        model: str,
+        query: Mapping[str, str],
+        headers: Mapping[str, str],
+        body: Any,
+    ) -> _Reply:
+        named = body.get("lease_id") if isinstance(body, dict) else None
+        lease_id = named or query.get("lease_id") or headers.get("x-sf-lease")
+        if lease_id is not None and not isinstance(lease_id, str):
+            raise _bad("lease_id is a string", "lease_id")
+        self._serve_model(who, model, lease_id, chat=False)
+        where = self._models[model]
+        reply = {"id": model, "status": "loaded", "devices": [where["device"]]}
+        return _Reply(200, {**reply, "lease_id": where["lease"]})
+
+    def _chat(self, who: _Principal, headers: Mapping[str, str], body: Any) -> _Reply:
+        model = body.get("model") if isinstance(body, dict) else None
+        if not isinstance(model, str) or not model:
+            raise _bad("model is required", "model")
+        self._serve_model(who, model, headers.get("x-sf-lease"), chat=True)
+        message = {"role": "assistant", "content": "ok"}
+        return _Reply(
+            200,
+            {
+                "id": "chatcmpl-" + secrets.token_hex(6),
+                "object": "chat.completion",
+                "created": int(time.time()),
+                "model": model,
+                "choices": [{"index": 0, "message": message, "finish_reason": "stop"}],
+            },
+        )
+
+    def _serve_model(
+        self, who: _Principal, model: str, lease_id: str | None, *, chat: bool
+    ) -> None:
+        """Load ``model`` if this call may (BROKER.md section 4); raise if not."""
+        up = self._models.get(model)
+        if lease_id:
+            lease = self._leases.get(lease_id)
+            if lease is None:
+                raise self._no_lease(lease_id)
+            if not self._may_touch(who, lease):
+                raise self._not_yours(lease)
+            if not lease.standing:
+                if lease.phase == "preempted" and self.protocol == "vt.2":
+                    raise self._preempted(lease)
+                raise self._no_lease(lease_id)
+            if chat and up is not None and up["lease"] == lease.id:
+                return
+            if lease.preemption is not None and lease.preemption.forced:
+                view = self._notice_view(lease.preemption)
+                raise _Refuse(
+                    503,
+                    "preempting",
+                    "this lease is being preempted: nothing was loaded",
+                    retry_after=5,
+                    details={"preemption": view},
+                    extra={"preemption": view},
+                )
+            self._load(model, lease.id, lease.devices[0])
+            return
+        gone = self._preempted_holder(who)
+        if gone is not None:
+            raise self._preempted(gone)
+        if chat and up is not None:
+            if up["lease"] is None and up["device"] in self._set_aside:
+                raise _Refuse(503, "priority_hold", "the model is being moved", retry_after=15)
+            return
+        holders = self._holders()
+        tenant = self._match_tenant(who)[0]
+        spec = _Spec(tenant, who.client or "anonymous", [], key_id=who.key_id)
+        free = [
+            d for d in self.cards if d not in holders and not self._barred(d, spec, self._set_aside)
+        ]
+        if free:
+            self._load(model, None, free[0])
+            return
+        if holders:
+            lease = next(iter(holders.values()))
+            fact = {"id": lease.id, "kind": self._kind_of(lease.spec), "devices": lease.devices}
+            raise _Refuse(507, "gpu_leased", "every card is leased", details={"lease": fact})
+        raise _Refuse(503, "priority_hold", "no card may be used now", retry_after=15)
+
+    def _load(self, model: str, lease_id: str | None, device: int) -> None:
+        self._models[model] = {"lease": lease_id, "device": device}
+        self._loads.append(model)
+
+    def _preempted_holder(self, who: _Principal) -> _Lease | None:
+        """The preempted lease a call without a lease id still comes under, if any."""
+        if not self._enforcing:
+            return None
+        client = who.client.lower()
+        for lease in reversed(list(self._leases.values())):
+            spec = lease.spec
+            if lease.phase != "preempted" or spec.simulated:
+                continue
+            if not self._same_principal(who.key_id, spec.key_id):
+                continue
+            names = (spec.holder.lower(), (spec.client_label or "").lower(), _family(spec.holder))
+            if (client not in names) if client else spec.client_label is not None:
+                continue
+            newer = any(
+                x.created_at > lease.created_at
+                and x.spec.holder == spec.holder
+                and self._same_principal(x.spec.key_id, spec.key_id)
+                for x in self._leases.values()
+            )
+            successor = self._tickets.get(lease.successor or "")
+            if not newer and not (successor is not None and successor.done):
+                return lease
+        return None
 
     def _capabilities(self) -> dict[str, Any]:
         features = list(_VT1_FEATURES)
-        if self.protocol == "vt.2":
-            features += _VT2_FEATURES
+        if self.protocol == "vt.2" and self.mode != "off":
+            features.append("broker_v1")
+        if self._enforcing:
+            features += _ENFORCE_FEATURES
         return {
             "product": "StudioForge",
             "version": "0.0.0-fake",
@@ -2283,33 +2938,106 @@ class FakeBroker:
 
     def _idempotent(
         self,
-        who: _Principal,
-        route: str,
+        method: str,
+        path: str,
+        query: Mapping[str, str],
         headers: Mapping[str, str],
         body: Any,
-        run: Callable[[], _Reply],
-    ) -> _Reply:
+    ) -> _Reply | Callable[[_Handler], None]:
+        """``Idempotency-Key`` on every changing call: done once, answered with the present."""
         key = headers.get("idempotency-key")
-        if self.protocol == "vt.1" or not key:
-            return run()
-        slot = (who.key_id, route, key)
-        digest = hashlib.sha256(json.dumps(body, sort_keys=True).encode()).hexdigest()
+        changing = method in ("POST", "PATCH", "DELETE") and path.startswith(
+            ("/api/leases", "/api/broker/v1/")
+        )
+        if self.protocol == "vt.1" or not key or not changing:
+            return self._route(method, path, query, headers, body)
+        who = self._authenticate(headers, "read")
+        holder = body.get("holder") if isinstance(body, dict) else None
+        tenant = self._match_tenant(who, holder if isinstance(holder, str) else "")[0]
+        slot = (self._root(who.key_id), tenant, f"{method} {path}", key)
+        sent = json.dumps([body, sorted(query.items())], sort_keys=True)
+        digest = hashlib.sha256(sent.encode()).hexdigest()
         entry = self._idempotency.get(slot)
         if entry is not None:
             if entry["digest"] != digest:
                 raise _Refuse(422, "idempotency_mismatch", "that key was used with another body")
-            if entry["reply"] is None:
-                raise _Refuse(409, "idempotency_in_progress", "still being answered", retry_after=1)
-            return copy.deepcopy(entry["reply"])
-        entry = self._idempotency[slot] = {"digest": digest, "reply": None, "at": self._now()}
+            if entry["made"] is None:
+                raise _Refuse(409, "idempotency_in_progress", "still being answered", retry_after=2)
+            return self._present_state(entry, who)
+        entry = {"digest": digest, "made": None, "reply": None, "at": self._now()}
+        self._idempotency[slot] = entry
         try:
-            reply = run()
+            reply = self._route(method, path, query, headers, body)
         except BaseException:
             # A refusal is not kept: asking again may well succeed.
             self._idempotency.pop(slot, None)
             raise
-        entry["reply"] = copy.deepcopy(reply)
+        if not isinstance(reply, _Reply) or reply.status >= 300:
+            self._idempotency.pop(slot, None)
+        else:
+            entry["reply"] = copy.deepcopy(reply)
+            entry["made"] = self._made(method, path, reply)
         return reply
+
+    def _made(self, method: str, path: str, reply: _Reply) -> tuple[str, str]:
+        """What a changing call made or touched, to answer a repeat from."""
+        parts = path.strip("/").split("/")
+        body = reply.body or {}
+        if parts[1] == "leases":
+            if len(parts) == 2 and reply.status == 202:
+                return "ticket", str(body["name"]).removeprefix("requests/")
+            if len(parts) == 2:
+                return "grant", body["id"]
+            return ("released" if method == "DELETE" else "lease"), parts[2]
+        if parts[3] == "requests" and len(parts) == 5:
+            return "request", parts[4]
+        if parts[3] == "overrides" and method != "DELETE":
+            return "override", body["id"]
+        if parts[3] == "preemptions":
+            return "lease", body["id"]
+        return "copy", ""
+
+    def _ended(self, name: str, ident: str, phase: str, successor: str | None) -> _Refuse:
+        facts = {name: ident, "phase": phase, "successor_request": successor}
+        message = f"what that key made has ended: {ident} is {phase}"
+        return _Refuse(409, "idempotency_ended", message, details=facts, extra=dict(facts))
+
+    def _present_state(self, entry: Mapping[str, Any], who: _Principal) -> _Reply:
+        (kind, ident), first = entry["made"], entry["reply"]
+        if kind in ("grant", "lease", "released"):
+            lease = self._leases.get(ident)
+            if kind == "released":
+                again = copy.deepcopy(first)
+                if lease is not None:
+                    again.body["released"] = self._view(lease, who)
+                return again
+            if lease is None or not lease.standing:
+                phase = "released" if lease is None else lease.phase
+                successor = None if lease is None else lease.successor
+                raise self._ended("lease_id", ident, phase, successor)
+            if kind == "grant":
+                reply = self._granted(lease, who)
+            else:
+                reply = _Reply(first.status, self._view(lease, who))
+            reply.headers = dict(first.headers)
+            return reply
+        if kind in ("ticket", "request"):
+            ticket = self._tickets.get(ident)
+            if ticket is None:
+                raise self._ended("request_id", ident, "expired", None)
+            made = ticket.lease
+            if kind == "ticket" and ticket.done and (made is None or not made.standing):
+                phase = ticket.phase if made is None else made.phase
+                successor = None if made is None else made.successor
+                raise self._ended("request_id", ident, phase, successor)
+            return _Reply(first.status, self._operation(ticket, who), dict(first.headers))
+        if kind == "override":
+            override = self._overrides.get(ident)
+            if override is None:
+                raise self._ended("override_id", ident, "ended", None)
+            view = self._override_view(override, who)
+            return _Reply(first.status, view, dict(first.headers))
+        return copy.deepcopy(first)
 
     # -- /api/leases --------------------------------------------------------------------
 
@@ -2332,13 +3060,7 @@ class FakeBroker:
                 return _Reply(200, listing)
             if method == "POST":
                 who = self._authenticate(headers, "inference")
-                return self._idempotent(
-                    who,
-                    "POST leases",
-                    headers,
-                    body,
-                    lambda: self._acquire(who, headers, body),
-                )
+                return self._acquire(who, headers, body)
             return not_allowed
         lease_id = rest[0]
         touch = rest[1:] == ["touch"]
@@ -2358,20 +3080,22 @@ class FakeBroker:
             self._check_patch(body)
         if lease is None:
             raise self._no_lease(lease_id)
-        if not who.admin and lease.spec.key_id != who.key_id:
-            code = (
-                "not_your_lease" if vt2 and lease.spec.protocol == "vt.2" else "permission_denied"
-            )
-            raise _Refuse(403, code, f"lease {lease_id} was not created by this API key")
+        if not self._may_touch(who, lease):
+            raise self._not_yours(lease)
         if not lease.standing:
             raise self._gone(lease, method)
         if method == "DELETE":
-            return self._release(lease, who, self._requeue_wish(query))
+            unload = str(query.get("unload", "")).lower() not in ("false", "0")
+            return self._release(lease, who, self._requeue_wish(query), unload=unload)
+        by_holder = self._is_holder(who, lease.spec, lease)
+        lease.renewed_at = self._now()
         if method == "PATCH":
             self._apply_patch(lease, body)
-        lease.renewed_at = self._now()
-        self._claim(lease)
+        if lease.standing:
+            self._claim(lease)
         self._tick()
+        if by_holder:
+            self._deliver(lease)  # this reply carries the notice to its holder
         reply = _Reply(200, self._view(lease, who))
         if touch:
             reply.headers = {
@@ -2380,10 +3104,19 @@ class FakeBroker:
             }
         return reply
 
+    def _may_touch(self, who: _Principal, lease: _Lease) -> bool:
+        return who.admin or self._is_holder(who, lease.spec, lease)
+
+    def _not_yours(self, lease: _Lease) -> _Refuse:
+        vt2 = self.protocol == "vt.2" and lease.spec.protocol == "vt.2"
+        code = "not_your_lease" if vt2 else "permission_denied"
+        return _Refuse(403, code, f"lease {lease.id} is not yours: another key or holder has it")
+
     def _claim(self, lease: _Lease) -> bool:
         if lease.claim_deadline is None:
             return False
         lease.claim_deadline = None
+        lease.claim_misses = 0
         if lease.phase == "pending_claim":
             lease.phase = "active"
         self._version += 1
@@ -2394,21 +3127,26 @@ class FakeBroker:
         return _Refuse(404, "lease_not_found", message, param="lease_id")
 
     def _gone(self, lease: _Lease, method: str) -> _Refuse:
-        if self.protocol == "vt.1" or lease.spec.protocol != "vt.2":
+        plain = lease.spec.protocol != "vt.2" and lease.successor is None
+        if self.protocol == "vt.1" or plain:
             return self._no_lease(lease.id)
         extra = {"phase": lease.phase, "successor_request": lease.successor}
         if lease.phase == "preempted" and method != "DELETE":
-            return _Refuse(
-                503,
-                "preempted",
-                f"lease {lease.id} was preempted",
-                retry_after=5,
-                extra=extra,
-                details=dict(extra),
-            )
+            return self._preempted(lease)
         refusal = self._no_lease(lease.id)
         refusal.extra, refusal.details = extra, dict(extra)
         return refusal
+
+    def _preempted(self, lease: _Lease) -> _Refuse:
+        extra = {"phase": "preempted", "successor_request": lease.successor}
+        return _Refuse(
+            503,
+            "preempted",
+            f"lease {lease.id} was preempted",
+            retry_after=5,
+            extra=extra,
+            details=dict(extra),
+        )
 
     def _check_patch(self, body: Any) -> None:
         if not isinstance(body, dict):
@@ -2424,6 +3162,7 @@ class FakeBroker:
             "renew_time": lambda v: True,
             "priority": _is_class,
             "checkpoint": lambda v: isinstance(v, bool),
+            "checkpoint_seq": lambda v: _is_int(v) and v >= 0,
             "no_preempt_for_s": lambda v: _is_num(v) and v >= 0,
             "expected_remaining_s": lambda v: v is None or (_is_num(v) and v >= 0),
             "release_devices": _is_devices,
@@ -2443,16 +3182,19 @@ class FakeBroker:
                 raise _bad("this lease did not declare shrink", "release_devices")
             if not set(released) < set(lease.devices):
                 raise _bad("name some, not all, of the lease's cards", "release_devices")
+        seq = body.get("checkpoint_seq")
+        late = seq is not None and lease.checkpoint_seq is not None and seq <= lease.checkpoint_seq
+        checkpoint = bool(body.get("checkpoint")) and not late
         guard = body.get("no_preempt_for_s")
         if guard:
-            priority = body.get("priority")
-            if priority is not None:
-                priority = self._effective(_replace_priority(lease.spec, priority))[0]
-            if (priority or lease.priority) != 2:
-                raise _Refuse(403, "priority_not_allowed", "only a class 2 lease can be guarded")
-            used = lease.guard_used and not body.get("checkpoint")
-            if used or guard > self._setting("guard_max_s"):
-                message = "a guard is at most 75 minutes, and needs a checkpoint after the last"
+            priority = lease.priority
+            if "priority" in body:
+                priority = self._effective(_replace_priority(lease.spec, body["priority"]))[0]
+            if priority == 1:
+                raise _Refuse(403, "priority_not_allowed", "a class 1 lease takes no guard")
+            longest = self._setting("guard_max_s" if priority == 2 else "guard_class3_max_s")
+            if (lease.guard_used and not checkpoint) or guard > longest:
+                message = f"a guard is at most {longest:g} s, with a checkpoint since the last"
                 raise _bad(message, "no_preempt_for_s", "no_preempt_too_long")
         if "priority" in body:
             lease.spec = _replace_priority(lease.spec, body["priority"])
@@ -2460,25 +3202,33 @@ class FakeBroker:
         if "pids" in body.get("usage", {}):
             lease.spec = copy.copy(lease.spec)
             lease.spec.pids = tuple(body["usage"]["pids"])
-        if body.get("checkpoint"):
-            lease.guard_until, lease.guard_used = None, False
-            # A request that waited out the guard may cut now.
-        if guard is not None:
-            if guard == 0:
-                lease.guard_until = None
-            else:
-                lease.guard_until = self._now() + guard / self.speed
-                lease.guard_used = True
         if released:
+            notice = lease.preemption
+            if notice is not None and notice.forced:
+                self._record_cut(lease, sorted(released), forced=False)
             lease.devices = [d for d in lease.devices if d not in released]
             for claim in lease.placed:
                 claim["devices"] = [d for d in claim["devices"] if d not in released]
-            notice = lease.preemption
-            if notice is not None:
+            for model, where in list(self._models.items()):
+                if where["lease"] == lease.id and where["device"] in released:
+                    del self._models[model]
+            if notice is not None and set(notice.devices) & set(released):
                 notice.devices = [d for d in notice.devices if d not in released]
+                notice.seq += 1
                 if not notice.devices:
                     lease.preemption = None
                     lease.phase = "active" if lease.claim_deadline is None else "pending_claim"
+        if checkpoint:
+            lease.guard_until, lease.guard_used = None, False
+            lease.checkpoint_seq = lease.checkpoint_seq if seq is None else seq
+            self._tick()  # a request that waited out the guard gets its notice in this reply
+        if guard is not None:
+            notice = lease.preemption
+            if guard == 0:
+                lease.guard_until = None
+            elif notice is None or not notice.forced:  # a waiting notice wins over a guard
+                lease.guard_until = self._now() + guard / self.speed
+                lease.guard_used = True
         self._version += 1
 
     def _requeue_wish(self, query: Mapping[str, str]) -> bool | None:
@@ -2490,8 +3240,15 @@ class FakeBroker:
             raise _bad("requeue is true or false", "requeue")
         return word.lower() in ("true", "1")
 
-    def _release(self, lease: _Lease, who: _Principal, requeue: bool | None) -> _Reply:
-        successor = self._let_go(lease, requeue)
+    def _release(
+        self, lease: _Lease, who: _Principal, requeue: bool | None, *, unload: bool = True
+    ) -> _Reply:
+        if not unload:
+            for where in self._models.values():
+                if where["lease"] == lease.id:
+                    where["lease"] = None
+        by_holder = self._is_holder(who, lease.spec, lease)
+        successor = self._let_go(lease, requeue, by_holder=by_holder)
         body: dict[str, Any] = {
             "released": self._view(lease, who),
             "unloaded": [],
@@ -2563,7 +3320,8 @@ class FakeBroker:
         if "idle_ttl_s" not in body:
             ttl = 3600.0
         row = self._key_row(who.key_id)
-        tenant = self._caller_tenant(who, headers, holder)
+        tenant, matched = self._match_tenant(who, holder)
+        clamp = self._enforcing and self._flag("clamp_vt1", False)
         spec = _Spec(
             tenant=tenant,
             holder=holder,
@@ -2571,7 +3329,9 @@ class FakeBroker:
             key_id=who.key_id,
             key_cap=row.get("priority_ceiling") if row else None,
             priority_requested=priority,
-            fixed=not aware and not (self.protocol == "vt.2" and self._flag("clamp_vt1", False)),
+            fixed=not ((aware and self._enforcing) or clamp),
+            client_label=who.client or None,
+            matched_by=matched,
             idle_ttl_s=ttl,
             model_ids=list(ids),
             vacate_url=url,
@@ -2596,7 +3356,7 @@ class FakeBroker:
         spec.protocol = "vt.2" if aware else "vt.1"
         spec.on_behalf_of = check("on_behalf_of", _is_tenant)
         spec.job_id = check("job_id", lambda v: isinstance(v, str) and bool(_OPAQUE_RE.match(v)))
-        spec.label = check("label", lambda v: isinstance(v, str) and len(v) <= 40)
+        spec.label = check("label", lambda v: isinstance(v, str) and bool(_OPAQUE_RE.match(v)))
         spec.host_memory_gib = check("host_memory_gib", lambda v: _is_num(v) and v >= 0)
         check("expected_duration_s", lambda v: _is_num(v) and v >= 0)
         check("exact", lambda v: isinstance(v, bool))
@@ -2618,6 +3378,11 @@ class FakeBroker:
             names = [c["name"] for c in spec.claims]
             if len(set(names)) != len(names) or all(c.get("optional") for c in spec.claims):
                 raise _bad("claim names differ, and one claim is required", "claims")
+        keepalive = check("keepalive_s", lambda v: _is_num(v) and 60 <= v <= 7200)
+        if keepalive is not None and keepalive > 900 and self._effective(spec)[0] != 3:
+            keepalive = 900
+            spec.warnings.append("keepalive_s above 900 is for class 3 only")
+        spec.keepalive_s = keepalive
         unknown = sorted(set(body) - _REQUEST_FIELDS)
         spec.warnings += [f"unknown field ignored: {name}" for name in unknown]
         return spec
@@ -2697,7 +3462,6 @@ class FakeBroker:
 
     def _direct(self, who: _Principal, spec: _Spec, body: Mapping[str, Any]) -> _Reply:
         """The vt.1 grant: now or not at all."""
-        vt2 = self.protocol == "vt.2"
         claim = spec.claims[0]
         holders = self._holders()
         priority = self._effective(spec)[0]
@@ -2705,16 +3469,13 @@ class FakeBroker:
         if len(spec.claims) > 1 or claim.get("class_key") or claim.get("optional"):
             raise _bad("claims need queueing: send Prefer: respond-async", "claims")
 
-        if vt2 and self._paused(spec.tenant):
-            paused = {"code": "tenant_paused"}
-            raise _Refuse(409, "lease_conflict", "this tenant is paused", details=paused)
-
-        as_before = spec.protocol == "vt.1" and not self._flag("vt1_refuse_occupied", True)
+        as_before = spec.protocol == "vt.1" and not self._flag("vt1_refuse_occupied", False)
 
         def barred(d: int) -> str | None:
-            if not vt2:
+            if not self._enforcing:
                 return None
-            return self._barred(d, spec, self._set_aside, allow_occupied=as_before)
+            why = self._barred(d, spec, {}, allow_occupied=as_before)
+            return why or self._waiting_first(d, priority)
 
         if claim.get("devices"):
             wanted = list(claim["devices"])
@@ -2725,13 +3486,14 @@ class FakeBroker:
             if why == "probe_unhealthy":
                 raise _Refuse(503, "broker_not_ready", "the GPU reading is broken", retry_after=5)
             if why:
+                wait_s = _CASE_WAIT_S.get(why, 15)
                 raise _Refuse(
                     409,
                     "lease_conflict",
                     f"CUDA {wanted} is not available",
                     param="devices",
-                    details={"code": why, "retry_after_s": 15},
-                    retry_after=15,
+                    details={"code": why, "retry_after_s": wait_s},
+                    retry_after=wait_s,
                 )
         else:
             if not self._probe_healthy:
@@ -2748,13 +3510,17 @@ class FakeBroker:
                 if not self._satisfiable([{**claim, "min_free_gib": 0}]):
                     message = "no card class has that many cards"
                     raise _Refuse(400, "placement_unavailable", message, details=details)
+                why = next((barred(d) for d in self.cards if d not in holders and barred(d)), None)
+                if why:
+                    details["code"] = why
+                wait_s = _CASE_WAIT_S.get(why or "", 15)
                 raise _Refuse(
                     409,
                     "lease_conflict",
                     "no card is free",
                     param="devices",
-                    details={**details, "retry_after_s": 15},
-                    retry_after=15,
+                    details={**details, "retry_after_s": wait_s},
+                    retry_after=wait_s,
                 )
             wanted = sorted(given["main"])
             auto = {"mode": "auto", "devices": wanted, "considered": considered}
@@ -2886,17 +3652,16 @@ class FakeBroker:
         }
         required = [c for c in spec.claims if not c.get("optional")]
         ticket = self._new_ticket(spec, self._now())
-        at_once = (
-            not self._paused(spec.tenant)
-            and not self._memory_blocks(spec, ticket.priority)
-            and self._assign(required, now_free, spec.pids) is not None
-        )
+        given = self._assign(required, now_free, spec.pids)
+        at_once = given is not None and not self._memory_blocks(spec, ticket.priority)
+        applied = {"Preference-Applied": "respond-async"}
+        if not self._enforcing:
+            raise _Refuse(409, "broker_disabled", "the broker takes no requests now")
         if not at_once:
             self._admit(spec)
         ticket.direct = True
         self._tickets[ticket.id] = ticket
         self._tick()
-        applied = {"Preference-Applied": "respond-async"}
         ticket.direct = ticket.phase == "granted"
         if not ticket.done:
             self._request_event("request.queued", ticket)
@@ -2931,9 +3696,9 @@ class FakeBroker:
         if mine >= self._setting("queue_per_tenant") or len(waiting) >= total:
             raise _Refuse(429, "queue_limit", "too many waiting requests", retry_after=30)
         for lease in self._standing_leases():
-            if lease.spec.tenant != spec.tenant:
-                continue
-            if spec.job_id is None or lease.spec.job_id in (None, spec.job_id):
+            if lease.spec.tenant != spec.tenant or lease.spec.protocol == "vt.1":
+                continue  # vt.1 leases never count
+            if spec.job_id is None or lease.spec.job_id == spec.job_id:
                 message = f"{spec.tenant} already holds lease {lease.id}: release it first"
                 raise _Refuse(409, "would_hold_and_wait", message)
 
@@ -2953,7 +3718,8 @@ class FakeBroker:
         ticket = self._tickets.get(request_id)
         if ticket is None or ticket.direct:
             raise _Refuse(404, "request_not_found", f"no request {request_id}")
-        mine = who.admin or ticket.spec.key_id == who.key_id
+        owner = self._is_holder(who, ticket.spec)
+        mine = who.admin or owner
         if method == "GET":
             try:
                 wait = float(query.get("wait", 0))
@@ -2966,10 +3732,11 @@ class FakeBroker:
                 codes = [b["code"] for b in ticket.blocked_by]
                 return (ticket.phase, ticket.position, ticket.priority, codes)
 
+            self._wake(ticket, owner)
             first = seen()
             deadline = time.monotonic() + wait / self.speed
             while True:
-                if mine and not ticket.done:
+                if owner and not ticket.done:
                     ticket.asked_at = self._now()
                 left = deadline - time.monotonic()
                 if left <= 0 or ticket.done or seen() != first or self._down or self._closed:
@@ -2978,7 +3745,7 @@ class FakeBroker:
             headers = {} if ticket.done else {"Retry-After": str(self._retry_after())}
             return _Reply(200, self._operation(ticket, who), headers)
         if not mine:
-            raise _Refuse(403, "not_your_lease", "another key made this request")
+            raise _Refuse(403, "not_your_lease", "another key or holder made this request")
         if method == "PATCH":
             if not isinstance(body, dict) or set(body) != {"priority"}:
                 raise _bad("only priority can be changed", "priority")
@@ -2987,12 +3754,22 @@ class FakeBroker:
             if not ticket.done:
                 ticket.spec = _replace_priority(ticket.spec, body["priority"])
                 ticket.asked_at = self._now()
+                self._wake(ticket, owner)
                 self._tick()
         elif not ticket.done:
             self._end_ticket(ticket, "cancelled", "request_cancelled")
-            self._record(who.actor, "request_cancelled", f"requests/{ticket.id}")
+            target = f"requests/{ticket.id}"
+            self._record(who.actor, "request_cancelled", target, tenant=ticket.spec.tenant)
             self._tick()
         return _Reply(200, self._operation(ticket, who))
+
+    def _wake(self, ticket: _Ticket, owner: bool) -> None:
+        """A dormant ticket takes its turn again once its owner asks."""
+        if owner and ticket.dormant and not ticket.done:
+            ticket.dormant = False
+            ticket.asked_at = self._now()
+            self._version += 1
+            self._tick()
 
     # -- events -------------------------------------------------------------------------
 
@@ -3025,8 +3802,8 @@ class FakeBroker:
         self._seq += 1
         stream_id = self._seq
         self._streams[stream_id] = who.key_id
-        epoch = self._epoch
-        return lambda handler: self._serve_stream(handler, stream_id, epoch, cursor, first)
+        epoch, key_id = self._epoch, who.key_id
+        return lambda handler: self._serve_stream(handler, stream_id, epoch, cursor, first, key_id)
 
     def _serve_stream(
         self,
@@ -3035,6 +3812,7 @@ class FakeBroker:
         epoch: int,
         cursor: int,
         first: list[dict[str, Any]],
+        key_id: str | None,
     ) -> None:
         def frame(event: Mapping[str, Any]) -> bytes:
             data = json.dumps(event)
@@ -3061,6 +3839,7 @@ class FakeBroker:
                     cursor = int(fresh[-1]["id"])
                     handler.wfile.write(b"".join(map(frame, fresh)))
                     spoke = time.monotonic()
+                    self._seen(fresh, key_id)
                 elif select.select([handler.connection], [], [], 0)[0]:
                     if not handler.connection.recv(1024):
                         return
@@ -3073,12 +3852,33 @@ class FakeBroker:
             with self._lock:
                 self._streams.pop(stream_id, None)
 
+    def _seen(self, events: list[dict[str, Any]], key_id: str | None) -> None:
+        """A notice written to its holder's own stream is delivered."""
+        with self._lock:
+            for event in events:
+                if not event["type"].endswith("lease.preempt_notice"):
+                    continue
+                lease = self._leases.get(event["data"]["lease_id"])
+                if lease is not None and self._same_principal(key_id, lease.spec.key_id):
+                    self._deliver(lease)
+
     # -- state, identity, presence, policy ----------------------------------------------
 
     def _state(self, who: _Principal) -> dict[str, Any]:
         disk = "ok"
         if self._disk_free < self._setting("disk_low_gib"):
             disk = "critical" if self._disk_free < self._setting("disk_critical_gib") else "low"
+        free = self._model_disk_free
+        model_level = "unknown"
+        if free is not None:
+            model_level = "ok"
+            if free < self._setting("disk_low_gib"):
+                model_level = "critical" if free < self._setting("disk_critical_gib") else "low"
+        model_disk = {
+            "total_gib": None if free is None else 2000.0,
+            "free_gib": free,
+            "level": model_level,
+        }
         holders = self._holders()
         devices = []
         unleased = []
@@ -3119,18 +3919,20 @@ class FakeBroker:
         leases = []
         for lease in self._standing_leases():
             view = self._view(lease, who)
-            mine = lease.spec.key_id == who.key_id
+            mine = self._is_holder(who, lease.spec, lease)
             names = (
                 "id tenant on_behalf_of priority phase protocol devices host_memory_gib "
                 "acquire_time expires_in_s no_preempt_until preempt_mode preemption "
-                "usage_mismatch job_id"
+                "usage_mismatch job_id kind term_ends_in_s"
             )
             row = {name: view[name] for name in names.split()}
             row.update(mode="exclusive", mine=mine)
             row["label"] = lease.spec.label if who.admin or mine else None
+            if who.admin or mine:
+                row["holder"] = lease.spec.holder
             leases.append(row)
         requests = []
-        for ticket in sorted((t for t in self._tickets.values() if not t.done), key=self._rank):
+        for ticket in self._ordered():
             meta = self._operation(ticket, who)["metadata"]
             mine = meta["mine"]
             names = (
@@ -3152,13 +3954,14 @@ class FakeBroker:
                     "priority_ceiling": tenant["priority_ceiling"],
                     "preemption": tenant["preemption"],
                     "idle_evict_after": tenant["idle_evict_after"],
+                    "role": tenant.get("role"),
                     "present": self._present(tenant["name"]) if reports else None,
                 }
             )
         return {
             "schema": "studioforge.broker.state/v1",
             "generated_at": self._now(),
-            "mode": "enforce",
+            "mode": self.mode,
             "ready": self._probe_healthy,
             "not_ready_reason": None if self._probe_healthy else "probe_unhealthy",
             "epoch": self._epoch,
@@ -3171,6 +3974,7 @@ class FakeBroker:
                 "level": self._level(),
             },
             "system_disk": {"total_gib": 1000.0, "free_gib": self._disk_free, "level": disk},
+            "model_disk": model_disk,
             "leases": leases,
             "requests": requests,
             "tenants": tenants,
@@ -3183,8 +3987,8 @@ class FakeBroker:
     def _whoami(self, who: _Principal, headers: Mapping[str, str]) -> dict[str, Any]:
         row = self._key_row(who.key_id)
         cap = row.get("priority_ceiling") if row else None
-        current = self._caller_tenant(who, headers)
-        allowed = list(row["tenants"]) if row else list(who.tenants or ())
+        current, matched = self._match_tenant(who)
+        allowed = list(self._stored_tenants(who))
         if not allowed:
             allowed = [t["name"] for t in self._policy.get("tenants", [])]
         if current not in allowed:
@@ -3213,6 +4017,8 @@ class FakeBroker:
             "scope": who.scope,
             "scopes": list(_SCOPES[: _SCOPES.index(who.scope) + 1]),
             "tenant": current,
+            "tenant_matched_by": matched,
+            "server_time": self._now(),
             "tenants": [entry(name) for name in allowed],
             "default_priority": mine["default_priority"],
             "priority_ceiling": mine["priority_ceiling"],
@@ -3221,8 +4027,9 @@ class FakeBroker:
                 "read_state": True,
                 "take_leases": who.allows("inference"),
                 "change_policy": who.admin,
+                "pause_own_tenants": who.allows("inference") and bool(self._stored_tenants(who)),
             },
-            "server": {"version": "0.0.0-fake", "protocols": list(PROTOCOLS), "mode": "enforce"},
+            "server": {"version": "0.0.0-fake", "protocols": list(PROTOCOLS), "mode": self.mode},
         }
 
     def _put_presence(self, who: _Principal, headers: Mapping[str, str], body: Any) -> _Reply:
@@ -3233,7 +4040,7 @@ class FakeBroker:
             raise _bad("present is true or false", "present")
         if not _is_num(ttl) or not 10 <= ttl <= 300:
             raise _bad("ttl_s is 10 to 300", "ttl_s")
-        tenant = self._caller_tenant(who, headers)
+        tenant = self._match_tenant(who)[0]
         now = self._now()
         if present:
             self._presence[tenant] = (now, now + ttl / self.speed)
@@ -3253,13 +4060,17 @@ class FakeBroker:
             "idle_evict_after",
             "idle_priority",
             "presence_rule",
+            "labels",
+            "min_runtime_s",
+            "reacquire_hold_s",
         }
         if not isinstance(body, dict) or not body or not set(body) <= allowed:
             raise _bad(f"change some of {sorted(allowed)}", "body")
         changed = {**(row or {"name": name}), **body}
         _check_policy({"schema": "studioforge.broker.policy/v1", "tenants": [changed]})
         old = None if row is None else dict(row)
-        self._record(who.actor, "policy_changed", f"tenants/{name}", old=old, new=dict(changed))
+        target = f"tenants/{name}"
+        self._record(who.actor, "policy_changed", target, old=old, new=dict(changed), tenant=name)
         if row is None:
             self._policy["tenants"].append(dict(changed))
         else:
@@ -3280,101 +4091,194 @@ class FakeBroker:
                 raise _bad("key_id differs from the URL", "key_id", "invalid_policy")
             rows = [r for r in self._policy.get("keys", []) if r["key_id"] != key_id]
             self._policy["keys"] = [*rows, copy.deepcopy(body)]
-            self._record(who.actor, "policy_changed", f"keys/{key_id}")
+            old, new = (
+                None if r is None else {k: v for k, v in r.items() if k != "model_rules"}
+                for r in (row, body)
+            )
+            self._record(who.actor, "key_policy_changed", f"keys/{key_id}", old=old, new=new)
             self._emit("policy.changed", None, {})
             row = body
-        if row is None:
-            assert known is not None
-            names = list(known.tenants or ()) or [t["name"] for t in self._policy["tenants"]]
-            names = names or ["local"]
-            default = known.default_tenant or names[0]
-            row = {"key_id": key_id, "tenants": names, "default_tenant": default}
+        if row is None:  # the built-in row
+            names = [t["name"] for t in self._policy["tenants"]] or ["local"]
+            row = {"key_id": key_id, "tenants": names, "default_tenant": names[0]}
         return _Reply(200, copy.deepcopy(row))
 
     # -- overrides and preemption by hand -----------------------------------------------
 
     def _override_view(self, override: _Override, who: _Principal) -> dict[str, Any]:
-        doc = {k: copy.deepcopy(v) for k, v in override.doc.items() if not k.startswith("_")}
+        doc = copy.deepcopy(override.doc)
         view = {
             **doc,
             "id": override.id,
             "origin": override.origin,
             "created_at": override.created_at,
+            "server_time": self._now(),
             "until_in_s": self._left(doc.get("until")),
-            "mine": override.key_id == who.key_id,
-            "waiting_for": [],
+            "mine": self._same_principal(override.key_id, who.key_id),
+            "waiting_for": [x.id for x in self._standing_leases() if self._leaving(override, x)],
         }
-        if doc["kind"] == "reserve_devices":
-            view["waiting_for"] = [
-                x.id
-                for x in self._standing_leases()
-                if set(x.devices) & set(doc["devices"]) and x.spec.tenant != doc["tenant"]
-            ]
         if who.admin:
             view["set_by"] = override.set_by
         return view
 
-    def _create_override(self, who: _Principal, body: Any) -> _Reply:
-        def nullable_number(value: Any) -> bool:
-            return value is None or _is_num(value)
+    def _check_override_fields(self, body: Mapping[str, Any], allowed: Iterable[str]) -> None:
+        def target(value: Any) -> bool:
+            if not isinstance(value, dict) or len(value) != 1:
+                return False
+            ((name, item),) = value.items()
+            if name == "tenants":
+                return (
+                    isinstance(item, list)
+                    and 1 <= len(item) <= 16
+                    and all(map(_is_tenant, item))
+                    and len(set(item)) == len(item)
+                )
+            return name in ("tenant", "request_id", "lease_id") and isinstance(item, str)
 
         checks: dict[str, Callable[[Any], bool]] = {
             "kind": lambda v: v in ("reserve_devices", "priority", "outrank_all", "pause_tenant"),
-            "devices": lambda v: _is_devices(v) and set(v) <= set(self.cards),
+            "devices": lambda v: _is_devices(v) and len(v) > 0 and set(v) <= set(self.cards),
             "tenant": lambda v: v is None or isinstance(v, str),
-            "target": lambda v: (
-                isinstance(v, dict)
-                and len(v) == 1
-                and set(v) <= {"tenant", "request_id", "lease_id"}
-                and all(isinstance(i, str) for i in v.values())
-            ),
+            "target": target,
             "priority": _is_class,
             "preempt": lambda v: isinstance(v, bool),
-            "from": nullable_number,
-            "until": nullable_number,
+            "from": lambda v: v is None or _is_num(v),
+            "until": lambda v: v is None or _is_num(v),
+            "for_s": lambda v: _is_num(v) and 0 < v <= 31536000,
             "client_ref": lambda v: isinstance(v, str) and bool(_OPAQUE_RE.match(v)),
         }
+        for name, value in body.items():
+            if name not in allowed or name not in checks or not checks[name](value):
+                raise _bad(f"wrong override field {name}", name)
+
+    def _end_of(self, who: _Principal, body: Mapping[str, Any]) -> float | None:
+        """``until`` from ``until`` or ``for_s``; a key may set at most ``override_max_s``."""
+        until, for_s = body.get("until"), body.get("for_s")
+        now = self._now()
+        longest = self._setting("override_max_s") if who.kind == "key" else float("inf")
+        if until is not None and for_s is not None:
+            raise _bad("give until or for_s, not both", "until")
+        if for_s is not None:
+            if for_s > longest:
+                raise _bad(f"at most {longest:g} s ahead", "until")
+            return now + for_s / self.speed
+        if until is not None and not now < until <= now + longest:
+            raise _bad("until is in the future, and not too far", "until")
+        return until
+
+    def _own_pause(self, who: _Principal, doc: Mapping[str, Any]) -> None:
+        """Below admin: only ``pause_tenant``, only for tenants of the key's stored row."""
+        if who.admin:
+            return
+        tenants = _paused_tenants(doc) if doc.get("kind") == "pause_tenant" else []
+        if not tenants or not set(tenants) <= set(self._stored_tenants(who)):
+            message = "this needs an admin key: you may only pause your own tenants"
+            raise _Refuse(403, "permission_denied", message, details={"needed": "admin"})
+
+    def _own_override(self, who: _Principal, override: _Override) -> None:
+        if who.kind == "key" and not self._same_principal(override.key_id, who.key_id):
+            raise _Refuse(403, "not_your_override", "another key or a person made this override")
+
+    def _free_for_reservation(self, devices: list[int], own: str | None = None) -> None:
+        for other in self._overrides.values():
+            if other.id == own or other.doc["kind"] != "reserve_devices":
+                continue
+            if set(other.doc["devices"]) & set(devices):
+                message = "a reservation already covers one of these cards"
+                raise _Refuse(409, "override_conflict", message, param="devices")
+
+    def _record_override(
+        self, who: _Principal, action: str, override: _Override, old: Any, new: Any
+    ) -> None:
+        doc = override.doc
+        tenants = _paused_tenants(doc) if doc["kind"] == "pause_tenant" else [doc.get("tenant")]
+        target = f"overrides/{override.id}"
+        for name in tenants:  # one line each, so that every paused tenant can read its own
+            tenant = name if _is_tenant(name) and name != "owner" else None
+            self._record(who.actor, action, target, old=old, new=new, tenant=tenant)
+
+    def _create_override(self, who: _Principal, body: Any) -> _Reply:
         if not isinstance(body, dict) or "kind" not in body:
             raise _bad("an override says its kind", "kind")
-        for name, value in body.items():
-            if name not in checks or not checks[name](value):
-                raise _bad(f"wrong override field {name}", name)
+        fields = "kind devices tenant target priority preempt from until for_s client_ref"
+        self._check_override_fields(body, fields.split())
+        kind = body["kind"]
         needed = {"reserve_devices": ("devices", "tenant"), "priority": ("target", "priority")}
-        for name in needed.get(body["kind"], ("target",)):
-            if name not in body or (name == "devices" and not body[name]):
-                raise _bad(f"{body['kind']} needs {name}", name)
-        if who.kind == "key" and body.get("until") is None:
-            raise _bad("a key must say until when", "until")
-        if body["kind"] == "reserve_devices":
-            for other in self._overrides.values():
-                reserved = other.doc.get("devices", [])
-                if other.doc["kind"] == "reserve_devices" and set(reserved) & set(body["devices"]):
-                    message = "a reservation already covers one of these cards"
-                    raise _Refuse(409, "override_conflict", message, param="devices")
+        for name in needed.get(kind, ("target",)):
+            if name not in body:
+                raise _bad(f"{kind} needs {name}", name)
+        if kind != "reserve_devices":
+            (what,) = body["target"]
+            fits = (
+                ("tenant", "tenants")
+                if kind == "pause_tenant"
+                else (
+                    "tenant",
+                    "request_id",
+                    "lease_id",
+                )
+            )
+            if what not in fits:
+                raise _bad(f"{kind} cannot target {what}", "target")
+        self._own_pause(who, body)
+        until = self._end_of(who, body)
+        if who.kind == "key" and until is None:
+            raise _bad("a key must say for how long: for_s or until", "until")
+        if kind == "reserve_devices":
+            self._free_for_reservation(body["devices"])
+        doc = {k: copy.deepcopy(v) for k, v in body.items() if k != "for_s"}
+        if until is not None:
+            doc["until"] = until
         override = _Override(
             id=self._new_id("ov_"),
-            doc=copy.deepcopy(body),
+            doc=doc,
             origin="key" if who.kind == "key" else "panel",
             key_id=who.key_id,
             set_by=who.actor,
             created_at=self._now(),
         )
         self._overrides[override.id] = override
-        self._record(who.actor, "override_set", f"overrides/{override.id}")
+        self._record_override(who, "override_set", override, None, copy.deepcopy(doc))
         self._version += 1
         self._tick()
         headers = {"Location": f"/api/broker/v1/overrides/{override.id}"}
         return _Reply(201, self._override_view(override, who), headers)
 
+    def _patch_override(self, override_id: str, who: _Principal, body: Any) -> _Reply:
+        """The end, the cards or ``preempt``, changed in place."""
+        override = self._overrides.get(override_id)
+        if override is None:
+            raise _Refuse(404, "override_not_found", f"no override {override_id}")
+        self._own_pause(who, override.doc)
+        self._own_override(who, override)
+        if not isinstance(body, dict) or not body:
+            raise _bad("change until, for_s, devices or preempt", "body")
+        self._check_override_fields(body, ("until", "for_s", "devices", "preempt"))
+        changes = {k: copy.deepcopy(v) for k, v in body.items() if k not in ("until", "for_s")}
+        if "until" in body or "for_s" in body:
+            changes["until"] = self._end_of(who, body)
+            if who.kind == "key" and changes["until"] is None:
+                raise _bad("a key must say until when", "until")
+        if override.doc["kind"] == "reserve_devices" and "devices" in changes:
+            self._free_for_reservation(changes["devices"], override.id)
+        old = copy.deepcopy(override.doc)
+        override.doc.update(changes)
+        new = copy.deepcopy(override.doc)
+        self._record_override(who, "override_changed", override, old, new)
+        self._version += 1
+        self._tick()
+        return _Reply(200, self._override_view(override, who))
+
     def _delete_override(self, override_id: str, who: _Principal) -> _Reply:
         override = self._overrides.get(override_id)
         if override is None:
             raise _Refuse(404, "override_not_found", f"no override {override_id}")
-        if who.kind == "key" and override.key_id != who.key_id:
-            raise _Refuse(403, "not_your_override", "another key or a person made this override")
+        self._own_pause(who, override.doc)
+        self._own_override(who, override)
         view = self._override_view(override, who)
         del self._overrides[override_id]
-        self._record(who.actor, "override_cleared", f"overrides/{override_id}")
+        old = copy.deepcopy(override.doc)
+        self._record_override(who, "override_cleared", override, old, None)
         self._version += 1
         self._tick()
         return _Reply(200, view)
@@ -3384,6 +4288,8 @@ class FakeBroker:
             raise _bad("send lease_id and force_uncuttable only", "lease_id")
         if not isinstance(body.get("lease_id"), str):
             raise _bad("lease_id is required", "lease_id")
+        if not self._enforcing:
+            raise _Refuse(409, "broker_disabled", "the broker cuts nothing now")
         if body.get("force_uncuttable"):
             message = "only a person signed in at the panel may force that"
             raise _Refuse(403, "owner_session_required", message)
@@ -3393,7 +4299,8 @@ class FakeBroker:
         if self._preempt_mode(lease) == "ask":
             raise _Refuse(409, "not_preemptible", "this lease's client did not opt in")
         self._notice(lease, list(lease.devices), "manual", None)
-        self._record(who.actor, "preempted_by_hand", f"leases/{lease.id}")
+        target = f"leases/{lease.id}"
+        self._record(who.actor, "preempted_by_hand", target, tenant=lease.spec.tenant)
         self._tick()
         return _Reply(202, self._view(lease, who))
 

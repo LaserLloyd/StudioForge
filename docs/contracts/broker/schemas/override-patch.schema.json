@@ -1,0 +1,36 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$comment": "SPDX-License-Identifier: MIT-0",
+  "title": "PATCH /api/broker/v1/overrides/{id}",
+  "description": "Changes it in place, without a gap in which somebody else could take the cards.",
+  "type": "object",
+  "minProperties": 1,
+  "properties": {
+    "until": {
+      "type": [
+        "number",
+        "null"
+      ],
+      "description": "Unix seconds, for people. Already past: 400. A program whose clock may be more than 5 s off server_time uses for_s."
+    },
+    "for_s": {
+      "type": "number",
+      "exclusiveMinimum": 0,
+      "maximum": 31536000,
+      "description": "The end, counted from now on the server's clock. The normal form for programs. Not beside until."
+    },
+    "devices": {
+      "$ref": "common.schema.json#/$defs/devices"
+    },
+    "preempt": {
+      "type": "boolean"
+    }
+  },
+  "not": {
+    "required": [
+      "until",
+      "for_s"
+    ]
+  },
+  "additionalProperties": false
+}

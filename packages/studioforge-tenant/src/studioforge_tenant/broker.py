@@ -23,10 +23,13 @@ reply; it calls ``on_preempt`` once per notice; it sends an idempotency key with
 uses ``..._in_s`` values, never the server's clock; it tells the server that the program can be
 preempted **only** when you gave it an ``on_preempt``; it never sends ``force``.
 
-**An older server** (no ``lease_queue`` in its capabilities) gets exactly the ``vt.1`` calls: the
-same acquire body as :class:`~studioforge_tenant.client.TenantClient`, asked again at the
-interval the server advises. Several required claims are then taken one after the other, and
-all given back if one is missing.
+**An older server** (no ``lease_queue`` in its capabilities) gets ``vt.1`` calls only: the same
+acquire body as :class:`~studioforge_tenant.client.TenantClient`, and by default its rule on what to
+ask again (``vt1_retry="today"``: a card that is simply held ends the wait at once). Not quite the
+same is a request with **several** claims, which ``vt.1`` cannot express: they are taken one after
+the other, and all given back if a required one is missing.
+
+Nothing but the standard library is needed.
 
 Expected trouble is a value, not an exception: everything that can fail returns something false
 with a ``message`` that can be shown to a person.
@@ -46,30 +49,39 @@ from dataclasses import dataclass, field
 from typing import Any
 from urllib.parse import urlsplit
 
-import httpx
-
-from studioforge_tenant.client import (
-    PRIORITY_BACKGROUND,
+from studioforge_tenant._wire import (
     PROTOCOL_VERSION,
+    RETRYABLE,
+    Down,
+    Response,
+    Transport,
     Unreachable,
     Unsupported,
-    _details,
-    _error,
-    _json,
-    _retry_after,
-    _utc_now_iso,
+    read_details,
+    read_error,
+    read_json,
+    read_retry_after,
+    send,
+    utc_now_iso,
+    with_query,
 )
+from studioforge_tenant._wire import lines as stream_lines
 from studioforge_tenant.events import EVENT_PREFIX, Event, parse_sse
 from studioforge_tenant.keys import KeyProblem, KeySource
 
 log = logging.getLogger("studioforge_tenant")
 
 BROKER_PROTOCOL = "vt.2"
+PRIORITY_BACKGROUND = 3
 QUEUE_FEATURE = "lease_queue"
 RENEW_AT_MOST_EVERY_S = 20.0
 #: How long one poll may hang. Also how long ``cancel`` may take to be noticed.
 POLL_WAIT_S = 5.0
 DEFAULT_RETRY_S = 15.0
+#: A ``vt.1`` acquire may unload and load models before it answers.
+VT1_ACQUIRE_TIMEOUT_S = 900.0
+#: The longest silence of an event stream; the server sends a comment every 15 s.
+STREAM_SILENCE_S = 40.0
 
 _PROBLEM = "application/problem+json"
 
@@ -116,6 +128,8 @@ class Notice:
     deadline_in_s: float
     #: ``True``: the server ends the lease at the deadline. ``False``: it only asks.
     forced: bool
+    #: Rises when the same notice got worse.
+    seq: int = 1
     received_at: float = field(repr=False, default=0.0)
 
     def seconds_left(self) -> float:
@@ -157,14 +171,17 @@ class Waiting:
 class NotGranted:
     """Why :meth:`BrokerRequest.wait` came back without a lease. Always false.
 
-    ``reason``: ``cancelled``, ``expired``, ``refused`` (asking again unchanged will not help;
-    see ``code``), ``down`` (no answer from the server) or ``key`` (see ``key_problem``).
+    ``reason``: ``cancelled``, ``expired``, ``refused`` (see ``code``; ``retry_after_s`` when the
+    server says that asking later may help), ``down`` (no answer from the server) or ``key`` (see
+    ``key_problem``). ``down`` with the code ``reply_lost`` means that an older server may have
+    granted a lease whose answer never came: ``details["leases"]`` names the candidates.
     """
 
     reason: str
     message: str
     code: str = ""
     key_problem: KeyProblem | None = None
+    retry_after_s: float | None = None
     details: dict[str, Any] = field(default_factory=dict, repr=False)
 
     def __bool__(self) -> bool:
@@ -208,14 +225,10 @@ class ServerDown(Unreachable):
         return False
 
 
-class _Down(Exception):
-    """No usable answer: transport error, or a 5xx without a code of ours."""
-
-
 def _problem(body: dict[str, Any]) -> dict[str, Any]:
     """code, message and extras from either error shape."""
-    err = _error(body)
-    details = dict(_details(body))
+    err = read_error(body)
+    details = dict(read_details(body))
     for key in ("phase", "successor_request", "blocked_by"):
         if body.get(key) is not None:
             details[key] = body[key]
@@ -244,7 +257,7 @@ class BrokerSession:
         key: KeySource | None = None,
         timeout_s: float = 10.0,
         events: bool = False,
-        transport: httpx.BaseTransport | None = None,
+        transport: Transport | None = None,
     ) -> None:
         parts = urlsplit(url)
         if parts.scheme not in ("http", "https") or not parts.hostname:
@@ -255,19 +268,9 @@ class BrokerSession:
         self.tenant = tenant
         self.key = key if key is not None else KeySource()
         self._timeout = timeout_s
-        kwargs: dict[str, Any] = {
-            "base_url": self.url,
-            "timeout": timeout_s,
-            "headers": {"X-SF-Client": tenant},
-            "trust_env": False,  # the key must not travel through a proxy from the environment
-            "follow_redirects": False,
-            # Plain http with no redirects never does TLS; loading the CA bundle takes seconds on
-            # a busy machine. For https the certificate is checked, always.
-            "verify": parts.scheme == "https",
-        }
-        if transport is not None:
-            kwargs["transport"] = transport
-        self._http = httpx.Client(**kwargs)
+        if not tenant.isascii() or not tenant.isprintable() or not tenant.strip():
+            raise ValueError("tenant must be a plain name")
+        self._transport: Transport = transport or send
         self._features: set[str] | None = None
         self._leases: dict[str, BrokerLease] = {}
         self._lock = threading.RLock()
@@ -295,10 +298,9 @@ class BrokerSession:
             else:
                 lease._stop.set()
         self._closed.set()
-        self._http.close()
         thread = self._events_thread
         if thread is not None and thread is not threading.current_thread():
-            thread.join(2.0)
+            thread.join(0.2)  # it may sit in a silent stream; it is a daemon and ends by itself
 
     # -- plumbing ------------------------------------------------------------------------
 
@@ -312,32 +314,28 @@ class BrokerSession:
         headers: Mapping[str, str] | None = None,
         timeout_s: float | None = None,
         vt1: bool = False,
-    ) -> httpx.Response:
-        """One call. Raises :class:`_Down` when nothing sensible came back."""
-        sent = dict(headers or {})
-        if not vt1:
-            sent.setdefault("Accept", f"application/json, {_PROBLEM}")
+        job: str | None = None,
+    ) -> Response:
+        """One call. Raises :class:`Down` when nothing sensible came back."""
+        sent = {"Accept": "application/json" if vt1 else f"application/json, {_PROBLEM}"}
+        sent |= {"X-SF-Client": self.tenant, **(headers or {})}
+        if job and not vt1:
+            sent["X-SF-Job"] = job
         value = self.key.read()
         if value:
             sent["Authorization"] = f"Bearer {value}"
-        extra: dict[str, Any] = {}
+        data = None
         if body is not None:
-            extra["json"] = body
-        if params:
-            extra["params"] = dict(params)
-        try:
-            response = self._http.request(
-                method, path, headers=sent, timeout=timeout_s or self._timeout, **extra
-            )
-        except (httpx.HTTPError, RuntimeError) as exc:
-            # RuntimeError: the client was closed while a thread still wanted to renew.
-            raise _Down(type(exc).__name__) from None
-        if response.status_code >= 500 and not _problem(_json(response))["code"]:
-            raise _Down(f"http {response.status_code}")
+            data = json.dumps(body).encode()
+            sent["Content-Type"] = "application/json"
+        url = self.url + with_query(path, params)
+        response = self._transport(method, url, sent, data, timeout_s or self._timeout)
+        if response.status_code >= 500 and not _problem(read_json(response))["code"]:
+            raise Down(f"http {response.status_code}")
         return response
 
-    def _key_problem(self, response: httpx.Response) -> KeyProblem | None:
-        found = _problem(_json(response))
+    def _key_problem(self, response: Response) -> KeyProblem | None:
+        found = _problem(read_json(response))
         code = found["code"]
         where = self.key.where
         if response.status_code == 401:
@@ -378,9 +376,9 @@ class BrokerSession:
         """A plain call as a value."""
         try:
             response = self._send(method, path, **kwargs)
-        except _Down as exc:
+        except Down as exc:
             return self._down(str(exc))
-        data = _json(response)
+        data = read_json(response)
         if response.is_success:
             return data
         problem = self._key_problem(response)
@@ -400,11 +398,11 @@ class BrokerSession:
             return set(self._features)
         try:
             response = self._send("GET", "/api/capabilities", vt1=True)
-        except _Down:
+        except Down:
             return None
         if response.status_code in (401, 403):
             return None
-        implemented = _json(response).get("implemented") if response.is_success else None
+        implemented = read_json(response).get("implemented") if response.is_success else None
         names = implemented.get("features") if isinstance(implemented, dict) else None
         self._features = {str(n) for n in names} if isinstance(names, list) else set()
         return set(self._features)
@@ -417,12 +415,12 @@ class BrokerSession:
             response = self._send("GET", "/api/broker/v1/whoami")
             if response.status_code == 404:
                 return self._whoami_vt1()
-        except _Down as exc:
+        except Down as exc:
             return self._down(str(exc))
         problem = self._key_problem(response)
         if problem is not None:
             return problem
-        data = _json(response)
+        data = read_json(response)
         if not response.is_success or "scope" not in data:
             return self._down(f"http {response.status_code}")
         may = data.get("may")
@@ -461,7 +459,7 @@ class BrokerSession:
             default_priority=None,
             priority_ceiling=None,
             can_take_leases=None,
-            raw=_json(response),
+            raw=read_json(response),
         )
 
     # -- requests ------------------------------------------------------------------------
@@ -479,6 +477,8 @@ class BrokerSession:
         on_preempt: Callable[[BrokerLease, Notice], Any] | None = None,
         on_lost: Callable[[BrokerLease], Any] | None = None,
         can_shrink: bool = False,
+        keepalive_s: float | None = None,
+        holder: str | None = None,
         job_id: str | None = None,
         label: str | None = None,
         on_behalf_of: str | None = None,
@@ -487,15 +487,32 @@ class BrokerSession:
         exact: bool = False,
         pids: Sequence[int] = (),
         callback: Mapping[str, str] | None = None,
+        vacate_url: str | None = None,
+        vacate_token: str | None = None,
+        acquire_timeout_s: float | None = None,
+        vt1_retry: str = "today",
         vt1_ttl_s: float | None = 3600.0,
         vt1_reason: str = "",
+        vt1_force: bool = False,
     ) -> BrokerRequest:
         """Describe what is needed. Nothing is sent before :meth:`BrokerRequest.wait`.
 
         ``on_preempt(lease, notice)`` runs in its own thread when the cards are wanted back. Giving
         it is what makes the lease preemptible; leave it out and the lease is never cut.
-        ``on_lost(lease)`` runs when the lease ended without you. ``job_id`` must be a random id.
+        It runs **again** when a notice gets worse: one that only asked may be followed by one that
+        is ``forced``. ``on_lost(lease)`` runs when the lease ended without you. ``job_id`` must be
+        a random id. ``holder`` is the name the lease is known by (default: the tenant).
+
+        The ``vt1_*`` arguments count on an older server only. ``vt1_retry``: ``"today"`` asks again
+        where :class:`TenantClient` calls a refusal retryable (a model is busy, a holder is
+        leaving) and gives up on a card that is simply held; ``"always"`` keeps asking until
+        ``max_wait_s``; ``"never"`` asks once. ``acquire_timeout_s`` is 900 s there, because an
+        acquire may load models before it answers.
         """
+        if vt1_retry not in ("today", "always", "never"):
+            raise ValueError("vt1_retry is 'today', 'always' or 'never'")
+        if vacate_url and not vacate_token:
+            raise ValueError("a vacate_url needs a vacate_token to be trusted at the other end")
         wanted = [dict(c) for c in (claims or [claim()])]
         names = [str(c.setdefault("name", f"claim{i}")) for i, c in enumerate(wanted)]
         if len(set(names)) != len(names):
@@ -503,7 +520,7 @@ class BrokerSession:
         if all(c.get("optional") for c in wanted):
             raise ValueError("at least one claim must be required")
         body: dict[str, Any] = {
-            "holder": self.tenant,
+            "holder": holder or self.tenant,
             "protocol": BROKER_PROTOCOL,
             "claims": wanted,
             "termination_grace_period_seconds": float(grace_s),
@@ -528,6 +545,9 @@ class BrokerSession:
             "exact": exact or None,
             "usage": {"pids": [int(p) for p in pids]} if pids else None,
             "callback": dict(callback) if callback else None,
+            "keepalive_s": keepalive_s,
+            "vacate_url": vacate_url,
+            "vacate_token": vacate_token if vacate_url else None,
         }
         body.update({k: v for k, v in optional.items() if v is not None})
         return BrokerRequest(
@@ -536,8 +556,8 @@ class BrokerSession:
             on_preempt=on_preempt,
             on_lost=on_lost,
             pids=list(pids),
-            vt1_ttl_s=vt1_ttl_s,
-            vt1_reason=vt1_reason,
+            vt1=_Vt1(vt1_retry, vt1_ttl_s, vt1_reason, vt1_force),
+            acquire_timeout_s=acquire_timeout_s,
         )
 
     # -- presence, state, owner's settings -------------------------------------------------
@@ -558,29 +578,70 @@ class BrokerSession:
         devices: Sequence[int],
         *,
         for_tenant: str | None,
-        until: float,
+        for_s: float | None = None,
+        until: float | None = None,
         preempt: bool = False,
         client_ref: str | None = None,
     ) -> Any:
-        """Keep cards for one tenant, for ``"owner"`` or for nobody (``None``). Needs an admin key.
+        """Keep cards for one tenant, for ``"owner"`` (the person at the machine) or for nobody.
 
-        Returns the override with its ``id``, or something false. **Do not depend on it**: a script
-        that lends cards goes on pausing its own work whatever this answered.
+        Needs an admin key. ``for_s`` counts on the server's clock; ``until`` is Unix time. Returns
+        the override with its ``id``, or something false. To lend the cards of your own lanes use
+        :meth:`pause`: a reservation for the owner shuts out the owner's other programs too.
         """
         body: dict[str, Any] = {
             "kind": "reserve_devices",
             "devices": [int(d) for d in devices],
             "tenant": for_tenant,
-            "until": float(until),
             "preempt": bool(preempt),
         }
-        if client_ref:
-            body["client_ref"] = client_ref
-        headers = {"Idempotency-Key": f'"{client_ref or uuid.uuid4()}"'}
-        return self._call("POST", "/api/broker/v1/overrides", body=body, headers=headers)
+        return self._override(body, for_s, until, client_ref)
+
+    def pause(
+        self,
+        tenants: Sequence[str],
+        *,
+        devices: Sequence[int] | None = None,
+        for_s: float | None = None,
+        until: float | None = None,
+        preempt: bool = False,
+        client_ref: str | None = None,
+    ) -> Any:
+        """Keep these tenants off these cards (or off all); everybody else may use them.
+
+        An ``inference`` key may do this for its own tenants. **Do not depend on it**: a script that
+        lends cards goes on pausing its own work whatever this answered.
+        """
+        body: dict[str, Any] = {
+            "kind": "pause_tenant",
+            "target": {"tenants": list(tenants)},
+            "preempt": bool(preempt),
+        }
+        if devices is not None:
+            body["devices"] = [int(d) for d in devices]
+        return self._override(body, for_s, until, client_ref)
+
+    def _override(
+        self, body: dict[str, Any], for_s: float | None, until: float | None, ref: str | None
+    ) -> Any:
+        body |= _end(for_s, until)
+        if ref:
+            body["client_ref"] = ref
+        headers = {"Idempotency-Key": f'"{uuid.uuid4()}"'}
+        answer = self._call("POST", "/api/broker/v1/overrides", body=body, headers=headers)
+        if isinstance(answer, ServerDown):  # the key makes a second try harmless
+            answer = self._call("POST", "/api/broker/v1/overrides", body=body, headers=headers)
+        return answer
+
+    def extend(
+        self, override_id: str, *, for_s: float | None = None, until: float | None = None
+    ) -> Any:
+        """Move the end of a reservation or pause, without a gap."""
+        path = f"/api/broker/v1/overrides/{override_id}"
+        return self._call("PATCH", path, body=_end(for_s, until))
 
     def clear_reservation(self, override_id: str) -> bool:
-        """Clear exactly that one. ``True`` also when it is already gone."""
+        """Clear exactly that reservation or pause. ``True`` also when it is already gone."""
         answer = self._call("DELETE", f"/api/broker/v1/overrides/{override_id}")
         return isinstance(answer, dict) or (isinstance(answer, Failed) and answer.status == 404)
 
@@ -626,25 +687,39 @@ class BrokerSession:
             value = self.key.read()
             if value:
                 headers["Authorization"] = f"Bearer {value}"
+            url = f"{self.url}/api/broker/v1/events"
+            headers["X-SF-Client"] = self.tenant
             try:
-                timeout = httpx.Timeout(self._timeout, read=40.0)
-                with self._http.stream(
-                    "GET", "/api/broker/v1/events", headers=headers, timeout=timeout
-                ) as response:
-                    if response.is_success:
-                        self.events_connected = True
-                        pause = 1.0
-                        for event in parse_sse(response.iter_lines()):
-                            last = str(event.get("id") or last)
-                            self.handle_event(event)
-                            if self._closed.is_set():
-                                return
-            except (httpx.HTTPError, RuntimeError):
+                with stream_lines(url, headers, STREAM_SILENCE_S) as found:
+                    self.events_connected = True
+                    pause = 1.0
+                    for event in parse_sse(found):
+                        last = str(event.get("id") or last)
+                        self.handle_event(event)
+                        if self._closed.is_set():
+                            return
+            except Down:
                 pass
             finally:
                 self.events_connected = False
             self._closed.wait(pause)
             pause = min(60.0, pause * 2)
+
+
+def _end(for_s: float | None, until: float | None) -> dict[str, float]:
+    if (for_s is None) == (until is None):
+        raise ValueError("give for_s or until")
+    return {"until": float(until)} if until is not None else {"for_s": float(for_s or 0.0)}
+
+
+@dataclass(frozen=True)
+class _Vt1:
+    """How to talk to an older server."""
+
+    retry: str = "today"
+    ttl_s: float | None = 3600.0
+    reason: str = ""
+    force: bool = False
 
 
 class BrokerRequest:
@@ -658,8 +733,8 @@ class BrokerRequest:
         on_preempt: Callable[[BrokerLease, Notice], Any] | None,
         on_lost: Callable[[BrokerLease], Any] | None,
         pids: list[int],
-        vt1_ttl_s: float | None,
-        vt1_reason: str,
+        vt1: _Vt1,
+        acquire_timeout_s: float | None = None,
         ticket: str | None = None,
     ) -> None:
         self._session = session
@@ -667,8 +742,10 @@ class BrokerRequest:
         self._on_preempt = on_preempt
         self._on_lost = on_lost
         self._pids = pids
-        self._vt1_ttl_s = vt1_ttl_s
-        self._vt1_reason = vt1_reason
+        self._vt1 = vt1
+        self._acquire_timeout_s = acquire_timeout_s
+        self._once = False
+        self._deadline = float("inf")
         self._cancelled = threading.Event()
         self._idempotency = str(uuid.uuid4())
         #: The ticket's id while it waits in the server's queue.
@@ -684,10 +761,15 @@ class BrokerRequest:
             on_preempt=self._on_preempt,
             on_lost=self._on_lost,
             pids=self._pids,
-            vt1_ttl_s=self._vt1_ttl_s,
-            vt1_reason=self._vt1_reason,
+            vt1=self._vt1,
+            acquire_timeout_s=self._acquire_timeout_s,
             ticket=ticket,
         )
+
+    @property
+    def _job(self) -> str | None:
+        job = self._body.get("job_id")
+        return str(job) if job else None
 
     def cancel(self) -> None:
         """Leave the queue, from any thread. :meth:`wait` then returns ``cancelled``."""
@@ -697,8 +779,9 @@ class BrokerRequest:
     def _drop_ticket(self) -> None:
         ticket = self.ticket
         if ticket:
-            with contextlib.suppress(_Down):
-                self._session._send("DELETE", f"/api/broker/v1/requests/{ticket}")
+            with contextlib.suppress(Down):
+                path = f"/api/broker/v1/requests/{ticket}"
+                self._session._send("DELETE", path, job=self._job)
 
     def set_priority(self, priority: int) -> bool:
         """Change the class, waiting or not yet sent. The server may lower it again."""
@@ -708,12 +791,14 @@ class BrokerRequest:
             return True
         path = f"/api/broker/v1/requests/{ticket}"
         return isinstance(
-            self._session._call("PATCH", path, body={"priority": int(priority)}), dict
+            self._session._call("PATCH", path, body={"priority": int(priority)}, job=self._job),
+            dict,
         )
 
     def wait(
         self,
         *,
+        mode: str = "wait",
         cancel: threading.Event | None = None,
         on_update: Callable[[Waiting], Any] | None = None,
         give_up_when_down_for_s: float = 60.0,
@@ -723,8 +808,14 @@ class BrokerRequest:
         ``cancel`` is noticed within a few seconds; :meth:`cancel` at once. A server that stops
         answering is asked again for ``give_up_when_down_for_s`` before this returns ``down``; the
         place in the queue survives a restart of the server.
+
+        ``mode="once"``: now or not at all. Asks one time, does not queue, and returns
+        ``refused`` with ``retry_after_s`` when the cards are not free.
         """
-        deadline = time.monotonic() + float(self._body["max_wait_s"])
+        if mode not in ("wait", "once"):
+            raise ValueError("mode is 'wait' or 'once'")
+        self._once = mode == "once"
+        deadline = self._deadline = time.monotonic() + float(self._body["max_wait_s"])
         down_since: float | None = None
         down_why = ""
 
@@ -732,7 +823,8 @@ class BrokerRequest:
             return self._cancelled.is_set() or (cancel is not None and cancel.is_set())
 
         def pause(seconds: float) -> None:
-            end = time.monotonic() + max(0.05, seconds)
+            # Never past the deadline: whoever has 5 s must not sleep the 300 s the server advises.
+            end = min(deadline, time.monotonic() + max(0.05, seconds))
             while not stopped() and (left := end - time.monotonic()) > 0:
                 self._cancelled.wait(min(left, 0.25))
 
@@ -748,8 +840,14 @@ class BrokerRequest:
             try:
                 result = self._step(on_update)
                 down_since = None
-            except _Down as exc:
+            except Down as exc:
                 down_why = str(exc)
+                if self._once:
+                    return NotGranted(
+                        "down",
+                        f"StudioForge at {self._session.url} does not answer.",
+                        details={"error": down_why},
+                    )
                 now = time.monotonic()
                 down_since = down_since if down_since is not None else now
                 if now - down_since >= give_up_when_down_for_s:
@@ -779,46 +877,66 @@ class BrokerRequest:
             problem = self._session._key_problem(response)
             if problem is not None:
                 return _key_outcome(problem)
-            raise _Down(f"http {response.status_code}")
+            raise Down(f"http {response.status_code}")
         if QUEUE_FEATURE not in features:
             return self._vt1_step(on_update)
         return self._ask()
 
     def _ask(self) -> BrokerLease | NotGranted | float:
-        headers = {
-            "Prefer": "respond-async",
-            "Idempotency-Key": f'"{self._idempotency}"',
-        }
-        response = self._session._send("POST", "/api/leases", body=self._body, headers=headers)
-        data = _json(response)
+        headers = {"Idempotency-Key": f'"{self._idempotency}"'}
+        if not self._once:
+            headers["Prefer"] = "respond-async"
+        # A lost answer does no harm here: the same key asks what became of the first try.
+        response = self._session._send(
+            "POST",
+            "/api/leases",
+            body=self._body,
+            headers=headers,
+            timeout_s=self._acquire_timeout_s,
+            job=self._job,
+        )
+        data = read_json(response)
         if response.status_code == 202:
             self.ticket = _ticket_id(data.get("name")) or _ticket_id(
                 response.headers.get("location")
             )
             if not self.ticket:
-                raise _Down("a ticket without a name")
+                raise Down("a ticket without a name")
             return 0.05
         if response.is_success:
             return self._granted(data)
         return self._refused(response, data)
 
-    def _refused(self, response: httpx.Response, data: dict[str, Any]) -> NotGranted | float:
+    def _refused(self, response: Response, data: dict[str, Any]) -> NotGranted | float:
         problem = self._session._key_problem(response)
         if problem is not None:
             return _key_outcome(problem)
         found = _problem(data)
-        if response.status_code in (429, 503) or found["code"] == "idempotency_in_progress":
-            return _retry_after(response, data) or DEFAULT_RETRY_S
-        return NotGranted("refused", found["message"], found["code"], details=found["details"])
+        code = found["code"]
+        if code == "idempotency_ended":
+            # The first try was granted or queued, and that has ended while we could not hear.
+            self._start_over()
+            self.ticket = _ticket_id(found["details"].get("successor_request"))
+            return 0.05
+        if code == "broker_disabled":
+            self._start_over()
+            return DEFAULT_RETRY_S if not self._once else _refusal(response, data)
+        if not self._once and (
+            response.status_code in (429, 503) or code == "idempotency_in_progress"
+        ):
+            return read_retry_after(response, data) or DEFAULT_RETRY_S
+        return _refusal(response, data)
 
     def _poll(self, on_update: Callable[[Waiting], Any] | None) -> BrokerLease | NotGranted | float:
+        wait_s = min(POLL_WAIT_S, max(0.0, self._deadline - time.monotonic()))
         response = self._session._send(
             "GET",
             f"/api/broker/v1/requests/{self.ticket}",
-            params={"wait": POLL_WAIT_S},
-            timeout_s=POLL_WAIT_S + self._session._timeout,
+            params={"wait": round(wait_s, 1)},
+            timeout_s=wait_s + self._session._timeout,
+            job=self._job,
         )
-        data = _json(response)
+        data = read_json(response)
         if response.status_code == 404:
             # Forgotten (the server's data was reset) or switched off: ask anew.
             self._start_over()
@@ -851,6 +969,8 @@ class BrokerRequest:
         self.ticket = None
         if code == "request_cancelled":
             return NotGranted("cancelled", "The request was cancelled.", code)
+        if code != "request_expired":
+            return NotGranted("refused", str((data.get("error") or {}).get("message") or ""), code)
         return NotGranted("expired", "No card became free in time.", code)
 
     def _start_over(self) -> None:
@@ -859,11 +979,12 @@ class BrokerRequest:
 
     def _claim(self, lease: dict[str, Any]) -> BrokerLease | NotGranted | float:
         """The first renewal claims the cards. Too late? Then follow the successor ticket."""
-        body: dict[str, Any] = {"renew_time": _utc_now_iso()}
+        body: dict[str, Any] = {"renew_time": utc_now_iso()}
         if self._pids:
             body["usage"] = {"pids": self._pids}
-        response = self._session._send("PATCH", f"/api/leases/{lease.get('id')}", body=body)
-        data = _json(response)
+        path = f"/api/leases/{lease.get('id')}"
+        response = self._session._send("PATCH", path, body=body, job=self._job)
+        data = read_json(response)
         if response.is_success:
             return self._granted(data)
         problem = self._session._key_problem(response)
@@ -887,11 +1008,11 @@ class BrokerRequest:
     def _vt1_body(self, wanted: Mapping[str, Any]) -> dict[str, Any]:
         """The same body TenantClient.acquire sends: nothing of vt.2 reaches an old server."""
         body: dict[str, Any] = {
-            "holder": self._session.tenant,
-            "reason": self._vt1_reason,
-            "idle_ttl_s": self._vt1_ttl_s,
+            "holder": self._body["holder"],
+            "reason": self._vt1.reason,
+            "idle_ttl_s": self._vt1.ttl_s,
             "priority": int(self._body.get("priority") or PRIORITY_BACKGROUND),
-            "force": False,
+            "force": self._vt1.force,
             "exclusive": True,
         }
         if wanted.get("devices") is not None:
@@ -903,7 +1024,7 @@ class BrokerRequest:
                     body[name] = wanted[name]
             if int(wanted.get("count") or 1) > 1:
                 body["count"] = int(wanted["count"])
-        for name in ("model_ids", "instances"):
+        for name in ("model_ids", "instances", "vacate_url", "vacate_token"):
             if self._body.get(name):
                 body[name] = self._body[name]
         return body
@@ -917,42 +1038,59 @@ class BrokerRequest:
 
         def give_back() -> None:
             for _, row in taken:
-                with contextlib.suppress(_Down):
+                with contextlib.suppress(Down):
                     self._session._send("DELETE", f"/api/leases/{row.get('id')}", vt1=True)
 
-        try:
-            for wanted in required:
-                response = self._session._send(
-                    "POST", "/api/leases", body=self._vt1_body(wanted), vt1=True
-                )
-                data = _json(response)
-                if response.is_success and data.get("id"):
-                    taken.append((str(wanted["name"]), data))
-                    continue
-                give_back()
-                return self._vt1_refused(response, data, on_update)
-        except _Down:
-            give_back()
-            raise
-        for wanted in claims:
-            if not wanted.get("optional"):
-                continue
+        for wanted in [*required, *(c for c in claims if c.get("optional"))]:
             try:
                 response = self._session._send(
-                    "POST", "/api/leases", body=self._vt1_body(wanted), vt1=True
+                    "POST",
+                    "/api/leases",
+                    body=self._vt1_body(wanted),
+                    timeout_s=self._acquire_timeout_s or VT1_ACQUIRE_TIMEOUT_S,
+                    vt1=True,
                 )
-            except _Down:
-                break
-            data = _json(response)
+            except Down as exc:
+                if wanted.get("optional") and not exc.sent:
+                    break
+                give_back()
+                if not exc.sent:
+                    raise
+                return self._reply_lost(str(exc))
+            data = read_json(response)
             if response.is_success and data.get("id"):
                 taken.append((str(wanted["name"]), data))
+            elif not wanted.get("optional"):
+                give_back()
+                return self._vt1_refused(response, data, on_update)
         lease = BrokerLease(self._session, self, taken[0][1], vt1=taken)
         lease._start()
         return lease
 
+    def _reply_lost(self, why: str) -> NotGranted:
+        """``vt.1`` cannot say what became of a call whose answer was lost.
+
+        Asking again could be refused by our own lease for as long as that lasts, and taking over
+        whatever lease stands in our name could take a sibling's. So it is told, not guessed.
+        """
+        known = set(self._session._leases)
+        found = []
+        with contextlib.suppress(Down):
+            rows = read_json(self._session._send("GET", "/api/leases", vt1=True)).get("leases")
+            for row in rows or []:
+                if isinstance(row, dict) and row.get("holder") == self._body["holder"]:
+                    found.append(str(row.get("id")))
+        return NotGranted(
+            "down",
+            "StudioForge did not answer in time. It may have granted a lease all the same; look "
+            "at the leases under this program's name before asking again.",
+            "reply_lost",
+            details={"error": why, "leases": [x for x in found if x not in known]},
+        )
+
     def _vt1_refused(
         self,
-        response: httpx.Response,
+        response: Response,
         data: dict[str, Any],
         on_update: Callable[[Waiting], Any] | None,
     ) -> NotGranted | float:
@@ -962,11 +1100,24 @@ class BrokerRequest:
         found = _problem(data)
         if response.status_code in (404, 405):
             return NotGranted("refused", "This server has no leases.", "unsupported")
-        if response.status_code in (400, 403, 422):
-            return NotGranted("refused", found["message"], found["code"], details=found["details"])
+        retry = self._vt1.retry
+        waits = retry == "always" or (retry == "today" and found["code"] in RETRYABLE)
+        if self._once or not waits or response.status_code in (400, 403, 422):
+            return _refusal(response, data)
         if on_update is not None:
             on_update(Waiting("queued", None, None, [{"code": "held"}], None, data))
-        return _retry_after(response, data) or DEFAULT_RETRY_S
+        return read_retry_after(response, data) or DEFAULT_RETRY_S
+
+
+def _refusal(response: Response, data: dict[str, Any]) -> NotGranted:
+    found = _problem(data)
+    return NotGranted(
+        "refused",
+        found["message"],
+        found["code"] or f"http_{response.status_code}",
+        retry_after_s=read_retry_after(response, data),
+        details=found["details"],
+    )
 
 
 def _key_outcome(problem: KeyProblem) -> NotGranted:
@@ -999,11 +1150,12 @@ class BrokerLease:
         #: The notice in force, if any.
         self.notice: Notice | None = None
         self._pids = list(request._pids)
-        self._seen: set[str] = set()
+        self._seen: set[tuple[str, int]] = set()
         self._lock = threading.RLock()
         self._stop = threading.Event()
         self._wake = threading.Event()
         self._touch_only = False
+        self._checkpoints = 0
         self._thread: threading.Thread | None = None
 
     def __repr__(self) -> str:
@@ -1048,13 +1200,15 @@ class BrokerLease:
         self._thread.start()
 
     def _interval(self) -> float:
-        ttl = self._request._vt1_ttl_s if self.is_vt1 else self.view.get("idle_ttl_s")
-        quarter = float(ttl) / 4 if ttl else 60.0
         if self.is_vt1:
-            return min(quarter, 60.0)
-        if self._session.events_connected and self.notice is None:
-            return max(1.0, quarter)
-        return max(1.0, min(quarter, RENEW_AT_MOST_EVERY_S))
+            ttl = self._request._vt1.ttl_s
+            return min(ttl / 4 if ttl else 60.0, 60.0)
+        within = self.view.get("renew_within_s")
+        if within is None:
+            ttl = self.view.get("idle_ttl_s")
+            within = min(float(ttl) / 4 if ttl else RENEW_AT_MOST_EVERY_S, RENEW_AT_MOST_EVERY_S)
+        # A little early, so that one slow answer does not make us late.
+        return max(0.5, float(within) * 0.8)
 
     def _run(self) -> None:
         while not self._stop.is_set():
@@ -1081,12 +1235,12 @@ class BrokerLease:
             path = f"/api/leases/{row.get('id')}"
             try:
                 if not self._touch_only:
-                    body = {"renew_time": _utc_now_iso()}
+                    body = {"renew_time": utc_now_iso()}
                     response = self._session._send("PATCH", path, body=body, vt1=True)
                     self._touch_only = response.status_code == 405
                 if self._touch_only:
                     response = self._session._send("POST", f"{path}/touch", vt1=True)
-            except _Down:
+            except Down:
                 return False
             if response.status_code == 404:
                 gone.append((name, row))
@@ -1102,14 +1256,22 @@ class BrokerLease:
         """PATCH and take in the reply. ``None`` when it was refused or did not arrive."""
         if self.ended or self._vt1 is not None:
             return None
-        body: dict[str, Any] = {"renew_time": _utc_now_iso(), **fields}
+        body: dict[str, Any] = {"renew_time": utc_now_iso(), **fields}
         if self._pids:
             body["usage"] = {"pids": self._pids}
-        try:
-            response = self._session._send("PATCH", f"/api/leases/{self.id}", body=body)
-        except _Down:
-            return None
-        data = _json(response)
+        # A plain renewal is harmless to repeat; anything else gets a key and one more try.
+        headers = {"Idempotency-Key": f'"{uuid.uuid4()}"'} if fields else {}
+        path = f"/api/leases/{self.id}"
+        for last in (not fields, True):
+            try:
+                response = self._session._send(
+                    "PATCH", path, body=body, headers=headers, job=self._request._job
+                )
+                break
+            except Down:
+                if last:
+                    return None
+        data = read_json(response)
         if response.is_success:
             self._absorb(data)
             return data
@@ -1138,12 +1300,13 @@ class BrokerLease:
                 by_priority=row.get("by_priority"),
                 deadline_in_s=float(row.get("deadline_in_s") or 0.0),
                 forced=row.get("at_deadline") == "forced",
+                seq=int(row.get("seq") or 1),
                 received_at=time.monotonic(),
             )
             self.notice = notice
-            if notice.id in self._seen:
+            if (notice.id, notice.seq) in self._seen:
                 return
-            self._seen.add(notice.id)
+            self._seen.add((notice.id, notice.seq))
         if handler is not None:
             self._in_thread(handler, self, notice)
 
@@ -1183,20 +1346,25 @@ class BrokerLease:
             return self.successor
         if self._vt1 is not None:
             for _, row in self._vt1:
-                with contextlib.suppress(_Down):
+                with contextlib.suppress(Down):
                     self._session._send("DELETE", f"/api/leases/{row.get('id')}", vt1=True)
             self._finish("released")
             return None
         noticed = self.notice is not None
         params = {} if requeue is None else {"requeue": json.dumps(requeue)}
         successor = None
+        path = f"/api/leases/{self.id}"
+        job = self._request._job
         try:
-            response = self._session._send("DELETE", f"/api/leases/{self.id}", params=params)
-            data = _json(response)
+            try:
+                response = self._session._send("DELETE", path, params=params, job=job)
+            except Down:  # a repeated release answers with the same successor
+                response = self._session._send("DELETE", path, params=params, job=job)
+            data = read_json(response)
             successor = _ticket_id(data.get("successor_request")) or _ticket_id(
                 _problem(data)["details"].get("successor_request")
             )
-        except _Down:
+        except Down:
             log.warning("lease %s: release did not arrive; its time limit will end it", self.id)
         if requeue is False:
             successor = None
@@ -1216,12 +1384,19 @@ class BrokerLease:
         return self.successor
 
     def guard(self, minutes: float) -> bool:
-        """Ask not to be preempted for so long (class 2, at most 75 min, then a checkpoint)."""
+        """Ask not to be preempted for so long. ``False`` also on an older server (``is_vt1``).
+
+        Class 2: at most 75 min. Class 3: at most 20 min, and class 1 passes. Then a checkpoint is
+        needed before the next one.
+        """
         return self._patch({"no_preempt_for_s": float(minutes) * 60}) is not None
 
     def checkpoint(self) -> bool:
         """Stopping here is cheap. A waiting preemption shows in :attr:`notice` right after."""
-        return self._patch({"checkpoint": True}) is not None
+        with self._lock:
+            self._checkpoints += 1
+            body = {"checkpoint": True, "checkpoint_seq": self._checkpoints}
+        return self._patch(body) is not None
 
     def shrink(self, devices: Sequence[int]) -> bool:
         """Give back only these cards (free them first) and go on with the rest."""

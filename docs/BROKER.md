@@ -4,7 +4,7 @@
 Priorities, a queue and polite preemption for the GPUs of one machine. This page is **normative**: MUST, SHOULD
 and MAY are used as in RFC 2119. It extends [`TENANTS.md`](TENANTS.md) (`vt.1`) and changes nothing in it.
 
-Status: **contract release candidate `vt2-contract-rc1`**. The contract, the client and the broker core exist; the
+Status: **contract release candidate `vt2-contract-rc2`** ([changes](contracts/broker/CHANGELOG.md)). The contract, the client and the broker core exist; the
 server's live routes do not serve it yet. A server that does advertises the features of section 1.
 
 | File | What |
@@ -20,14 +20,17 @@ If this page and a schema disagree about a **shape**, the schema wins; about **b
 
 ## 1. Opting in, and telling whether you can
 
-1. `GET /api/capabilities` lists `broker_v1`, `lease_queue` and `lease_preempt` in `implemented.features` when, and only
-   when, the broker is switched on. A client MUST check `lease_queue` before it sends anything below, and
-   MUST otherwise speak `vt.1`.
+1. `GET /api/capabilities` lists `broker_v1` in `implemented.features` when the broker runs, also while it only observes: state, whoami, the queue view and
+   events are there. `lease_queue` and `lease_preempt` are listed when, and only when, `mode` is `enforce`. A client MUST check `lease_queue` before it queues, and
+   MUST otherwise speak `vt.1`. Outside `enforce` a request that opted in is refused with `409 broker_disabled`, also when cards are free.
 2. A request opts in to queueing with `Prefer: respond-async` (RFC 7240) or `"queue": true`. Without either, a server MUST
-   answer exactly as `vt.1` does: same statuses, codes and bodies.
+   answer exactly as `vt.1` does: same statuses, codes and bodies. What can differ is whether a card is free: tickets and overrides count for old callers too
+   (section 2), and the refusal is then the known `409 lease_conflict` with a new case in `error.studioforge.code`.
 3. Being *preemptible* is a separate opt-in: `"client_capabilities": ["preempt_notice"]`. Queueing, or
    `"protocol": "vt.2"`, never makes a lease preemptible.
-4. Everything the server adds to a `vt.1` reply is an additional field. A client MUST ignore fields it does not know.
+4. Everything the server adds to a `vt.1` reply is an additional field. A client MUST ignore fields it does not know. `kind`, `holder_family` and `POST /api/leases/{id}/touch` stay, on every
+   lease; `touch` answers what `PATCH` answers and claims a grant like it. `kind` is `benchmark` whenever the tenant's role is, whatever the holder is called.
+5. A grant never loads a model, whatever `model_ids` names.
 
 ## 2. Priority
 
@@ -50,14 +53,19 @@ A call that uses nothing of `vt.2` keeps the priority it sent, as today, unless 
 Too good a priority is lowered, never refused. The reply has `priority_requested`, `priority` and
 `priority_clamped_by`.
 
-**Which tenant?** `X-SF-Client` chooses among the tenants the key allows; anything else counts as the key's
-`default_tenant`. A label can never raise anything. For inference and load calls **not** made under a lease, the key's
-`model_rules` are tried first: the first rule whose pattern matches the model id decides the tenant, the default and the
-ceiling, and replaces the key's cap. Model rules are never used for lease requests, so naming a model cannot raise a
-lease. One shared key with rules and one key per group of callers are therefore the same kind of data, and changing
-from one to the other needs no change in any client.
+**Which tenant?** `X-SF-Client` chooses among the tenants the key allows: first an exact tenant name, then the first match among the tenants' `labels` patterns, in the order of the
+key's list. Anything else counts as the key's `default_tenant`, which should be a neutral row (class 3, no role): a label nobody mapped must not become a benchmark. A label can never raise
+anything beyond the tenant it names. `tenant_matched_by` (`name`, `label`, `rule`, `default`) is in whoami, every ticket and every lease, so that a wrong mapping can be seen.
 
-**Order in the queue:** owner override, class, then original request time.
+For inference and load calls **not** made under a lease, the key's `model_rules` are tried first: the first rule whose pattern matches the model id decides the tenant, the default and the
+ceiling, and replaces the key's cap. Model rules are never used for lease requests, so naming a model cannot raise a lease. One shared key with rules and one key per group of callers are the same
+kind of data; with `labels` in place, changing from one to the other needs no change in any client.
+
+**Order in the queue:** owner override, class, original request time, order of arrival.
+
+**`vt.1` calls among tickets.** A `vt.1` acquire is ranked like a ticket of its class at that instant. If a waiting ticket ranks before it for those cards it gets `409 lease_conflict` with the
+case `queued_ahead` or `set_aside`. After a plain release of a `vt.1` lease the same key and holder family come first on its cards for `reacquire_hold_s` (60 s; benchmark role 300 s), so a program
+that gives its lease back between two steps finds it again; only class 1 passes. Waiting tickets then show `blocked_by: reacquire_hold` with `until`.
 
 **Aging** changes the place in the queue, never the right to preempt, and never passes class 1:
 
@@ -66,13 +74,14 @@ from one to the other needs no change in any client.
 | 4 h | Ranks among class 2 by original request time (`aged`) |
 | 12 h | `reserved`: first among class 2; cards are set aside for it as they free up; class 2 holders past their term get a notice. A class 1 request still takes any card, a set-aside one included |
 
-"Waited" means this ticket. A successor keeps its original time for its place in its class, but starts to age anew: otherwise a job that was cut would
-outrank the very request it was cut for. After `term_ended` it goes behind those that already wait in its class.
+"Waited" is `waited_total_s`: the waiting of this ticket and of those it continues; time spent holding does not count. So a job that is cut again and again still comes to its reservation. But a
+successor never ranks before the request it was cut for while that one waits, for up to 30 min (`cut_yield_s`): otherwise the cut would have been in vain. After `term_ended` it goes behind those that
+already wait in its class.
 
 **Terms.** A `vt.2` lease of class 2 or 3 has a longest hold: 4 h and 12 h. After it, renewal goes on unless a `reserved`
 request (for class 3: any request of equal or better rank) needs the cards; then the holder gets a notice with
 `reason_code: term_ended`. Time held before a preemption counts on in the successor lease; the count starts again after
-`term_ended`. A term is a request to hand over: `at_deadline` is `asked`, and an equal class is never cut.
+`term_ended`. If the holder gives the cards back within the notice, or nobody wants them any more, that is the end of it. A term is a request to hand over: `at_deadline` is `asked`, and an equal class is never cut.
 
 ## 3. Windows
 
@@ -86,8 +95,12 @@ better wants the cards. Inside it:
   `term_ended` notice;
 - there is no protection from the window tenants' own class 2: a benchmark a person asked for runs at any hour;
 - **other class 3 work takes turns.** A class 3 request of another tenant has a turn on a card once it has waited since before the window tenants' last grant
-  there, or once a window lease has held that card for longer than `turn_s` (that lease then gets a `term_ended` notice). It goes next on **that card**, ahead of the window request, and nowhere
-  else; the turn lasts at most `turn_s`.
+  there, or once a window lease has held that card for longer than `turn_s`. It goes next on **that card**, ahead of the window request, and nowhere else; the turn lasts at most `turn_s`. A
+  running window lease is asked for a turn (`term_ended`) only if the card is all it has or its client can `shrink`; a lease over four cards is not asked to end for one short job, and the waiting request
+  shows `held`.
+
+**At the edges.** When a window opens, standing class 3 leases of its tenants count as class 2 from then on. A lease **granted** in the window keeps that after the window until it ends, until its first checkpoint, or
+for `tail_s` (60 min), whichever comes first. Then it is class 3 again.
 
 ## 4. Preemption
 
@@ -95,7 +108,7 @@ better wants the cards. Inside it:
 2. Resources are found in this order: free cards; idle models (section 6); cards a lease offered to give back;
    preemption. The smallest set of victims is taken: worst class first, then least work lost since the last
    checkpoint, then fewest cards beyond the need, then the youngest.
-3. A victim has run at least 120 s, unless class 1 asks.
+3. A victim has run at least `min_runtime_s` (120 s; 600 s for the benchmark role; per tenant), unless class 1 asks.
 4. A victim inside its guard is skipped; the ticket's `blocked_by` says `guarded` and until when.
 5. The new holder gets a card only when its memory is **measured** free, not when the old holder says so.
 
@@ -106,7 +119,7 @@ declared (`termination_grace_period_seconds`, 5-180 s, default 45). What happens
 | `preempt_mode` | Whose lease | At the deadline |
 | --- | --- | --- |
 | `requeue` | The client sent `preempt_notice` | The lease ends as `preempted`, the server unloads its own models under it, and a successor request with the original time is queued |
-| `unload` | The client did not opt in, but it registered a `vacate_url`, the lease is on the server's own models, and the tenant's policy is `notified` | After the `vt.1` vacate request and its full window, the server unloads those models and ends the lease |
+| `unload` | The client did not opt in, but it registered a `vacate_url`, the lease is on the server's own models, and the tenant has a policy row of its own that says `notified` (never a tenant that was only guessed) | After the `vt.1` vacate request and its full window, the server unloads those models and ends the lease |
 | `ask` | Every other client, and always a tenant whose policy is `opt_in` | Nothing is taken: today's vacate request, if a URL was given |
 
 So a benchmark tenant (`role: benchmark` means `preemption: opt_in`) cannot be cut until its client opts in. The server
@@ -117,16 +130,32 @@ A model that serves requests **without** a lease is moved the same way: a strict
 a notice (no new requests are routed to it), the grace runs, then the server unloads it. Every unload forced this way is written
 to the audit log (`broker.forced_unload`).
 
+**When the grace runs.** It runs in full from the moment the notice was **delivered**: in the reply to a renewal, or on the holder's open event stream. An undelivered notice waits for that at most
+`notice_delivery_s` (20 s) longer. `renew_within_s` in every lease reply says when to come back; a client that renews by it, or listens, always gets its whole grace.
+
+**One notice at a time.** A `forced` notice replaces an `asked` one, under a new `id`. `seq` rises whenever `at_deadline` or `devices` change or the deadline comes nearer. A client MUST react to a new `id` **or**
+a higher `seq`, and MUST NOT treat a notice it knows as proof that nothing changed. After a restart a running notice has a new `id` and its full grace. The `vt.1` field `state` says `vacating` only for a forced
+notice or a `vt.1` vacate request.
+
 **`preempted` is not a failure.** A renewal, load or inference call made under a preempted lease answers `503 preempted`
 with `Retry-After` and `successor_request`; mid-stream, an SSE error frame with that code. `GET /api/leases/{id}` keeps
 saying `phase: preempted` for 24 h. A client SHOULD NOT count it as a failed attempt.
 
-**The guard.** `PATCH {"no_preempt_for_s": 3600}` protects a class 2 lease (also one that counts as class 2 in a window) for at
-most 75 minutes. After it ends, the lease must pass a checkpoint (`{"checkpoint": true}`) before it can set another one. A checkpoint
-during a guard ends the guard. A waiting preemption takes effect at the checkpoint: its notice is in that same reply. The owner override ignores guards.
+**What is "under a lease"?** A call that names it (`X-SF-Lease: <id>`, or the id of an instance of it). And a call that names none, when its key **and** label are those of a holder whose lease ended as `preempted`, until that holder has a
+newer lease, its successor ticket has ended, or 24 h have passed. Such a call MUST be answered `503 preempted` and MUST NOT load anything: the model would come back outside any lease, with other settings, on the card that was just
+given away. While a **forced** notice runs, a load under the lease is refused with `503 preempting` and nothing is started (it would eat the grace); requests to a model that is already up go on.
+
+**Calls without any lease** never see a new code. While their model is being moved they get `503 priority_hold` with `Retry-After`; when no card may be used, `507 gpu_leased` if a lease is the reason (with its `kind`), else `503
+priority_hold`.
+
+**The guard.** `PATCH {"no_preempt_for_s": 3600}`: for class 2 (also counting as class 2 in a window) at most 75 minutes, against everybody but the owner; for class 3 at most 20 minutes, against class 2 only: class 1
+passes it. After it ends, the lease must pass a checkpoint (`{"checkpoint": true}`) before it can set another one. A checkpoint during a guard ends the guard. A waiting preemption takes effect at the checkpoint: its
+notice is in that same reply. In one call the checkpoint counts first and then the guard, and a waiting notice wins over both. `checkpoint_seq` is the client's own rising number; a checkpoint that arrives late (a lower or equal
+number) is ignored.
 
 **Leaving in time.** Stop taking work, save, free the memory, then `DELETE` the lease. During a notice of a `requeue` lease that `DELETE` ends it as `preempted`
-and queues the successor by itself; `?requeue=false` says the job needs no successor. Outside a notice the default is a plain release, and `?requeue=true`
+and queues the successor by itself, if the holder itself sent it (section 10); a `DELETE` by an admin or in another holder's name queues none. `?requeue=false` says the job needs no successor. A repeated `DELETE` answers
+`404 lease_not_found` with the same `successor_request`, for 24 h. Outside a notice the default is a plain release, and `?requeue=true`
 means "I yield early": the lease ends as `yielded` and a successor with the original time is queued.
 
 **`phase` is `preempting` exactly while `preemption` is not null**, whatever its `at_deadline` says. An `asked` notice nobody followed ends (`vt.1` window
@@ -143,29 +172,31 @@ POST /api/leases (Prefer: respond-async)
    v 202 + Location
  queued <--> preparing --> granted (ticket done, lease pending_claim) -- first renewal within 60 s --> active
    |                                   |                                                                |
-   |-- DELETE --> cancelled            '-- not claimed --> lease expired, successor (once)              |
+   |-- DELETE --> cancelled            '-- not claimed --> lease expired, successor                     |
    '-- max wait, or nobody asks for 15 min --> expired                                                  |
                                                                                                         v
    released (DELETE) | expired (TTL) | preempting --> preempted --> successor request, original time kept
 ```
 
 - **Ticket.** `202` with `Location: /api/broker/v1/requests/rq_...` and `Retry-After`. `done` goes to true once and never back. A
-  granted ticket carries `response.lease`. What follows an unclaimed grant (once) or a preemption is a **new** ticket with the original time, named by
+  granted ticket carries `response.lease`. What follows an unclaimed grant or a preemption is a **new** ticket with the original time, named by
   `successor_request` (the bare id, `rq_...`) on the old lease and in the error.
 - **Headers.** A `202` MUST have `Preference-Applied: respond-async`. `Prefer: wait=N` holds the first answer for at most N seconds.
 - **Claiming.** A granted lease is `pending_claim`; the first `PATCH` claims it. A lease answered directly with `200` is already
   claimed.
-- **Staying alive.** A ticket lives while someone polls it, streams events with its key, or left a callback; otherwise it expires after
-  15 min. A lease lives by renewal: at a quarter of `idle_ttl_s`, and at least every 20 s while no event stream is open.
+- **Staying alive.** A ticket lives while its owner polls it, streams events with its key, or left a callback; otherwise it expires after `keepalive_s` (15 min; a class 3 request may ask for up to 2 h).
+  After a second unclaimed grant in a row it becomes `dormant`: it keeps its place and is passed over until its owner asks again. A lease lives by renewal, within `renew_within_s`: a quarter of `idle_ttl_s`, and at most 20 s while no
+  event stream is open.
+- **An override that ends** does nothing to a lease that was granted under it.
 - **Ended.** Leases stay readable for 24 h, tickets for 7 days. `GET /api/leases` lists standing leases only.
 - **All or nothing.** All required claims are granted in one lease in one step. Optional claims never delay a grant, never preempt
   anyone and never reserve a card; `placement.missing` names them, and `lease.grown` tells when one was added.
-- **No hold-and-wait.** A tenant that holds a lease and queues for more required cards gets `409 would_hold_and_wait`. Independent jobs of one
-  tenant say so with different `job_id`s: then only the same job counts. A request without a `job_id` counts as every job of its tenant.
+- **No hold-and-wait.** A tenant that holds a `vt.2` lease and queues for more required cards gets `409 would_hold_and_wait`. Independent jobs of one tenant say so with different `job_id`s: then only the same job counts, and a lease
+  without a `job_id` is another job than a request with one. A request without a `job_id` counts as every job of its tenant. `vt.1` leases never count, so programs can move over one by one.
 - **A big request is not starved.** Once it is first in its class, cards are set aside for it as they free up. Later requests may still
   start on them if their `expected_duration_s` ends in time. Class 1 is never held back.
 
-`phase` is the `vt.2` field. The `vt.1` field `state` keeps its four values and says `vacating` during `preempting`.
+`phase` is the `vt.2` field. The `vt.1` field `state` keeps its four values; when it says `vacating` is in section 4.
 
 ## 6. Idle models are not holders
 
@@ -202,8 +233,7 @@ A program that uses a GPU, or a lot of RAM, MUST hold a lease for it, and SHOULD
 | **Any card reports 0 bytes in total** | all `unknown` | The reading is broken: nothing is granted anywhere (`probe_unhealthy`); the queue stays |
 
 A program that is already on a card when it asks for it names itself with `usage` in the request; its own memory then does not count as `occupied`.
-A `vt.1` caller that asks for an `occupied` or reserved card gets `409 lease_conflict` with `error.studioforge.code` `occupied` or `reserved`
-(`settings.vt1_refuse_occupied: false` restores the old behaviour for `occupied`).
+A `vt.1` caller gets an `occupied` card as before, until the owner sets `settings.vt1_refuse_occupied`; then it is `409 lease_conflict`, case `occupied`. In `observe` mode the state shows what would have been refused.
 
 The broker fails closed: in doubt, no grant. A client SHOULD show `occupied` as "in use by a program outside the broker" rather than as a
 refusal.
@@ -214,10 +244,10 @@ refusal.
 | --- | --- | --- |
 | under 24 GiB | `low` | Class 3 requests that need RAM wait (`blocked_by: host_memory`) |
 | under 16 GiB | `short` | Class 2 waits too; idle models are unloaded |
-| under 8 GiB | `critical` | The worst-class preemptible holder of class 2 or 3 with the largest commit gets a notice with `resource: host_memory`: it must **end its process**. One at a time; the next only after a new measurement still says so. Its successor waits until at least what it was using fits |
+| under 8 GiB | `critical` | The worst-class preemptible holder of class 2 or 3 with the largest commit gets a notice with `resource: host_memory`: it must **end its process** (models of this server under the lease are ended by the server; the client only stops asking). One at a time; the next only after a new measurement still says so. Its successor waits until at least what it was using fits |
 
 Both numbers are in the state document (`host_memory`), and so is the free space of the disk this server keeps its data on (`system_disk`: `ok`, `low` under
-20 GiB, `critical` under 5 GiB). The broker does not schedule disk space; it shows it, because a full disk stops every tenant at once.
+20 GiB, `critical` under 5 GiB) and of the disk with the models (`model_disk`; `unknown` when it is gone). The broker does not schedule disk space; it shows it, because a full or missing disk stops every tenant at once.
 
 ## 8. Waiting, renewing, events
 
@@ -232,26 +262,27 @@ events are hints.** A client MUST work with polling alone.
   off, and MUST drop an id it has seen. `410` ends the callback. The host must be on the tenant's allow-list, which is empty at first.
 
 **Time.** Durations on the server run on a monotonic clock. Every deadline comes as Unix seconds **and** as `..._in_s`; a client MUST use the
-second, so a wrong clock does no harm.
+second, so a wrong clock does no harm. The same way in: programs send durations (`for_s`), and `until` is for people. `server_time` is in every lease, ticket, override, whoami and in the state's `generated_at`; a program that is more than 5 s
+off it MUST NOT send `until`.
 
-**Idempotency.** `Idempotency-Key` counts per API key and route for 24 h. Same key and body: same answer. Different body: `422
-idempotency_mismatch`. Still running: `409 idempotency_in_progress`.
-
-A refused request is not stored under its key.
+**Idempotency.** `Idempotency-Key` counts per API key, tenant and route for 24 h, on every `POST`, `PATCH` and `DELETE` under `/api/leases` and `/api/broker/v1`, `vt.1` calls included. Same key and body: nothing is done twice, and the answer
+is the **present** state of what the first call made, not a copy of the old answer. If that lease or ticket has ended: `409 idempotency_ended` with `lease_id` or `request_id`, `phase` and `successor_request`. Different body: `422 idempotency_mismatch`.
+Still running: `409 idempotency_in_progress`. A refused request is not stored under its key. A repeated guard with the key that set it is `200`, unchanged.
 
 **Errors.** Broker routes answer RFC 9457 `application/problem+json`; `/api/leases` does so only if `Accept` lists it. Switch on `code`, never on text. The full
-list with what to do is [`errors.json`](contracts/broker/errors.json); new in `vt.2`:
+list is [`errors.json`](contracts/broker/errors.json): `retry` is `never`, `after_s` (the same call may succeed later; whether to wait is the caller's choice) or `after_change`; `cases` lists what `error.studioforge.code` can say inside a `409
+lease_conflict`. The wording of the old cases stays as it is, and new cases do not use it. New in `vt.2`:
 
 | Status | `code` |
 | --- | --- |
-| 400 | `no_preempt_too_long` (over 75 min, or no checkpoint since the last guard), `credential_in_query`, `callback_refused`, `invalid_policy` |
+| 400 | `no_preempt_too_long` (over 75 or 20 min, or no checkpoint since the last guard), `credential_in_query`, `callback_refused`, `invalid_policy` |
 | 401 | `missing_api_key` |
-| 403 | `not_your_lease` (a `vt.2` lease or ticket of someone else; a `vt.1` lease keeps `permission_denied`), `priority_not_allowed` (a guard on a lease that is not class 2), `owner_session_required`, `not_your_override`, `insecure_transport` |
+| 403 | `not_your_lease` (a `vt.2` lease or ticket of someone else; a `vt.1` lease keeps `permission_denied`), `priority_not_allowed` (a guard on a class 1 lease), `owner_session_required`, `not_your_override`, `insecure_transport` |
 | 404 | `request_not_found`, `override_not_found`, `key_not_found` |
-| 409 | `would_hold_and_wait`, `idempotency_in_progress`, `exact_load_unavailable`, `load_failed`, `not_preemptible`, `override_conflict` |
+| 409 | `would_hold_and_wait`, `idempotency_in_progress`, `idempotency_ended`, `broker_disabled`, `exact_load_unavailable`, `load_failed`, `not_preemptible`, `override_conflict` |
 | 422 | `idempotency_mismatch`, `unsatisfiable` |
 | 429 + `Retry-After` | `queue_limit`, `stream_limit` |
-| 503 + `Retry-After` | `preempted`, `broker_not_ready`, `queue_unavailable` |
+| 503 + `Retry-After` | `preempted`, `preempting`, `broker_not_ready`, `queue_unavailable` |
 
 ## 9. Presence
 
@@ -271,31 +302,43 @@ proof of presence. When presence changes, the tenant's standing leases and ticke
   permission_denied`. A client MUST tell them apart, say where the key is set, and MUST NOT retry them in a loop. A client MUST also read a `vt.1` server's
   plain 401 as "missing" or "invalid" by whether it sent a key.
 
+**Whose lease is it?** A lease or ticket belongs to a *holder*, not to a key: several programs may share one. A caller below `admin` may renew, change, release or cancel it only if its key is the same principal **and** its `X-SF-Client`, when it sends one,
+is the holder's name, the label the lease was taken with, or exactly the holder's family; or if it names the lease's job in `X-SF-Job`. A label that is another standing holder's is never enough. Else `403 not_your_lease`. This is the `vt.1` rule.
+
+**One principal, several keys.** A key and the key that replaces it are one principal: leases, tickets, overrides and the policy row go on. That holds for a rotation and for a new key made under the same name as a live or just expired one.
+
 | Action | Scope |
 | --- | --- |
 | Read state, queue, events, tenants, whoami | `read` |
-| Lease, queue, renew, guard, yield, presence: own tenants, within the ceilings | `inference` |
-| Tenant priority and ceiling, key policy, overrides, preemption by hand, audit | `admin` |
+| Lease, queue, renew, guard, yield, presence; lower the class of what is yours | `inference` |
+| Pause **your own** tenants (`pause_tenant`): those in the key's stored row | `inference` |
+| Read the audit lines of your own tenants, without the actor | `inference` |
+| Tenant priority and ceiling, key policy, every other override, preemption by hand, the whole audit log | `admin` |
 | End a lease that cannot be cut | A signed-in owner |
 
 A key below `admin` can never raise its own ceiling or a tenant's. `PATCH /tenants/{name}` for a name the policy does not have yet creates its row.
 
-## 11. Overrides and reservations
+## 11. Overrides: reserving, pausing, lending
 
-`POST /api/broker/v1/overrides` with one of `reserve_devices`, `priority`, `outrank_all`, `pause_tenant`.
+`POST /api/broker/v1/overrides` with one of `reserve_devices`, `pause_tenant`, `priority`, `outrank_all`. `PATCH .../{id}` changes the end, the cards or `preempt` **in place**, without a gap in which somebody else could take the cards.
 
-A **reservation** names cards, who they are for, and an end:
+**A pause** keeps tenants *off* cards and leaves everybody else alone. This is how a script lends the cards of its own lanes: the owner's work reaches them through ordinary tenants.
 
 ```json
-{"kind": "reserve_devices", "devices": [2, 3], "tenant": "owner", "until": 1797980000, "preempt": true, "client_ref": "lend-7f3a"}
+{"kind": "pause_tenant", "target": {"tenants": ["bench", "bench-judge"]}, "devices": [0, 1], "for_s": 7200, "preempt": true, "client_ref": "lend-7f3a"}
 ```
 
-- `tenant` is a tenant's name, `"owner"` (the person at the machine, whose programs hold no lease), or `null` for nobody. While it stands the broker gives those cards
-  to no one else, whatever their class, and does not restore models onto them.
-- With `preempt: true` present holders get the normal notice. One that cannot be cut stays until it ends; `waiting_for` lists it.
-- A key MUST give `until` (else `400 invalid_request_error`, `param: until`). The server records `origin` (`panel` or `key`) and who made it. **A key clears only what that same key made** (`403 not_your_override`); what a person set at
-  the panel is cleared at the panel.
-- A script that lends cards MUST NOT depend on the broker: it asks for the reservation first and then pauses its own work whatever the answer was, or if there was none.
+Without `devices` it counts everywhere. An `inference` key may pause the tenants of its own stored row, and nobody else.
+
+**A reservation** keeps cards *for* somebody: a tenant's name, `"owner"` (the person at the machine, whose programs hold no lease), or `null` for nobody. While it stands the broker gives those cards to no one else, whatever their class, and does
+not restore models onto them.
+
+- With `preempt: true` those who must leave get the normal notice. One that cannot be cut stays until it ends; `waiting_for` lists it.
+- A key MUST give an end, `for_s` (the normal form) or `until`, at most 7 days ahead (else `400 invalid_request_error`, `param: until`). An `until` that has passed is refused the same way. To go on, extend it.
+- The server records `origin` (`panel` or `key`) and who made it. **A key changes and clears only what the same principal made** (`403 not_your_override`); what a person set at
+  the panel is changed at the panel.
+- Two reservations on one card conflict (`409 override_conflict`); pauses do not.
+- A script that lends cards MUST NOT depend on the broker: it asks first and then pauses its own work whatever the answer was, or if there was none.
 
 ## 12. Limits (defaults of `policy.settings`)
 
@@ -306,8 +349,12 @@ A **reservation** names cards, who they are for, and an end:
 | `request_keepalive_s` | 900 | A ticket nobody asks about |
 | `aged_after_s` / `reserved_after_s` | 14400 / 43200 | Aging |
 | `term_class2_s` / `term_class3_s` | 14400 / 43200 | Longest hold while others wait |
-| `min_runtime_s` | 120 | Before a lease can be preempted, except by class 1 |
-| `guard_max_s` | 4500 | Longest guard |
+| `min_runtime_s` | 120 | Before a lease can be preempted, except by class 1. Per tenant; benchmark role 600 |
+| `guard_max_s` / `guard_class3_max_s` | 4500 / 1200 | Longest guard |
+| `cut_yield_s` | 1800 | A successor stays behind the request it was cut for |
+| `notice_delivery_s` | 20 | How long a notice waits to be seen |
+| `reacquire_hold_s` | 60 | After a `vt.1` release. Per tenant; benchmark role 300 |
+| `override_max_s` | 604800 | Longest end a key may set |
 | `grace_default_s` | 45 | 5-180 may be asked for |
 | `preempt_limit_per_hour` | 3 | The same tenant by class 2; class 1 is exempt |
 | `resident_min_stay_s` | 60 | After a model became ready |
@@ -322,13 +369,15 @@ A **reservation** names cards, who they are for, and an end:
 | `occupied_process_mib` / `occupied_unattributed_mib` | 512 / 1536 | Section 7 |
 | `leftover_mib` | 1536 | What an old holder's processes may keep before the next grant |
 | `clamp_vt1` | false | Apply ceilings to callers that use nothing of `vt.2` |
-| `vt1_refuse_occupied` | true | Section 7 |
+| `vt1_refuse_occupied` | false | Section 7 |
 
 ## 13. Privacy
 
 - The broker holds scheduling data only: tenant, priority, resources, times, opaque ids. **No prompts, file names, titles, model outputs, images or audio.** A client MUST NOT put content in any
-  field; `job_id` is a random id. `reason` on an opted-in request is dropped.
-- A caller below `admin` sees other tenants as tenant, priority and resources: no `job_id`, `label`, model id or process name. Events are filtered the same way.
+  field; `job_id` and `label` are random ids. `reason` on an opted-in request is dropped, and the state never shows one.
+- An audit line has a closed set of actions, targets and fields: never a model id, a holder's text or a key's name. Every cut is in it (`broker.preempted`), so "why was my run cut last night?" has an answer after the lease is forgotten.
+- A pause of several tenants writes one audit line for each of them.
+- In the state, in tickets and in events a caller below `admin` sees other tenants as tenant, kind, priority and resources: no `holder`, `job_id`, `label`, model id or process name. (`GET /api/leases` keeps showing the `vt.1` fields it always showed.)
 - Broker routes answer only loopback, a private overlay network (100.64.0.0/10) or TLS; anything else is `403 insecure_transport`.
 - Secrets (callback secret, vacate token) are never returned, logged or put in an event.
 - Kept: events 24 h (at most 10 000), ended leases 24 h, ended tickets 7 days, `broker.*` audit lines 180 days. No telemetry, and no outbound call except to allowed callbacks.

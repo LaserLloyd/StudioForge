@@ -15,6 +15,9 @@
     },
     {
       "name": "video-pipeline",
+      "labels": [
+        "video-*"
+      ],
       "default_priority": 2,
       "priority_ceiling": 1
     },
@@ -26,18 +29,28 @@
     },
     {
       "name": "bench",
+      "labels": [
+        "bench-main",
+        "bench-lane-?"
+      ],
       "role": "benchmark",
       "default_priority": 3,
       "priority_ceiling": 2
     },
     {
       "name": "bench-judge",
+      "labels": [
+        "bench-main-judge*"
+      ],
       "role": "benchmark",
       "default_priority": 3,
       "priority_ceiling": 2
     },
     {
       "name": "translator",
+      "labels": [
+        "translate-tool"
+      ],
       "default_priority": 3,
       "priority_ceiling": 3
     },
@@ -48,6 +61,9 @@
     },
     {
       "name": "doc-assistant",
+      "labels": [
+        "docs-*"
+      ],
       "default_priority": 2,
       "priority_ceiling": 1
     },
@@ -55,6 +71,12 @@
       "name": "embedder",
       "default_priority": 3,
       "priority_ceiling": 1
+    },
+    {
+      "name": "shared-default",
+      "default_priority": 3,
+      "priority_ceiling": 3,
+      "preemption": "notified"
     }
   ],
   "keys": [
@@ -62,9 +84,10 @@
       "key_id": "k-bench",
       "tenants": [
         "bench",
-        "bench-judge"
+        "bench-judge",
+        "shared-default"
       ],
-      "default_tenant": "bench",
+      "default_tenant": "shared-default",
       "priority_ceiling": 2
     },
     {
@@ -111,7 +134,8 @@
         "bench-judge"
       ],
       "counts_as": 2,
-      "turn_s": 7200
+      "turn_s": 7200,
+      "tail_s": 3600
     }
   ]
 }

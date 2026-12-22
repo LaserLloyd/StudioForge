@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$comment": "SPDX-License-Identifier: MIT-0",
   "title": "An owner's manual setting",
-  "description": "`reserve_devices` is the reservation: while it stands nobody but `tenant` gets the cards. `tenant: \"owner\"` is the person at the machine (their own programs hold no lease), null is nobody. A key must give `until` for it. A key can clear only what the same key made; what a person set at the panel can only be cleared there.",
+  "description": "`reserve_devices`: while it stands nobody but `tenant` gets the cards. `tenant: \"owner\"` is the person at the machine (their own programs hold no lease), null is nobody. `pause_tenant`: these tenants get no new grant, on `devices` or (absent) anywhere; everybody else is untouched. An `inference` key may set, change and clear `pause_tenant` for tenants of its own stored row; everything else needs `admin`. A key must give an end. A key can change and clear only what the same principal made; what a person set at the panel can only be changed there.",
   "type": "object",
   "required": [
     "kind"
@@ -36,6 +36,16 @@
         "tenant": {
           "$ref": "common.schema.json#/$defs/tenant"
         },
+        "tenants": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 16,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "common.schema.json#/$defs/tenant"
+          },
+          "description": "pause_tenant only"
+        },
         "request_id": {
           "$ref": "common.schema.json#/$defs/request_id"
         },
@@ -53,7 +63,7 @@
     "preempt": {
       "type": "boolean",
       "default": false,
-      "description": "Also move present holders off the reserved cards, with notice and grace. Leases that cannot be cut stay until they end."
+      "description": "Also move present holders off, with notice and grace: everybody else for a reservation, the paused tenants themselves for a pause. Leases that cannot be cut stay until they end."
     },
     "from": {
       "type": [
@@ -65,7 +75,15 @@
       "type": [
         "number",
         "null"
-      ]
+      ],
+      "description": "Unix seconds, for people. Already past: 400. A program whose clock may be more than 5 s off server_time uses for_s."
+    },
+    "for_s": {
+      "type": "number",
+      "exclusiveMinimum": 0,
+      "maximum": 31536000,
+      "writeOnly": true,
+      "description": "The end, counted from now on the server's clock. The normal form for programs. Not beside until."
     },
     "until_in_s": {
       "type": [
@@ -105,6 +123,10 @@
         "$ref": "common.schema.json#/$defs/lease_id"
       },
       "description": "Leases still on the reserved cards"
+    },
+    "server_time": {
+      "type": "number",
+      "readOnly": true
     }
   },
   "allOf": [
@@ -155,5 +177,16 @@
         ]
       }
     }
-  ]
+  ],
+  "not": {
+    "required": [
+      "until",
+      "for_s"
+    ],
+    "properties": {
+      "until": {
+        "type": "number"
+      }
+    }
+  }
 }

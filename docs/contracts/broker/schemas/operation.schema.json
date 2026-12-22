@@ -24,7 +24,9 @@
         "tenant",
         "priority",
         "created_at",
-        "age_s"
+        "age_s",
+        "waited_total_s",
+        "server_time"
       ],
       "properties": {
         "phase": {
@@ -34,11 +36,22 @@
             "preparing",
             "granted",
             "cancelled",
-            "expired"
+            "expired",
+            "failed"
           ]
         },
         "tenant": {
           "type": "string"
+        },
+        "tenant_matched_by": {
+          "description": "How the tenant was found: its exact name, a label pattern, a model rule, or the key's default tenant.",
+          "type": "string",
+          "enum": [
+            "name",
+            "label",
+            "rule",
+            "default"
+          ]
         },
         "on_behalf_of": {
           "type": [
@@ -85,6 +98,10 @@
         },
         "age_s": {
           "$ref": "common.schema.json#/$defs/seconds"
+        },
+        "waited_total_s": {
+          "$ref": "common.schema.json#/$defs/seconds",
+          "description": "Time spent waiting, by this ticket and the ones it continues. Time held does not count. Aging runs on this."
         },
         "aged": {
           "type": "boolean",
@@ -144,6 +161,14 @@
           "items": {
             "type": "string"
           }
+        },
+        "server_time": {
+          "$ref": "common.schema.json#/$defs/epoch_s",
+          "description": "The server's clock when it answered"
+        },
+        "dormant": {
+          "type": "boolean",
+          "description": "Two grants went unclaimed: keeps its place, but is passed over until its owner asks."
         }
       }
     },
@@ -170,7 +195,11 @@
           "enum": [
             "request_expired",
             "request_cancelled",
-            "broker_disabled"
+            "broker_disabled",
+            "load_failed",
+            "exact_load_unavailable",
+            "unsatisfiable",
+            "key_revoked"
           ]
         },
         "message": {

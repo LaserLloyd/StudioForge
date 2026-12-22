@@ -42,9 +42,8 @@
       "$ref": "common.schema.json#/$defs/opaque_id"
     },
     "label": {
-      "type": "string",
-      "maxLength": 40,
-      "description": "Optional, shown to admins only. No content."
+      "$ref": "common.schema.json#/$defs/opaque_id",
+      "description": "Optional second id, shown to admins only."
     },
     "claims": {
       "description": "All required claims are granted together in one lease, or none is. Not beside devices/count/min_free_gib/prefer/avoid.",
@@ -95,6 +94,13 @@
       "exclusiveMinimum": 0,
       "maximum": 604800,
       "default": 86400
+    },
+    "keepalive_s": {
+      "type": "number",
+      "minimum": 60,
+      "maximum": 7200,
+      "default": 900,
+      "description": "How long the ticket lives without anybody asking. Over 900 only for class 3."
     },
     "exact": {
       "type": "boolean",
@@ -175,7 +181,8 @@
       ],
       "items": {
         "type": "string"
-      }
+      },
+      "description": "Models that will be loaded under the lease. A grant never loads them; it only keeps the cards for them."
     },
     "instances": {
       "type": [

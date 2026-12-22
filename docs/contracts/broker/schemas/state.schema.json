@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$comment": "SPDX-License-Identifier: MIT-0",
   "title": "GET /api/broker/v1/state",
-  "description": "Versioned on its own. /api/status does not change. Rows of other tenants carry no job_id or label.",
+  "description": "Versioned on its own. /api/status does not change. Rows of other tenants carry no job_id or label. The vt.1 `reason` of a lease is never in it.",
   "type": "object",
   "required": [
     "schema",
@@ -13,6 +13,7 @@
     "devices",
     "host_memory",
     "system_disk",
+    "model_disk",
     "leases",
     "requests",
     "tenants",
@@ -224,6 +225,36 @@
         }
       }
     },
+    "model_disk": {
+      "description": "The disk the models are on. Shown, never scheduled. unknown when it is gone.",
+      "type": "object",
+      "required": [
+        "level"
+      ],
+      "properties": {
+        "total_gib": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "free_gib": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "level": {
+          "type": "string",
+          "enum": [
+            "ok",
+            "low",
+            "critical",
+            "unknown"
+          ]
+        }
+      }
+    },
     "leases": {
       "type": "array",
       "items": {
@@ -236,7 +267,8 @@
           "protocol",
           "devices",
           "preempt_mode",
-          "mine"
+          "mine",
+          "kind"
         ],
         "properties": {
           "id": {
@@ -247,6 +279,19 @@
               "string",
               "null"
             ]
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "benchmark",
+              "render",
+              "agent",
+              "other"
+            ]
+          },
+          "holder": {
+            "type": "string",
+            "description": "Own rows and admins only"
           },
           "on_behalf_of": {
             "type": [
@@ -331,6 +376,12 @@
           "label": {
             "type": [
               "string",
+              "null"
+            ]
+          },
+          "term_ends_in_s": {
+            "type": [
+              "number",
               "null"
             ]
           }
@@ -459,6 +510,12 @@
               "null"
             ],
             "description": "null: this tenant does not report presence"
+          },
+          "role": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         }
       }

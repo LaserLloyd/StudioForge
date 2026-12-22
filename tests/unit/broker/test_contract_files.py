@@ -124,6 +124,18 @@ def test_example_policy_validates_and_names_only_declared_tenants(path: Path) ->
         assert set(window["tenants"]) <= declared
 
 
+@pytest.mark.parametrize("path", EXAMPLES, ids=lambda p: p.name)
+def test_a_label_nobody_mapped_is_no_benchmark(path: Path) -> None:
+    """The default tenant of every key is a neutral row (review A5)."""
+    policy = _load(path)
+    tenants = {t["name"]: t for t in policy["tenants"]}
+    assert any(t.get("labels") for t in tenants.values())
+    for row in policy["keys"]:
+        default = tenants[row["default_tenant"]]
+        if any(tenants[name].get("role") == "benchmark" for name in row["tenants"]):
+            assert not default.get("role"), row["key_id"]
+
+
 def test_there_are_two_example_policies() -> None:
     assert len(EXAMPLES) == 2
 
@@ -131,14 +143,36 @@ def test_there_are_two_example_policies() -> None:
 # --------------------------------------------------------------------------- errors
 
 
+def _check_retry(entry: dict[str, Any]) -> None:
+    assert entry["retry"] in {"never", "after_s", "after_change"}, entry["code"]
+    advised = entry["retry_after_default_s"]
+    if entry["retry"] == "after_s":
+        assert isinstance(advised, int) and advised > 0, entry["code"]
+    else:
+        assert advised is None, entry["code"]
+
+
 def test_error_codes_are_unique_and_have_a_legal_status() -> None:
-    codes = [e["code"] for e in ERRORS["errors"] + ERRORS["operation_errors"]]
-    assert len(codes) == len(set(codes))
+    # A ticket may end with the code an HTTP refusal also uses, so each list is its own.
+    for entries in (ERRORS["errors"], ERRORS["operation_errors"]):
+        codes = [e["code"] for e in entries]
+        assert len(codes) == len(set(codes))
     for entry in ERRORS["errors"]:
         assert re.fullmatch(r"[a-z0-9_]+", entry["code"])
         assert entry["status"] in {400, 401, 403, 404, 409, 422, 429, 503, 507}, entry["code"]
-        assert isinstance(entry["retryable"], bool)
+        assert "retryable" not in entry
+        _check_retry(entry)
         assert entry["meaning"] and entry["client_action"]
+
+
+def test_the_cases_of_lease_conflict_are_listed_and_known_to_the_suite() -> None:
+    cases = ERRORS["cases"]["lease_conflict"]
+    codes = [c["code"] for c in cases]
+    assert len(codes) == len(set(codes))
+    assert set(codes) == set(conformance.CONFLICT_CASES)
+    for case in cases:
+        _check_retry(case)
+        assert case["meaning"] and case["since"] in {"vt.1", "vt.2"}, case["code"]
 
 
 def test_every_error_code_is_documented_or_older_than_vt2() -> None:
@@ -285,6 +319,8 @@ LEASE = {
     "protocol": "vt.2",
     "preempt_mode": "requeue",
     "preemption": None,
+    "kind": "other",
+    "server_time": 1.8e9,
 }
 NOTICE = {
     "id": "pr_1",
@@ -294,6 +330,7 @@ NOTICE = {
     "deadline_at": 1.8e9,
     "deadline_in_s": 45,
     "at_deadline": "forced",
+    "seq": 1,
 }
 TICKET = {
     "name": "requests/rq_1",
@@ -304,6 +341,8 @@ TICKET = {
         "priority": 3,
         "created_at": 1.8e9,
         "age_s": 0,
+        "waited_total_s": 0,
+        "server_time": 1.8e9,
     },
 }
 EVENT = {
@@ -335,6 +374,7 @@ STATE = {
     "epoch": 1,
     "devices": [{"index": 0, "status": "free", "total_gib": 24, "lease_ids": [], "occupied": None}],
     "host_memory": {"level": "ok"},
+    "model_disk": {"level": "unknown"},
     "system_disk": {"level": "ok"},
     "leases": [],
     "requests": [],
@@ -355,9 +395,18 @@ WHOAMI = {
     "default_priority": 3,
     "priority_ceiling": 1,
     "server": {"protocols": ["vt.1", "vt.2"], "mode": "enforce"},
+    "tenant_matched_by": "default",
+    "server_time": 1.8e9,
 }
 RESERVATION = {"kind": "reserve_devices", "devices": [0], "tenant": "owner", "until": 1.8e9}
-AUDIT = {"at": 1.8e9, "actor": "key:k1", "action": "broker.override_set", "target": "ov_1"}
+AUDIT = {
+    "at": 1.8e9,
+    "actor": "key:k1",
+    "action": "broker.override_set",
+    "target": "overrides/ov_1",
+    "old": None,
+    "new": {"devices": [0]},
+}
 
 
 def _with(doc: dict[str, Any], **changes: Any) -> dict[str, Any]:
@@ -379,10 +428,13 @@ SAMPLES: dict[str, tuple[list[Any], list[Any]]] = {
             {},
             {"protocol": "vt.2", "queue": True, "priority": 1, "devices": [0, 1]},
             {"queue": True, "usage": {"pids": [4321]}},
+            {"queue": True, "keepalive_s": 7200, "label": "a1b2c3"},
             {"claims": [{"name": "a", "count": 2}, {"name": "b", "optional": True}]},
         ],
         [
             {"priority": 0},
+            {"keepalive_s": 7201},
+            {"label": "two words"},
             {"usage": {"pids": [0]}},
             {"usage": {"names": ["x"]}},
             {"claims": []},
@@ -394,9 +446,17 @@ SAMPLES: dict[str, tuple[list[Any], list[Any]]] = {
         ],
     ),
     "lease": (
-        [LEASE, _with(LEASE, phase="preempting", preemption=NOTICE)],
+        [
+            LEASE,
+            _with(LEASE, phase="preempting", preemption=NOTICE),
+            _with(LEASE, kind="benchmark", tenant_matched_by="label", renew_within_s=20),
+        ],
         [
             _without(LEASE, "preempt_mode"),
+            _without(LEASE, "kind"),
+            _without(LEASE, "server_time"),
+            _with(LEASE, preemption=_without(NOTICE, "seq")),
+            _with(LEASE, tenant_matched_by="guess"),
             _with(LEASE, phase="vacating"),
             _with(LEASE, successor_request="requests/rq_1"),
             _with(LEASE, preemption=_without(NOTICE, "at_deadline")),
@@ -419,6 +479,8 @@ SAMPLES: dict[str, tuple[list[Any], list[Any]]] = {
                 error={"code": "request_expired", "message": "no"},
             ),
             _with(TICKET, done=True, error={"code": "preempted", "message": "no"}),
+            _with(TICKET, metadata=_without(TICKET["metadata"], "waited_total_s")),
+            _with(TICKET, metadata=_without(TICKET["metadata"], "server_time")),
             _with(TICKET, metadata=_without(TICKET["metadata"], "created_at")),
         ],
     ),
@@ -427,6 +489,12 @@ SAMPLES: dict[str, tuple[list[Any], list[Any]]] = {
             RESERVATION,
             {"kind": "priority", "target": {"tenant": "tenant-a"}, "priority": 1},
             {"kind": "pause_tenant", "target": {"tenant": "tenant-a"}},
+            {
+                "kind": "pause_tenant",
+                "target": {"tenants": ["tenant-a", "tenant-b"]},
+                "devices": [0, 1],
+                "for_s": 7200,
+            },
             _with(RESERVATION, tenant=None),
         ],
         [
@@ -436,6 +504,9 @@ SAMPLES: dict[str, tuple[list[Any], list[Any]]] = {
             {"kind": "outrank_all"},
             {"kind": "outrank_all", "target": {"tenant": "a", "lease_id": "b"}},
             {"kind": "take_everything"},
+            _with(RESERVATION, for_s=60),
+            _with(RESERVATION, until=None, for_s=0),
+            {"kind": "pause_tenant", "target": {"tenants": []}},
         ],
     ),
     "policy": (
@@ -448,15 +519,32 @@ SAMPLES: dict[str, tuple[list[Any], list[Any]]] = {
             _with(POLICY, tenants=[{"name": "a", "idle_evict_after": 1}]),
             _with(POLICY, keys=[{"key_id": "k", "tenants": [], "default_tenant": "a"}]),
             _with(POLICY, settings={"claim_s": "soon"}),
+            _with(POLICY, tenants=[{"name": "a", "labels": [""]}]),
+            _with(POLICY, tenants=[{"name": "a", "min_runtime_s": 3601}]),
+            _with(POLICY, tenants=[{"name": "a", "reacquire_hold_s": 901}]),
         ],
     ),
     "lease-patch": (
-        [{"renew_time": "now"}, {"renew_time": "2026-12-22", "release_devices": [1]}],
-        [{}, {"nonsense": 1}, {"no_preempt_for_s": 4501}, {"usage": {"names": ["x"]}}],
+        [
+            {"renew_time": "now"},
+            {"renew_time": "2026-12-22", "release_devices": [1]},
+            {"checkpoint": True, "checkpoint_seq": 3, "no_preempt_for_s": 1200},
+        ],
+        [
+            {},
+            {"nonsense": 1},
+            {"no_preempt_for_s": 4501},
+            {"usage": {"names": ["x"]}},
+            {"checkpoint_seq": -1},
+        ],
     ),
     "request-patch": ([{"priority": 1}], [{}, {"priority": 4}, {"devices": [0]}]),
     "tenant-patch": (
-        [{"priority_ceiling": 2}, {"idle_evict_after": None}],
+        [
+            {"priority_ceiling": 2},
+            {"idle_evict_after": None},
+            {"labels": ["cf-*"], "min_runtime_s": 0, "reacquire_hold_s": 0},
+        ],
         [{}, {"priority_ceiling": 0}, {"name": "x"}, {"idle_evict_after": 5}],
     ),
     "presence": (
@@ -492,9 +580,20 @@ SAMPLES: dict[str, tuple[list[Any], list[Any]]] = {
         [WHOAMI],
         [_without(WHOAMI, "server"), _with(WHOAMI, scope="owner"), _with(WHOAMI, scopes=["x"])],
     ),
+    "override-patch": (
+        [{"for_s": 3600}, {"devices": [1], "preempt": True}, {"until": 1.8e9}],
+        [{}, {"for_s": 0}, {"until": 1.8e9, "for_s": 60}, {"kind": "pause_tenant"}],
+    ),
     "audit-entry": (
-        [AUDIT],
-        [_without(AUDIT, "actor"), _with(AUDIT, actor="somebody"), _with(AUDIT, extra=1)],
+        [AUDIT, _without(AUDIT, "actor"), _with(AUDIT, id=7, tenant=None)],
+        [
+            _without(AUDIT, "old"),
+            _without(AUDIT, "new"),
+            _with(AUDIT, actor="somebody"),
+            _with(AUDIT, target="example/model"),
+            _with(AUDIT, new="a model id"),
+            _with(AUDIT, extra=1),
+        ],
     ),
     "common#/$defs/preemption": ([NOTICE], [_with(NOTICE, reason_code="because")]),
     "common#/$defs/claim": (

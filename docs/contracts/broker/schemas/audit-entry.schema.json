@@ -5,9 +5,10 @@
   "type": "object",
   "required": [
     "at",
-    "actor",
     "action",
-    "target"
+    "target",
+    "old",
+    "new"
   ],
   "properties": {
     "at": {
@@ -15,24 +16,53 @@
     },
     "actor": {
       "type": "string",
-      "pattern": "^(key:[A-Za-z0-9_-]+|owner|local|broker)$"
+      "pattern": "^(key:[A-Za-z0-9_-]+|owner|local|broker)$",
+      "description": "Left out for a caller below admin"
     },
     "action": {
       "type": "string",
       "enum": [
         "broker.policy_changed",
+        "broker.key_policy_changed",
         "broker.override_set",
+        "broker.override_changed",
         "broker.override_cleared",
         "broker.preempted_by_hand",
+        "broker.preempted",
         "broker.forced_unload",
         "broker.request_cancelled"
       ]
     },
     "target": {
-      "type": "string"
+      "type": "string",
+      "pattern": "^(policy|(leases|requests|devices|overrides|tenants|keys)/[A-Za-z0-9._-]{1,64})$"
     },
-    "old": {},
-    "new": {}
+    "old": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "description": "Fields of the policy or override schemas; for a cut: priority, devices, reason_code, by_priority, for_request, forced. Never a model id, holder text or key name."
+    },
+    "new": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "description": "Fields of the policy or override schemas; for a cut: priority, devices, reason_code, by_priority, for_request, forced. Never a model id, holder text or key name."
+    },
+    "id": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "Rising; the cursor of GET /audit"
+    },
+    "tenant": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "Whose lease, request or model it was; null when it concerns no single tenant"
+    }
   },
   "additionalProperties": false
 }

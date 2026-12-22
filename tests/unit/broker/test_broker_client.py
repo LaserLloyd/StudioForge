@@ -6,6 +6,8 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import io
+import os
+import subprocess
 import sys
 import threading
 import time
@@ -43,6 +45,7 @@ from studioforge_tenant import (  # noqa: E402
     wait_async,
     webhook_asgi_route,
 )
+from studioforge_tenant._wire import Down, Response, Transport, send  # noqa: E402
 from studioforge_tenant.events import parse_sse  # noqa: E402
 from studioforge_tenant.testing import FakeBroker, FakeKey  # noqa: E402
 
@@ -314,7 +317,8 @@ def test_an_event_makes_the_lease_ask_at_once(fake: FakeBroker) -> None:
         lease = broker.request(on_preempt=lambda *_: seen.set(), grace_s=180, ttl_s=900).wait()
         assert lease
         until(lambda: broker.events_connected)
-        assert lease._interval() == 225
+        lease.renew()
+        assert lease._interval() > 5, "with a stream open it may renew rarely"
         lease.renew_soon()  # settle on the long interval
         time.sleep(0.2)
         fake.preempt(lease.id, grace_s=180)
@@ -471,24 +475,36 @@ def test_the_keys_command_reads_the_value_from_stdin(
 # ---------------------------------------------------------------------------
 
 
-def test_a_reservation_is_made_and_exactly_that_one_cleared(fake: FakeBroker) -> None:
+def test_a_reservation_is_made_extended_and_exactly_that_one_cleared(fake: FakeBroker) -> None:
     with session(fake, "ops") as broker:
-        made = broker.reserve(
-            [2, 3], for_tenant="owner", until=time.time() + 3600, client_ref="lend-1"
-        )
+        made = broker.reserve([2, 3], for_tenant="owner", for_s=3600, client_ref="mine-1")
         assert made["id"].startswith("ov_") and made["devices"] == [2, 3]
+        longer = broker.extend(made["id"], for_s=7200)
+        assert longer["id"] == made["id"] and longer["until"] > made["until"]
         assert broker.clear_reservation(made["id"]) is True
         assert broker.clear_reservation(made["id"]) is True, "already gone is what was wanted"
+        with pytest.raises(ValueError, match="for_s or until"):
+            broker.reserve([2], for_tenant="owner")
+
+
+def test_lent_cards_are_free_for_everybody_but_the_paused(fake: FakeBroker) -> None:
+    """(review A1) The owner's work reaches lent cards through ordinary tenants."""
+    with session(fake, "bench") as lanes, session(fake, "image-frontend") as guest:
+        made = lanes.pause(["bench"], devices=[0, 1], for_s=600)
+        assert made["kind"] == "pause_tenant" and made["devices"] == [0, 1]
+        assert not lanes.request(claims=[claim(devices=[0])]).wait(mode="once")
+        assert guest.request(claims=[claim(devices=[0])]).wait(mode="once")
+        assert lanes.request(claims=[claim(devices=[2])]).wait(mode="once")
 
 
 def test_lending_goes_on_when_the_broker_refuses_or_is_down(tmp_path: Path) -> None:
     source = KeySource(tmp_path / "secrets.env")
     source.store(GOOD)
     with keyed() as fake, session(fake, key=source) as broker:
-        refused = broker.reserve([2], for_tenant="owner", until=time.time() + 60)
+        refused = broker.pause(["bench"], for_s=60)
         assert not refused and isinstance(refused, KeyProblem | Failed)
         fake.go_down()
-        down = broker.reserve([2], for_tenant="owner", until=time.time() + 60)
+        down = broker.pause(["video-pipeline"], for_s=60)
         assert not down and isinstance(down, ServerDown)
         assert broker.clear_reservation("ov_x") is False
 
@@ -598,7 +614,9 @@ def test_on_an_old_server_several_claims_are_all_or_nothing() -> None:
     with FakeBroker(protocol="vt.1") as old:
         held = old.hold([1])
         with session(old) as broker:
-            request = broker.request(claims=[claim("a", devices=[0]), claim("b", devices=[1])])
+            request = broker.request(
+                claims=[claim("a", devices=[0]), claim("b", devices=[1])], vt1_retry="always"
+            )
             updates: list[Any] = []
             assert isinstance(request._step(updates.append), float)
             assert updates and [x["devices"] for x in _standing(old)] == [[1]], "card 0 given back"
@@ -608,33 +626,119 @@ def test_on_an_old_server_several_claims_are_all_or_nothing() -> None:
         assert _standing(old) == []
 
 
+def test_what_an_old_server_refuses_is_asked_again_only_as_today() -> None:
+    """(review G1) One caller must stop at once on a 409; rc1 went on for 24 h."""
+    with FakeBroker(protocol="vt.1") as old:
+        old.hold([0])
+        with session(old) as broker:
+            started = time.monotonic()
+            refused = broker.request(claims=[claim(devices=[0])]).wait()
+            assert (refused.reason, refused.code) == ("refused", "lease_conflict")
+            assert time.monotonic() - started < 2
+
+
+def test_a_pause_never_outlasts_the_time_given(monkeypatch: pytest.MonkeyPatch) -> None:
+    """(review G2) The server advises 300 s; whoever has 1 s must not sleep them."""
+    with FakeBroker(protocol="vt.1") as old:
+        old.hold([0])
+        with session(old) as broker:
+            started = time.monotonic()
+            result = broker.request(
+                claims=[claim(devices=[0])], max_wait_s=1, vt1_retry="always"
+            ).wait()
+            assert result.reason == "expired" and time.monotonic() - started < 3
+
+
+def test_a_lost_answer_of_an_old_server_is_told_not_asked_again() -> None:
+    """(review G3) Our own lease stands and would refuse us until its time limit."""
+    with FakeBroker(protocol="vt.1") as old:
+
+        def loses_the_answer(
+            method: str, url: str, headers: dict[str, str], body: bytes | None, timeout_s: float
+        ) -> Response:
+            found = send(method, url, headers, body, timeout_s)
+            if method == "POST":
+                assert timeout_s == 900, "an acquire may load models first"
+                raise Down("TimeoutError")
+            return found
+
+        with session(old, transport=loses_the_answer) as broker:
+            result = broker.request(claims=[claim(devices=[0])]).wait()
+        assert (result.reason, result.code) == ("down", "reply_lost")
+        assert result.details["leases"] == [row["id"] for row in _standing(old)]
+
+
+def test_an_old_server_gets_holder_force_and_vacate_url_as_given() -> None:
+    """(review G4 to G6)"""
+    with FakeBroker(protocol="vt.1") as old, session(old) as broker:
+        broker.request(
+            claims=[claim(devices=[0])],
+            holder="bench-lane-2",
+            vacate_url="http://127.0.0.1:9/vacate",
+            vacate_token="t" * 20,
+            vt1_force=True,
+        ).wait()
+        body = [c for c in old.calls if c.method == "POST"][-1].body
+        assert body["holder"] == "bench-lane-2" and body["force"] is True
+        assert body["vacate_url"].endswith("/vacate")
+
+
+@pytest.mark.parametrize("protocol", ["vt.1", "vt.2"])
+def test_now_or_not_at_all(protocol: str) -> None:
+    with FakeBroker(protocol=protocol) as server, session(server) as broker:
+        server.hold([0])
+        refused = broker.request(claims=[claim(devices=[0])]).wait(mode="once")
+        assert (refused.reason, refused.code) == ("refused", "lease_conflict")
+        got = broker.request(claims=[claim(devices=[1])]).wait(mode="once")
+        assert got and got.devices == [1]
+
+
+def test_the_new_client_needs_the_standard_library_only() -> None:
+    """(review G9) One caller is a single file without any package."""
+    code = (
+        "import sys; sys.modules['httpx'] = None\n"
+        "import studioforge_tenant as s, studioforge_tenant.testing as t\n"
+        "with t.FakeBroker() as f, s.BrokerSession(f.url, 'tenant-a') as b:\n"
+        "    assert b.request().wait()\n"
+        "try: s.TenantClient('http://127.0.0.1', 'a')\n"
+        "except ImportError as e: print(e)\n"
+    )
+    done = subprocess.run(
+        [sys.executable, "-c", code],
+        env={**os.environ, "PYTHONPATH": str(SDK_SRC)},
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+    assert done.returncode == 0, done.stderr
+    assert "needs the package httpx" in done.stdout
+
+
 def _standing(server: FakeBroker) -> list[dict[str, Any]]:
     rows: list[dict[str, Any]] = httpx.get(f"{server.url}/api/leases").json()["leases"]
     return rows
 
 
-class InProcess(httpx.BaseTransport):
-    """Hands each request to a starlette test client (which may be built on another httpx)."""
+def in_process(http: TestClient) -> Transport:
+    """Hands each call to a starlette test client: the server's own code, no port."""
 
-    def __init__(self, http: TestClient) -> None:
-        self._http = http
+    def send(
+        method: str, url: str, headers: dict[str, str], body: bytes | None, timeout_s: float
+    ) -> Response:
+        path = url.split("://", 1)[1].partition("/")[2]
+        headers = {**headers, "Host": "127.0.0.1:1234"}
+        answer = http.request(method, f"/{path}", content=body, headers=headers)
+        found = {k.lower(): v for k, v in answer.headers.items()}
+        return Response(answer.status_code, found, answer.content)
 
-    def handle_request(self, request: httpx.Request) -> httpx.Response:
-        answer = self._http.request(
-            request.method,
-            request.url.raw_path.decode(),
-            content=request.read(),
-            headers=dict(request.headers),
-        )
-        return httpx.Response(
-            answer.status_code, headers=dict(answer.headers), content=answer.content
-        )
+    return send
 
 
 def test_against_todays_real_server(app: Any) -> None:
     """The routes of this very commit are a pre-``vt.2`` server: nothing may need the broker."""
     with TestClient(app, client=("127.0.0.1", 50000)) as http:
-        transport = InProcess(http)
+        transport = in_process(http)
         with BrokerSession("http://127.0.0.1:1234", "video-pipeline", transport=transport) as one:
             who = one.whoami()
             assert isinstance(who, WhoAmI) and who.scope is None
@@ -644,8 +748,9 @@ def test_against_todays_real_server(app: Any) -> None:
             row = http.get("/api/leases").json()["leases"][0]
             assert row["holder"] == "video-pipeline" and row["priority"] == 3
             with BrokerSession("http://127.0.0.1:1234", "tenant-b", transport=transport) as two:
-                pause = two.request(claims=[claim(devices=[0])])._step(None)
-                assert isinstance(pause, float) and pause >= 1, "409: ask again, as advised"
+                refused = two.request(claims=[claim(devices=[0])]).wait()
+                assert isinstance(refused, NotGranted), "a held card ends the wait, as today"
+                assert refused.code == "lease_conflict" and refused.retry_after_s
             assert not one.presence(True) or one.presence(True).missing == "broker"
             lease.release()
             assert http.get("/api/leases").json()["count"] == 0

@@ -1,0 +1,73 @@
+<!-- SPDX-License-Identifier: MIT-0 -->
+# Changes of the `vt.2` contract
+
+## rc1 → rc2 (2026-12-23)
+
+From a line-by-line review by the people who run the benchmark, translation and interactive callers, and from building the core and the simulator.
+**If you vendored rc1: replace the whole `studioforge_tenant` folder, then read "In your program".**
+
+### In your program
+
+- **An older server is now treated as today by default.** On a `vt.1` server a plain `409 lease_conflict` ends `wait()` with `NotGranted("refused", retry_after_s=...)`, as `TenantClient` always did; rc1 asked again for up to
+  24 h. A program that wants to keep asking passes `vt1_retry="always"`.
+- `wait(mode="once")`: now or not at all, on any server.
+- New arguments of `request()`: `holder`, `vt1_force`, `vacate_url` / `vacate_token`, `acquire_timeout_s` (900 s on a `vt.1` server, where an acquire may load models; rc1 gave up after 10 s and could be blocked by its own lost lease), `keepalive_s`.
+- Pauses end at the deadline. A lost reply on a `vt.1` server is told (`NotGranted("down", code="reply_lost")`) instead of asked again behind your own lease.
+- `BrokerSession` needs **nothing but the standard library**; `httpx` is only for the older `TenantClient`. The test argument `transport` is now a function (see the README).
+- `on_preempt` is called again when a notice becomes worse (a new `id`, or a higher `seq`): an `asked` notice may be followed by a `forced` one. `notice.forced` tells.
+- `broker.pause(...)`, `broker.extend(...)`; `reserve(...)` takes `for_s`.
+
+### Lending (A1-A4)
+
+- `pause_tenant` takes `devices` and several `tenants`: "keep these lanes off these cards", while everybody else may use them. `reserve_devices` stays for "these cards are for me and my own programs".
+- An `inference` key may pause the tenants of its own stored row.
+- `PATCH /overrides/{id}` changes the end or the cards without a gap. A key may set an end at most 7 days ahead.
+- `for_s` counts on the server's clock; an `until` in the past is refused; `server_time` is in every reply.
+
+### Labels and ownership (A5, A6, F)
+
+- `labels` patterns per tenant; `tenant_matched_by` shows how a call was mapped. The example policies fall back to a neutral tenant, never to the benchmark.
+- A lease or ticket belongs to a holder, not to a key: the `vt.1` ownership rule counts for both, and `X-SF-Job` proves the holder too.
+- A new key with the same name as a live or just expired one continues it: same principal, same reservations.
+
+### Old and new side by side (A7-A10)
+
+- `vt.1` leases never count for `would_hold_and_wait`.
+- A `vt.1` acquire is ranked among the tickets (`queued_ahead`, `set_aside`), and its holder comes first on cards it has just released (`reacquire_hold_s`: 60 s, benchmark role 300 s).
+- `vt1_refuse_occupied` is **false** by default.
+- `lease_queue` and `lease_preempt` are listed in `enforce` mode only; elsewhere a ticket is `409 broker_disabled`.
+
+### Notices, windows, guards (A11-A16, D)
+
+- After a preemption the holder's plain calls get `503 preempted` and load nothing. A load during a forced notice is `503 preempting`.
+- `preemption.seq`; a forced notice always has a new `id`; `state: vacating` only for forced notices and `vt.1` vacate requests.
+- The grace runs from the delivery of the notice; `renew_within_s` says when to come back.
+- Class 3 may set a guard of 20 min against class 2. `min_runtime_s` per tenant, 600 s for the benchmark role.
+- A lease granted in a window keeps class 2 for up to 60 min after it. A lease over several cards is asked for a turn only if it can shrink.
+- Waiting time is kept across cuts (`waited_total_s`); a successor stays behind the request it was cut for, at most 30 min.
+- `keepalive_s` up to 2 h for class 3; a ticket whose grants went unclaimed twice is kept (`dormant`) instead of dropped.
+- `DELETE` during a notice queues a successor only when the holder itself sends it.
+
+### Codes, repeats, state (B, C, E)
+
+- `errors.json`: `retry` (`never`, `after_s`, `after_change`) replaces `retryable`; `cases` lists the inner codes of `lease_conflict`. New: `preempting`, `idempotency_ended`, `broker_disabled`; tickets can end with `load_failed`,
+  `exact_load_unavailable`, `unsatisfiable`, `key_revoked` (phase `failed`).
+- `Idempotency-Key` on every changing call, counted per tenant too; a repeat answers the present state, never an old copy. `checkpoint_seq`.
+- `kind`, `holder_family` and `/touch` stay on every lease. State: `kind`, own `holder`, `term_ends_in_s`, `model_disk`.
+- The audit log has closed fields, a line for every cut, `since` and `cursor`, and an `inference` key reads the lines of its own tenants.
+- `label` is an opaque id.
+
+### Asked for and not taken
+
+| Ask | Why not |
+| --- | --- |
+| Pinned models give way to benchmark windows by default (D7) | Moving a pinned model is the owner's decision and still open. `pinned_idle_evict_after_s` is the switch |
+| The client's `KeySource.status()` shows no part of the key (E7) | The owner's rule for every program is "show only the last four characters", on that program's own machine. The server still never returns any part |
+| `broker.granted_over` in the audit log (E2) | `broker.preempted` names the request a lease was cut for, which answers the same question |
+| Any admin key may clear what another key reserved (F) | It would undo "`unfree` clears exactly its own". Continuity of a renewed key solves the case it came from |
+
+The owner's decisions stand unchanged: a chat model stays for 30 idle minutes; a strictly better class may force an unload after notice and grace, an equal one never; a benchmark cannot be cut until its client opts in.
+
+## rc1 (2026-12-23)
+
+First frozen version.

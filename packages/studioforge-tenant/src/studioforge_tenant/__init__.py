@@ -10,7 +10,7 @@ This package is that behaviour, once, as a thin client over the documented
 HTTP routes: :class:`TenantClient` (acquire / touch / release / release_stale /
 register / deregister / touch_loop) and :func:`vacate_asgi_route` (the D56
 callback as an ASGI app a tenant mounts on its own server). ``httpx`` is the
-only dependency, and nothing here imports ``studioforge``.
+only dependency, needed by :class:`TenantClient` alone, and nothing here imports ``studioforge``.
 
 ``vt.2`` (``docs/BROKER.md``) adds a queue, priorities and polite preemption:
 :class:`BrokerSession`, for programs that work in threads. Against a server without it, it
@@ -24,6 +24,14 @@ protocol is how they share the cards.
 
 from __future__ import annotations
 
+from studioforge_tenant._wire import (
+    PROTOCOL_VERSION,
+    Granted,
+    Outcome,
+    Refused,
+    Unreachable,
+    Unsupported,
+)
 from studioforge_tenant.broker import (
     BROKER_PROTOCOL,
     BrokerLease,
@@ -37,15 +45,6 @@ from studioforge_tenant.broker import (
     WhoAmI,
     claim,
     wait_async,
-)
-from studioforge_tenant.client import (
-    PROTOCOL_VERSION,
-    Granted,
-    Outcome,
-    Refused,
-    TenantClient,
-    Unreachable,
-    Unsupported,
 )
 from studioforge_tenant.events import (
     WebhookVerifier,
@@ -61,6 +60,19 @@ from studioforge_tenant.vacate import (
     constant_time_matcher,
     vacate_asgi_route,
 )
+
+try:
+    from studioforge_tenant.client import TenantClient
+except ModuleNotFoundError as _missing:  # everything but the vt.1 client works without httpx
+    if _missing.name != "httpx":
+        raise
+
+    class TenantClient:  # type: ignore[no-redef]
+        """Stands in for the asynchronous client, which needs ``httpx``."""
+
+        def __init__(self, *_args: object, **_kwargs: object) -> None:
+            raise ImportError("TenantClient needs the package httpx; BrokerSession does not.")
+
 
 __version__ = "2.4.0"
 

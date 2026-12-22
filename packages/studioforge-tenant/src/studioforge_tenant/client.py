@@ -27,15 +27,26 @@ import asyncio
 import hmac
 import logging
 from collections.abc import Awaitable, Callable, Iterable, Sequence
-from dataclasses import dataclass, field
-from datetime import UTC, datetime
 from typing import Any
 
 import httpx
 
+from studioforge_tenant._wire import (
+    PROTOCOL_VERSION,
+    Granted,
+    Outcome,
+    Refused,
+    Unreachable,
+    Unsupported,
+)
+from studioforge_tenant._wire import read_details as _details
+from studioforge_tenant._wire import read_error as _error
+from studioforge_tenant._wire import read_json as _json
+from studioforge_tenant._wire import read_retry_after as _retry_after
+from studioforge_tenant._wire import utc_now_iso as _utc_now_iso
+
 log = logging.getLogger("studioforge_tenant")
 
-PROTOCOL_VERSION = "vt.1"
 #: The D46 classes. A tenant picks one and says why in its own decision log.
 PRIORITY_CHAT = 1
 PRIORITY_AGENT = 2
@@ -44,86 +55,6 @@ DEFAULT_TIMEOUT_S = 5.0
 DEFAULT_IDLE_TTL_S = 3600.0
 #: ``touch_loop``'s default cadence; StudioForge coalesces the disk writes.
 DEFAULT_TOUCH_INTERVAL_S = 30.0
-
-
-@dataclass(frozen=True)
-class Granted:
-    lease_id: str
-    devices: list[int]
-    view: dict[str, Any] = field(default_factory=dict)
-    #: ``{"mode": "auto", "devices": [...], "considered": [...]}`` for an
-    #: automatic placement; ``None`` when devices were named.
-    placement: dict[str, Any] | None = None
-
-
-@dataclass(frozen=True)
-class Refused:
-    status: int
-    code: str
-    message: str
-    retry_after_s: float | None
-    #: Per-card verdicts (``device``, ``verdict``, ``detail``, ``free_gib``...)
-    #: when the server considered cards for an automatic placement.
-    considered: list[dict[str, Any]] = field(default_factory=list)
-    details: dict[str, Any] = field(default_factory=dict)
-
-    @property
-    def retryable(self) -> bool:
-        """Whether waiting ``retry_after_s`` and asking again can change the answer."""
-        return self.code in ("lease_vacating", "model_busy", "priority_hold", "benchmark_busy")
-
-
-@dataclass(frozen=True)
-class Unreachable:
-    #: An exception CLASS name or ``"http <status>"``; never a message.
-    reason: str
-
-
-@dataclass(frozen=True)
-class Unsupported:
-    #: What the server lacks: ``"lease_api"`` or ``"auto_placement"``.
-    missing: str
-    reason: str
-
-
-Outcome = Granted | Refused | Unreachable | Unsupported
-
-
-def _json(response: httpx.Response) -> dict[str, Any]:
-    try:
-        data = response.json()
-    except ValueError:
-        return {}
-    return data if isinstance(data, dict) else {}
-
-
-def _error(body: dict[str, Any]) -> dict[str, Any]:
-    err = body.get("error")
-    return err if isinstance(err, dict) else {}
-
-
-def _details(body: dict[str, Any]) -> dict[str, Any]:
-    details = _error(body).get("studioforge")
-    return details if isinstance(details, dict) else {}
-
-
-def _retry_after(response: httpx.Response, body: dict[str, Any]) -> float | None:
-    header = response.headers.get("retry-after")
-    if header:
-        try:
-            return max(1.0, float(header))
-        except ValueError:
-            pass
-    for source in (_details(body), _error(body), body):
-        value = source.get("retry_after_s")
-        if isinstance(value, int | float) and not isinstance(value, bool) and value > 0:
-            return float(value)
-    return None
-
-
-def _utc_now_iso() -> str:
-    """A ``renew_time`` value; the server stamps its own clock, so this is informative only."""
-    return datetime.now(UTC).isoformat(timespec="seconds").replace("+00:00", "Z")
 
 
 def _renewed(response: httpx.Response) -> bool | None:

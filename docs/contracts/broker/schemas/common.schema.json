@@ -125,7 +125,9 @@
             "memory_not_free",
             "ahead_in_queue",
             "preempt_limit",
-            "no_fit"
+            "no_fit",
+            "reacquire_hold",
+            "dormant"
           ]
         },
         "devices": {
@@ -169,12 +171,19 @@
         "devices",
         "deadline_at",
         "deadline_in_s",
-        "at_deadline"
+        "at_deadline",
+        "seq"
       ],
       "properties": {
         "id": {
           "type": "string",
-          "pattern": "^pr_[A-Za-z0-9_-]{1,60}$"
+          "pattern": "^pr_[A-Za-z0-9_-]{1,60}$",
+          "description": "A forced notice never keeps the id of an asked one. A restart of the server gives a running notice a new id."
+        },
+        "seq": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Rises whenever at_deadline or devices change, or the deadline comes nearer. React to a new id or a higher seq."
         },
         "reason_code": {
           "$ref": "#/$defs/reason_code"
@@ -214,6 +223,10 @@
             "forced",
             "asked"
           ]
+        },
+        "delivered": {
+          "type": "boolean",
+          "description": "The holder has seen it (a renewal reply, or its open event stream). The full grace runs from then."
         }
       }
     },
@@ -285,6 +298,10 @@
         }
       ],
       "additionalProperties": false
+    },
+    "error_code": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_]{1,63}$"
     }
   }
 }

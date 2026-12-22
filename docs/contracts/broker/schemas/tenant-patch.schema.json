@@ -37,6 +37,29 @@
     },
     "presence_rule": {
       "type": "boolean"
+    },
+    "labels": {
+      "type": "array",
+      "maxItems": 32,
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 64
+      },
+      "default": [],
+      "description": "X-SF-Client values that mean this tenant; * and ? are wildcards. An exact tenant name wins; then the first match in the order of the key's tenants."
+    },
+    "min_runtime_s": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 3600,
+      "description": "Not preempted before it has run this long, except by class 1."
+    },
+    "reacquire_hold_s": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 900,
+      "description": "After a vt.1 lease of this tenant was released, the same holder family comes first on its cards for so long."
     }
   },
   "additionalProperties": false

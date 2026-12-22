@@ -8,6 +8,7 @@ system picks. The fake is also the proof that the suite itself is runnable.
 from __future__ import annotations
 
 import json
+import re
 import sys
 import uuid
 from collections.abc import Iterator
@@ -25,6 +26,14 @@ from studioforge_tenant.testing.fake_broker import FakeBroker, FakeKey  # noqa: 
 
 SCHEMA_DIR = REPO_ROOT / "docs" / "contracts" / "broker" / "schemas"
 SPEED = 50.0
+MODEL = "example/model"
+#: The findings of the rc1 review that were reproduced there and can be seen over HTTP. (A9, the
+#: ``vt1_refuse_occupied`` default, needs a program outside the broker on a card, which no
+#: request can bring about.)
+TESTED_FINDINGS = ("A1", "A2", "A3", "A4", "A5", "A6", "A7", "B1", "B2", "C6")
+
+# One test of this module runs the whole suite; a failing run waits longer than a good one.
+pytestmark = pytest.mark.timeout(900)
 
 
 def _keys() -> tuple[dict[str, FakeKey], dict[str, str]]:
@@ -40,7 +49,9 @@ def _keys() -> tuple[dict[str, FakeKey], dict[str, str]]:
     return keys, tokens
 
 
-def _target(url: str, tokens: dict[str, str], second: bool = True) -> conformance.Target:
+def _target(
+    url: str, tokens: dict[str, str], second: bool = True, model: str | None = MODEL
+) -> conformance.Target:
     return conformance.Target(
         url=url,
         admin_key=tokens["admin"],
@@ -49,14 +60,20 @@ def _target(url: str, tokens: dict[str, str], second: bool = True) -> conformanc
         schema_dir=SCHEMA_DIR,
         speed=SPEED,
         admin_key_2=tokens["admin2"] if second else None,
+        model_id=model,
     )
 
 
 @pytest.fixture(scope="module")
-def server() -> Iterator[tuple[str, dict[str, str]]]:
+def broker() -> Iterator[tuple[FakeBroker, dict[str, str]]]:
     keys, tokens = _keys()
     with FakeBroker(port=0, keys=keys, speed=SPEED) as fake:
-        yield fake.url, tokens
+        yield fake, tokens
+
+
+@pytest.fixture(scope="module")
+def server(broker: tuple[FakeBroker, dict[str, str]]) -> tuple[str, dict[str, str]]:
+    return broker[0].url, broker[1]
 
 
 @pytest.fixture(scope="module")
@@ -73,6 +90,30 @@ def test_the_fake_conforms(report: conformance.Report, check_id: str) -> None:
 
 def test_no_check_is_skipped_with_all_four_keys(report: conformance.Report) -> None:
     assert [r.id for r in report.results if r.status == "skip"] == []
+
+
+def test_the_refused_inference_calls_loaded_nothing(
+    report: conformance.Report, broker: tuple[FakeBroker, dict[str, str]]
+) -> None:
+    """The suite only makes loads that must be refused (review A11, A12)."""
+    assert report.result("inference.preempted").status == "pass"
+    assert broker[0].loaded == []
+
+
+def test_without_a_model_the_inference_checks_are_skipped(
+    server: tuple[str, dict[str, str]],
+) -> None:
+    url, tokens = server
+    partial = conformance.run_conformance(
+        _target(url, tokens, model=None), only=["inference.*"], allow_policy_reset=True
+    )
+    assert [r.status for r in partial.results] == ["skip", "skip"]
+
+
+@pytest.mark.parametrize("finding", TESTED_FINDINGS)
+def test_a_tested_finding_has_a_check(finding: str) -> None:
+    pattern = re.compile(rf"\(review[^)]*\b{finding}\b[^)]*\)")
+    assert [c.id for c in conformance.CHECKS.values() if pattern.search(c.doc)], finding
 
 
 def test_without_a_second_admin_key_that_check_is_skipped(

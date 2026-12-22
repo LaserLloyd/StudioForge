@@ -127,8 +127,8 @@ Neither repository is modified by this package existing; adoption is each projec
 ## `vt.2`: wait for a card instead of being refused
 
 [`docs/BROKER.md`](../../docs/BROKER.md) adds priorities, a queue and polite preemption. `BrokerSession` is its client, for programs that work
-in threads (from asyncio: `await wait_async(request)`). It is safe to adopt today: against a server without the broker it sends exactly the
-`vt.1` calls described above and asks again at the interval the server advises.
+in threads (from asyncio: `await wait_async(request)`), and it needs nothing but the standard library. It can be adopted today: against a server without the
+broker it sends `vt.1` calls only, and by default gives up where `TenantClient` does.
 
 ```python
 from studioforge_tenant import BrokerSession, KeySource, claim
@@ -159,6 +159,8 @@ with BrokerSession("http://127.0.0.1:1234", "video-pipeline", key=key) as broker
 
 
 def leave(lease, notice):  # in its own thread; notice.seconds_left()
+    if not notice.forced:
+        return finish_soon()  # only asked; a worse notice calls this again
     stop_taking_work()
     save()
     free_memory()
@@ -168,13 +170,28 @@ def leave(lease, notice):  # in its own thread; notice.seconds_left()
 
 | | |
 | --- | --- |
-| `lease.guard(minutes=60)`, `lease.checkpoint()` | Not to be preempted for a while (class 2 only); a good moment to stop |
+| `request.wait(mode="once")` | Now or not at all; `retry_after_s` says when asking again may help |
+| `lease.guard(minutes=60)`, `lease.checkpoint()` | Not to be preempted for a while (class 2: 75 min; class 3: 20 min, and class 1 passes); a good moment to stop |
 | `lease.shrink([2])`, `lease.set_priority(1)`, `lease.set_remaining(900)`, `lease.set_pids([...])` | Give back some cards; change class; help the estimates; say which processes are yours |
 | `lease.release(requeue=True)` | Yield early and keep the place |
 | `lease.ended` | `None`, `released`, `yielded`, `preempted` (**not** a failure) or `lost` |
-| `broker.presence(True)`, `broker.reserve(...)`, `broker.clear_reservation(id)`, `broker.set_tenant(...)` | Presence; the owner's settings (admin key) |
+| `broker.pause(["my-lane"], devices=[0, 1], for_s=7200)`, `broker.extend(id, for_s=...)`, `broker.clear_reservation(id)` | Lend the cards of your own lanes, with your own key. Go on with your own pausing whatever it answers |
+| `broker.presence(True)`, `broker.reserve(...)`, `broker.set_tenant(...)` | Presence; the owner's settings (admin key) |
 
 Expected trouble is a false value with a `message` for people, never an exception.
+
+### Against an older server
+
+| | |
+| --- | --- |
+| `vt1_retry="today"` (default) | Asks again where `Refused.retryable` says so; a card that is simply held ends the wait at once with `code="lease_conflict"` |
+| `vt1_retry="always"` / `"never"` | Asks until `max_wait_s` / asks once |
+| `acquire_timeout_s` | 900 s by default there: an acquire may load models before it answers |
+| `NotGranted("down", code="reply_lost")` | The answer was lost and a lease may stand in your name; `details["leases"]` names candidates. It is not asked again behind your own lease |
+| `holder`, `vt1_force`, `vt1_reason`, `vt1_ttl_s`, `vacate_url`, `vacate_token` | Sent as given |
+| `lease.is_vt1` | Then `guard`, `checkpoint` and `shrink` answer `False`: there is no such thing |
+
+A request with several claims is the one thing `vt.1` cannot say: they become several leases, taken one after the other and all given back if a required one is missing.
 
 ### Keys
 

@@ -2,7 +2,7 @@
 openapi: 3.1.0
 info:
   title: StudioForge broker (vt.2)
-  version: "1.0.0-rc1"
+  version: "1.0.0-rc2"
   summary: Priorities, a queue and polite preemption for the GPUs of one machine.
   description: >-
     The normative text is docs/BROKER.md. Leases stay at /api/leases; everything new is under /api/broker/v1.
@@ -80,6 +80,7 @@ paths:
     parameters:
       - $ref: "#/components/parameters/LeaseId"
       - $ref: "#/components/parameters/Client"
+      - $ref: "#/components/parameters/Job"
     get:
       tags: [leases]
       operationId: getLease
@@ -93,6 +94,7 @@ paths:
       tags: [leases]
       operationId: renewLease
       summary: Renew; claim a grant; hear about a preemption; guard; checkpoint; give back cards
+      parameters: [{$ref: "#/components/parameters/IdempotencyKey"}]
       requestBody:
         required: true
         content:
@@ -118,9 +120,10 @@ paths:
       parameters:
         - name: requeue
           in: query
-          description: "Default: true during a notice of a requeue lease, else false."
+          description: "Default: true during a notice of a requeue lease when the holder itself calls, else false."
           schema: {type: boolean}
         - {name: unload, in: query, schema: {type: boolean, default: true}}
+        - $ref: "#/components/parameters/IdempotencyKey"
       responses:
         "200":
           description: Released
@@ -135,6 +138,23 @@ paths:
         "401": {$ref: "#/components/responses/LeaseError"}
         "403": {$ref: "#/components/responses/LeaseError"}
         "404": {$ref: "#/components/responses/LeaseError"}
+  /api/leases/{lease_id}/touch:
+    post:
+      tags: [leases]
+      operationId: touchLease
+      summary: The older spelling of a plain renewal. Same reply, preemption included; claims a grant.
+      deprecated: true
+      parameters:
+        - $ref: "#/components/parameters/LeaseId"
+        - $ref: "#/components/parameters/Client"
+        - $ref: "#/components/parameters/Job"
+      responses:
+        "200":
+          description: The lease
+          content: {application/json: {schema: {$ref: schemas/lease.schema.json}}}
+        "403": {$ref: "#/components/responses/LeaseError"}
+        "404": {$ref: "#/components/responses/LeaseError"}
+        "503": {$ref: "#/components/responses/LeaseError"}
   /api/broker/v1/whoami:
     get:
       tags: [status]
@@ -182,6 +202,7 @@ paths:
     parameters:
       - $ref: "#/components/parameters/RequestId"
       - $ref: "#/components/parameters/Client"
+      - $ref: "#/components/parameters/Job"
     get:
       tags: [queue]
       operationId: getRequest
@@ -354,7 +375,7 @@ paths:
     post:
       tags: [owner]
       operationId: createOverride
-      summary: Reserve cards, lift or pause something (admin)
+      summary: Reserve cards, lift something (admin); pause your own tenants (inference)
       parameters: [{$ref: "#/components/parameters/IdempotencyKey"}]
       requestBody:
         required: true
@@ -362,7 +383,8 @@ paths:
           application/json:
             schema: {$ref: schemas/override.schema.json}
             examples:
-              lendToOwner: {value: {kind: reserve_devices, devices: [2, 3], tenant: owner, until: 1797980000, preempt: true, client_ref: lend-7f3a}}
+              lendMyLanesCards: {value: {kind: pause_tenant, target: {tenants: [bench, bench-judge]}, devices: [0, 1], for_s: 7200, preempt: true, client_ref: lend-7f3a}}
+              keepForMyself: {value: {kind: reserve_devices, devices: [2, 3], tenant: owner, for_s: 7200}}
       responses:
         "201":
           description: Set
@@ -372,12 +394,28 @@ paths:
         "403": {$ref: "#/components/responses/Problem"}
         "409": {$ref: "#/components/responses/Problem"}
   /api/broker/v1/overrides/{override_id}:
+    parameters:
+      - {name: override_id, in: path, required: true, schema: {$ref: "schemas/common.schema.json#/$defs/override_id"}}
+    patch:
+      tags: [owner]
+      operationId: patchOverride
+      summary: Change its end, its cards or preempt in place. Same rule on whose it is.
+      parameters: [{$ref: "#/components/parameters/IdempotencyKey"}]
+      requestBody:
+        required: true
+        content: {application/json: {schema: {$ref: schemas/override-patch.schema.json}, examples: {extend: {value: {for_s: 3600}}}}}
+      responses:
+        "200":
+          description: As it stands now
+          content: {application/json: {schema: {$ref: schemas/override.schema.json}}}
+        "400": {$ref: "#/components/responses/Problem"}
+        "403": {$ref: "#/components/responses/Problem"}
+        "404": {$ref: "#/components/responses/Problem"}
+        "409": {$ref: "#/components/responses/Problem"}
     delete:
       tags: [owner]
       operationId: deleteOverride
-      summary: Clear one. A key clears only what the same key made.
-      parameters:
-        - {name: override_id, in: path, required: true, schema: {$ref: "schemas/common.schema.json#/$defs/override_id"}}
+      summary: Clear one. A key clears only what the same principal made.
       responses:
         "200":
           description: Cleared
@@ -403,8 +441,11 @@ paths:
     get:
       tags: [owner]
       operationId: getAudit
+      summary: "Who changed what, who was cut and why. Below admin: the lines of your own tenants, without actor."
       parameters:
         - {name: limit, in: query, schema: {type: integer, minimum: 1, maximum: 1000, default: 100}}
+        - {name: since, in: query, description: Unix seconds, schema: {type: number}}
+        - {name: cursor, in: query, description: "next_cursor of the page before", schema: {type: integer, minimum: 1}}
       responses:
         "200":
           description: Newest first
@@ -416,6 +457,7 @@ paths:
                 properties:
                   entries: {type: array, items: {$ref: schemas/audit-entry.schema.json}}
                   count: {type: integer}
+                  next_cursor: {type: [integer, "null"]}
         "403": {$ref: "#/components/responses/Problem"}
 webhooks:
   brokerEvent:
@@ -448,6 +490,11 @@ components:
       description: "A quoted string, kept 24 h per API key and route. Same key and body: same answer."
       schema: {type: string, maxLength: 255}
       example: '"7c1f0e5e-2b0b-4c55-9b53-3f6f0a8f9a11"'
+    Job:
+      name: X-SF-Job
+      in: header
+      description: The lease's or ticket's job_id; proves the holder when the label does not.
+      schema: {type: string, maxLength: 40}
     LeaseId: {name: lease_id, in: path, required: true, schema: {$ref: "schemas/common.schema.json#/$defs/lease_id"}}
     RequestId: {name: request_id, in: path, required: true, schema: {$ref: "schemas/common.schema.json#/$defs/request_id"}}
   responses:

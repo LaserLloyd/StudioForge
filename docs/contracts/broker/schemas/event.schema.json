@@ -112,6 +112,11 @@
         "deadline_in_s": {
           "$ref": "common.schema.json#/$defs/seconds"
         },
+        "seq": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "As in the notice; the event comes again when it rises."
+        },
         "claim_in_s": {
           "$ref": "common.schema.json#/$defs/seconds"
         },

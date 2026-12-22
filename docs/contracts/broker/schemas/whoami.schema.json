@@ -14,7 +14,9 @@
     "tenants",
     "default_priority",
     "priority_ceiling",
-    "server"
+    "server",
+    "tenant_matched_by",
+    "server_time"
   ],
   "properties": {
     "schema": {
@@ -90,6 +92,16 @@
       ],
       "description": "The tenant this call counted as (X-SF-Client, else the key's default)"
     },
+    "tenant_matched_by": {
+      "description": "How the tenant was found: its exact name, a label pattern, a model rule, or the key's default tenant.",
+      "type": "string",
+      "enum": [
+        "name",
+        "label",
+        "rule",
+        "default"
+      ]
+    },
     "tenants": {
       "type": "array",
       "items": {
@@ -140,6 +152,9 @@
         },
         "change_policy": {
           "type": "boolean"
+        },
+        "pause_own_tenants": {
+          "type": "boolean"
         }
       }
     },
@@ -168,6 +183,10 @@
           ]
         }
       }
+    },
+    "server_time": {
+      "$ref": "common.schema.json#/$defs/epoch_s",
+      "description": "The server's clock when it answered"
     }
   }
 }

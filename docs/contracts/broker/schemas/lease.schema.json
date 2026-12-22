@@ -13,7 +13,9 @@
     "phase",
     "protocol",
     "preempt_mode",
-    "preemption"
+    "preemption",
+    "kind",
+    "server_time"
   ],
   "properties": {
     "id": {
@@ -28,6 +30,16 @@
     "holder_family": {
       "type": "string"
     },
+    "kind": {
+      "type": "string",
+      "enum": [
+        "benchmark",
+        "render",
+        "agent",
+        "other"
+      ],
+      "description": "vt.1 field. benchmark whenever the tenant's role is benchmark, whatever the holder is called."
+    },
     "priority": {
       "$ref": "common.schema.json#/$defs/priority"
     },
@@ -39,7 +51,7 @@
         "expiring",
         "vacating"
       ],
-      "description": "vt.1 field, same four values. vacating while phase is preempting."
+      "description": "vt.1 field, same four values. vacating only while the lease will be ended (at_deadline forced) or a vt.1 vacate request runs; not for a notice that only asks."
     },
     "idle_ttl_s": {
       "type": [
@@ -59,6 +71,10 @@
         "null"
       ]
     },
+    "renew_within_s": {
+      "$ref": "common.schema.json#/$defs/nullable_seconds",
+      "description": "Come back within this time."
+    },
     "protocol": {
       "type": "string",
       "enum": [
@@ -70,6 +86,16 @@
       "type": [
         "string",
         "null"
+      ]
+    },
+    "tenant_matched_by": {
+      "description": "How the tenant was found: its exact name, a label pattern, a model rule, or the key's default tenant.",
+      "type": "string",
+      "enum": [
+        "name",
+        "label",
+        "rule",
+        "default"
       ]
     },
     "on_behalf_of": {
@@ -239,6 +265,10 @@
       "items": {
         "type": "string"
       }
+    },
+    "server_time": {
+      "$ref": "common.schema.json#/$defs/epoch_s",
+      "description": "The server's clock when it answered"
     }
   }
 }

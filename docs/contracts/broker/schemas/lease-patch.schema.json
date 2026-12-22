@@ -16,11 +16,16 @@
       "type": "boolean",
       "description": "Stopping here is cheap. A waiting preemption takes effect now; a new guard may be set afterwards."
     },
+    "checkpoint_seq": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "The client's own rising number; a checkpoint with a lower or equal one is ignored (it arrived late)."
+    },
     "no_preempt_for_s": {
       "type": "number",
       "minimum": 0,
       "maximum": 4500,
-      "description": "Class 2 only. 0 clears the guard."
+      "description": "Class 2: at most 4500, against everybody. Class 3: at most 1200, against class 2 only. 0 clears the guard. In one call the checkpoint counts first, then the guard; a notice that waits wins over both."
     },
     "expected_remaining_s": {
       "$ref": "common.schema.json#/$defs/nullable_seconds"
