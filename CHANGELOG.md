@@ -18,6 +18,44 @@ the build implements, and the `build` field on `/health` names the exact commit.
   would have done. Off by default. `docs/BROKER.md` is the contract (`vt.2`: priorities, a queue, notices with grace, reservations), with
   OpenAPI, schemas, a fake broker and a conformance suite; `packages/studioforge-tenant` has its client, `BrokerSession`, which
   speaks today's protocol to a server without it.
+- **Several engines side by side (D98).** Keep any number of llama.cpp builds installed, official or custom
+  (a fork's release, an archive with its sha256, a build on this machine), with one default. A model uses
+  its pin, else a rule, else the default; only a model whose architecture the default certainly lacks may
+  use another installed build by itself. Health checks with per-file checksums, removal with reasons,
+  pruning, rollback to the previous default. `/api/engines`, `GET|PUT /api/models/{id}/engine`,
+  `sfctl engine`, Advanced > Engines. `/api/engine/*` is unchanged. New settings `engine.auto_select` (on)
+  and `engine.custom_engines` (`local`: only from this machine).
+- **A model server that crashes while loading is started once more (D99)**, evicting nothing, and a failure
+  says in words what the exit code means, the usual cause and the next step: Logs page, `sfctl logs`,
+  `last_failure` on `GET /api/logs/models/{id}`.
+- **Verify, tags and notes, disk use (D100).** `sfctl models verify|tag|note|disk` and the model's details.
+- **Keys you can replace without breaking a client (D101).** Rotate with an overlap, renew, rename, a notice
+  before a key lapses, `GET /api/whoami`, `sfctl keys`, audit filters, a list of locked-out addresses.
+- **Usage per key, model and day; settings backup and restore (D102).** `GET /api/usage`, `sfctl usage`,
+  `studioforge backup create|inspect|restore`.
+
+### Fixed
+
+- An activated engine ran with the previous build's option set until the server restarted (D98).
+- Removing an engine compares tags the way Windows does, so `B100` cannot delete the default `b100` (D98).
+- Engines are no longer given the credentials in the server's environment (D98).
+- A library drive that disappeared emptied the whole model list (D100).
+- The audit log's readers stopped at the first rotation, and several changes left no line (D101).
+- Three ways of saving the configuration lost settings (D102).
+- "No GPU" was decided once per process; model logs never rotated; an unload during a load waited for the
+  load (D99).
+
+### Changed
+
+- Deleting a model that is another model's draft, or an adapter in use, is refused with a 409 unless forced.
+- A model whose drive is away is `503 model_files_unavailable` before anything is evicted.
+- On an install with no credentials, everything a key would need `admin` or `models` for takes a caller on
+  this machine, except the residency routes that were open for LM Studio parity (D101).
+- A section-shaped `PATCH /api/config` merges into the section instead of replacing it (D102).
+- `engine.repo` and `engine.custom_engines` can be changed only from the server's own machine (D98).
+
+### Added earlier in this cycle
+
 - **Monitor catches a run that slowed before it attached; `restart` fix (D97).** On attach the monitor
   reads the run's lifetime speed from llama.cpp (`pre_monitor`, `history_tps`) and raises
   `slow_generation` when a stream runs under half of it with no more streams busy than before. Each

@@ -8646,6 +8646,14 @@ activation new children ran with the previous build's option set until the serve
 7. A reload "of what is stale" asks each model for its own build, so a pinned model is not reloaded on every
    activation, and the check of saved flags skips models that run elsewhere.
 
+8. **One spelling** (amended 2026-12-23, hours after the first version went live). Windows opens `B100` and
+   `b100.` as the folder `b100` while the guards compared text, so a delete under another spelling removed the
+   default engine. A tag is now looked up among the folder names and the folder's own spelling is what is
+   compared, stored and returned. A rules file that cannot be read for a moment leaves the last good rules in
+   force and refuses edits. A listing reads the engine files once, not once per model on the event loop
+   (129 models and 29 builds: about 5 ms), and the builds' tables are read ahead in a thread. A build that a
+   loading, running or pinned model uses, or that is the only one able to load a model, cannot be removed.
+
 **Not done.** Backends that are not `llama-server` (vLLM, a remote OpenAI-compatible server). The planner, the
 VRAM accounting, slots and the GPU-only policy all speak llama-server's options; such a backend belongs in a
 separate kind of entry that is proxied and leased, not in this list. See `docs/REVIEW-20261222.md`.

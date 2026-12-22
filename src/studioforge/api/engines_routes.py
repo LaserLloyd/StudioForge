@@ -165,7 +165,8 @@ class AddRule(BaseModel):
 async def add_rule(request: Request, body: AddRule) -> dict[str, Any]:
     """Every matching model uses ``engine_tag`` from its next load, unless it is pinned.
 
-    ``affects`` lists the models that match now. Nothing is reloaded.
+    ``affects`` lists the models that match now, ``cannot_load`` those among them
+    whose architecture that engine lacks. Nothing is reloaded.
     """
     library = _library(request)
     rule = library.add_rule(
@@ -173,12 +174,10 @@ async def add_rule(request: Request, body: AddRule) -> dict[str, Any]:
     )
     _forget(request)
     _audit(request, f"{rule.describe()} -> {rule.engine_tag}")
-    affected = [
-        record.id
-        for record in request.app.state.registry.all()
-        if library.choose(record).rule_id == rule.id
-    ]
-    return {**library.rule_row(rule), "affects": affected}
+    affected, cannot_load = await asyncio.to_thread(
+        library.rule_effect, rule, request.app.state.registry.all()
+    )
+    return {**library.rule_row(rule), "affects": affected, "cannot_load": cannot_load}
 
 
 @router.delete("/engines/rules/{rule_id}")
@@ -229,7 +228,7 @@ async def remove_engine(tag: str, request: Request) -> dict[str, Any]:
 @router.post("/engines/{tag}/default")
 async def set_default_engine(tag: str, request: Request) -> dict[str, Any]:
     """Every model without a pin or a rule uses this build from its next load."""
-    _library(request)._require(tag)
+    tag = _library(request)._require(tag).tag
     _audit(request, tag)
     result: dict[str, Any] = await engine_activate(request, tag=tag)
     return result
@@ -304,7 +303,7 @@ async def pin_model_engine(model_id: str, request: Request, body: PinEngine) -> 
     library = _library(request)
     engine_tag = (body.engine_tag or "").strip() or None
     if engine_tag is not None:
-        library._require(engine_tag)
+        engine_tag = library._require(engine_tag).tag
     settings = record.settings.model_copy(update={"engine_tag": engine_tag})
     await _validated_settings_save(state, record, settings)
     _audit(request, f"{record.id} -> {engine_tag or 'the default engine'}")

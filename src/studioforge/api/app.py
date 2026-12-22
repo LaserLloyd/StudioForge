@@ -59,7 +59,7 @@ from studioforge.config import Config, load_config
 from studioforge.core.accounts import AccountStore
 from studioforge.core.broker_runtime import build_broker
 from studioforge.core.downloader import Downloader
-from studioforge.core.engine import EngineManager
+from studioforge.core.engine import EngineManager, same_tag
 from studioforge.core.engine_library import EngineLibrary, protected_tags
 from studioforge.core.gpu import probe_for_config
 from studioforge.core.health import PROBE_MAX_TOKENS, PROBE_TIMEOUT_S, deep_health
@@ -525,7 +525,7 @@ def _tag_in_use_check(supervisor: Any, engine_manager: Any) -> Any:
                 or getattr(instance, "engine_tag", None)
                 or active_tag
             )
-            if launched_with == wanted:
+            if same_tag(launched_with, wanted):
                 holders.append(instance.model_id)
         return holders
 
@@ -799,6 +799,12 @@ async def _boot(state: Any, *, start_background: bool) -> None:
             # happens here says nothing about whether the engine is ready.
             with contextlib.suppress(Exception):
                 await asyncio.to_thread(state.engine_manager.architecture_table, None)
+            # The other builds' tables too (D98), in a thread of their own: several MB
+            # each, and the first listing with a model the default lacks needs them.
+            library = getattr(state, "engine_library", None)
+            if library is not None:
+                library.warm_in_background = True
+                library.forget()
             boot.set_phase("starting model manager")
             await state.manager.start()
             # The tenant health poller (D77): one GET per tenant per interval,
@@ -907,9 +913,8 @@ def build_state(config: Config, *, version: str = __version__) -> Any:
     # D98: several builds side by side. The library answers "which build does this
     # model use", and prune() keeps every build something depends on.
     engine_library = EngineLibrary(engine_manager)
-    engine_library.pinned_by = lambda tag: [
-        record.id for record in registry.all() if record.settings.engine_tag == tag
-    ]
+    engine_library.models = lambda: registry.all()
+    engine_library.loading = lambda: set(manager._loading)
     engine_manager.protected = lambda: protected_tags(
         engine_library, [info.tag for info in engine_manager.installed()]
     )
