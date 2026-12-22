@@ -156,13 +156,23 @@ def _check_gpu(report: DoctorReport, probe: Any) -> None:
     if not gpus and blocked:
         report.add("gpu.nvml_unavailable", "warn", "GPU", str(blocked))
         return
+    for problem in getattr(probe, "problems", None) or []:
+        report.add(
+            "gpu.not_answering",
+            "warn",
+            "GPU",
+            str(problem),
+            "Nothing new is loaded onto it. Check the card with `nvidia-smi`; restarting the "
+            "computer usually brings it back. StudioForge looks again every minute.",
+        )
     if not gpus:
         report.add(
             "gpu.none",
             "warn",
             "GPU",
             "No GPU was detected, so StudioForge cannot load a model.",
-            "Install the GPU driver (NVIDIA: `nvidia-smi` must work), then restart.",
+            "Install the GPU driver (NVIDIA: `nvidia-smi` must work). StudioForge looks again "
+            "every minute; no restart needed.",
         )
         return
     names = ", ".join(f"{g.name} ({g.total_bytes / 1024**3:.0f} GiB)" for g in gpus)

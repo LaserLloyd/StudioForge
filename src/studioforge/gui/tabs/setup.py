@@ -533,8 +533,34 @@ async def _run_action(ctx: GuiContext, action: str, refresh: Any) -> None:
     elif action == "open-data-dir":
         _open_path(ctx, ctx.config.data_dir)
     elif action == "reprobe":
-        ui.notify("re-probed", type="positive")
+        await _reprobe_gpus(ctx)
         refresh()
+
+
+async def _reprobe_gpus(ctx: GuiContext) -> int:
+    """Forget what the probe found and look again; how many GPUs there are now (D99).
+
+    The button used to repaint the card from the same remembered answer and
+    report success, so it could never find a card the first look had missed.
+    """
+
+    def look() -> int:
+        if ctx.probe is None:
+            return 0
+        ctx.probe.shutdown()
+        return len(ctx.probe.list_gpus())
+
+    count = await run_blocking(look)
+    if count:
+        ui.notify(f"Found {count} GPU(s)", type="positive")
+    else:
+        reason = getattr(ctx.probe, "blocked_reason", None)
+        ui.notify(
+            str(reason or "Still no GPU. Check that nvidia-smi lists the card, then try again."),
+            type="warning",
+            multi_line=True,
+        )
+    return count
 
 
 # ---------------------------------------------------------------------------

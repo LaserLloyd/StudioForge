@@ -1136,7 +1136,7 @@ def create_app(
             # running, `unknown` from a wheel.
             "build": build_id(),
             "uptime_s": round(time.time() - app.state.started_at, 1),
-            "loaded_models": [i.model_id for i in loaded],
+            "loaded_models": _resident_ids(loaded),
             # What this server is in the middle of (D36). Cheap by
             # construction -- in-memory state only, no NVML and no HTTP to a
             # child -- because the watchdog polls this endpoint constantly. A
@@ -1204,9 +1204,13 @@ async def _serving_readiness(state: Any) -> dict[str, Any]:
     GPUs, which is the honest answer for the purpose.
     """
     engine = getattr(state, "engine_status", None)
-    if engine is None:
+    if engine is None or not engine.get("ok"):
         # A secondary instance, or a composed app that never ran ensure_engine:
-        # report what is installed rather than nothing.
+        # report what is installed rather than nothing. The same after a boot
+        # that found no engine: one installed since then (the Setup tab, the
+        # CLI) serves models, and /health went on denying it until the next
+        # restart (D99).
+        at_boot = engine
         try:
             info = state.engine_manager.active()
         except Exception:  # noqa: BLE001 - readiness must never fail /health
@@ -1219,13 +1223,24 @@ async def _serving_readiness(state: Any) -> dict[str, Any]:
                 "smoke_tested": info.smoke_tested,
             }
         else:
-            engine = {"ok": False, "tag": None, "error": "no llama-server engine is installed"}
+            engine = at_boot or {
+                "ok": False,
+                "tag": None,
+                "error": "no llama-server engine is installed",
+            }
+
     # Off the event loop: the ROCm / Vulkan / Metal probes wait on a vendor tool.
+    def usable_gpus() -> int:
+        probe = state.planner.probe
+        # A card that stopped answering is still listed; it cannot serve (D99).
+        return len(probe.list_gpus()) - len(getattr(probe, "dead_devices", None) or [])
+
     try:
-        gpu_count = await asyncio.to_thread(lambda: len(state.planner.probe.list_gpus()))
+        gpu_count = max(0, await asyncio.to_thread(usable_gpus))
     except Exception:  # noqa: BLE001
         gpu_count = 0
     blocked = getattr(state.planner.probe, "blocked_reason", None) if gpu_count == 0 else None
+    problems = [str(p) for p in getattr(state.planner.probe, "problems", None) or []]
     try:
         models_indexed = len(state.registry.all())
     except Exception:  # noqa: BLE001
@@ -1244,11 +1259,17 @@ async def _serving_readiness(state: Any) -> dict[str, Any]:
     elif blocked:
         # A CUDA engine with a failing NVML: say so (and the fix), not "no GPU".
         reason = str(blocked)
+    elif gpu_count == 0 and problems:
+        reason = (
+            " ".join(problems) + " Check it with nvidia-smi (restarting the computer usually "
+            "brings a card back); the server looks again every minute"
+        )
     elif gpu_count == 0:
         reason = (
             "no GPU detected (this server is GPU-only): check the driver and its query "
-            "tool (nvidia-smi, rocm-smi / amd-smi, vulkaninfo), then re-probe from the "
-            "Setup tab. GET /api/gpus shows which backends were tried and why they failed"
+            "tool (nvidia-smi, rocm-smi / amd-smi, vulkaninfo). The server looks again every "
+            "minute, or re-probe from the Setup tab. GET /api/gpus shows which backends were "
+            "tried and why they failed"
         )
     elif models_indexed == 0:
         reason = (
@@ -1263,7 +1284,18 @@ async def _serving_readiness(state: Any) -> dict[str, Any]:
     }
     if reason is not None:
         payload["cannot_serve_reason"] = reason
+    if problems:
+        payload["gpu_problems"] = problems
     return payload
+
+
+def _resident_ids(instances: Any) -> list[str]:
+    """``loaded_models``: what is resident or coming up, not what crashed for good (D99).
+
+    A model given up on stays in the supervisor's table as ``failed`` so the
+    listings can say why; on ``/health`` it read as loaded and being served.
+    """
+    return [i.model_id for i in instances if getattr(i, "state", None) != "failed"]
 
 
 def _install_error_handlers(app: FastAPI) -> None:
