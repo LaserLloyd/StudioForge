@@ -619,6 +619,7 @@ def test_migrate_dry_run_changes_nothing(scratch: Path) -> None:
         {"version": 14, "name": "014_download_verified.sql"},
         {"version": 15, "name": "015_download_revision.sql"},
         {"version": 16, "name": "016_api_key_models_scope.sql"},
+        {"version": 17, "name": "017_model_files.sql"},
     ]
     assert summary["dry_run"] is True and "backup" not in summary
     assert db.read_bytes() == before
@@ -632,7 +633,8 @@ def test_migrate_applies_after_taking_a_backup(scratch: Path) -> None:
     old_database(db)
     result = invoke(scratch, "migrate", "--json")
     summary = json.loads(result.stdout)
-    assert summary["applied"] == [10, 11, 12, 13, 14, 15, 16] and summary["current"] == 16
+    assert summary["applied"] == [10, 11, 12, 13, 14, 15, 16, 17]
+    assert summary["current"] == 17
     backup = Path(summary["backup"])
     assert backup.is_file() and backup.name == "registry.sqlite3"
     assert backup.parent.parent.name == "backups" and "schema9" in backup.parent.name
@@ -679,7 +681,7 @@ def test_migrate_prunes_only_its_own_backup_folders(scratch: Path) -> None:
 
 def test_migrate_with_no_database_previews_the_whole_chain(scratch: Path) -> None:
     summary = json.loads(invoke(scratch, "migrate", "--dry-run", "--json").stdout)
-    assert summary["exists"] is False and summary["current"] == 0 and len(summary["pending"]) == 16
+    assert summary["exists"] is False and summary["current"] == 0 and len(summary["pending"]) == 17
 
 
 def test_doctor_text_and_json_and_exit_codes(scratch: Path) -> None:
