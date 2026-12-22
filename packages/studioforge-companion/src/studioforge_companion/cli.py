@@ -2956,6 +2956,11 @@ def servers_add(
     name: str,
     url: str,
     api_key: str | None = typer.Option(None, "--api-key", help="API key for this server."),
+    api_key_stdin: bool = typer.Option(
+        False,
+        "--api-key-stdin",
+        help="Read the API key from stdin, so it stays out of the shell history.",
+    ),
     watchdog_url: str | None = typer.Option(
         None, "--watchdog-url", help="Override the derived watchdog URL (default: port 1235)."
     ),
@@ -2964,6 +2969,14 @@ def servers_add(
     json_out: bool = JSON_OPTION,
 ) -> None:
     """Add or update a local server profile."""
+    if api_key_stdin:
+        if api_key:
+            STATE.err.print("error: use --api-key or --api-key-stdin, not both")
+            raise typer.Exit(EXIT_USAGE)
+        api_key = sys.stdin.readline().strip()
+        if not api_key:
+            STATE.err.print("error: --api-key-stdin was given but stdin held no key")
+            raise typer.Exit(EXIT_USAGE)
     cfg = _load_local()
     try:
         profile = ServerProfile(
