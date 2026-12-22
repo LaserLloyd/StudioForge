@@ -299,19 +299,17 @@ class _Connection(sqlite3.Connection):
         with self.busy:
             return super().cursor(factory or _Cursor)
 
-    # These run the statement without going through the cursor's own ``execute``.
+    # The built-in versions run the statement without a cursor's ``execute`` and answer a
+    # plain cursor, whose fetches would hold no lock. A read does most of its work there.
 
     def execute(self, *args: Any) -> Any:
-        with self.busy:
-            return super().execute(*args)
+        return self.cursor().execute(*args)
 
     def executemany(self, *args: Any) -> Any:
-        with self.busy:
-            return super().executemany(*args)
+        return self.cursor().executemany(*args)
 
     def executescript(self, *args: Any) -> Any:
-        with self.busy:
-            return super().executescript(*args)
+        return self.cursor().executescript(*args)
 
     def commit(self) -> None:
         with self.busy:

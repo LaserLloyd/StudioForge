@@ -12,6 +12,7 @@ import os
 import subprocess
 import sys
 import threading
+import time
 from pathlib import Path
 from typing import Any
 
@@ -72,6 +73,34 @@ def test_a_call_that_does_not_end_keeps_its_connection(
     assert conn.execute("SELECT 1").fetchone()[0] == 1, "it was closed under the call"
     conn.close()
     assert db.schema_version() > 0, "the database does not open again"
+
+
+def test_a_close_waits_for_the_rows_too(tmp_path: Path) -> None:
+    """``conn.execute(...)`` answered a plain cursor: its fetches held no lock."""
+    db = Database(tmp_path / "r.db")
+    db.migrate()
+    conn = db.connect()
+    conn.execute("CREATE TEMP TABLE t (n INTEGER)")
+    for cursor in (
+        conn.execute("SELECT 1"),
+        conn.executemany("INSERT INTO temp.t VALUES (?)", [(1,), (2,)]),
+        conn.executescript("SELECT 1;"),
+        conn.cursor(),
+    ):
+        assert type(cursor) is db_module._Cursor
+    fetching, rows = threading.Event(), []
+    conn.create_function("slow", 1, lambda n: (fetching.set(), time.sleep(0.002), n)[2])
+    many = "WITH RECURSIVE c(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM c WHERE n < 200) "
+
+    def read() -> None:
+        rows.extend(conn.execute(many + "SELECT slow(n) FROM c").fetchall())
+
+    thread = threading.Thread(target=read)
+    thread.start()
+    assert fetching.wait(5)
+    db.close()
+    thread.join(10)
+    assert len(rows) == 200, "the read was cut off by the close"
 
 
 def test_a_stopped_scan_keeps_what_the_last_one_found(tmp_path: Path) -> None:
