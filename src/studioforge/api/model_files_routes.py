@@ -216,12 +216,17 @@ async def library_disk(request: Request) -> dict[str, Any]:
     """Disk use per model (largest first), per library folder and per drive.
 
     ``freed_by_delete_bytes`` is what deleting the model with its files gives
-    back: a projector another model also uses stays. A folder's
+    back: a projector something else needs stays (``mmproj_kept`` is its file
+    name, ``mmproj_wanted_by`` the model or file that needs it). A folder's
     ``leftovers_bytes`` is unfinished and moved-aside downloads (live ones
     included; ``GET /api/downloads/leftovers`` lists the stale ones) and
     ``other_bytes`` everything that belongs to no listed model.
     """
     state = request.app.state
     return await asyncio.to_thread(
-        model_files.disk_use, state.config, state.registry.all(), state.registry.adapters()
+        model_files.disk_use,
+        state.config,
+        state.registry.all(),
+        state.registry.adapters(),
+        state.registry.projector_wanted_by,
     )

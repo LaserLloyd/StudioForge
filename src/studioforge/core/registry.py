@@ -61,7 +61,7 @@ from pydantic import ValidationError
 from studioforge.config import Config
 from studioforge.core import gguf
 from studioforge.core.diskspace import dir_available
-from studioforge.core.model_files import structural_problem
+from studioforge.core.model_files import path_key, structural_problem
 from studioforge.core.model_notes import ModelNotes
 from studioforge.db import Database
 from studioforge.errors import BadRequestError, ModelNotFoundError
@@ -175,6 +175,10 @@ class ModelDeletion:
     @property
     def ok(self) -> bool:
         return not self.failed
+
+
+class ScanStoppedError(RuntimeError):
+    """A scan gave up because the server is stopping; nothing of it was kept."""
 
 
 @dataclass(slots=True)
@@ -386,6 +390,8 @@ class Registry:
         #: whichever order they finished, so a slow one that had walked the
         #: disk *before* a download landed could take the new model out again.
         self._scan_lock = threading.Lock()
+        #: Set by :meth:`stop_scan`: the scan under way ends at the next file.
+        self._stop_scan = threading.Event()
         #: Ids deleted while a scan was running; that scan must not re-enter them.
         self._deleted_in_scan: set[str] = set()
         self._models: dict[str, ModelRecord] = {}
@@ -432,6 +438,25 @@ class Registry:
                 self._deleted_in_scan.clear()
             return self._scan(force=force)
 
+    def stop_scan(self, *, timeout_s: float = 10.0) -> bool:
+        """End a scan that is under way, for a server that stops; ``True`` when none is left.
+
+        It gives up between two files and before it writes its result, so the index and
+        the database keep what the last finished scan left. A later scan runs normally.
+        """
+        self._stop_scan.set()
+        try:
+            if not self._scan_lock.acquire(timeout=timeout_s):
+                return False
+            self._scan_lock.release()
+            return True
+        finally:
+            self._stop_scan.clear()
+
+    def _refuse_if_stopping(self) -> None:
+        if self._stop_scan.is_set():
+            raise ScanStoppedError("the library scan was stopped because the server is stopping")
+
     def _scan(self, *, force: bool) -> ScanResult:
         """The body of :meth:`scan`. Caller holds the scan lock."""
         started = time.perf_counter()
@@ -448,6 +473,7 @@ class Registry:
             for root in map(Path, self._config.model_dirs())
             if root not in missing and not dir_available(root)
         ]
+        self._refuse_if_stopping()
         remembered = self._entries_from_cache(missing, cache_keep) if missing else {}
         pairs = self._pair_mmproj(entries, mmprojs)
 
@@ -796,6 +822,7 @@ class Registry:
         failures: dict[str, tuple[Path, str]] = {}
 
         for model_dir, path in files:
+            self._refuse_if_stopping()
             cache_keep.append(_cache_key(path))
             stem = path.stem
             shard = _SHARD_RE.match(stem)
@@ -1763,6 +1790,23 @@ class Registry:
             checked.append(resolved)
         return checked
 
+    def _lost_shards(self, record: ModelRecord) -> list[Path]:
+        """The shards of a split model that are gone for good, so the rest may be deleted.
+
+        Empty when all are there, when all are gone, and when a missing one is under
+        another library folder: then the model is being moved. Without this the only
+        advice was to rescan, which drops an incomplete model from the index, and its
+        remaining shards could not be deleted here any more (D100).
+        """
+        lost = [path for path in record.shards if not _exists(path)]
+        if not lost or len(lost) == len(record.shards):
+            return []
+        folders = [Path(folder) for folder in self._config.model_dirs()]
+        home = _root_over(record.path, folders)
+        if any(folder != home and not dir_available(folder) for folder in folders):
+            return []  # they may be there
+        return [] if any(self.copy_elsewhere(path) for path in record.shards) else lost
+
     def _deletable(self, paths: Iterable[Path]) -> list[Path]:
         """The paths a delete may unlink for ``paths``, each checked for containment.
 
@@ -1851,12 +1895,20 @@ class Registry:
             self.delete_virtual_model(model_id)
             return ModelDeletion(model_id=model_id, files_deleted=delete_files)
 
-        targets = list(record.shards) if record.shards else [record.path]
-        if record.mmproj_path is not None and not (
-            self._mmproj_shared(model_id, record.mmproj_path)
-            or (delete_files and self._mmproj_wanted_on_disk(record.mmproj_path, targets))
-        ):
-            targets.append(record.mmproj_path)
+        lost = self._lost_shards(record) if delete_files else []
+        targets = [path for path in record.shards if path not in lost] or [record.path]
+        weights = len(targets)
+        if record.mmproj_path is not None:
+            wanted_by = self.projector_wanted_by(record) if delete_files else None
+            if wanted_by is not None:
+                log.info(
+                    "registry.projector_kept",
+                    model_id=model_id,
+                    projector=record.mmproj_path.name,
+                    wanted_by=wanted_by,
+                )
+            elif not self._mmproj_shared(model_id, record.mmproj_path):
+                targets.append(record.mmproj_path)
         if delete_files:
             resolved = self._deletable(targets)
         else:
@@ -1868,7 +1920,6 @@ class Registry:
         outcome = ModelDeletion(model_id=model_id, targets=resolved, files_deleted=delete_files)
 
         if delete_files:
-            weights = len(record.shards) or 1  # they come first in ``targets``
             for path in resolved[:weights]:
                 self._unlink_into(outcome, path, required=True)
             if not outcome.removed:
@@ -1877,12 +1928,12 @@ class Registry:
                 return outcome
             for path in resolved[weights:]:
                 self._unlink_into(outcome, path, required=True)
-            for path in self._debris_for(resolved):
+            for path in self._debris_for([*resolved, *lost]):
                 if keep is not None and keep(path):
                     continue
                 self._unlink_into(outcome, path)
             self._prune_empty_parents(outcome, resolved)
-            outcome.other_copy = self._copy_elsewhere(record)
+            outcome.other_copy = self.copy_elsewhere(record.path)
 
         keep_rows = outcome.other_copy is not None
         with self._lock:
@@ -1922,13 +1973,12 @@ class Registry:
         )
         return outcome
 
-    def _copy_elsewhere(self, record: ModelRecord) -> Path | None:
-        """The same model file under another library folder, or ``None``.
+    def copy_elsewhere(self, path: Path) -> Path | None:
+        """The same file under another library folder, or ``None``.
 
         A folder that is away cannot be looked into; there the metadata cache
         answers, which remembers what the last scan of it found.
         """
-        path = Path(record.path)
         folders = [Path(folder) for folder in self._config.model_dirs()]
         home = _root_over(path, folders)
         if home is None or not path.is_relative_to(home):
@@ -2029,22 +2079,45 @@ class Registry:
                 for other in self._models.values()
             )
 
-    def _mmproj_wanted_on_disk(self, mmproj: Path, own: Sequence[Path]) -> bool:
-        """Whether another model's file is beside the projector, listed or not.
+    def projector_wanted_by(self, record: ModelRecord) -> str | None:
+        """What keeps ``record``'s projector when the model is deleted: an id or a file name.
 
-        :meth:`_mmproj_shared` knows only the models in the index. A quant with a
-        shard missing (half moved, or still downloading) is not in it, and would
-        come back without its vision.
+        Another listed model that uses it, or a file beside it that is in no list
+        yet: a quant with a shard missing (half moved, or still downloading) would
+        come back without its vision. Adapters, MTP heads and listed models that do
+        not use this projector do not count. Reads the header of each such file.
         """
-        mine = {os.path.normcase(path.name) for path in (*own, mmproj)}
+        mmproj = record.mmproj_path
+        if mmproj is None:
+            return None
+        with self._lock:
+            others = [r for r in self._models.values() if not r.is_virtual and r.id != record.id]
+            known = {path_key(p) for r in others for p in (*r.shards, r.path)}
+            known |= {path_key(adapter.path) for adapter in self._adapters.values()}
+        for other in others:
+            if other.mmproj_path == mmproj:
+                return other.id
+        known |= {path_key(path) for path in (*record.shards, record.path, mmproj)}
         try:
-            names = [entry.name for entry in mmproj.parent.iterdir()]
+            beside = sorted(mmproj.parent.iterdir())
         except OSError:
-            return True  # cannot tell: keeping a file is the mistake that can be undone
-        for name in names:
-            model = name[: -len(PART_SUFFIX)] if name.lower().endswith(PART_SUFFIX) else name
-            if not model.lower().endswith(".gguf") or os.path.normcase(model) in mine:
+            return mmproj.parent.name  # cannot tell: a kept file can still be deleted
+        for path in beside:
+            partial = path.name.lower().endswith(PART_SUFFIX)
+            model = path.with_name(path.name[: -len(PART_SUFFIX)]) if partial else path
+            if model.suffix.lower() != ".gguf" or path_key(model) in known:
                 continue
-            if not gguf.looks_like_mmproj(Path(model)):
-                return True
-        return False
+            if gguf.looks_like_mmproj(model) or gguf.looks_like_auxiliary_gguf(model.name):
+                continue
+            try:
+                # Never through the metadata cache: what lies here is in no list because
+                # it is not complete. Shard 1 read alone and cached would count only its
+                # own tensors, and go on doing so once the other shards arrive, since its
+                # own size and time do not change: the planner would then place the whole
+                # model by the weight of its first shard.
+                meta = self._meta_reader(path, None)
+            except Exception:  # noqa: BLE001 - unreadable, so it may well be a cut-off model
+                return path.name
+            if not (meta.is_adapter or meta.is_mmproj or gguf.is_mtp_draft(meta)):
+                return path.name
+        return None

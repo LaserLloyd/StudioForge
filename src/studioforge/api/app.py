@@ -1117,6 +1117,13 @@ def create_app(
                 boot_task.cancel()
                 with contextlib.suppress(BaseException):
                     await boot_task
+            # Cancelling the boot does not reach the thread its scan runs in, which
+            # would go on reading the library, and writing, behind a stopped server.
+            stop_scan = getattr(getattr(app.state, "registry", None), "stop_scan", None)
+            if stop_scan is not None:
+                with contextlib.suppress(Exception):
+                    if not await asyncio.to_thread(stop_scan):
+                        log.warning("the library scan did not stop in time")
             # Stops the hashing thread (D100); it may be hours into a 200 GB model.
             if getattr(app.state, "verify_jobs", None) is not None:
                 with contextlib.suppress(Exception):
@@ -1164,7 +1171,7 @@ def create_app(
             with contextlib.suppress(Exception):
                 await app.state.usage.stop()
             with contextlib.suppress(Exception):
-                app.state.db.close()
+                await asyncio.to_thread(app.state.db.close)
             # Last, and after the DB: the lock is the statement "this process is
             # still using this directory", and it must outlive everything that
             # is still using it.

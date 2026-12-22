@@ -58,6 +58,7 @@ the build implements, and the `build` field on `/health` names the exact commit.
   it is now refused with `409 model_files_moved` (D100).
 - A forced download could delete the old file and then refuse for lack of space (D100).
 - The watchdog's `/health` told a right MCP PIN from a wrong one without a lockout (D101).
+- Stopping the server during a library scan could end the process with an access violation (D99).
 - The audit log's readers stopped at the first rotation, and several changes left no line (D101).
 - Three ways of saving the configuration lost settings (D102).
 - "No GPU" was decided once per process; model logs never rotated; an unload during a load waited for the

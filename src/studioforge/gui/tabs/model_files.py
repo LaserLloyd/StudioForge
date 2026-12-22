@@ -290,7 +290,11 @@ def disk_dialog(ctx: GuiContext, open_model: Callable[[str], Any]) -> None:
     async def fill() -> None:
         try:
             report = await run_blocking(
-                model_files.disk_use, ctx.config, ctx.registry.all(), ctx.registry.adapters()
+                model_files.disk_use,
+                ctx.config,
+                ctx.registry.all(),
+                ctx.registry.adapters(),
+                ctx.registry.projector_wanted_by,
             )
         except Exception as exc:  # noqa: BLE001
             dialog.close()
@@ -338,6 +342,10 @@ def _disk_row(
             ui.label(size + ("" if row["available"] else " · unavailable")).classes(
                 "text-xs font-mono whitespace-nowrap"
             )
+        if row.get("mmproj_kept") and row.get("mmproj_wanted_by"):
+            ui.label(
+                f"{row['mmproj_kept']} stays after a delete: {row['mmproj_wanted_by']} needs it"
+            ).classes("text-xs opacity-70 break-words")
         ui.linear_progress(
             value=min(1.0, row["total_bytes"] / largest), show_value=False, size="4px"
         ).props('rounded aria-hidden="true"')
