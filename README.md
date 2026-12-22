@@ -117,6 +117,6 @@ Four more sit close by, described here from each project's own README.
 
 ## License and contact
 
-**MIT-0** (MIT No Attribution), copyright 2026 Laser Lloyd. See [`LICENSE`](LICENSE). The one non-permissive dependency is `pystray` (LGPL-3.0, the Windows tray icon), installed unmodified by pip.
+**MIT-0** (MIT No Attribution), copyright 2026 Laser Lloyd. See [`LICENSE`](LICENSE). Some dependencies are copyleft, all installed unmodified by pip: `pystray` (LGPL-3.0, the Windows tray icon) and the MPL-2.0 packages `certifi`, `orjson`, `tqdm`, `bidict` and, in development only, `pathspec`. The diagrams embed two fonts under the SIL Open Font License. Details: [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md).
 
 Built and maintained by Laser Lloyd, [LaserLloyd.com](https://laserlloyd.com). [Open an issue](https://github.com/LaserLloyd/StudioForge/issues), email [Lloyd@LaserLloyd.com](mailto:Lloyd@LaserLloyd.com) <!-- scrub-ok: the maintainer's published contact address, deliberate -->, or see [github.com/LaserLloyd](https://github.com/LaserLloyd). Releases: [`CHANGELOG.md`](CHANGELOG.md).
