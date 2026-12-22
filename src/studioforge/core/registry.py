@@ -177,6 +177,10 @@ class ModelDeletion:
         return not self.failed
 
 
+class ScanStoppedError(RuntimeError):
+    """A scan gave up because the server is stopping; nothing of it was kept."""
+
+
 @dataclass(slots=True)
 class ScanResult:
     """Outcome of one :meth:`Registry.scan`."""
@@ -386,6 +390,8 @@ class Registry:
         #: whichever order they finished, so a slow one that had walked the
         #: disk *before* a download landed could take the new model out again.
         self._scan_lock = threading.Lock()
+        #: Set by :meth:`stop_scan`: the scan under way ends at the next file.
+        self._stop_scan = threading.Event()
         #: Ids deleted while a scan was running; that scan must not re-enter them.
         self._deleted_in_scan: set[str] = set()
         self._models: dict[str, ModelRecord] = {}
@@ -432,6 +438,25 @@ class Registry:
                 self._deleted_in_scan.clear()
             return self._scan(force=force)
 
+    def stop_scan(self, *, timeout_s: float = 10.0) -> bool:
+        """End a scan that is under way, for a server that stops; ``True`` when none is left.
+
+        It gives up between two files and before it writes its result, so the index and
+        the database keep what the last finished scan left. A later scan runs normally.
+        """
+        self._stop_scan.set()
+        try:
+            if not self._scan_lock.acquire(timeout=timeout_s):
+                return False
+            self._scan_lock.release()
+            return True
+        finally:
+            self._stop_scan.clear()
+
+    def _refuse_if_stopping(self) -> None:
+        if self._stop_scan.is_set():
+            raise ScanStoppedError("the library scan was stopped because the server is stopping")
+
     def _scan(self, *, force: bool) -> ScanResult:
         """The body of :meth:`scan`. Caller holds the scan lock."""
         started = time.perf_counter()
@@ -448,6 +473,7 @@ class Registry:
             for root in map(Path, self._config.model_dirs())
             if root not in missing and not dir_available(root)
         ]
+        self._refuse_if_stopping()
         remembered = self._entries_from_cache(missing, cache_keep) if missing else {}
         pairs = self._pair_mmproj(entries, mmprojs)
 
@@ -796,6 +822,7 @@ class Registry:
         failures: dict[str, tuple[Path, str]] = {}
 
         for model_dir, path in files:
+            self._refuse_if_stopping()
             cache_keep.append(_cache_key(path))
             stem = path.stem
             shard = _SHARD_RE.match(stem)

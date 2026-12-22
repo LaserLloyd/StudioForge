@@ -277,6 +277,103 @@ def _split_statements(sql: str) -> list[str]:
     return [chunk.strip() for chunk in "\n".join(lines).split(";") if chunk.strip()]
 
 
+#: How long :meth:`Database.close` waits for a call another thread has in SQLite.
+CLOSE_WAIT_S = 5.0
+
+
+class _Connection(sqlite3.Connection):
+    """A connection that is never closed under a call.
+
+    SQLite runs its calls without the interpreter lock. Closing a connection from
+    another thread while one is under way frees what that call is using, and the
+    process dies with an access violation (2026-12-23: a stop during the start-up
+    scan). So every call holds ``busy``, and so does ``close``. A call that comes
+    after it gets ``sqlite3.ProgrammingError``, like any use of a closed database.
+    """
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        self.busy = threading.RLock()
+        super().__init__(*args, **kwargs)
+
+    def cursor(self, factory: Any = None) -> Any:
+        with self.busy:
+            return super().cursor(factory or _Cursor)
+
+    # These run the statement without going through the cursor's own ``execute``.
+
+    def execute(self, *args: Any) -> Any:
+        with self.busy:
+            return super().execute(*args)
+
+    def executemany(self, *args: Any) -> Any:
+        with self.busy:
+            return super().executemany(*args)
+
+    def executescript(self, *args: Any) -> Any:
+        with self.busy:
+            return super().executescript(*args)
+
+    def commit(self) -> None:
+        with self.busy:
+            super().commit()
+
+    def rollback(self) -> None:
+        with self.busy:
+            super().rollback()
+
+    def close(self) -> None:
+        with self.busy:
+            super().close()
+
+    def close_within(self, seconds: float) -> bool:
+        """Close as soon as no call is under way; ``False`` when that took too long."""
+        if not self.busy.acquire(timeout=max(0.0, seconds)):
+            return False
+        try:
+            super().close()
+        finally:
+            self.busy.release()
+        return True
+
+
+class _Cursor(sqlite3.Cursor):
+    """The cursor of a :class:`_Connection`: every step holds the connection's lock."""
+
+    connection: _Connection
+
+    def execute(self, *args: Any) -> Any:
+        with self.connection.busy:
+            return super().execute(*args)
+
+    def executemany(self, *args: Any) -> Any:
+        with self.connection.busy:
+            return super().executemany(*args)
+
+    def executescript(self, *args: Any) -> Any:
+        with self.connection.busy:
+            return super().executescript(*args)
+
+    def fetchone(self) -> Any:
+        with self.connection.busy:
+            return super().fetchone()
+
+    def fetchmany(self, *args: Any, **kwargs: Any) -> Any:
+        with self.connection.busy:
+            return super().fetchmany(*args, **kwargs)
+
+    def fetchall(self) -> Any:
+        with self.connection.busy:
+            return super().fetchall()
+
+    def __next__(self) -> Any:
+        with self.connection.busy:
+            return super().__next__()
+
+    def close(self) -> None:
+        with self.connection.busy:
+            super().close()
+
+
 def _row_to_dict(row: sqlite3.Row) -> dict[str, Any]:
     """Copy a Row into a plain dict so sqlite3 types never leak to callers."""
     return dict(row)
@@ -296,7 +393,7 @@ class Database:
         self._local = threading.local()
         self._write_lock = threading.Lock()
         self._conns_lock = threading.Lock()
-        self._conns: list[sqlite3.Connection] = []
+        self._conns: list[_Connection] = []
 
     # ------------------------------------------------------------------
     # Connection lifecycle
@@ -310,11 +407,13 @@ class Database:
         manage explicit BEGIN/COMMIT -- implicit transaction magic would only
         obscure who holds the write lock when.
         """
-        conn: sqlite3.Connection | None = getattr(self._local, "conn", None)
+        conn: _Connection | None = getattr(self._local, "conn", None)
         if conn is not None:
             return conn
         self._path.parent.mkdir(parents=True, exist_ok=True)
-        conn = sqlite3.connect(str(self._path), check_same_thread=False, isolation_level=None)
+        conn = sqlite3.connect(
+            str(self._path), check_same_thread=False, isolation_level=None, factory=_Connection
+        )
         try:
             conn.row_factory = sqlite3.Row
             conn.execute("PRAGMA journal_mode=WAL")
@@ -336,16 +435,26 @@ class Database:
     def close(self) -> None:
         """Close every connection ever opened, across all threads.
 
-        Safe because connections are created with ``check_same_thread=False``.
+        Safe because connections are created with ``check_same_thread=False`` and a
+        :class:`_Connection` is never closed under a call. A call that takes longer
+        than :data:`CLOSE_WAIT_S` keeps its connection: left open, it costs nothing
+        that the end of the process does not give back.
         Thread-local references are invalidated wholesale by swapping the
         ``threading.local`` object, so a later ``connect()`` reopens cleanly.
         """
+        # Swapped first: a thread that asks from here on gets a connection of its own
+        # instead of one that is about to close.
+        self._local = threading.local()
         with self._conns_lock:
             conns, self._conns = self._conns, []
+        deadline = time.monotonic() + CLOSE_WAIT_S
+        left_open = 0
         for conn in conns:
             with contextlib.suppress(sqlite3.Error):  # pragma: no cover - best-effort teardown
-                conn.close()
-        self._local = threading.local()
+                if not conn.close_within(deadline - time.monotonic()):
+                    left_open += 1
+        if left_open:
+            log.warning("db.close_left_open", connections=left_open, waited_s=CLOSE_WAIT_S)
 
     def _write(self, sql: str, params: Sequence[Any] = ()) -> sqlite3.Cursor:
         """Execute one write statement under the process-wide write lock."""

@@ -8694,6 +8694,13 @@ its next request loaded the model 0.2 s later.
    load between a crash and its second try; they fail with `502 model_load_failed` saying so, instead of the
    model starting again.
 
+8. **A stop does not end in a crash** (2026-12-23). A shutdown closed every thread's SQLite connection, also one
+   that the start-up scan was using at that moment; SQLite runs without the interpreter lock, so the process
+   died with an access violation (reproduced outside the server in every run). Each connection now has a lock
+   that every call holds, and a close waits for it, five seconds at most; a call that takes longer keeps its
+   connection. Before that the shutdown ends a scan between two files: cancelling the boot never reached its
+   thread, which went on working behind a stopped server.
+
 **Not changed.** The eviction retry: a bare `GGML_ASSERT` with an evictable model on the card still
 evicts it.
 
