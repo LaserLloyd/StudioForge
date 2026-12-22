@@ -315,7 +315,10 @@ def test_a_copy_damaged_by_a_move_is_found(tmp_path: Path, db: Database, pruned:
         job = wait_job(jobs.start(record_for(new)))
     finally:
         jobs.close()
-    assert job.to_dict()["verdict"] == "damaged" and "moved here" in str(job.files[0].detail)
+    assert job.to_dict()["verdict"] == "damaged" and str(job.files[0].detail).startswith(
+        "differs from what was downloaded to a: damaged in the move, or another version"
+    )
+    assert str(tmp_path) not in str(job.files[0].detail)
     last = mf.last_check(db, record_for(new), roots)
     assert last["verdict"] == "damaged" and last["files"][0]["has_recorded_hash"] is True
 
@@ -337,6 +340,40 @@ def test_a_hash_is_not_borrowed_from_a_different_file(tmp_path: Path, db: Databa
     db.execute_write("DELETE FROM downloads WHERE id = 'other'")
     new.write_bytes(new.read_bytes() + b"x")
     assert mf.recorded_hashes(db, roots).find(new) == {}, "another size is another file"
+
+
+@pytest.mark.parametrize("pruned", [False, True])
+def test_the_hash_goes_to_the_copy_that_stays(client: Any, tmp_path: Path, pruned: bool) -> None:
+    """Both drives have the model; deleting the first copy forgot the hash of both."""
+    import shutil
+
+    state = client.app.state
+    first = tmp_path / "models" / TINY
+    second = tmp_path / "unplugged" / TINY
+    second.parent.mkdir(parents=True)
+    shutil.copyfile(first, second)
+    downloaded(state.db, first)
+    expected = sha(first)
+    if pruned:
+        mf.remember_hashes(state.db)
+        state.db.execute_write("DELETE FROM downloads")
+    client.post("/api/models/scan")
+    files = {"delete_files": "true", "confirm": "true"}
+    gone = client.delete(f"/api/models/{BASE}", params=files).json()
+    assert gone["other_copy"] == str(second)
+    client.post("/api/models/scan")
+    row = mf.recorded_hashes(state.db, state.config.model_dirs()).find(second)
+    assert row["sha256"] == expected and row["moved_from"] == "models"
+    assert finish(client, client.post(f"/api/models/{BASE}/verify").json())["verdict"] == "verified"
+
+    damaged = bytearray(second.read_bytes())
+    damaged[-1] ^= 0xFF
+    second.write_bytes(damaged)
+    job = finish(client, client.post(f"/api/models/{BASE}/verify").json())
+    assert job["verdict"] == "damaged"
+    assert "differs from what was downloaded to models" in job["files"][0]["detail"]
+    assert client.delete(f"/api/models/{BASE}", params=files).status_code == 200
+    assert state.db.query("SELECT * FROM file_hashes") == []
 
 
 def test_deleting_a_moved_model_forgets_its_old_place_too(client: Any, tmp_path: Path) -> None:

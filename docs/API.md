@@ -305,7 +305,9 @@ running returns that job. A virtual model is checked as its base. The `verdict` 
 
 A file moved to another library folder keeps its recorded hash: it is found by the same path under the
 other folder and the same size. `GET /api/models` then gives `verified` as `length-only` at most, because
-nobody has hashed the file since the move.
+nobody has hashed the file since the move. When such a file has another hash, its `detail` says that it
+differs from what was downloaded to the other folder: damaged in the move, or another version of the same
+size. Deleting one of two copies hands the recorded hash to the copy that stays.
 
 Each file's `status` is `ok`, `mismatch`, `structure_ok`, `structure_bad`, `missing`, `unreadable` or
 `not_checked`, with `detail`, `expected_sha256` and `actual_sha256`.
@@ -322,8 +324,9 @@ launch setting, and never cause a reload. `GET /api/models` rows carry `tags` an
 of `GET /api/model-gate` are derived from the model.
 
 **Disk use (D100).** `GET /api/library/disk` answers `models[]` (largest first: `weights_bytes`,
-`mmproj_bytes`, `total_bytes`, and `freed_by_delete_bytes`, which leaves out a projector another model
-uses), `folders[]` (one per library folder: `models_bytes`, `adapters_bytes`, `leftovers_bytes`,
+`mmproj_bytes`, `total_bytes`, and `freed_by_delete_bytes`, which leaves out a projector
+that something else needs; `mmproj_kept` then names it and `mmproj_wanted_by` the model or file that
+needs it), `folders[]` (one per library folder: `models_bytes`, `adapters_bytes`, `leftovers_bytes`,
 `other_bytes`, `drive_free_bytes`, `available`) and `drives[]`, each drive once.
 
 **A library folder that is away (D100).** Models under a folder or drive that cannot be reached stay
@@ -364,8 +367,10 @@ overrides). A model file that is a symlink is unlinked; what it points to stays.
 none of a model's files could be deleted, the model stays listed as it was, with its saved settings,
 note and virtual copies. When the same file also exists under another library folder, that copy stays;
 the answer names it in `other_copy`, and the settings, note and virtual copies are kept for it. The next
-scan lists it. A projector stays while any other model file is in its folder, also one the scan could not
-use because a shard is missing. A model found in two library folders is read from the first one, unless
+scan lists it. A projector stays while another model uses it, or while a model file beside it is in no
+list yet, such as a quant with a shard missing; adapters, MTP heads and models with another projector do not
+hold it. The files that are left of a split model can be deleted when a shard is gone and is under no other
+library folder. A model found in two library folders is read from the first one, unless
 that copy is cut short and the other is not.
 
 **Leftovers.** `GET /api/downloads/leftovers` (admin: it shows absolute paths) lists stale

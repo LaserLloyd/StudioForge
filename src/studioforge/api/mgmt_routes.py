@@ -62,7 +62,7 @@ from studioforge.core.leases import (
     lease_view,
 )
 from studioforge.core.manager import validate_load_args
-from studioforge.core.model_files import forget_files, former_places
+from studioforge.core.model_files import carry_hashes, forget_files, former_places
 from studioforge.core.model_gate import (
     GateRequirement,
     gate_answer,
@@ -2484,10 +2484,17 @@ async def delete_model_everywhere(
     if delete_files and downloader is not None and outcome.targets:
         gone = [p for p in outcome.targets if p in set(outcome.removed)]
         if gone:
-            gone += former_places(gone, state.config.model_dirs())
+            folders = state.config.model_dirs()
+            if outcome.other_copy is not None:
+                copies = {p: state.registry.copy_elsewhere(p) for p in gone}
+                carry_hashes(
+                    downloader.db, {old: new for old, new in copies.items() if new}, folders
+                )
+            gone += _not_there([p for p in record.all_files if p not in gone])
+            gone += former_places(gone, folders)
         forgotten = downloader.forget_finished_rows(gone)
         if gone:
-            forget_files(downloader.db, [*gone, *_not_there(record.all_files)])
+            forget_files(downloader.db, gone)
     removed = outcome.removed if delete_files else outcome.targets
     return {
         "model_id": record.id,
