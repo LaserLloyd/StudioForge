@@ -694,8 +694,9 @@ async def test_set_config_writes_atomically(harness: Harness) -> None:
     """No temp files may be left behind next to config.yaml."""
     server = build_mcp(harness.watchdog())
     assert (await call(server, "set_config", updates={"models.default_ctx": 2048}))["ok"] is True
-    leftovers = [p.name for p in harness.config_path.parent.glob("config.yaml*")]
-    assert leftovers == ["config.yaml"]
+    # The previous file is kept, as every other save does (D102).
+    leftovers = sorted(p.name for p in harness.config_path.parent.glob("config.yaml*"))
+    assert leftovers == ["config.yaml", "config.yaml.bak"]
 
 
 async def test_get_config_redacts_secrets_read_from_disk(harness: Harness) -> None:
@@ -1002,7 +1003,10 @@ def test_windows_restart_uses_a_detached_process_group(harness: Harness) -> None
     source = Path(wd_module.__file__ or "").read_text(encoding="utf-8")
     spawn = source.split("def _spawn_main")[1].split("async def _wait_for_health")[0]
     assert "subprocess.CREATE_NEW_PROCESS_GROUP" in spawn
-    assert "subprocess.DETACHED_PROCESS" in spawn
+    # A console of its own, unseen: DETACHED_PROCESS made the real interpreter below a
+    # venv's launcher open one on screen (test_watchdog_kill_identity asks it).
+    assert "subprocess.CREATE_NO_WINDOW" in spawn
+    assert "subprocess.DETACHED_PROCESS" not in spawn
     assert "start_new_session" in spawn  # POSIX branch still present
 
 
