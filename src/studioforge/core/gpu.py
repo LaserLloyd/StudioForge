@@ -150,7 +150,10 @@ class NvmlGpuProbe:
     """
 
     def __init__(self) -> None:
-        self._lock = threading.Lock()
+        # Held for a whole query, not only while NVML is opened (D99): NVML is one
+        # session per process, so reopening it under a reader made every handle that
+        # reader still held fail, and healthy cards were listed as lost and full.
+        self._lock = threading.RLock()
         self._nvml: Any = None
         self._handles: list[Any] = []
         self._initialized = False
@@ -170,6 +173,8 @@ class NvmlGpuProbe:
         self._last_good: dict[int, GpuInfo] = {}
         #: The most cards this process has seen, to notice one that vanished.
         self._most_seen = 0
+        #: How many it listed last time: a change is logged once, not at each retry.
+        self._last_count: int | None = None
 
     @property
     def backend(self) -> str:
@@ -177,12 +182,17 @@ class NvmlGpuProbe:
 
     @property
     def dead_devices(self) -> list[int]:
-        """Indices of cards that are listed but do not answer."""
-        return sorted(self._lost)
+        """Indices of cards that do not answer, listed or not."""
+        with self._lock:
+            return sorted(self._lost)
 
     @property
     def problems(self) -> list[str]:
         """What is wrong with the cards right now, one sentence each."""
+        with self._lock:
+            return self._problems()
+
+    def _problems(self) -> list[str]:
         out = []
         for index, why in sorted(self._lost.items()):
             known = self._last_good.get(index)
@@ -243,17 +253,20 @@ class NvmlGpuProbe:
                 if count and all(handle is None for handle in self._handles):
                     self._handles = []
                     raise RuntimeError(next(iter(self._lost.values()), "no device answers"))
-                if count < self._most_seen:
-                    # The ones left are renumbered, so nothing remembered by
-                    # index still belongs to the card at that index.
-                    log.warning("gpu_count_changed", before=self._most_seen, now=count)
+                if self._last_count is not None and count != self._last_count:
+                    # The cards are renumbered, so nothing remembered by index
+                    # still belongs to the card at that index.
+                    log.warning("gpu_count_changed", before=self._last_count, now=count)
                     self._last_good = {}
                     self._lost = {i: why for i, why in self._lost.items() if i < count}
+                self._last_count = count
                 self._most_seen = max(self._most_seen, count)
             except Exception as exc:
-                log.warning("nvml_enumeration_failed", error=str(exc))
                 self._handles = []
                 self.failure_reason = f"NVML could not enumerate devices: {exc}"
+                emit = log.debug if self._logged_reason == self.failure_reason else log.warning
+                self._logged_reason = self.failure_reason
+                emit("nvml_enumeration_failed", error=str(exc))
             if not self._handles and self.failure_reason is None:
                 self.failure_reason = "NVML initialised but reported 0 devices"
             self._initialized = True
@@ -289,24 +302,28 @@ class NvmlGpuProbe:
             self._lost = {}
             self._last_good = {}
             self._most_seen = 0
+            self._last_count = None
 
     # -- queries --------------------------------------------------------
 
     def available(self) -> bool:
-        return self._ensure_init() and bool(self._handles)
+        with self._lock:
+            return self._ensure_init() and bool(self._handles)
 
     def list_gpus(self) -> list[GpuInfo]:
-        if not self._ensure_init():
-            return []
-        rows = [self._read_or_last(i, h) for i, h in enumerate(self._handles)]
-        return [row for row in rows if row is not None]
+        with self._lock:
+            if not self._ensure_init():
+                return []
+            rows = [self._read_or_last(i, h) for i, h in enumerate(self._handles)]
+            return [row for row in rows if row is not None]
 
     def get_gpu(self, index: int) -> GpuInfo | None:
-        if not self._ensure_init():
+        with self._lock:
+            if not self._ensure_init():
+                return None
+            if 0 <= index < len(self._handles):
+                return self._read_or_last(index, self._handles[index])
             return None
-        if 0 <= index < len(self._handles):
-            return self._read_or_last(index, self._handles[index])
-        return None
 
     def _read_or_last(self, index: int, handle: Any) -> GpuInfo | None:
         """The card's reading, or the row of a card that stopped answering.
@@ -336,6 +353,10 @@ class NvmlGpuProbe:
         )
 
     def driver_version(self) -> str | None:
+        with self._lock:
+            return self._driver_version()
+
+    def _driver_version(self) -> str | None:
         if not self._ensure_init():
             return None
         try:
@@ -351,6 +372,10 @@ class NvmlGpuProbe:
         ``major = v // 1000``, ``minor = (v % 1000) // 10``. The engine
         selector uses this to pick between CUDA 12.x and 13.x prebuilts.
         """
+        with self._lock:
+            return self._cuda_driver_version()
+
+    def _cuda_driver_version(self) -> tuple[int, int] | None:
         if not self._ensure_init():
             return None
         try:
@@ -377,11 +402,17 @@ class NvmlGpuProbe:
         WSL and under MIG) yields an empty list, never an exception, because
         this feeds a diagnostic and must not be able to break a load.
         """
+        with self._lock:
+            return self._compute_processes()
+
+    def _compute_processes(self) -> list[VramProcess]:
         if not self._ensure_init():
             return []
         nvml = self._nvml
         out: list[VramProcess] = []
         for index, handle in enumerate(self._handles):
+            if handle is None:
+                continue  # a card that could not even be opened
             seen: set[int] = set()
             entries: list[Any] = []
             # Newest binding spelling first, falling back to the older alias:

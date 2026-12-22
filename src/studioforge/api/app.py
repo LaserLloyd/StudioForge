@@ -1370,11 +1370,14 @@ async def _serving_readiness(state: Any) -> dict[str, Any]:
     # Off the event loop: the ROCm / Vulkan / Metal probes wait on a vendor tool.
     def usable_gpus() -> int:
         probe = state.planner.probe
-        # A card that stopped answering is still listed; it cannot serve (D99).
-        return len(probe.list_gpus()) - len(getattr(probe, "dead_devices", None) or [])
+        rows = probe.list_gpus()
+        # A card that stopped answering is still listed and cannot serve (D99); one that
+        # never answered is dead without being listed, so the rows are what is counted.
+        dead = set(getattr(probe, "dead_devices", None) or [])
+        return sum(getattr(row, "index", None) not in dead for row in rows)
 
     try:
-        gpu_count = max(0, await asyncio.to_thread(usable_gpus))
+        gpu_count = await asyncio.to_thread(usable_gpus)
     except Exception:  # noqa: BLE001
         gpu_count = 0
     blocked = getattr(state.planner.probe, "blocked_reason", None) if gpu_count == 0 else None

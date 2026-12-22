@@ -3160,6 +3160,9 @@ async def unload_all(request: Request) -> dict[str, Any]:
     """
     state = _state(request)
     resident = [i.model_id for i in state.supervisor.list()]
+    retrying = getattr(state.manager, "awaiting_retry", None)
+    if retrying is not None:
+        resident += retrying()
     unloaded = await state.manager.unload_all(
         force=may_unload_lease_held(request, state, resident),
         source="rest",

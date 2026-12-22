@@ -194,7 +194,9 @@ async def test_an_engine_installed_after_boot_is_noticed_without_a_restart() -> 
 
 async def test_health_names_a_card_that_stopped_answering() -> None:
     probe = SimpleNamespace(
-        list_gpus=lambda: [object()], dead_devices=[0], problems=["CUDA 0 is not answering: lost."]
+        list_gpus=lambda: [SimpleNamespace(index=0)],
+        dead_devices=[0],
+        problems=["CUDA 0 is not answering: lost."],
     )
     state = SimpleNamespace(
         engine_status={"ok": True, "tag": "b1"},

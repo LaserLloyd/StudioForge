@@ -964,6 +964,11 @@ class ModelManager:
         self._last_load_failure: dict[str, dict[str, Any]] = {}
         # Models waiting out the pause before a crashed launch's second try (D99).
         self._crash_retries: set[str] = set()
+        # Deliberate unloads per serving id (D99): a request that queued for a load
+        # before one of them must not start the model again afterwards.
+        self._unload_marks: dict[str, int] = {}
+        # The same count as it was when the load now running for an id was asked for.
+        self._load_marks: dict[str, int] = {}
         #: instance id -> ``{at, lease_id, why}`` for lease instances that ended
         #: (D91), newest last, bounded: what a request naming one is told.
         self._released_instances: OrderedDict[str, dict[str, Any]] = OrderedDict()
@@ -1367,11 +1372,13 @@ class ModelManager:
                 return chosen
         return self._active_engine_tag()
 
-    def _engine_suggestion(self, record: ModelRecord) -> dict[str, Any] | None:
+    def _engine_suggestion(
+        self, record: ModelRecord, memo: dict[Any, Any] | None = None
+    ) -> dict[str, Any] | None:
         if self.engine_library is None:
             return None
         try:
-            return self.engine_library.suggestion(record)
+            return self.engine_library.suggestion(record, memo=memo)
         except Exception as exc:  # noqa: BLE001 - a hint must not replace the refusal
             log.debug("engine suggestion failed", model_id=record.id, error=str(exc))
             return None
@@ -1434,7 +1441,7 @@ class ModelManager:
                 first_failed_at=rejection.first_failed_at,
                 active_tag=active_tag,
                 active_supports=active_known,
-                suggestion=self._engine_suggestion(serving),
+                suggestion=self._engine_suggestion(serving, memo),
             )
         return ArchVerdict(
             model_id=serving.id,
@@ -1445,7 +1452,7 @@ class ModelManager:
             source="binary",
             active_tag=active_tag,
             active_supports=active_known,
-            suggestion=self._engine_suggestion(serving),
+            suggestion=self._engine_suggestion(serving, memo),
         )
 
     def arch_verdicts(self, records: Iterable[ModelRecord]) -> dict[str, ArchVerdict]:
@@ -1859,6 +1866,7 @@ class ModelManager:
             self.registry.touch(record.id)
             return record, instance
 
+        unloads = self._unload_marks.get(serving.id, 0)
         lock = await self._lock_for(serving.id)
         self._load_waiters[serving.id] = self._load_waiters.get(serving.id, 0) + 1
         try:
@@ -1868,6 +1876,10 @@ class ModelManager:
                 if instance is not None and instance.state == "ready":
                     self.registry.touch(record.id)
                     return record, instance
+                if self._unload_marks.get(serving.id, 0) != unloads:
+                    # Unloaded by somebody while this request queued behind the load:
+                    # loading it now would undo that with a request older than it.
+                    raise self._unloaded_while_queued(serving.id)
                 # Re-resolved under the lock: an explicit load that tiered this
                 # model while we queued must not be undone by a JIT reload
                 # cold-loading it at the stale background tier.
@@ -4689,6 +4701,7 @@ class ModelManager:
         # load in flight, and "the box was idle when we looked" must not be
         # true only between the gate and the spawn.
         self._loading.add(record.id)
+        self._load_marks[record.id] = self._unload_marks.get(record.id, 0)
         # The hold spans the same window (D46): from the moment a chat/agent
         # load is asked for -- its gate wait very much included -- until it
         # settles either way, worse-tier traffic is refused at admission.
@@ -4697,6 +4710,7 @@ class ModelManager:
         try:
             await self._load_gate.acquire(priority)
             try:
+                self._refuse_if_unloaded(record.id)
                 return await self._load_gated(
                     record,
                     ctx_size=ctx_size,
@@ -4716,6 +4730,7 @@ class ModelManager:
                 self._load_gate.release()
         finally:
             self._loading.discard(record.id)
+            self._load_marks.pop(record.id, None)
             self._loading_devices.pop(record.id, None)
             if hold:
                 self._priority_holds.pop(record.id, None)
@@ -4933,6 +4948,7 @@ class ModelManager:
                 )
             await self.supervisor.stop(victim)
 
+        self._refuse_if_unloaded(record.id)
         engine = self.engine_choice(record)
         engine_tag = engine.tag
         if engine.source in ("rule", "automatic"):
@@ -6055,6 +6071,7 @@ class ModelManager:
             # An explicit unload also cancels a pending priority restore:
             # whoever called this wants the model DOWN, not down-for-a-moment.
             self._restore_entries.pop(model_id, None)
+            self._mark_unloaded([model_id])
         instance = self.supervisor.get(model_id)
         if instance is None and model_id in self._crash_retries:
             # Between a crashed launch and its second try there is no child to
@@ -6062,6 +6079,11 @@ class ModelManager:
             self._crash_retries.discard(model_id)
             if deliberate:
                 self._pin_suppressed.add(model_id)
+            return True
+        if instance is None and deliberate and model_id in self._loading:
+            # Queued behind another load, or making room: no child yet, and the mark
+            # above keeps it from getting one.
+            self._pin_suppressed.add(model_id)
             return True
         if instance is None:
             return False
@@ -6108,6 +6130,28 @@ class ModelManager:
         else:
             log.info(what, **fields)
 
+    @staticmethod
+    def _unloaded_while_queued(model_id: str) -> ModelLoadError:
+        return ModelLoadError(
+            f"'{model_id}' was unloaded while this request was waiting for it to load. Send the "
+            "request again to load it.",
+            details={"cancelled": True},
+        )
+
+    def _refuse_if_unloaded(self, model_id: str) -> None:
+        """End a load that has no child yet when somebody unloaded the model meanwhile (D99)."""
+        now = self._unload_marks.get(model_id, 0)
+        if self._load_marks.get(model_id, now) != now:
+            raise self._unloaded_while_queued(model_id)
+
+    def awaiting_retry(self) -> list[str]:
+        """Models between a crashed launch and its second try: loading, with no child (D99)."""
+        return sorted(self._crash_retries)
+
+    def _mark_unloaded(self, model_ids: Iterable[str]) -> None:
+        for model_id in model_ids:
+            self._unload_marks[model_id] = self._unload_marks.get(model_id, 0) + 1
+
     async def unload_all(
         self,
         *,
@@ -6131,9 +6175,14 @@ class ModelManager:
         """
         residents = list(self.supervisor.list())
         ids = [i.model_id for i in residents]
+        # Between a crashed launch and its second try there is no child to list (D99).
+        retrying = [model_id for model_id in self.awaiting_retry() if model_id not in ids]
         if not force:
-            self.require_lease_clear(ids, "to unload every model")
-        self._pin_suppressed.update(ids)
+            self.require_lease_clear([*ids, *retrying], "to unload every model")
+        self._crash_retries.clear()
+        # Those queued behind a load as well: "every model" includes the next one.
+        self._mark_unloaded({*ids, *retrying, *self._loading, *self._load_waiters})
+        self._pin_suppressed.update([*ids, *retrying])
         self._restore_entries.clear()
         for instance in residents:
             # One line per resident (D70): the busy ones say what they are
@@ -6148,6 +6197,7 @@ class ModelManager:
             )
         results = await self.supervisor.stop_all()
         unloaded = [model_id for model_id, failure in results.items() if failure is None]
+        unloaded += [model_id for model_id in retrying if model_id not in unloaded]
         failed = {model_id: failure for model_id, failure in results.items() if failure is not None}
         if failed:
             # A survivor keeps its CUDA context, i.e. all of its VRAM, and the
