@@ -1446,10 +1446,36 @@ class ModelManager:
             instance = self.supervisor.get(record.id)
             if instance is not None and instance.state == "ready":
                 return
+        self._refuse_unavailable_files(record)
         verdict = self.arch_verdict(record)
         if verdict.supported is False:
             raise verdict.error()
         self._refuse_oversized_template(record)
+
+    @staticmethod
+    def _refuse_unavailable_files(record: ModelRecord) -> None:
+        """503 ``model_files_unavailable`` for a model whose drive is away (D100).
+
+        Only a record the last scan marked ``stale`` is looked at. Launching it
+        anyway evicted idle models to make room and then died on a missing file;
+        this says which folder is gone before anything is touched. The file is
+        checked now, so a drive that came back needs no rescan first.
+        """
+        if not record.stale:
+            return
+        try:
+            if record.path.is_file():
+                return
+        except OSError:
+            pass
+        raise ModelLoadError(
+            f"'{record.id}' cannot be loaded: its file is not reachable "
+            f"({record.stale_reason or 'the last scan could not read it'})",
+            code="model_files_unavailable",
+            param="model",
+            status_code=503,
+            details={"model_id": record.id, "stale_reason": record.stale_reason},
+        )
 
     @staticmethod
     def _refuse_oversized_template(record: ModelRecord) -> None:

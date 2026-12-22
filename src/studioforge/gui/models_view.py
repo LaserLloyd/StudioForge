@@ -293,6 +293,10 @@ def row_state(
         badges.append(("leased", "secondary", "On GPUs held by a standing lease."))
     if arch_refusal:
         badges.append((st.UNSUPPORTED_ARCH_BADGE, "negative", arch_refusal))
+    if getattr(record, "stale", False):
+        # Kept from an earlier scan: its drive is away or the file would not read (D100).
+        reason = getattr(record, "stale_reason", None) or "The last scan could not read it."
+        badges.append(("unavailable", "negative", str(reason)))
     state = str(getattr(instance, "state", "") or "")
     if state == "loading" or (instance is None and pending_since is not None):
         started = pending_since if pending_since is not None else None

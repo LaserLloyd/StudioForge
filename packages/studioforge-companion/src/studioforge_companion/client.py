@@ -448,9 +448,12 @@ class StudioForgeClient:
     async def pin(self, model: str, pinned: bool) -> Any:
         return await self.post(f"models/{_path_segment(model)}/pin", {"pinned": pinned})
 
-    async def delete_model(self, model: str, *, delete_files: bool, confirm: bool) -> Any:
+    async def delete_model(
+        self, model: str, *, delete_files: bool, confirm: bool, force: bool = False
+    ) -> Any:
+        extra = {"force": True} if force else {}
         return await self.delete(
-            f"models/{_path_segment(model)}", delete_files=delete_files, confirm=confirm
+            f"models/{_path_segment(model)}", delete_files=delete_files, confirm=confirm, **extra
         )
 
     async def settings(self, model: str) -> Any:

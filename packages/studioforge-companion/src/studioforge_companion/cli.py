@@ -1344,6 +1344,9 @@ def models_test(
 def models_delete(
     model: str,
     files: bool = typer.Option(False, "--files", help="Also delete the GGUF files from disk."),
+    force: bool = typer.Option(
+        False, "--force", help="Delete the files even though another model drafts with this one."
+    ),
     yes: bool = typer.Option(False, "--yes", help="Skip the confirmation prompt."),
     json_out: bool = JSON_OPTION,
 ) -> None:
@@ -1352,7 +1355,8 @@ def models_delete(
     _confirm(f"{what}?", yes=yes)
 
     async def work(client: StudioForgeClient) -> Any:
-        return await client.delete_model(model, delete_files=files, confirm=True)
+        extra = {"force": True} if force else {}
+        return await client.delete_model(model, delete_files=files, confirm=True, **extra)
 
     result = with_client(work)
     # A server answers 500 delete_incomplete when a path could not be removed
@@ -1368,6 +1372,8 @@ def models_delete(
     STATE.console.print(f"deleted {result.get('model_id')}")
     for path in removed:
         STATE.console.print(f"  removed {path}")
+    for copy in result.get("virtual_models_removed") or []:
+        STATE.console.print(f"  removed virtual model {copy}")
     for entry in failed:
         STATE.err.print(f"  NOT removed {entry.get('path')}: {entry.get('reason')}")
     if failed:
@@ -1401,6 +1407,8 @@ def models_scan(
         console.print(f"  + {item}")
     for item in result.get("removed") or []:
         console.print(f"  - {item}")
+    for item in result.get("stale") or []:
+        console.print(f"  ? {item}: kept, but it could not be reached or read this time")
     for error in result.get("errors") or []:
         console.print(f"  ! {error.get('path')}: {error.get('error')}")
 

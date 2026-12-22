@@ -805,7 +805,13 @@ def _queue_panel(ctx: GuiContext) -> None:
         # stale marker instead -- the same discipline the Dashboard uses.
         try:
             downloader = ctx.downloader
-            source = downloader.all() if show_finished.value else downloader.active()
+            # Paused and failed downloads stay listed: they are waiting for
+            # Resume, and it is only offered on the row (D100).
+            source = [
+                p
+                for p in downloader.all()
+                if show_finished.value or p.status not in ("completed", "canceled")
+            ]
             payloads = [progress.to_dict() for progress in source]
             groups = st.group_download_rows(payloads, status_for=downloader.group_status)
             notes = _queue_notes(payloads)

@@ -388,7 +388,14 @@ def _file_in_use_check(supervisor: Any, registry: Any) -> Any:
                 continue
             if record is None:
                 continue
-            for candidate in [*getattr(record, "shards", []), record.mmproj_path]:
+            files = [*getattr(record, "shards", []), record.mmproj_path]
+            # A speculative-decoding child holds its draft model's files open too.
+            settings = getattr(record, "settings", None)
+            files.append(getattr(settings, "mtp_draft_file", None))
+            draft = getattr(settings, "draft_model_id", None)
+            draft_record = registry.resolve(draft) if draft else None
+            files.extend(getattr(draft_record, "shards", None) or [])
+            for candidate in files:
                 if candidate is None:
                     continue
                 try:

@@ -2205,7 +2205,19 @@ def _instance_holding(state: Any, model_id: str) -> str | None:
         # id: deleting the base would pull the file out from under it (A-5).
         if candidate.is_virtual and str(candidate.base_model_id) == str(model_id):
             return str(instance.model_id)
+        # A child running speculative decoding has its draft model's GGUF open.
+        if _drafts_with(state, candidate, model_id):
+            return str(instance.model_id)
     return None
+
+
+def _drafts_with(state: Any, record: Any, model_id: str) -> bool:
+    """Whether ``record``'s saved settings name ``model_id`` (id or alias) as its draft."""
+    draft = getattr(getattr(record, "settings", None), "draft_model_id", None)
+    if not draft:
+        return False
+    resolved = state.registry.resolve(str(draft))
+    return str(resolved.id if resolved is not None else draft) == str(model_id)
 
 
 def _model_loaded_error(model_id: str, holder: str, action: str) -> BadRequestError:
@@ -2255,6 +2267,9 @@ async def delete_model(
     request: Request,
     delete_files: bool = Query(False),
     confirm: bool = Query(False),
+    force: bool = Query(
+        False, description="Delete the files even though another model names this one as its draft"
+    ),
 ) -> dict[str, Any]:
     state = _state(request)
     record = state.registry.resolve(model_id)
@@ -2271,7 +2286,7 @@ async def delete_model(
     holder = _instance_holding(state, record.id)
     if holder is not None:
         raise _model_loaded_error(record.id, holder, "deleting")
-    body = delete_model_everywhere(state, record, delete_files=delete_files)
+    body = delete_model_everywhere(state, record, delete_files=delete_files, force=force)
     if body["failed"]:
         raise BadRequestError(
             f"model '{record.id}' was removed from the registry but "
@@ -2344,13 +2359,40 @@ def refuse_delete_while_downloading(state: Any, record: Any) -> None:
         )
 
 
-def delete_model_everywhere(state: Any, record: Any, *, delete_files: bool) -> dict[str, Any]:
+def refuse_delete_of_a_draft(state: Any, record: Any) -> None:
+    """409 ``model_in_use`` when other models' saved settings draft with this one (D100).
+
+    Their next load would fail on a file that is gone, and nothing would connect
+    that failure to this delete.
+    """
+    users = sorted(
+        str(other.id)
+        for other in state.registry.all()
+        if other.id != record.id and _drafts_with(state, other, record.id)
+    )
+    if users:
+        raise BadRequestError(
+            f"model '{record.id}' is the draft model of {', '.join(users)}; clear "
+            "'draft_model_id' there first, or repeat the delete with force=true",
+            code="model_in_use",
+            param="model",
+            status_code=409,
+            details={"model_id": record.id, "draft_for": users},
+        )
+
+
+def delete_model_everywhere(
+    state: Any, record: Any, *, delete_files: bool, force: bool = False
+) -> dict[str, Any]:
     """Registry entry, files, download debris and download rows, reported honestly.
 
     Shared by ``DELETE /api/models/{id}``, the MCP ``delete_model`` tool and the
     panel's Models tab, so every one of them refuses alike before anything is
     touched: 409 ``model_leased`` (:func:`refuse_delete_while_leased`) and, when
-    files are to go, 409 ``download_active`` (:func:`refuse_delete_while_downloading`).
+    files are to go, 409 ``download_active`` (:func:`refuse_delete_while_downloading`)
+    and, unless ``force``, 409 ``model_in_use`` (:func:`refuse_delete_of_a_draft`).
+    Virtual copies built on the model go with it and no rescan brings them back:
+    ``virtual_models_removed`` names them.
     The "is it loaded" check stays with each caller, which words it its own way.
     ``removed`` keeps its old meaning for a dry run (the model's files, which a
     rescan will find again) and lists only what is really gone when files were
@@ -2359,6 +2401,13 @@ def delete_model_everywhere(state: Any, record: Any, *, delete_files: bool) -> d
     refuse_delete_while_leased(state, record)
     if delete_files:
         refuse_delete_while_downloading(state, record)
+        if not force and not getattr(record, "is_virtual", False):
+            refuse_delete_of_a_draft(state, record)
+    copies = [
+        str(other.id)
+        for other in state.registry.all()
+        if getattr(other, "is_virtual", False) and other.base_model_id == record.id
+    ]
     downloader = getattr(state, "downloader", None)
     keep = downloader.owns_part if delete_files and downloader is not None else None
     outcome = state.registry.delete_model_detailed(record.id, delete_files=delete_files, keep=keep)
@@ -2373,6 +2422,7 @@ def delete_model_everywhere(state: Any, record: Any, *, delete_files: bool) -> d
         "removed": [str(p) for p in removed],
         "failed": [{"path": str(path), "reason": reason} for path, reason in outcome.failed],
         "download_rows_removed": forgotten,
+        "virtual_models_removed": copies,
     }
 
 
@@ -2396,16 +2446,47 @@ async def scan_adapters(request: Request) -> dict[str, Any]:
     return {"adapters": [a.model_dump(mode="json") for a in found], "count": len(found)}
 
 
+def refuse_delete_of_a_used_adapter(state: Any, adapter_id: str, *, force: bool) -> None:
+    """409 ``adapter_in_use``; see :func:`delete_adapter`."""
+    users = [
+        str(record.id)
+        for record in state.registry.all(include_ephemeral=True)
+        if any(a.adapter_id == adapter_id for a in record.settings.adapters)
+    ]
+    loaded = [model_id for model_id in users if state.supervisor.get(model_id) is not None]
+    if loaded:
+        why = f"applied to the loaded {', '.join(loaded)}; unload it first"
+    elif users and not force:
+        why = f"attached to {', '.join(users)}; detach it there first, or repeat with force=true"
+    else:
+        return
+    raise BadRequestError(
+        f"adapter '{adapter_id}' is {why}",
+        code="adapter_in_use",
+        param="adapter_id",
+        status_code=409,
+        details={"adapter_id": adapter_id, "used_by": users, "loaded": loaded},
+    )
+
+
 @router.delete("/adapters/{adapter_id:path}")
 async def delete_adapter(
     adapter_id: str,
     request: Request,
     delete_file: bool = Query(False),
     confirm: bool = Query(False),
+    force: bool = Query(False, description="Delete it even though saved settings attach it"),
 ) -> dict[str, Any]:
+    """Forget a LoRA adapter, and with ``delete_file`` its GGUF too.
+
+    409 ``adapter_in_use`` (D100) while a loaded model has it applied and,
+    unless ``force=true``, while any model's saved settings attach it: that
+    model would refuse to load afterwards.
+    """
     state = _state(request)
     if delete_file and not confirm:
         raise BadRequestError("deleting files requires confirm=true", param="confirm")
+    refuse_delete_of_a_used_adapter(state, adapter_id, force=force)
     state.registry.delete_adapter(adapter_id, delete_file=delete_file)
     return {"adapter_id": adapter_id, "deleted": True}
 

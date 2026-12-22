@@ -829,6 +829,36 @@ _ENTRIES: tuple[ErrorEntry, ...] = (
         "repeat the delete.",
     ),
     _e(
+        "model_in_use",
+        409,
+        _INVALID,
+        "Other models name this one as their draft model.",
+        "Clear 'draft_model_id' in the settings of the models in error.studioforge.draft_for, "
+        "or repeat the delete with force=true.",
+    ),
+    _e(
+        "adapter_in_use",
+        409,
+        _INVALID,
+        "The LoRA adapter '{adapter_id}' is attached to one or more models.",
+        "Unload the models in error.studioforge.loaded and detach the adapter from those in "
+        "error.studioforge.used_by, or repeat with force=true when none of them is loaded.",
+    ),
+    _e(
+        "library_unavailable",
+        409,
+        _INVALID,
+        "The model folder {root} is not available right now; nothing was deleted.",
+        "Reconnect the drive or share, rescan (POST /api/models/scan) and repeat the call.",
+    ),
+    _e(
+        "model_files_unavailable",
+        503,
+        _SERVER,
+        "The model's file is not reachable: its drive or folder is not available.",
+        "Reconnect the drive or share and retry; POST /api/models/scan clears the stale mark.",
+    ),
+    _e(
         "delete_incomplete",
         500,
         _SERVER,
