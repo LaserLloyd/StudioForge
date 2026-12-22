@@ -40,6 +40,7 @@ from studioforge.authkeys import (
     lapse_notice,
     scopes_of,
 )
+from studioforge.core.held_secrets import HeldSecrets
 from studioforge.credential_guard import client_key
 from studioforge.errors import AuthError, BadRequestError, StudioForgeError
 from studioforge.logging import get_logger
@@ -266,7 +267,15 @@ async def clear_lockout(request: Request, address: str) -> dict[str, Any]:
 async def list_keys(request: Request) -> dict[str, Any]:
     """Every key (revoked ones included), without hashes or tokens."""
     accounts = _accounts(request)
-    return {"keys": [k.public() for k in accounts.list_keys()]}
+    policy = accounts.policy
+    rows = []
+    for key in accounts.list_keys():
+        row = key.public()
+        if policy.installed and not key.revoked:
+            # Only with a policy layer: what it says this key counts as (key_policy.py).
+            row["policy"] = policy.describe(key.id, key.scope)
+        rows.append(row)
+    return {"keys": rows}
 
 
 @router.post("/keys")
@@ -373,6 +382,61 @@ async def revoke_key(request: Request, key_id: str) -> dict[str, Any]:
         )
     _set_audit_target(request, f"{record.name} id={record.id}")
     return {"key": record.public()}
+
+
+# ---------------------------------------------------------------------------
+# Secrets the server itself holds
+# ---------------------------------------------------------------------------
+
+
+class SecretBody(BaseModel):
+    #: Left out: let the server make one (``mcp.pin``, ``cli.key``).
+    value: str | None = Field(default=None, max_length=4096)
+
+
+def _held(request: Request) -> HeldSecrets:
+    held = getattr(_state(request), "held_secrets", None)
+    if held is None:
+        raise StudioForgeError(
+            "Stored secrets are not available on this server build.",
+            code="internal_error",
+            status_code=500,
+        )
+    return held
+
+
+@router.get("/secrets")
+async def list_secrets(request: Request) -> dict[str, Any]:
+    """The secrets this server keeps: set or not, where, last test. Never a value."""
+    return {"secrets": await run_in_threadpool(_held(request).list)}
+
+
+@router.put("/secrets/{name}")
+async def set_secret(request: Request, name: str, body: SecretBody) -> dict[str, Any]:
+    """Set or replace one. ``generated`` is a PIN the server just made, shown only now."""
+    held = _held(request)
+    _set_audit_target(request, name)
+    made = await run_in_threadpool(held.set, name, body.value)
+    answer: dict[str, Any] = {"secret": held.describe(name)}
+    if made is not None:
+        answer["generated"] = made
+    return answer
+
+
+@router.post("/secrets/{name}/test")
+async def test_secret(request: Request, name: str) -> dict[str, Any]:
+    """Try one where it is used, changing nothing: ``ok`` (null: could not ask), ``message``."""
+    _set_audit_target(request, name)
+    return {"name": name, **await _held(request).test(name)}
+
+
+@router.delete("/secrets/{name}")
+async def remove_secret(request: Request, name: str) -> dict[str, Any]:
+    """Forget one."""
+    held = _held(request)
+    _set_audit_target(request, name)
+    await run_in_threadpool(held.remove, name)
+    return {"secret": held.describe(name)}
 
 
 # ---------------------------------------------------------------------------

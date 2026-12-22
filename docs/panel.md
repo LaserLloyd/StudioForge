@@ -186,9 +186,14 @@ canonical form above, keeping `repo`, `quant` and `model`. The protocol handler'
 | Advanced (Start with Windows, every remaining setting, raw configuration, planner quant affinity, Unload all models) | Config |
 | Watchdog port and bind address (inside Serving and the settings catch-all) | Watchdog & recovery shows the same schema fields, plus restart/unload-all |
 
-Accounts & keys, since D101: each key has **Renew** (extend its life), **Edit** (name, expiry, limit, notices) and **New secret** (rotate, with a
-choice of how long the old one keeps working), a **Check** column that says what needs attention, and
-*Last used* names the address and client. **Locked out** appears while an address is shut out for wrong
+Accounts & keys, since D101: each key has **Test** (does it get in, and what may it do), **Renew** (extend
+its life), **Edit** (name, expiry, limit, notices), **Rotate** (a new secret, with a choice of how long the
+old one keeps working) and **Revoke**, a **Check** column that says what needs attention, and *Last used*
+names the address and client. **Test a key** below the table takes one you paste. With a policy layer
+installed there is also a *Counts as* column and **Priority**: the tenants a key may act as, its best
+priority, and rules by model id. **Secrets this server holds** lists what StudioForge itself keeps (the
+Hugging Face token, the shared server key, the MCP PIN, this computer's own key, a GitHub token from the
+environment), where each is, and **Set**, **Replace**, **Test** and **Remove**. **Locked out** appears while an address is shut out for wrong
 credentials. The audit log can be searched, and filtered by result and period.
 
 New in 2.2.0 (presentation only): Status page, Models search/filter chips/drawer/fit bars,

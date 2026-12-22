@@ -950,7 +950,7 @@
       "id": "keys.rotate",
       "mcp": null,
       "notes": "The key keeps its id, scope and leases (D101).",
-      "panel": "Advanced > Accounts & keys: New secret",
+      "panel": "Advanced > Accounts & keys: Rotate",
       "sfctl": "keys rotate"
     },
     {
@@ -2034,6 +2034,58 @@
       "mcp": null,
       "notes": "",
       "panel": null,
+      "sfctl": null
+    },
+    {
+      "api": {
+        "method": "GET",
+        "path": "/api/secrets"
+      },
+      "cli": "secrets list",
+      "description": "The secrets the server itself holds: set or not, where, and how the last test went.",
+      "id": "secrets.list",
+      "mcp": null,
+      "notes": "hf.token, server.api_key, mcp.pin, cli.key, github.token. Never a value.",
+      "panel": "Advanced > Accounts & keys: Secrets this server holds",
+      "sfctl": null
+    },
+    {
+      "api": {
+        "method": "DELETE",
+        "path": "/api/secrets/{name}"
+      },
+      "cli": "secrets remove",
+      "description": "Forget one of them.",
+      "id": "secrets.remove",
+      "mcp": null,
+      "notes": "",
+      "panel": "Advanced > Accounts & keys: Remove",
+      "sfctl": null
+    },
+    {
+      "api": {
+        "method": "PUT",
+        "path": "/api/secrets/{name}"
+      },
+      "cli": "secrets set",
+      "description": "Set or replace one of them.",
+      "id": "secrets.set",
+      "mcp": null,
+      "notes": "",
+      "panel": "Advanced > Accounts & keys: Set / Replace",
+      "sfctl": null
+    },
+    {
+      "api": {
+        "method": "POST",
+        "path": "/api/secrets/{name}/test"
+      },
+      "cli": "secrets test",
+      "description": "Try one where it is used and say in words whether it works; changes nothing.",
+      "id": "secrets.test",
+      "mcp": null,
+      "notes": "",
+      "panel": "Advanced > Accounts & keys: Test",
       "sfctl": null
     },
     {
