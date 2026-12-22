@@ -10,6 +10,7 @@ the other way round, when a catalogued code is no longer raised anywhere).
 from __future__ import annotations
 
 import ast
+import json
 from pathlib import Path
 
 import pytest
@@ -29,6 +30,10 @@ SRC = ROOT / "src" / "studioforge"
 #: covers them so a code spelled there cannot dodge the catalog.
 PACKAGES = ROOT / "packages"
 
+#: The broker (D110) has a catalogue of its own, ``docs/contracts/broker/errors.json``: its
+#: codes are part of a contract that other servers implement, too.
+_BROKER = ("src/studioforge/broker/", "studioforge_tenant/testing/", "studioforge_tenant/broker.py")
+
 #: Keyword arguments / assignment targets whose string value is an error code.
 _CODE_NAMES = frozenset({"code", "reason_code"})
 
@@ -37,7 +42,7 @@ def _str(node: ast.expr | None) -> str | None:
     return node.value if isinstance(node, ast.Constant) and isinstance(node.value, str) else None
 
 
-def raised_codes() -> dict[str, list[str]]:
+def raised_codes(*, broker: bool = False) -> dict[str, list[str]]:
     """Every error-code literal in ``src/``, mapped to the ``path:line`` it appears at.
 
     Spellings recognised: ``f(code="x")`` / ``reason_code="x"``; a class-body or
@@ -57,6 +62,8 @@ def raised_codes() -> dict[str, list[str]]:
     )
     for path in paths:
         if "gui/theme" in path.as_posix():
+            continue
+        if any(part in path.as_posix() for part in _BROKER) is not broker:
             continue
         tree = ast.parse(path.read_text(encoding="utf-8"))
         for node in ast.walk(tree):
@@ -97,6 +104,23 @@ def test_every_code_in_src_is_catalogued() -> None:
         "(add a row with a status, message, fix and docs slug -- never rename a code): "
         + "; ".join(f"{code} ({', '.join(where[:2])})" for code, where in sorted(missing.items()))
     )
+
+
+def test_every_code_of_the_broker_is_in_its_own_contract() -> None:
+    contract = ROOT / "docs" / "contracts" / "broker"
+    errors = json.loads((contract / "errors.json").read_text(encoding="utf-8"))
+    common = json.loads((contract / "schemas" / "common.schema.json").read_text(encoding="utf-8"))
+    known = {row["code"] for row in errors["errors"] + errors["operation_errors"]}
+    known |= {row["code"] for rows in errors["cases"].values() for row in rows}
+    known |= set(common["$defs"]["blocked_by"]["properties"]["code"]["enum"])
+    known |= set(common["$defs"]["reason_code"]["enum"])
+    # ``reply_lost`` and ``unsupported`` are the client's own words for what it saw, never sent.
+    known |= {"reply_lost", "unsupported"}
+    raised = raised_codes(broker=True)
+    missing = {
+        code: where[:2] for code, where in raised.items() if code not in known | set(CATALOG)
+    }
+    assert raised and not missing
 
 
 def test_no_catalogued_code_is_dead() -> None:
