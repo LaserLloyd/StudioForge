@@ -36,6 +36,7 @@ log = logging.getLogger(__name__)
 T = TypeVar("T")
 
 IDEMPOTENCY_KEEP_S = 86400.0
+MAX_IDEMPOTENT = 2000  # the oldest go first
 #: Unmatched labels to remember; the text is the caller's, so it is bounded.
 MAX_LABELS = 100
 #: Ids handed out after the last save may be lost; new ones start well above them.
@@ -216,6 +217,8 @@ class BrokerService:
                 return known[2], True
             out = work()
             self._idempotent[name] = (now, digest, out)
+            while len(self._idempotent) > MAX_IDEMPOTENT:
+                del self._idempotent[next(iter(self._idempotent))]
             return out, False
 
     def audit_lines(

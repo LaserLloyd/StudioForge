@@ -971,8 +971,9 @@ def build_state(config: Config, *, version: str = __version__) -> Any:
     # that will actually run the background workers -- see _claim_data_dir.
     state.instance_lock = None  # type: ignore[attr-defined]
     state.instance_role = "primary"  # type: ignore[attr-defined]
-    # The GPU broker beside today's lease logic (D110); ``None`` unless broker.mode says so.
-    state.broker = build_broker(state)  # type: ignore[attr-defined]
+    # The GPU broker beside today's lease logic (D110): made by ``create_app``, in the process
+    # that owns the data directory.
+    state.broker = None  # type: ignore[attr-defined]
     return state
 
 
@@ -1181,6 +1182,8 @@ def create_app(
         app.state.instance_role = role
         if role != "primary" and lock is not None:
             app.state.instance_holder = lock.holder()
+        if role == "primary" and app.state.broker is None:
+            app.state.broker = build_broker(app.state)  # None unless broker.mode says so
 
     app.add_middleware(AuthMiddleware, config=config)
     # Outside auth, so it sees how every request ended; it reads the principal

@@ -605,7 +605,8 @@ async def capabilities(
     )
     payload = report.to_dict()
     payload["implemented"] = implemented = implemented_report()
-    if getattr(request.app.state, "broker", None) is not None:
+    broker = getattr(request.app.state, "broker", None)
+    if broker is not None and broker.stopped_because is None:
         # Only while it runs (docs/BROKER.md section 1). Queueing and preemption are not
         # announced in observe mode: nothing enforces them.
         implemented["features"] = sorted([*implemented["features"], "broker_v1"])

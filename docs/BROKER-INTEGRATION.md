@@ -10,7 +10,8 @@
 | Rounds, following the lease book, "would have" lines, stopping itself after five failures | `core/broker_runtime.py` |
 | `/api/broker/v1`, and telling a caller that asks to be queued that there is no queue | `api/broker_routes.py` |
 | The comparison beside `POST /api/leases` | `api/mgmt_routes.py`, `_broker_beside` |
-| Migration 030, `broker.mode`, `broker.policy_file`, the feature `broker_v1` | `migrations/`, `config.py`, `api/admin_routes.py` |
+| `broker.mode`, `broker.policy_file`, the feature `broker_v1` | `config.py`, `api/admin_routes.py` |
+| State and policy in a database of its own, `broker.sqlite3` in the data directory (delete it to start afresh; a settings backup does not contain it) | `broker/store.py`, `broker/schema.sql` |
 
 **Left for `enforce`:** the real `Hands` (lease book, unload, drain, vacate, restore), `vt1_bars` before `grant_lease`, routing `/api/leases/{id}` of broker leases to `BrokerApi`, skipping them in the idle sweep, `check_call` before
 inference and loads, JIT placement around barred cards, the pin reconciler, `KeyPolicyHook`, webhooks, `401 missing_api_key`, `sfctl` verbs, the panel card, and ending tickets when it is switched off. The rest of this page is the plan for that.
@@ -32,13 +33,12 @@ What to look for in the log while it observes: `broker observe: acquire` (`would
 | `api/broker_routes.py` | `BrokerApi.handle`, `open_stream`, `check_call` | One catch-all under `/api/broker/v1`, plus the hooks in the lease routes. Fill `Call` from the request: `Caller(actor, scope, label)`, `network`, lower-case headers |
 | `core/broker_hands.py` | `service.Hands` | See "Effects" |
 | `core/broker_loop.py` | `BrokerService.tick(reading)` | See "Measuring" |
-| `migrations/030_broker.sql` | `broker/schema.sql` | The same text (a comment must not contain a semicolon if the runner splits on them). `BrokerStore.create()` is then not called |
 | `config.py` | `broker.mode: off \| observe \| enforce` | Default `off`: no service object, no route, no feature flag |
 
 ## Threads and the event loop
 
-`Broker` is single-threaded; `BrokerService` has the one lock. Its calls take well under 100 ms with 200 waiting requests on 16 cards, but they save to SQLite: call them with `run_in_threadpool`, never on the
-event loop. `Hands` methods run **with the lock held**: `grant` must finish there, everything else must only *start* work (`loop.call_soon_threadsafe`). `service.changed` is a `threading.Condition`; for long polls and streams let
+`Broker` is single-threaded; `BrokerService` has the one lock. Its calls take well under 100 ms with 200 waiting requests on 16 cards, but they save to SQLite: call them in a worker thread, never on the
+event loop, and not in the server's shared pool either (`_off_loop` in `api/broker_routes.py`). `Hands` methods run **with the lock held**: `grant` must finish there, everything else must only *start* work (`loop.call_soon_threadsafe`). `service.changed` is a `threading.Condition`; for long polls and streams let
 `Hands.published` set an `asyncio.Event` instead of parking a thread per client.
 
 A reply with a `hold`: wait until `hold.done()` or `hold.seconds`, then send `hold.finish()`. Call both in the thread pool.
@@ -111,7 +111,7 @@ Two new things for the auth layer: `401 missing_api_key` when no key was sent (t
 1. `pytest tests/unit/broker` and all existing lease tests, unchanged.
 2. The conformance suite against `studioforge serve` with fake cards and the stub engine, both with `--url` and with the inference checks (`Target.model_id`).
 3. Record the answers of the build before this one for everything an old client calls (acquire, conflict, vacating, busy, `force`, renew, touch, release, `priority_hold`, status, health) and compare byte for byte, with `off` **and** `enforce`.
-4. An older build opens the database after migration 030 (it only adds tables).
+4. An older build starts on the same data directory (it ignores `broker.sqlite3` and the `broker` section).
 5. Days in `observe`: look at `usage_mismatch`, `unleased` and `occupied` before you trust `vt1_refuse_occupied`.
 
 ## Known limits

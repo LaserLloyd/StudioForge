@@ -16,6 +16,7 @@ from typing import Any
 from studioforge.broker.model import AuditNote
 
 AUDIT_KEEP_S = 180 * 86400.0
+AUDIT_KEEP_LINES = 50_000
 SCHEMA = Path(__file__).with_name("schema.sql")
 _LISTS = {"leases": "lease", "requests": "request", "overrides": "override"}
 
@@ -80,7 +81,7 @@ class BrokerStore:
     # -- the audit log ---------------------------------------------------------------------
 
     def add_audit(self, notes: Iterable[AuditNote], wall: float) -> None:
-        """Append lines, and drop those older than :data:`AUDIT_KEEP_S`."""
+        """Append lines; drop those older than ``AUDIT_KEEP_S`` or beyond ``AUDIT_KEEP_LINES``."""
         rows = [
             (
                 wall,
@@ -103,6 +104,10 @@ class BrokerStore:
                     "INSERT INTO broker_audit (at, tenant, line) VALUES (?, ?, ?)", rows
                 )
                 self._db.execute("DELETE FROM broker_audit WHERE at < ?", (wall - AUDIT_KEEP_S,))
+                self._db.execute(
+                    "DELETE FROM broker_audit WHERE id <= (SELECT MAX(id) FROM broker_audit) - ?",
+                    (AUDIT_KEEP_LINES,),
+                )
         except sqlite3.Error as exc:
             raise StoreError(type(exc).__name__) from exc
 

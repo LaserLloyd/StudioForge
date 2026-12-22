@@ -8804,10 +8804,12 @@ in one evening, with RAM free.
    the contract (`vt.2`), `studioforge/broker/` the core. The core is pure; it knows no model, no HTTP and does no I/O.
 2. **It is switched on in steps.** `broker.mode` is `off` (default: no object, no route, no feature flag) or `observe`: it runs beside today's lease
    logic, decides nothing, shows what it sees under `/api/broker/v1` and logs what it would have done. `enforce` is not in this build.
-3. Nothing of it can cost the server anything: rounds run in the thread pool, a failing round is counted and after five the broker stops itself, a broken
-   policy or database means "no broker", and the acquire route tells it about an answer after the fact.
+3. Nothing of it can cost the server anything. It measures on a thread, a GPU probe and counters of its own, so a driver call that hangs holds no lock and no
+   worker of a request; its API has four worker threads of its own; the acquire route leaves a note in a bounded list and goes on; a failing round is
+   counted and after five the broker stops itself; a broken policy or database means "no broker". Only the process that owns the data directory has one.
 4. Old clients see no difference in either mode. Only a request that asks to be queued is told `409 broker_disabled`.
-5. The broker has tables of its own (migration 030, additive). The lease book stays the only record of who has a card.
+5. The broker keeps its state in a file of its own, `broker.sqlite3` next to the registry: no migration, no write lock that the server could wait for, and
+   deleting it is a complete reset. Its size is bounded (200 overrides, 50 000 audit lines or 180 days). The lease book stays the only record of who has a card.
 
 **Files.** `broker/`, `core/broker_reading.py`, `core/broker_runtime.py`, `api/broker_routes.py`, `api/mgmt_routes.py` (`_broker_beside`), `config.py` (`BrokerConfig`),
-migration 030, `packages/studioforge-tenant`, `scripts/broker_sim.py`, `docs/BROKER.md`, `docs/BROKER-INTEGRATION.md`, `tests/unit/broker/`, `tests/unit/test_broker_observe.py`.
+`packages/studioforge-tenant`, `scripts/broker_sim.py`, `docs/BROKER.md`, `docs/BROKER-INTEGRATION.md`, `tests/unit/broker/`, `tests/unit/test_broker_observe.py`.

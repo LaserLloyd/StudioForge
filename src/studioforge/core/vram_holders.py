@@ -877,6 +877,39 @@ def pdh_process_gpu_bytes(*, ttl_s: float = PDH_CACHE_TTL_S) -> dict[int, dict[i
     return out
 
 
+class SeparateCounters:
+    """:func:`pdh_process_gpu_bytes` without the shared caches and their locks (D110).
+
+    For one background thread: a counter or driver call that hangs there holds up
+    nobody else. Raises what the counters raise.
+    """
+
+    def __init__(self) -> None:
+        self._map: dict[LuidKey, int] = {}
+        self._tried: set[LuidKey] = set()
+        self._mapped_at = 0.0
+
+    def __call__(self) -> dict[int, dict[int, int]]:
+        if os.name != "nt":
+            return {}
+        sample = _pdh_sample()
+        luids = {key for buckets in sample.values() for key in buckets} - {UNKNOWN_LUID}
+        now = time.monotonic()
+        if now - self._mapped_at >= LUID_MAP_TTL_S or luids - self._tried:
+            self._tried |= luids
+            self._mapped_at = now
+            buses = _luid_pci_buses(self._tried)
+            by_bus = _nvml_bus_to_index() if buses else {}
+            self._map = {luid: by_bus[bus] for luid, bus in buses.items() if bus in by_bus}
+        out: dict[int, dict[int, int]] = {}
+        for pid, buckets in sample.items():
+            merged = out[pid] = {}
+            for luid, used in buckets.items():
+                index = self._map.get(luid, OTHER_ADAPTER)
+                merged[index] = merged.get(index, 0) + used
+        return out
+
+
 def process_gpu_bytes(pid: int, *, ttl_s: float = PDH_CACHE_TTL_S) -> dict[int, int]:
     """Per-device bytes held by one pid, ``{}`` when unknown.
 

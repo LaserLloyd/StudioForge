@@ -69,7 +69,7 @@ class BrokerReader:
 
     def read(self, clock: Clock, wall: float) -> Reading:
         cards, probe_ok = self._cards()
-        instances = [i for i in self._instances() if i.plan is not None]
+        instances = [i for i in _calmly(self._instances) if i.plan is not None]
         limit_gib, free_gib = commit_charge()
         disk_total, disk_free = disk(self._data_dir)
         model_total, model_free = disk(self._models_dir())
@@ -166,7 +166,7 @@ class BrokerReader:
             return clock.now() - max(0.0, wall - (stamp if stamp is not None else wall))
 
         held: dict[str, Any] = {}
-        for lease in self._leases():
+        for lease in _calmly(self._leases):
             held.update(dict.fromkeys(lease.model_ids, lease))
         rows = []
         for instance in instances:
@@ -205,6 +205,16 @@ class BrokerReader:
             # Windows calls it private bytes; elsewhere the resident size is the nearest thing.
             out[int(pid)] = round(getattr(info, "private", info.rss) / GIB, 3)
         return out
+
+
+def _calmly(rows: Callable[[], Iterable[Any]]) -> list[Any]:
+    """The server's own list, read from another thread: again if it changed meanwhile."""
+    for _ in range(3):
+        try:
+            return list(rows())
+        except RuntimeError:  # "dictionary changed size during iteration"
+            continue
+    return list(rows())
 
 
 def disk(path: Path | None) -> tuple[float | None, float | None]:

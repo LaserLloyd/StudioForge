@@ -9,6 +9,8 @@ No GPU, no engine, no port.
 from __future__ import annotations
 
 import json
+import sqlite3
+import threading
 import time
 from collections.abc import Iterator
 from pathlib import Path
@@ -18,12 +20,12 @@ import pytest
 from fastapi.testclient import TestClient
 
 from studioforge.api.app import build_state, create_app
-from studioforge.broker.model import Clock, Reading
+from studioforge.broker.model import AuditNote, Clock, Reading
+from studioforge.broker.store import BrokerStore
 from studioforge.config import Config
 from studioforge.core import broker_reading, broker_runtime
 from studioforge.core.broker_reading import BrokerReader, commit_charge
-from studioforge.core.broker_runtime import MAX_FAILURES, BrokerRuntime
-from studioforge.db import Database
+from studioforge.core.broker_runtime import DB_FILE, MAX_FAILURES, BrokerRuntime, build_broker
 from studioforge.types import GpuInfo
 from tests.unit.test_catalog_routes import FakeRegistry, make_record
 
@@ -83,14 +85,17 @@ def make_app(tmp_path: Path, mode: str = "observe", policy: Any = None) -> Any:
         logging={"level": "ERROR"},
         broker={"mode": mode, "policy_file": file},
     )
-    built = create_app(config, state=build_state(config), start_background=False)
+    state = build_state(config)
+    assert state.broker is None, "only the process that owns the data directory has one"
+    state.broker = build_broker(state)  # as create_app does there
+    built = create_app(config, state=state, start_background=False)
     cards = Cards()
     built.state.registry = FakeRegistry([make_record()])
     built.state.manager.registry = built.state.registry
     built.state.probe = built.state.planner.probe = cards
     runtime = built.state.broker
     if runtime is not None:
-        runtime._reader._probe = cards
+        runtime._probe = runtime._reader._probe = cards
         runtime._reader._gpu_processes = lambda: {4: {0: 1}}  # counters work, nobody is there
         runtime.round()
     return built
@@ -299,9 +304,8 @@ def test_it_writes_down_what_it_would_have_answered(
     def compared() -> list[dict[str, Any]]:
         return [fields for text, fields in said if text == "broker observe: acquire"]
 
-    end = time.monotonic() + 5
-    while len(compared()) < 2 and time.monotonic() < end:
-        http.get("/health")  # lets the loop run
+    assert compared() == [], "nothing is compared while the caller waits"
+    runtime.compare_noted()
     found = {(f["today"], f["broker"], tuple(f["cases"])) for f in compared()}
     assert found == {
         ("granted", "would_refuse", ("reserved",)),
@@ -374,17 +378,20 @@ def test_a_failing_comparison_never_reaches_the_caller(
     assert lease(http, [1]).status_code == 200
 
 
-def test_without_its_tables_there_is_no_broker_and_a_server(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    real = Database.migrate_with_recovery
-
-    def without(self: Database) -> bool:
-        out = real(self)
-        self.execute_write("DROP TABLE broker_policy")
-        return out
-
-    monkeypatch.setattr(Database, "migrate_with_recovery", without)
+@pytest.mark.parametrize("damage", ["no database", "a folder", "state from the future"])
+def test_without_its_database_there_is_no_broker_and_a_server(tmp_path: Path, damage: str) -> None:
+    file = tmp_path / "data" / DB_FILE
+    file.parent.mkdir(parents=True)
+    if damage == "a folder":
+        file.mkdir()
+    elif damage == "no database":
+        file.write_bytes(b"this is no database, but it is long enough to be looked at" * 20)
+    else:
+        db = sqlite3.connect(file)
+        BrokerStore(db).create()
+        db.execute("INSERT INTO broker_items VALUES ('meta', 'version', '\"x\"')")
+        db.commit()
+        db.close()
     app = make_app(tmp_path)
     assert app.state.broker is None
     with TestClient(app, client=LOOPBACK) as http:
@@ -467,12 +474,71 @@ def test_the_commit_charge_is_plausible_or_unknown() -> None:
         assert limit is not None, "Windows always has one"
 
 
-def test_the_migration_is_the_brokers_own_schema() -> None:
-    def statements(path: Path) -> list[str]:
-        text = "\n".join(line.split("--")[0] for line in path.read_text("utf-8").splitlines())
-        return [" ".join(s.split()) for s in text.split(";") if s.strip()]
+# -- what it may never cost the server ------------------------------------------------------------
 
-    package = ROOT / "src" / "studioforge"
-    assert statements(package / "migrations" / "030_broker.sql") == statements(
-        package / "broker" / "schema.sql"
-    )
+
+def test_a_driver_call_that_never_returns_stalls_nobody(app: Any) -> None:
+    runtime: BrokerRuntime = app.state.broker
+    entered, release = threading.Event(), threading.Event()
+
+    def hangs(*_: Any) -> Reading:
+        entered.set()
+        release.wait(60)
+        raise RuntimeError("at last")
+
+    runtime._reader.read = hangs  # type: ignore[method-assign]
+    try:
+        with TestClient(app, client=LOOPBACK) as http:
+            runtime.start()
+            assert entered.wait(5)
+            began = time.monotonic()
+            assert lease(http, [0]).status_code == 200
+            assert lease(http, [0], "other").status_code == 409
+            assert http.get(f"{BASE}/state").status_code == 200, "what it knew before"
+            assert time.monotonic() - began < 5
+            began = time.monotonic()
+        assert time.monotonic() - began < broker_runtime.STOP_WAIT_S + 5, "the server can end"
+        assert runtime._thread is not None and runtime._thread.daemon
+    finally:
+        release.set()
+
+
+def test_an_acquire_does_not_wait_for_the_brokers_lock(http: TestClient, app: Any) -> None:
+    held, release = threading.Event(), threading.Event()
+
+    def hold() -> None:
+        with app.state.broker.service.changed:
+            held.set()
+            release.wait(60)
+
+    thread = threading.Thread(target=hold, daemon=True)
+    thread.start()
+    try:
+        assert held.wait(5)
+        assert lease(http, [0]).status_code == 200
+    finally:
+        release.set()
+        thread.join(5)
+
+
+def test_the_registry_is_never_touched(http: TestClient, app: Any) -> None:
+    lease(http, [0])
+    app.state.broker.round()
+    rows = app.state.db.query("SELECT name FROM sqlite_master WHERE name LIKE 'broker%'")
+    assert list(rows) == []
+    assert (Path(app.state.config.data_dir) / DB_FILE).is_file()
+
+
+def test_notes_and_disk_use_stay_small(app: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    runtime: BrokerRuntime = app.state.broker
+    for _ in range(1000):
+        runtime.note_acquire({"devices": [0]}, runtime_admin(), "granted")
+    assert len(runtime._notes) == broker_runtime.MAX_NOTES
+    for _ in range(300):
+        runtime.round()
+    rows = runtime._db.execute("SELECT COUNT(*), SUM(LENGTH(body)) FROM broker_items").fetchone()
+    assert rows[0] < 40 and rows[1] < 20_000
+    monkeypatch.setattr("studioforge.broker.store.AUDIT_KEEP_LINES", 5)
+    for n in range(12):
+        BrokerStore(runtime._db).add_audit([AuditNote("local", "test", str(n))], time.time())
+    assert runtime._db.execute("SELECT COUNT(*) FROM broker_audit").fetchone()[0] <= 5

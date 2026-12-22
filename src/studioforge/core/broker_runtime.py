@@ -2,19 +2,23 @@
 """The broker beside the live server, in ``observe`` mode (docs/BROKER-INTEGRATION.md).
 
 It measures, shows (``/api/broker/v1``) and writes down **what it would do**. It decides nothing: no
-lease, load or unload goes through it, and whatever goes wrong in here stays in here. Every
-entrance from the live server (:meth:`BrokerRuntime.note_acquire`) returns at once and never raises.
+lease, load or unload goes through it, and whatever goes wrong in here stays in here:
+
+* It measures on a thread of its own, with a probe and counters of its own, so a driver call that
+  hangs takes no lock and no worker thread from a request.
+* It keeps its state in a file of its own, ``broker.sqlite3``; it never opens the registry.
+* The one entrance from the live server (:meth:`BrokerRuntime.note_acquire`) puts a note in a short
+  list and returns. It waits for nothing and never raises.
 """
 
 from __future__ import annotations
 
-import asyncio
 import contextlib
 import json
 import sqlite3
 import threading
 import time
-from collections import Counter
+from collections import Counter, deque
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
@@ -38,12 +42,13 @@ from studioforge.broker.model import (
 )
 from studioforge.broker.policy import PolicyBook, PolicyError
 from studioforge.broker.service import BrokerService
-from studioforge.broker.store import BrokerStore, StoreError
+from studioforge.broker.store import BrokerStore
 from studioforge.broker.wire import read_acquire
 from studioforge.core.attribution import client_label
 from studioforge.core.broker_reading import BrokerReader
+from studioforge.core.gpu import separate_probe
 from studioforge.core.leases import gpu_uuid_map, lease_view
-from studioforge.core.vram_holders import pdh_process_gpu_bytes
+from studioforge.core.vram_holders import SeparateCounters
 from studioforge.logging import get_logger
 
 log = get_logger(__name__)
@@ -51,6 +56,12 @@ log = get_logger(__name__)
 #: Rounds that may fail one after the other before the broker stops looking.
 MAX_FAILURES = 5
 SUMMARY_EVERY_S = 3600.0
+#: The broker's own database, next to the registry. Delete it and it starts afresh.
+DB_FILE = "broker.sqlite3"
+#: Answered acquires waiting to be compared; the oldest are dropped.
+MAX_NOTES = 200
+#: How long the end of the server waits for a round to finish.
+STOP_WAIT_S = 3.0
 
 
 class _Watcher:
@@ -110,7 +121,7 @@ class _Keys:
 
 
 class BrokerRuntime:
-    """Built by ``build_state`` when ``broker.mode`` is ``observe``."""
+    """Built by ``create_app`` when ``broker.mode`` is ``observe``."""
 
     def __init__(self, state: Any, *, reader: BrokerReader | None = None) -> None:
         config = state.config
@@ -120,9 +131,13 @@ class BrokerRuntime:
         self._watcher = _Watcher(self._seen)
         self._book = state.leases
         self._db = sqlite3.connect(
-            str(config.db_path), check_same_thread=False, timeout=5.0
-        )  # one of our own: the broker's transactions are its own business
+            str(Path(config.data_dir) / DB_FILE), check_same_thread=False, timeout=1.0
+        )
+        self._db.execute("PRAGMA journal_mode=WAL")
+        self._db.execute("PRAGMA synchronous=NORMAL")
+        self._db.execute("PRAGMA journal_size_limit=4194304")
         store = BrokerStore(self._db)
+        store.create()
         self.policy = _load_policy(store, config.broker.policy_file)
         self.service = BrokerService(self.policy, lambda at: Clock(start=at), self._watcher, store)
         self.api = BrokerApi(
@@ -132,62 +147,65 @@ class BrokerRuntime:
             lease_base=self._lease_base,
             version=state.version,
         )
+        self._probe = separate_probe(config, state.probe)
+        self._uuids: dict[int, str | None] = {}
         self._reader = reader or BrokerReader(
-            state.probe,
+            self._probe,
             state.supervisor.list,
             self._book.all,
             whose=self._whose,
             data_dir=config.data_dir,
             models_dir=lambda: config.models.dir,
-            gpu_processes=pdh_process_gpu_bytes,
+            gpu_processes=SeparateCounters(),
         )
         self._failures = 0
         self.stopped_because: str | None = None
-        self._task: asyncio.Task[None] | None = None
+        self._thread: threading.Thread | None = None
+        self._wake = threading.Event()
+        self._ending = False
         self._summary_at = time.monotonic() + SUMMARY_EVERY_S
         self._last_used: dict[str, float] = {}
-        self._pending: set[asyncio.Task[Any]] = set()
-        #: Held during a round; closing waits for it. A cancelled task leaves its thread running.
-        self._looking = threading.Lock()
-        self._closed = False
+        self._notes: deque[tuple[dict[str, Any], Caller, str]] = deque(maxlen=MAX_NOTES)
 
     # -- life --------------------------------------------------------------------------------
 
     def start(self) -> None:
-        """From the running event loop, once the server is up."""
-        if self._task is None:
+        """Once the server is up."""
+        if self._thread is None:
             log.info("broker observes; it decides nothing", mode=self.mode)
-            self._task = asyncio.get_running_loop().create_task(self._loop(), name="broker-observe")
+            # A daemon: should a driver call never return, the process can still end.
+            self._thread = threading.Thread(target=self._run, name="broker-observe", daemon=True)
+            self._thread.start()
 
     async def stop(self) -> None:
-        tasks = [t for t in (self._task, *self._pending) if t is not None]
-        for task in tasks:
-            task.cancel()
-        for task in tasks:
-            with contextlib.suppress(asyncio.CancelledError, Exception):
-                await task
-        self._task = None
-        await run_in_threadpool(self._close)
+        """Waits at most ``STOP_WAIT_S``, whatever the thread is stuck in."""
+        await run_in_threadpool(self._stop)
 
-    def _close(self) -> None:
-        with self._looking, contextlib.suppress(sqlite3.Error):
-            self._closed = True
+    def _stop(self) -> None:
+        self._ending = True
+        self._wake.set()
+        if self._thread is not None:
+            self._thread.join(STOP_WAIT_S)
+            if self._thread.is_alive():
+                log.warning("broker observe: a measurement hangs; left behind")
+                return  # it may still use the database, which ends with the process
+        with contextlib.suppress(sqlite3.Error):
             self._db.close()
 
-    async def _loop(self) -> None:
-        while self.stopped_because is None:
-            await run_in_threadpool(self.round)
-            await asyncio.sleep(self.policy.limits.tick_s)
+    def _run(self) -> None:
+        while not self._ending and self.stopped_because is None:
+            self.round()
+            next_at = time.monotonic() + self.policy.limits.tick_s
+            while not self._ending and (left := next_at - time.monotonic()) > 0:
+                self._wake.wait(left)
+                self._wake.clear()
+                self.compare_noted()
 
     def round(self) -> None:
         """Look once. A failure is logged and counted; it never leaves this method."""
-        with self._looking:
-            if not self._closed:
-                self._round()
-
-    def _round(self) -> None:
         try:
             wall = time.time()
+            self._uuids = gpu_uuid_map(self._probe)
             reading = self._reader.read(self.service.clock, wall)
             used = {r.id: r.last_used_at for r in reading.residents}
             changed = {i for i, at in self._last_used.items() if abs(used.get(i, -1.0) - at) > 1.0}
@@ -272,7 +290,7 @@ class BrokerRuntime:
         found = self._book.get(lease.id)
         if found is None:
             return {}
-        return lease_view(found, gpu_uuids=gpu_uuid_map(self._state.probe))
+        return lease_view(found, gpu_uuids=self._uuids)
 
     def _whose(self, instance: Any) -> tuple[str | None, int]:
         """The tenant a loaded model counts as, by the label of whoever loaded or uses it."""
@@ -285,14 +303,15 @@ class BrokerRuntime:
     # -- beside the live acquire ---------------------------------------------------------------
 
     def note_acquire(self, body: Mapping[str, Any], caller: Caller, today: str) -> None:
-        """An acquire was answered: ``granted``, or the refusal's code. Compare, off the request."""
-        if self.stopped_because is not None:
-            return
-        with contextlib.suppress(Exception):
-            work = run_in_threadpool(self.compare, dict(body), caller, today)
-            task = asyncio.get_running_loop().create_task(work)
-            self._pending.add(task)
-            task.add_done_callback(self._pending.discard)
+        """An acquire was answered: ``granted``, or the refusal's code. Compared later."""
+        if self.stopped_because is None:
+            self._notes.append((dict(body), caller, today))
+            self._wake.set()
+
+    def compare_noted(self) -> None:
+        with contextlib.suppress(IndexError):
+            while not self._ending:
+                self.compare(*self._notes.popleft())
 
     def compare(self, body: Mapping[str, Any], caller: Caller, today: str) -> str | None:
         """What the broker would have said to this acquire. ``None`` when it cannot tell."""
@@ -362,6 +381,9 @@ def build_broker(state: Any) -> BrokerRuntime | None:
         return None
     try:
         return BrokerRuntime(state)
-    except (StoreError, sqlite3.Error, ValueError, KeyError) as exc:
-        log.error("the broker is not available; the server goes on without it", error=str(exc))
+    except Exception as exc:  # noqa: BLE001 - whatever it is, the server must start
+        log.error(
+            "the broker is not available; the server goes on without it",
+            error=f"{type(exc).__name__}: {exc}",
+        )
         return None

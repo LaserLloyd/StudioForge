@@ -3,6 +3,9 @@
 
 A thin shell around :class:`~studioforge.broker.api.BrokerApi`, which knows every endpoint, checks
 scopes beyond ``read``/``inference`` and words every refusal.
+
+The broker's calls run in a small pool of their own (:func:`_off_loop`): however many there are and
+however long they wait, no other route of the server runs out of worker threads.
 """
 
 from __future__ import annotations
@@ -14,9 +17,9 @@ import time
 from collections.abc import AsyncIterator, Callable
 from typing import Any
 
+import anyio.to_thread
 from fastapi import APIRouter, Request, Response
 from fastapi.responses import StreamingResponse
-from starlette.concurrency import run_in_threadpool
 
 from studioforge.api.auth import principal_of
 from studioforge.broker.api import BASE, LEASES, PROBLEM, Call, Reply, as_json
@@ -28,6 +31,13 @@ router = APIRouter()
 _TAILNET = ipaddress.ip_network("100.64.0.0/10")
 _MAX_BODY = 256 * 1024
 _COMMENT_EVERY_S = 15.0
+_POLL_EVERY_S = 0.25
+_THREADS = 4
+_pool = anyio.CapacityLimiter(_THREADS)
+
+
+async def _off_loop[T](work: Callable[..., T], *args: Any) -> T:
+    return await anyio.to_thread.run_sync(work, *args, limiter=_pool)
 
 
 def network_of(request: Request) -> str:
@@ -85,7 +95,7 @@ async def acquire_beside(request: Request, runtime: Any) -> Response | Callable[
         if read_prefer(prefer)[0] or body.get("queue") is True:
             headers = {name.lower(): value for name, value in request.headers.items()}
             call = Call("POST", LEASES, caller, {}, headers, body, network_of(request))
-            return _send(await run_in_threadpool(runtime.api.handle, call))
+            return _send(await _off_loop(runtime.api.handle, call))
     except Exception:  # noqa: BLE001 - today's code answers, whatever is wrong beside it
         return lambda _outcome: None
     return lambda outcome: runtime.note_acquire(body, caller, outcome)
@@ -96,12 +106,12 @@ async def events(request: Request) -> Response:
     """Server-sent events. The stream is polled once a second and never blocks a thread."""
     runtime = request.app.state.broker
     call = Call("GET", f"{BASE}/state", broker_caller(request), network=network_of(request))
-    allowed = await run_in_threadpool(runtime.api.handle, call)
+    allowed = await _off_loop(runtime.api.handle, call)
     if allowed.status != 200:  # the same rules on where from and what in the URL
         return _send(allowed)
     try:
         last = request.headers.get("last-event-id")
-        stream = await run_in_threadpool(runtime.api.open_stream, call.caller, last)
+        stream = await _off_loop(runtime.api.open_stream, call.caller, last)
     except BrokerRefusal as refusal:
         return _send(Reply(429, problem(refusal), {"Retry-After": "30"}, PROBLEM))
 
@@ -109,7 +119,7 @@ async def events(request: Request) -> Response:
         try:
             quiet_since = time.monotonic()
             while not await request.is_disconnected():
-                found = await run_in_threadpool(stream.take)
+                found = await _off_loop(stream.take)
                 for frame in found:
                     yield frame
                 if found:
@@ -147,14 +157,16 @@ async def broker_route(rest: str, request: Request) -> Response:
         body,
         network_of(request),
     )
-    reply: Reply = await run_in_threadpool(runtime.api.handle, call)
+    reply: Reply = await _off_loop(runtime.api.handle, call)
     if reply.hold is not None:
         hold, changed = reply.hold, runtime.service.changed
+        end = time.monotonic() + hold.seconds
 
-        def wait() -> None:
+        def done() -> bool:
             with changed:
-                changed.wait_for(hold.done, hold.seconds)
+                return bool(hold.done())
 
-        await run_in_threadpool(wait)
-        reply = await run_in_threadpool(reply.hold.finish)
+        while time.monotonic() < end and not await _off_loop(done):  # noqa: ASYNC110 - a poll
+            await asyncio.sleep(_POLL_EVERY_S)
+        reply = await _off_loop(hold.finish)
     return _send(reply)

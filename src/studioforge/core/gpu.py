@@ -1459,24 +1459,45 @@ def get_probe(
     with _probe_lock:
         if _probe is not None and (choice is None or _probe_family == family):
             return _probe
-        cli: dict[str, Any] = {"ttl_s": cache_s, "timeout_s": timeout_s}
-        if family == "auto":
-            _probe = AutoGpuProbe(cache_s=cache_s, timeout_s=timeout_s)
-        elif family == "cuda":
-            _probe = NvmlGpuProbe()
-        elif family == "rocm":
-            _probe = RocmGpuProbe(**cli)
-        elif family == "vulkan":
-            _probe = VulkanGpuProbe(**cli)
-        elif family == "metal":
-            _probe = MetalGpuProbe(**cli)
-        elif family == "null":
-            _probe = NullGpuProbe()
-        else:  # "fake"
-            _probe = _fake_probe_from_env()
+        _probe = _new_probe(family, cache_s=cache_s, timeout_s=timeout_s)
         _probe_family = family
         log.debug("gpu_probe_created", family=family)
         return _probe
+
+
+def _new_probe(family: str, *, cache_s: float, timeout_s: float) -> GpuProbe:
+    cli: dict[str, Any] = {"ttl_s": cache_s, "timeout_s": timeout_s}
+    if family == "auto":
+        return AutoGpuProbe(cache_s=cache_s, timeout_s=timeout_s)
+    if family == "cuda":
+        return NvmlGpuProbe()
+    if family == "rocm":
+        return RocmGpuProbe(**cli)
+    if family == "vulkan":
+        return VulkanGpuProbe(**cli)
+    if family == "metal":
+        return MetalGpuProbe(**cli)
+    if family == "null":
+        return NullGpuProbe()
+    return _fake_probe_from_env()  # "fake"
+
+
+def separate_probe(config: Any, shared: GpuProbe) -> GpuProbe:
+    """A probe like the process-wide one, with locks and caches of its own (D110).
+
+    For a background reader: a driver call that hangs there holds nothing that a
+    request waits for. Synthetic cards have one truth, so those stay ``shared``.
+    """
+    with _probe_lock:
+        family = _probe_family if shared is _probe else None
+    if family is None or family in ("fake", "null"):
+        return shared
+    gpu_cfg = getattr(config, "gpu", None)
+    return _new_probe(
+        family,
+        cache_s=float(getattr(gpu_cfg, "probe_cache_s", DEFAULT_PROBE_CACHE_S)),
+        timeout_s=float(getattr(gpu_cfg, "probe_timeout_s", DEFAULT_PROBE_TIMEOUT_S)),
+    )
 
 
 def reset_probe() -> None:

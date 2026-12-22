@@ -82,6 +82,8 @@ GRANT_RETRY_S = (5.0, 60.0)
 HOUR_S = 3600.0
 RETRY_AFTER_S = 5.0
 QUEUE_RETRY_AFTER_S = 30.0
+#: Standing overrides of everybody together: far more than anyone needs, and a bound on the state.
+MAX_OVERRIDES = 200
 #: Reasons of the scheduler as the cases of ``lease_conflict`` (``errors.json``), first ones first.
 VT1_CASES = {
     "reserved": "reserved",
@@ -620,6 +622,12 @@ class Broker:
         )
         self._check_end(override)
         self._check_override(override)
+        if len(self.overrides) >= MAX_OVERRIDES:
+            raise BrokerRefusal(
+                "queue_limit",
+                f"{MAX_OVERRIDES} reservations and pauses stand already. End one first.",
+                retry_after_s=QUEUE_RETRY_AFTER_S,
+            )
         self.overrides[override.id] = override
         self._note_override(
             caller, "broker.override_set", override, None, _override_words(override)
