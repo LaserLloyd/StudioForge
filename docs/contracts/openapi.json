@@ -3145,7 +3145,7 @@
         ]
       },
       "post": {
-        "description": "Every matching model uses ``engine_tag`` from its next load, unless it is pinned.\n\n``affects`` lists the models that match now. Nothing is reloaded.",
+        "description": "Every matching model uses ``engine_tag`` from its next load, unless it is pinned.\n\n``affects`` lists the models that match now, ``cannot_load`` those among them\nwhose architecture that engine lacks. Nothing is reloaded.",
         "operationId": "add_rule_api_engines_rules_post",
         "requestBody": {
           "content": {

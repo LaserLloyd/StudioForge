@@ -36,6 +36,7 @@ import fnmatch
 import json
 import re
 import shutil
+import stat
 import threading
 import time
 import uuid
@@ -72,7 +73,9 @@ from studioforge.core.engine import (
     find_llama_library,
     find_server_binary,
     guess_variant,
+    same_tag,
     sha256_file,
+    tag_key,
     variant_backend,
 )
 from studioforge.errors import BadRequestError
@@ -303,15 +306,41 @@ class About:
 
 
 def _write_json(path: Path, payload: Any) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
+    """Write beside, then rename. The folder must exist: a record written for a build
+    that was removed meanwhile must not bring its folder back."""
     tmp = path.with_name(f"{path.name}.{uuid.uuid4().hex[:8]}.tmp")
     try:
         tmp.write_text(json.dumps(payload, indent=2), encoding="utf-8")
-        tmp.replace(path)
+        for attempt in range(5):
+            try:
+                tmp.replace(path)
+                return
+            except PermissionError:  # Windows: somebody is reading it this instant
+                if attempt == 4:
+                    raise
+                time.sleep(0.05 * (attempt + 1))
     except OSError:
         with contextlib.suppress(OSError):
             tmp.unlink(missing_ok=True)
         raise
+
+
+def _make_writable(directory: Path) -> None:
+    """Clear read-only flags, which Windows copies along and then will not delete past."""
+    for path in directory.rglob("*"):
+        with contextlib.suppress(OSError):
+            if not path.is_symlink():
+                path.chmod(path.stat().st_mode | stat.S_IWRITE)
+
+
+def _delete_tree(directory: Path) -> bool:
+    """Delete a folder, read-only files included; whether it is really gone."""
+    if directory.exists():
+        shutil.rmtree(directory, ignore_errors=True)
+    if directory.exists():
+        _make_writable(directory)
+        shutil.rmtree(directory, ignore_errors=True)
+    return not directory.exists()
 
 
 def _slug(text: str) -> str:
@@ -324,7 +353,11 @@ def engine_id(name: str, version: str) -> str:
     Never shaped like an official ``bNNNN`` tag: that name promises a build from
     the official repository, and update checks compare those numbers.
     """
-    tag = "-".join(part for part in (_slug(name), _slug(version)) if part)[:64].rstrip("-._")
+    tag = "-".join(part for part in (_slug(name), _slug(version)) if part)
+    if len(tag) > 64:
+        raise BadRequestError(
+            f"the name and version together make an id of {len(tag)} characters; 64 is the most"
+        )
     if not tag:
         raise BadRequestError("a custom engine needs a name with at least one letter or digit")
     if ENGINE_TAG_RE.match(tag) or re.fullmatch(r"b\d+-local", tag):
@@ -332,7 +365,7 @@ def engine_id(name: str, version: str) -> str:
             f"'{tag}' is how official llama.cpp builds are named; give this one its own name "
             "(for example 'k2-fork')"
         )
-    if tag in _RESERVED_IDS or tag.startswith("src-"):
+    if tag in _RESERVED_IDS or tag.startswith("src-") or tag.endswith(".json"):
         raise BadRequestError(f"'{tag}' is reserved; choose another name")
     return tag
 
@@ -425,14 +458,25 @@ class EngineLibrary:
 
     def __init__(self, engines: EngineManager) -> None:
         self.engines = engines
-        #: "Which models pin this build?" -- wired to the registry by
-        #: ``api.app.build_state``; an unwired library (the CLI) cannot tell.
-        self.pinned_by: Callable[[str], list[str]] | None = None
+        #: Every known model, to tell which of them depend on a build -- wired to the
+        #: registry by ``api.app.build_state``; an unwired library (the CLI) cannot tell.
+        self.models: Callable[[], Iterable[ModelRecord]] | None = None
+        #: Ids of models being loaded right now. Between a crash and its one retry a
+        #: load has no process, so the list of running ones does not show it.
+        self.loading: Callable[[], Iterable[str]] | None = None
         self._rules: tuple[tuple[int, int] | None, list[EngineRule]] | None = None
+        self._rules_error: str | None = None
         self._requirements: list[dict[str, Any]] | None = None
+        #: For archives from a URL; tests put a fake here.
+        self.url_client: httpx.AsyncClient | None = None
         #: ``(default tag, architecture) -> build`` for the automatic choice, so a
         #: listing of a hundred models reads the libraries once.
         self._auto: dict[tuple[str | None, str], str | None] = {}
+        #: Counts :meth:`forget`: a scan that began before one must not be kept.
+        self._generation = 0
+        #: Read the builds' architecture tables in a thread at start-up and after a
+        #: change (several MB per build), so that no listing has to wait for them.
+        self.warm_in_background = False
         self._lock = threading.Lock()
         self._add_lock = asyncio.Lock()
 
@@ -468,9 +512,10 @@ class EngineLibrary:
         except (OSError, ValueError):
             return None
         tag = data.get("previous") if isinstance(data, dict) else None
-        if not isinstance(tag, str) or tag == self._default_tag():
+        if not isinstance(tag, str) or same_tag(tag, self._default_tag()):
             return None
-        return tag if self._get(tag) is not None else None
+        info = self._get(tag)
+        return info.tag if info is not None else None
 
     def _get(self, tag: str) -> EngineInfo | None:
         try:
@@ -485,22 +530,56 @@ class EngineLibrary:
             raise EngineNotFoundError(f"engine '{tag}' is not installed (installed: {known})")
         return info
 
-    def users(self, tag: str) -> dict[str, list[str]]:
-        """What depends on a build: running models, pinned models, rules."""
-        pinned: list[str] = []
-        if self.pinned_by is not None:
-            try:
-                pinned = sorted(self.pinned_by(tag))
-            except Exception as exc:  # noqa: BLE001 - never read "cannot tell" as "nobody"
-                log.warning("engine.pinned_by.failed", tag=tag, error=str(exc))
-                pinned = ["(could not check which models pin it)"]
+    def users(self, tag: str, *, memo: dict[Any, Any] | None = None) -> dict[str, list[str]]:
+        """What depends on a build: running models, pins, rules, automatic choices.
+
+        ``memo`` (fresh per listing) asks about the models once for all builds.
+        """
+        key = "engine-library:models"
+        found = memo.get(key) if memo is not None else None
+        if found is None:
+            found = self._model_choices()
+            if memo is not None:
+                memo[key] = found
+        mine = found.get(tag_key(tag), {})
+        unknown = found.get("?", {}).get("pin", [])
         return {
-            "running": sorted(self.engines._tag_holders(tag)),
-            "pinned": pinned,
-            "rules": [rule.id for rule in self.rules() if rule.engine_tag == tag],
+            "running": sorted({*self.engines._tag_holders(tag), *self._loading_on(tag)}),
+            "pinned": sorted([*mine.get("pin", []), *unknown]),
+            "rules": [rule.id for rule in self.rules() if same_tag(rule.engine_tag, tag)],
+            "automatic": sorted(mine.get("automatic", [])),
         }
 
-    def row(self, info: EngineInfo, *, detail: bool = False) -> dict[str, Any]:
+    def _loading_on(self, tag: str) -> list[str]:
+        if self.loading is None or self.models is None:
+            return []
+        busy = set(self.loading())
+        return [
+            record.id
+            for record in (self.models() if busy else ())
+            if record.id in busy and same_tag(self.choose(record).resolved, tag)
+        ]
+
+    def _model_choices(self) -> dict[str, dict[str, list[str]]]:
+        """``{tag key: {"pin": [model ids], "automatic": [model ids]}}``."""
+        out: dict[str, dict[str, list[str]]] = {}
+        if self.models is None:
+            return out
+        try:
+            memo: dict[Any, Any] = {}
+            for record in self.models():
+                choice = self.choose(record, memo=memo)
+                if choice.source in ("pin", "automatic"):
+                    row = out.setdefault(tag_key(choice.tag), {})
+                    row.setdefault(choice.source, []).append(record.id)
+        except Exception as exc:  # noqa: BLE001 - never read "cannot tell" as "nobody"
+            log.warning("engine.model_choices.failed", error=str(exc))
+            out["?"] = {"pin": ["(could not check which models use it)"]}
+        return out
+
+    def row(
+        self, info: EngineInfo, *, detail: bool = False, memo: dict[Any, Any] | None = None
+    ) -> dict[str, Any]:
         """One build as the API shows it."""
         about = self.about(info)
         features = (
@@ -532,7 +611,7 @@ class EngineLibrary:
             "warnings": list(info.warnings),
             "health": self.health(info, about),
             "capabilities": _capability_notes(features),
-            "used_by": self.users(info.tag),
+            "used_by": self.users(info.tag, memo=memo),
         }
         if detail:
             row["size_bytes"] = _tree_size(info.path)
@@ -542,8 +621,14 @@ class EngineLibrary:
 
     @staticmethod
     def health(info: EngineInfo, about: About) -> dict[str, Any]:
-        """The last check, or what the smoke test alone says when none has run."""
-        if about.health:
+        """The last check, or what the smoke test alone says when none has run.
+
+        A failed load test outlives a later check that did not load anything: only a
+        load that works clears it.
+        """
+        if about.health and (
+            info.smoke_result != "failed" or about.health.get("state") == "failed"
+        ):
             return dict(about.health)
         state: HealthState = "unknown"
         summary = "not checked yet"
@@ -562,12 +647,13 @@ class EngineLibrary:
 
     def overview(self) -> dict[str, Any]:
         installed = sorted(self.engines.installed(), key=lambda i: i.installed_at, reverse=True)
+        memo: dict[Any, Any] = {}
         return {
             "default": self._default_tag(),
             "previous_default": self.previous_default(),
             "auto_select": bool(self.config.engine.auto_select),
             "custom_engines": self.config.engine.custom_engines,
-            "engines": [self.row(info) for info in installed],
+            "engines": [self.row(info, memo=memo) for info in installed],
             "rules": [self.rule_row(rule) for rule in self.rules()],
         }
 
@@ -578,7 +664,12 @@ class EngineLibrary:
         return self.engines.engines_dir / RULES_FILE
 
     def rules(self) -> list[EngineRule]:
-        """The owner's rules, first match wins. Re-read when the file changes."""
+        """The owner's rules, first match wins. Re-read when the file changes.
+
+        A file that cannot be read for a moment (a backup or a virus scanner holds
+        it) leaves the last good rules in force and is tried again next time: losing
+        them would move every model that has one. A bad row costs that row.
+        """
         path = self._rules_path
         signature: tuple[int, int] | None = None
         with contextlib.suppress(OSError):
@@ -588,28 +679,47 @@ class EngineLibrary:
         if cached is not None and cached[0] == signature:
             return list(cached[1])
         rules: list[EngineRule] = []
+        self._rules_error = None
         if signature is not None:
             try:
-                data = json.loads(path.read_text(encoding="utf-8"))
-                rows = data.get("rules") if isinstance(data, dict) else None
-                for row in rows if isinstance(rows, list) else []:
-                    if isinstance(row, dict) and row.get("engine_tag") and row.get("id"):
-                        rules.append(
-                            EngineRule(
-                                id=str(row["id"]),
-                                engine_tag=str(row["engine_tag"]),
-                                architecture=str(row.get("architecture") or ""),
-                                model=str(row.get("model") or ""),
-                                note=str(row.get("note") or ""),
-                                created_at=float(row.get("created_at") or 0.0),
-                            )
+                # utf-8-sig: an editor on Windows may have put a byte-order mark there.
+                data = json.loads(path.read_text(encoding="utf-8-sig"))
+                rows = data["rules"]
+                if not isinstance(rows, list):
+                    raise TypeError("'rules' is not a list")
+            except (OSError, ValueError, KeyError, TypeError) as exc:
+                self._rules_error = f"{type(exc).__name__}: {exc}"
+                kept = list(cached[1]) if cached is not None else []
+                log.warning("engine.rules.unreadable", error=str(exc), rules_kept=len(kept))
+                return kept
+            for row in rows:
+                try:
+                    rules.append(
+                        EngineRule(
+                            id=str(row["id"]),
+                            engine_tag=str(row["engine_tag"]),
+                            architecture=str(row.get("architecture") or ""),
+                            model=str(row.get("model") or ""),
+                            note=str(row.get("note") or ""),
+                            created_at=float(row.get("created_at") or 0.0),
                         )
-            except (OSError, ValueError, TypeError) as exc:
-                # A damaged rules file means the default build, never a failed load.
-                log.warning("engine.rules.unreadable", error=str(exc))
-                rules = []
+                    )
+                except (KeyError, ValueError, TypeError, AttributeError) as exc:
+                    log.warning("engine.rules.bad_row", row=str(row)[:200], error=str(exc))
         self._rules = (signature, rules)
         return list(rules)
+
+    def _rules_to_change(self) -> list[EngineRule]:
+        """The rules, for an edit: refused while the file cannot be read, or the edit
+        would write back less than was there."""
+        rules = self.rules()
+        if self._rules_error is not None:
+            raise EngineError(
+                f"the engine rules could not be read just now ({self._rules_error}), so nothing "
+                f"was changed. Try again; if it stays, look at engines/{RULES_FILE}",
+                status_code=503,
+            )
+        return rules
 
     def rule_row(self, rule: EngineRule) -> dict[str, Any]:
         row = rule.to_dict()
@@ -617,6 +727,7 @@ class EngineLibrary:
         return row
 
     def _save_rules(self, rules: Sequence[EngineRule]) -> None:
+        self._rules_path.parent.mkdir(parents=True, exist_ok=True)
         _write_json(self._rules_path, {"schema": 1, "rules": [r.to_dict() for r in rules]})
         self._rules = None
 
@@ -624,7 +735,7 @@ class EngineLibrary:
         self, engine_tag: str, *, architecture: str = "", model: str = "", note: str = ""
     ) -> EngineRule:
         """Make every matching model use ``engine_tag`` from its next load."""
-        self._require(engine_tag)
+        engine_tag = self._require(engine_tag).tag
         architecture, model = architecture.strip().lower(), model.strip()
         if not architecture and not model:
             raise BadRequestError(
@@ -645,7 +756,7 @@ class EngineLibrary:
             created_at=time.time(),
         )
         with self._lock:
-            rules = self.rules()
+            rules = self._rules_to_change()
             for existing in rules:
                 if (existing.architecture, existing.model.lower()) == (architecture, model.lower()):
                     raise EngineExistsError(
@@ -656,9 +767,19 @@ class EngineLibrary:
         log.info("engine.rule.added", rule=rule.id, engine_tag=engine_tag, match=rule.describe())
         return rule
 
+    def rule_effect(
+        self, rule: EngineRule, records: Iterable[ModelRecord]
+    ) -> tuple[list[str], list[str]]:
+        """``(models that now follow the rule, those among them the engine cannot load)``."""
+        memo: dict[Any, Any] = {}
+        table = self.engines.architecture_table(rule.engine_tag)
+        affected = [r for r in records if self.choose(r, memo=memo).rule_id == rule.id]
+        bad = [r.id for r in affected if table is not None and table.knows(_arch_of(r)) is False]
+        return [r.id for r in affected], bad
+
     def remove_rule(self, rule_id: str) -> EngineRule:
         with self._lock:
-            rules = self.rules()
+            rules = self._rules_to_change()
             for rule in rules:
                 if rule.id == rule_id:
                     self._save_rules([r for r in rules if r.id != rule_id])
@@ -670,7 +791,20 @@ class EngineLibrary:
 
     def forget(self) -> None:
         """An engine was installed, removed or made the default: choose afresh."""
-        self._auto.clear()
+        self._generation += 1
+        self._auto = {}
+        if self.warm_in_background:
+            threading.Thread(target=self.warm, name="sf-engine-tables", daemon=True).start()
+
+    def warm(self) -> None:
+        """Read every build's architecture table into the process-wide cache."""
+        try:
+            for info in self.engines.installed():
+                architecture_table(info.server_binary)
+            if self.models is not None:
+                self._model_choices()
+        except Exception as exc:  # noqa: BLE001 - the listing then reads them itself
+            log.debug("engine tables were not read ahead", error=str(exc))
 
     def choose(self, record: ModelRecord, *, memo: dict[Any, Any] | None = None) -> EngineChoice:
         """Which build the next load of ``record`` uses.
@@ -679,28 +813,41 @@ class EngineLibrary:
         as itself, and the load says so. ``memo`` (any dict, fresh per listing)
         keeps a listing of many models from re-reading the default for each.
         """
-        key = "engine-library:default"
-        if memo is None or key not in memo:
-            default = self._default_tag()
-            if memo is not None:
-                memo[key] = default
-        else:
-            default = memo[key]
+        # Everything here that touches the disk is read once per listing: these run for
+        # every model of /v1/models, on the event loop.
+        if memo is None:
+            memo = {}
+        if "engine-library:default" not in memo:
+            memo["engine-library:default"] = self._default_tag()
+            memo["engine-library:table"] = self.engines.architecture_table(None)
+            memo["engine-library:rules"] = self.rules()
+        default: str | None = memo["engine-library:default"]
+
+        def installed(tag: str) -> str | None:
+            key = ("engine-library:installed", tag)
+            if key not in memo:
+                info = self._get(tag)
+                memo[key] = info.tag if info is not None else None
+            real: str | None = memo[key]
+            return real
+
         pin = record.settings.engine_tag
         if pin:
+            pin = installed(pin) or pin
             return EngineChoice(pin, pin, "pin", "this model is pinned to it")
         arch = _arch_of(record)
-        for rule in self.rules():
+        for rule in memo["engine-library:rules"]:
             # A copy (``X:2`` under a lease, ``X@tag``, a persona) follows its base's rule.
             names = [record.id, *([record.base_model_id] if record.base_model_id else [])]
             if not any(rule.matches(name, arch) for name in names):
                 continue
-            if self._get(rule.engine_tag) is None:
+            target = installed(rule.engine_tag)
+            if target is None:
                 log.warning("engine.rule.engine_missing", rule=rule.id, engine=rule.engine_tag)
                 continue
             return EngineChoice(
-                rule.engine_tag,
-                rule.engine_tag,
+                target,
+                target,
                 "rule",
                 f"your rule for {rule.describe()}",
                 rule_id=rule.id,
@@ -708,10 +855,11 @@ class EngineLibrary:
         plain = EngineChoice(None, default, "default", "it uses the default engine")
         if not arch or not self.config.engine.auto_select or default is None:
             return plain
-        if self.engines.knows_architecture(None, arch) is not False:
+        table = memo["engine-library:table"]
+        if table is None or table.knows(arch) is not False:
             return plain  # it loads there, or nobody can tell: leave it alone
         found = self._capable(default, arch)
-        if found is None:
+        if found is None or installed(found) is None:
             return plain
         return EngineChoice(
             found,
@@ -721,18 +869,31 @@ class EngineLibrary:
             f"and {found} does",
         )
 
-    def _capable(self, default: str | None, arch: str) -> str | None:
-        """The best installed, healthy build that includes ``arch``, or ``None``."""
+    def _capable(self, default: str | None, arch: str, *, without: str | None = None) -> str | None:
+        """The best installed, healthy build that includes ``arch``, or ``None``.
+
+        ``without`` answers "and if that build were gone?", for a removal.
+        """
         key = (default, arch)
-        if key in self._auto:
-            return self._auto[key]
+        generation = self._generation
+        if without is None and key in self._auto:
+            cached = self._auto[key]
+            # Somebody may have deleted the folder by hand.
+            if cached is None or self._get(cached) is not None:
+                return cached
         backend = self.engines.active_backend()
         ranked: list[tuple[int, int, float, str]] = []
         for info in self.engines.installed():
-            if info.tag == default or self.health(info, self.about(info))["state"] == "failed":
+            if info.tag == default or same_tag(info.tag, without):
                 continue
-            if backend and info.backend and info.backend != backend:
-                continue  # built for another GPU API than this machine is driven through
+            health = self.health(info, self.about(info))
+            if health["state"] == "failed" or any(
+                check.get("check") == "devices" and check.get("state") != "ok"
+                for check in health.get("checks", [])
+            ):
+                continue  # broken, or it sees no GPU
+            if backend and info.backend != backend:
+                continue  # built for another GPU API than this machine uses, or for none
             table = architecture_table(info.server_binary)
             if table is None or table.knows(arch) is not True:
                 continue
@@ -745,7 +906,8 @@ class EngineLibrary:
                 )
             )
         found = max(ranked)[-1] if ranked else None
-        self._auto[key] = found
+        if without is None and generation == self._generation:
+            self._auto[key] = found
         return found
 
     def suggestion(self, record: ModelRecord) -> dict[str, Any] | None:
@@ -760,11 +922,15 @@ class EngineLibrary:
             return None
         default = self._default_tag()
         if choice.tag is not None and self.engines.knows_architecture(None, arch) is True:
-            return {
-                "action": "unpin",
-                "engine_tag": default,
-                "text": f"The default engine {default} includes '{arch}': let this model use it.",
-            }
+            text = f"The default engine {default} includes '{arch}': "
+            if choice.source == "rule":
+                text += (
+                    f"rule {choice.rule_id} sends this model to {choice.tag}, which does not. "
+                    f"Remove the rule (`sfctl engine rules remove {choice.rule_id}`)."
+                )
+            else:
+                text += "let this model use it."
+            return {"action": "unpin", "engine_tag": default, "text": text}
         found = self._capable(default, arch)
         if found is not None:
             return {
@@ -843,10 +1009,11 @@ class EngineLibrary:
     def remove(self, tag: str) -> dict[str, Any]:
         """Delete a build nobody needs. There is no force: every blocker has its own fix."""
         info = self._require(tag)
+        tag = info.tag  # as the folder is spelled: every check below compares text
         blockers: list[str] = []
-        if tag == self._default_tag():
+        if same_tag(tag, self._default_tag()):
             blockers.append("it is the default engine (set another default first)")
-        elif tag == self.config.engine.pinned_tag:
+        elif same_tag(tag, self.config.engine.pinned_tag):
             blockers.append("engine.pinned_tag in the configuration names it")
         users = self.users(tag)
         if users["running"]:
@@ -855,6 +1022,12 @@ class EngineLibrary:
             blockers.append(f"pinned by {', '.join(users['pinned'])} (unpin first)")
         if users["rules"]:
             blockers.append(f"used by rule {', '.join(users['rules'])} (remove the rule first)")
+        stranded = self._stranded(tag, users["automatic"])
+        if stranded:
+            blockers.append(
+                f"the only engine here that can load {', '.join(stranded)} "
+                "(install another that can, or delete the model first)"
+            )
         if blockers:
             raise EngineInUseError(
                 f"engine '{tag}' was not removed: {'; '.join(blockers)}",
@@ -870,10 +1043,31 @@ class EngineLibrary:
             raise EngineInUseError(
                 f"engine '{tag}' was not removed: a program is holding a file of it open ({exc})"
             ) from exc
-        shutil.rmtree(doomed, ignore_errors=True)
+        gone = _delete_tree(doomed)
         self._changed(tag, "remove")
+        if not gone:
+            left = _tree_size(doomed)
+            log.warning("engine.remove.leftovers", tag=tag, folder=doomed.name, bytes=left)
+            return {
+                "tag": tag,
+                "removed": True,
+                "freed_bytes": max(0, freed - left),
+                "leftovers": doomed.name,
+            }
         log.info("engine.removed", tag=tag, freed_bytes=freed)
         return {"tag": tag, "removed": True, "freed_bytes": freed}
+
+    def _stranded(self, tag: str, automatic: Sequence[str]) -> list[str]:
+        """Which of the models that chose ``tag`` by themselves nothing else could load."""
+        if not automatic or self.models is None:
+            return []
+        default = self._default_tag()
+        return [
+            record.id
+            for record in self.models()
+            if record.id in automatic
+            and self._capable(default, _arch_of(record), without=tag) is None
+        ]
 
     def prune(self, keep: int | None = None, *, dry_run: bool = True) -> dict[str, Any]:
         """Remove old official builds, keeping the newest ``keep`` and all that is needed.
@@ -892,11 +1086,13 @@ class EngineLibrary:
         official.sort(key=lambda info: build_number(info.tag) or 0, reverse=True)
         remove: list[dict[str, Any]] = []
         kept: list[dict[str, str]] = []
+        memo: dict[Any, Any] = {}
+        default = self._default_tag()
         for index, info in enumerate(official):
-            users = self.users(info.tag)
-            if info.tag in (self._default_tag(), self.config.engine.pinned_tag):
+            users = self.users(info.tag, memo=memo)
+            if same_tag(info.tag, default) or same_tag(info.tag, self.config.engine.pinned_tag):
                 why = "the default"
-            elif info.tag == previous:
+            elif same_tag(info.tag, previous):
                 why = "the previous default"
             elif any(users.values()):
                 why = "in use"
@@ -964,7 +1160,12 @@ class EngineLibrary:
                     "one another version, then remove the old one"
                 )
             staging = dest.parent / f"_{tag}.new"
-            shutil.rmtree(staging, ignore_errors=True)
+            if not await asyncio.to_thread(_delete_tree, staging):
+                raise EngineError(
+                    f"the remains of an earlier attempt, engines/{staging.name}, could not be "
+                    "deleted. Close whatever has it open and try again",
+                    status_code=409,
+                )
             report = self.engines._progress_tracker(tag, None)
             try:
                 if source == "local":
@@ -977,37 +1178,40 @@ class EngineLibrary:
                     )
                 report("check", 0.0)
                 binary, version_line = await self._prove(staging)
+                await asyncio.to_thread(_make_writable, staging)
                 files = await asyncio.to_thread(_hash_tree, staging)
+                variant = guess_variant(staging)
+                info = EngineInfo(
+                    tag=tag,
+                    path=dest,
+                    server_binary=dest / binary,
+                    variant=variant,
+                    version_string=version_line,
+                    installed_at=time.time(),
+                    backend=variant_backend(variant),
+                    verified=verification.verified,
+                    verified_by=verification.by,
+                    archive_sha256=verification.sha256,
+                    warnings=list(verification.warnings),
+                    smoke_result=SMOKE_BINARY_ONLY,
+                )
+                # Both records go in before the folder gets its name: a build is either
+                # installed with them or not installed.
+                self.engines._write_meta(info.model_copy(update={"path": staging}))
+                About(
+                    name=name,
+                    version=version,
+                    notes=notes.strip()[:MAX_NOTES],
+                    source="fork" if source == "github" else source,
+                    origin=origin,
+                    files=files,
+                    added_at=time.time(),
+                ).write(staging)
                 await asyncio.to_thread(_swap_engine_dir, staging, dest)
             except BaseException as exc:
-                await asyncio.to_thread(shutil.rmtree, staging, True)
+                await asyncio.to_thread(_delete_tree, staging)
                 self.engines._note_progress(tag, "error", 1.0, error=str(exc) or type(exc).__name__)
                 raise
-            variant = guess_variant(dest)
-            info = EngineInfo(
-                tag=tag,
-                path=dest,
-                server_binary=dest / binary,
-                variant=variant,
-                version_string=version_line,
-                installed_at=time.time(),
-                backend=variant_backend(variant),
-                verified=verification.verified,
-                verified_by=verification.by,
-                archive_sha256=verification.sha256,
-                warnings=list(verification.warnings),
-                smoke_result=SMOKE_BINARY_ONLY,
-            )
-            self.engines._write_meta(info)
-            About(
-                name=name,
-                version=version,
-                notes=notes.strip()[:MAX_NOTES],
-                source="fork" if source == "github" else source,
-                origin=origin,
-                files=files,
-                added_at=time.time(),
-            ).write(dest)
             self._changed(tag, "install")
             await self.engines._warm_flag_cache(tag)
             await self.check(tag)
@@ -1054,8 +1258,9 @@ class EngineLibrary:
             self._expect(await asyncio.to_thread(sha256_file, binary), sha256, binary.name)
         report("copy", 0.0)
         await asyncio.to_thread(_copy_build, folder, staging)
-        by = "sha256 given by you" if sha256 else "none: added from this machine"
-        return Verification(bool(sha256), by, None), folder.name
+        # Never "verified": the checksum given is that of one file, not of the folder.
+        by = f"none: only {BIN_NAME} was compared" if sha256 else "none: added from this machine"
+        return Verification(False, by, None), folder.name
 
     async def _stage_url(
         self,
@@ -1080,8 +1285,12 @@ class EngineLibrary:
             raise BadRequestError("the address must end in .zip, .tar.gz or .tgz")
         archive = self.config.downloads_dir / f"{tag}--{filename}"
         assert url is not None
-        await self.engines._download(url.strip(), archive, 0, "download", report)
+        # A client of its own: the shared one carries the GitHub token, if there is one.
+        client = self.url_client or httpx.AsyncClient(
+            follow_redirects=True, timeout=httpx.Timeout(30.0, read=300.0)
+        )
         try:
+            await self.engines._download(url.strip(), archive, 0, "download", report, client=client)
             digest = await asyncio.to_thread(sha256_file, archive)
             self._expect(digest, sha256, filename)
             await asyncio.to_thread(_verify_archive, archive)
@@ -1089,6 +1298,8 @@ class EngineLibrary:
         finally:
             with contextlib.suppress(OSError):
                 archive.unlink(missing_ok=True)
+            if client is not self.url_client:
+                await client.aclose()
         origin = f"{parts.hostname}{parts.path}"
         return Verification(True, "sha256 given by you", digest), origin
 
@@ -1234,6 +1445,7 @@ class EngineLibrary:
         ``load_test`` also loads a small model on a GPU, like the smoke test.
         """
         info = self._require(tag)
+        tag = info.tag
         about = self.about(info)
         checks: list[dict[str, Any]] = []
 
@@ -1250,9 +1462,18 @@ class EngineLibrary:
         if about.files:
             now = await asyncio.to_thread(_hash_tree, info.path)
             changed = sorted(n for n, digest in about.files.items() if now.get(n) != digest)
+            # A library that was not there at install is as bad as a changed one:
+            # Windows loads what lies beside the program first.
+            changed += sorted(
+                n
+                for n in now.keys() - about.files.keys()
+                if n.lower().endswith((".dll", ".exe", ".so", ".dylib")) or ".so." in n
+            )
             if changed:
                 shown = ", ".join(changed[:5]) + ("..." if len(changed) > 5 else "")
-                note("files", "failed", f"{len(changed)} file(s) changed or missing: {shown}")
+                note(
+                    "files", "failed", f"{len(changed)} file(s) changed, missing or added: {shown}"
+                )
             else:
                 note("files", "ok", f"all {len(about.files)} files are as they were installed")
         else:
@@ -1272,7 +1493,12 @@ class EngineLibrary:
                     note("options", "failed", f"it lacks {', '.join(missing)}")
                 else:
                     note("options", "ok", "it has every option StudioForge uses")
-            devices = await self.engines.list_devices(tag)
+            try:
+                devices = await self.engines.list_devices(tag)
+            except EngineError as exc:
+                raise EngineNotFoundError(
+                    f"engine '{tag}' was removed while it was being checked"
+                ) from exc
             if devices:
                 note("devices", "ok", f"it sees {len(devices)} device(s)")
             else:
@@ -1308,7 +1534,8 @@ class EngineLibrary:
         with contextlib.suppress(OSError):
             latest.write(info.path)
         self.forget()
-        return health
+        fresh = self._get(tag)
+        return self.health(fresh, latest) if fresh is not None else health
 
 
 def _mentions(help_output: str, flag: str) -> bool:

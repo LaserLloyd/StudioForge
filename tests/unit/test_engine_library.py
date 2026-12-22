@@ -29,6 +29,7 @@ from studioforge.core import engine as engine_mod
 from studioforge.core.engine import (
     BIN_NAME,
     EngineChecksumError,
+    EngineError,
     EngineManager,
     child_environment,
     parse_engine_features,
@@ -211,9 +212,12 @@ def test_a_rule_that_would_catch_everything_or_nothing_is_refused(tmp_path: Path
 
 def test_a_damaged_rules_file_means_the_default(tmp_path: Path) -> None:
     lib = library(tmp_path)
+    install(lib, "b200", "qwen35")
     (lib.engines.engines_dir / "rules.json").write_text("{not json", encoding="utf-8")
     assert lib.rules() == []
     assert lib.choose(qwen()).source == "default"
+    with pytest.raises(EngineError, match="nothing was changed"):
+        lib.add_rule("b200", architecture="qwen35")
 
 
 def test_known_requirements_only_suggest(tmp_path: Path) -> None:
@@ -336,7 +340,16 @@ def test_ids_are_one_safe_folder_name(name: str, version: str, expected: str) ->
 
 
 @pytest.mark.parametrize(
-    ("name", "version"), [("b123", ""), ("B123", "local"), ("..", "/"), ("rules", ""), ("src", "x")]
+    ("name", "version"),
+    [
+        ("b123", ""),
+        ("B123", "local"),
+        ("..", "/"),
+        ("rules", ""),
+        ("src", "x"),
+        ("rules.json", "!"),
+        ("n" * 60, "1.2.3"),
+    ],
 )
 def test_ids_that_mean_something_else_are_refused(name: str, version: str) -> None:
     with pytest.raises(BadRequestError):
@@ -423,6 +436,7 @@ def serve(lib: EngineLibrary, answers: dict[str, httpx.Response]) -> None:
         return answers.get(str(request.url), httpx.Response(404))
 
     lib.engines._client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    lib.url_client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
 
 
 async def test_a_url_needs_https_and_the_right_checksum(
@@ -511,7 +525,9 @@ def test_a_build_in_use_is_not_removed_or_pruned(tmp_path: Path) -> None:
     lib = library(tmp_path)
     for tag in ("b200", "b300", "b400", "b500"):
         install(lib, tag, "qwen35")
-    lib.pinned_by = lambda tag: [OK] if tag == "b200" else []
+    pinned = qwen()
+    pinned.settings.engine_tag = "b200"
+    lib.models = lambda: [pinned]
     lib.engines.tag_in_use = lambda tag: ["x/y"] if tag == "b300" else []
     rule = lib.add_rule("b400", architecture="gemma4")
     for tag, words in (("b100", "default"), ("b200", OK), ("b300", "x/y"), ("b400", rule.id)):
@@ -533,7 +549,9 @@ def test_pruning_says_first_and_keeps_what_is_needed(tmp_path: Path) -> None:
     install(lib, "fork-1", "qwen35")
     About(source="fork", name="fork").write(lib.engines.engine_dir("fork-1"))
     lib.engines.set_active("b200")
-    lib.pinned_by = lambda tag: [OK] if tag == "b300" else []
+    pinned = qwen()
+    pinned.settings.engine_tag = "b300"
+    lib.models = lambda: [pinned]
     plan = lib.prune(1)
     assert [row["tag"] for row in plan["removed"]] == ["b500", "b400"]
     assert len(lib.engines.installed()) == 7, "a dry run removed something"
@@ -572,6 +590,252 @@ def test_a_custom_build_is_never_the_fallback_default(tmp_path: Path) -> None:
     (lib.engines.engines_dir / "active.json").unlink()
     lib.config.engine.pinned_tag = "b999"
     assert lib.engines.active().tag == "b100"  # type: ignore[union-attr]
+
+
+# ---------------------------------------------------------------------------
+# What the review of 2026-12-23 found, one test each
+# ---------------------------------------------------------------------------
+
+windows_only = pytest.mark.skipif(
+    engine_mod.os.name != "nt", reason="the file system tells B100 from b100"
+)
+
+
+@windows_only
+@pytest.mark.parametrize("spelling", ["B100", "b100.", "b100 "])
+def test_another_spelling_does_not_get_past_the_guards(tmp_path: Path, spelling: str) -> None:
+    """``DELETE /api/engines/B100`` deleted the default engine b100."""
+    lib = library(tmp_path)
+    install(lib, "b200", "qwen35")
+    with pytest.raises((EngineInUseError, EngineNotFoundError)):
+        lib.remove(spelling)
+    assert lib.engines.engine_dir("b100").is_dir()
+
+
+@windows_only
+def test_a_build_a_model_runs_on_or_pins_stays_whatever_the_spelling(tmp_path: Path) -> None:
+    lib = library(tmp_path)
+    for tag in ("b200", "b300", "b400", "b500"):
+        install(lib, tag, "qwen35")
+    judge = qwen()
+    judge.settings.engine_tag = "B200"  # saved with another spelling, long ago
+    busy = make_record("x/loading", "qwen35")
+    busy.settings.engine_tag = "b400"
+    lib.models = lambda: [judge, busy]
+    lib.loading = lambda: {"x/loading"}
+    lib.engines.tag_in_use = lambda tag: ["x/running"] if tag == "b300" else []
+    lib.add_rule("B500", architecture="gemma4")
+    assert lib.rules()[0].engine_tag == "b500", "the rule kept a spelling of its own"
+    for spelling, who in (("B200", OK), ("b200", OK), ("B300", "x/running"), ("B400", "x/loading")):
+        with pytest.raises(EngineInUseError, match=who):
+            lib.remove(spelling)
+    with pytest.raises(EngineInUseError, match="rule"):
+        lib.remove("B500")
+    assert lib.choose(judge).tag == "b200"
+
+
+@windows_only
+async def test_the_default_is_saved_as_the_folder_is_spelled(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    app, token = app_with_engines(tmp_path)
+    fake_program(monkeypatch, app.state.engine_manager)
+    client = TestClient(app, client=LAN, headers=bearer(token))
+    for route in ("/api/engine/activate", "/api/engines/B200/default"):
+        assert client.post(route, json={"tag": "B200"}).json()["tag"] == "b200"
+    assert app.state.config.engine.pinned_tag == "b200"
+    assert client.get("/api/engine").json()["drift"] is None
+    assert client.delete("/api/engines/B200").status_code == 409
+    assert [e["is_default"] for e in client.get("/api/engines").json()["engines"]].count(True) == 1
+
+
+def test_a_rules_file_that_cannot_be_read_for_a_moment_loses_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A backup tool held the file; the rules were gone until it changed again."""
+    lib = library(tmp_path)
+    install(lib, "b200", "qwen35")
+    lib.add_rule("b200", architecture="qwen35")
+    path = lib.engines.engines_dir / "rules.json"
+    assert len(lib.rules()) == 1
+    path.write_text(path.read_text(encoding="utf-8") + "\n", encoding="utf-8")
+    real = Path.read_text
+
+    def locked(self: Path, *args: Any, **kwargs: Any) -> str:
+        if self.name == "rules.json":
+            raise PermissionError(13, "used by another process")
+        return real(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", locked)
+    assert lib.choose(qwen()).source == "rule"
+    with pytest.raises(EngineInUseError):
+        lib.remove("b200")
+    with pytest.raises(EngineError, match="nothing was changed"):
+        lib.add_rule("b200", architecture="gemma4")
+    monkeypatch.setattr(Path, "read_text", real)
+    lib.add_rule("b200", architecture="gemma4")
+    assert len(lib.rules()) == 2
+
+
+def test_a_byte_order_mark_or_one_bad_row_costs_no_other_rule(tmp_path: Path) -> None:
+    lib = library(tmp_path)
+    install(lib, "b200", "qwen35")
+    rows = [
+        {"id": "bad", "architecture": "x"},
+        "nonsense",
+        {"id": "good", "engine_tag": "b200", "architecture": "qwen35"},
+    ]
+    (lib.engines.engines_dir / "rules.json").write_text(
+        json.dumps({"rules": rows}), encoding="utf-8-sig"
+    )
+    assert [rule.id for rule in lib.rules()] == ["good"]
+
+
+def test_a_listing_reads_the_engine_files_once_however_many_models(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    lib = library(tmp_path)
+    install(lib, "b200", "k2-horizon")
+    lib.add_rule("b200", model="nobody/*")
+    pinned = make_record("x/pinned", "qwen35")
+    pinned.settings.engine_tag = "b200"
+    models = [make_record(f"x/{n}", "qwen35") for n in range(200)] + [pinned, k2()]
+    lib.choose(k2())  # the tables are read ahead in the server
+    calls: list[str] = []
+    for name in ("active", "get", "architecture_table", "installed"):
+        real = getattr(lib.engines, name)
+
+        def counted(*args: Any, _real: Any = real, _name: str = name, **kwargs: Any) -> Any:
+            calls.append(_name)
+            return _real(*args, **kwargs)
+
+        monkeypatch.setattr(lib.engines, name, counted)
+    memo: dict[Any, Any] = {}
+    choices = [lib.choose(record, memo=memo) for record in models]
+    assert [c.source for c in choices[-2:]] == ["pin", "automatic"]
+    assert len(calls) <= 8, calls
+
+
+async def test_a_url_download_carries_no_github_token(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("GITHUB_TOKEN", "not-a-real-one")
+    lib = library(tmp_path)
+    fake_program(monkeypatch, lib.engines)
+    seen: list[httpx.Headers] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request.headers)
+        return httpx.Response(500)
+
+    plain = httpx.AsyncClient
+
+    def client(**kwargs: Any) -> httpx.AsyncClient:
+        return plain(transport=httpx.MockTransport(handler), **kwargs)
+
+    monkeypatch.setattr("studioforge.core.engine_library.httpx.AsyncClient", client)
+    url = "https://example.test/a.zip?sig=secret"
+    with pytest.raises(EngineError) as caught:
+        await lib.add("url", name="f", version="1", url=url, sha256="0" * 64)
+    assert seen and "authorization" not in seen[0]
+    shown = caught.value.message + str(lib.engines.install_progress)
+    assert "example.test/a.zip" in shown and "secret" not in shown
+
+
+async def test_a_check_does_not_bring_a_removed_build_back(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    lib = library(tmp_path)
+    install(lib, "b200", "qwen35")
+
+    async def capture(binary: Path, args: Any) -> tuple[int, str]:
+        if lib.engines.engine_dir("b200").exists():
+            lib.remove("b200")
+        return 0, VERSION
+
+    monkeypatch.setattr(lib.engines, "_capture", capture)
+    with pytest.raises(EngineNotFoundError, match="while it was being checked"):
+        await lib.check("b200")
+    About(name="late").read(tmp_path)  # a record that is not there is an empty one
+    with pytest.raises(OSError):
+        About(name="late").write(lib.engines.engine_dir("b200"))
+    assert not lib.engines.engine_dir("b200").exists()
+
+
+async def test_read_only_files_are_no_obstacle(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    lib = library(tmp_path)
+    fake_program(monkeypatch, lib.engines, version="")
+    folder = build_folder(tmp_path / "s", "k2-horizon")
+    (folder / "llama.dll").chmod(0o444)
+    with pytest.raises(EngineIncompatibleError):
+        await lib.add("local", name="f", version="1", path=str(folder))
+    fake_program(monkeypatch, lib.engines)
+    await lib.add("local", name="f", version="1", path=str(folder))
+    lib.remove("f-1")
+    assert {p.name for p in lib.engines.engines_dir.iterdir()} == {"b100", "active.json"}
+
+
+def test_a_choice_whose_folder_was_deleted_by_hand_is_made_again(tmp_path: Path) -> None:
+    lib = library(tmp_path)
+    install(lib, "b200", "k2-horizon")
+    install(lib, "b300", "k2-horizon")
+    assert lib.choose(k2()).tag == "b300"
+    engine_mod.shutil.rmtree(lib.engines.engine_dir("b300"))
+    assert lib.choose(k2()).tag == "b200"
+
+
+def test_the_only_build_a_model_can_use_is_not_removed(tmp_path: Path) -> None:
+    lib = library(tmp_path)
+    install(lib, "b200", "k2-horizon")
+    lib.models = lambda: [k2(), qwen()]
+    assert lib.users("b200")["automatic"] == [K2]
+    with pytest.raises(EngineInUseError, match="only engine here that can load"):
+        lib.remove("b200")
+    install(lib, "b300", "k2-horizon")
+    assert lib.choose(k2()).tag == "b300"
+    lib.remove("b300")  # b200 takes over
+    assert lib.choose(k2()).tag == "b200"
+
+
+@pytest.mark.parametrize("why", ["no-gpu", "other-backend", "failed-load"])
+def test_an_unsuitable_build_is_not_chosen(tmp_path: Path, why: str) -> None:
+    lib = library(tmp_path)
+    install(lib, "b200", "k2-horizon")
+    folder = lib.engines.engine_dir("b200")
+    health: dict[str, Any] = {"state": "ok", "summary": "fine", "checks": []}
+    if why == "no-gpu":
+        health |= {"state": "warning", "checks": [{"check": "devices", "state": "warning"}]}
+    elif why == "other-backend":
+        (lib.engines.engine_dir("b100") / "ggml-cuda.dll").write_bytes(b"x")
+    else:
+        (folder / "engine.json").write_text('{"smoke_result": "failed"}', encoding="utf-8")
+    About(health=health).write(folder)
+    lib.forget()
+    assert lib.choose(k2()).source == "default"
+
+
+async def test_a_planted_library_fails_the_check_and_a_folder_is_never_verified(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    lib = library(tmp_path)
+    fake_program(monkeypatch, lib.engines)
+    folder = build_folder(tmp_path / "s", "k2-horizon")
+    digest = hashlib.sha256(b"stub").hexdigest()
+    row = await lib.add("local", name="f", version="1", path=str(folder), sha256=digest)
+    assert row["verified"] is False
+    (lib.engines.engine_dir("f-1") / "version.dll").write_bytes(b"MZ")
+    assert "version.dll" in (await lib.check("f-1"))["summary"]
+
+
+def test_a_rule_to_a_build_that_cannot_load_the_model_says_so(tmp_path: Path) -> None:
+    lib = library(tmp_path)
+    install(lib, "b200", "gemma4")
+    rule = lib.add_rule("b200", model="pub/*")
+    assert lib.rule_effect(rule, [qwen(), k2()]) == ([OK], [OK])
+    hint = lib.suggestion(qwen())
+    assert hint is not None and rule.id in hint["text"] and hint["action"] == "unpin"
 
 
 # ---------------------------------------------------------------------------
