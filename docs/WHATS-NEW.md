@@ -9,6 +9,11 @@ The version is `2.4.0`. It is what `GET /api/version`, `GET /health`, the MCP `s
 To check what a server runs, `curl -s <host>/api/version`; to branch on behaviour, read
 `GET /api/capabilities` instead of comparing versions ([`ARCHITECTURE.md`](ARCHITECTURE.md#versions-and-builds)).
 
+## Not released yet
+
+Several engines side by side, crash recovery, model verification, key rotation and renewal, usage per key and
+settings backup are on the development branch: see "Unreleased" in [CHANGELOG.md](../CHANGELOG.md).
+
 ## What is new in 2.4
 
 - **Releasing or expiring a lease unloads the idle models it names** (D87). Pass `?unload=false` on

@@ -36,7 +36,8 @@ A local model server for a PC with one or more NVIDIA GPUs. It runs GGUF models 
 - Several copies of one model under separate leases: [Multi-instance](docs/MULTI-INSTANCE.md)
 - Resumable downloads that pick the quant that fits your cards, and a model catalog: [Catalog](docs/CATALOG.md)
 - A watchdog that can restart a wedged gateway: [Runbook](docs/RUNBOOK.md)
-- llama.cpp engine builds installed and smoke-tested for you: [Engines](docs/ENGINES.md)
+- llama.cpp engine builds installed and smoke-tested for you, several side by side, with a fork or your own build for the one model that needs it: [Engines](docs/ENGINES.md)
+- Usage per key, and backup and restore of settings: [API](docs/API.md)
 - A benchmarking harness: [Benchmarking](docs/BENCHMARKING.md)
 
 ## Quick start

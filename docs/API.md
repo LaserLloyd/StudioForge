@@ -408,6 +408,31 @@ memory, is the cause, and `restart` is the fix that helps. `GET /api/models/{id}
 `set_monitor`. `/health` carries `monitor_issues`, and every check is appended to
 `<data_dir>/logs/monitor.jsonl`.
 
+## Engines (D98)
+
+Several llama.cpp builds can be installed at once: one default, and a pin, a rule or an automatic choice
+for the models that need another. What that means is in [`ENGINES.md`](ENGINES.md#several-engines-side-by-side).
+
+| Route | Scope | What it does |
+| --- | --- | --- |
+| `GET /api/engines` | `read` | `default`, `previous_default`, `engines[]` (tag, name, version, source, health, `used_by`, ...), `rules[]` |
+| `GET /api/engines/{tag}` | `read` | The same row with `files` (sha256 each), `size_bytes` and `features` |
+| `PATCH /api/engines/{tag}` | `admin` | `name`, `notes` |
+| `DELETE /api/engines/{tag}` | `admin` | `409 engine_in_use` names what still uses it |
+| `POST /api/engines/{tag}/default` | `admin` | The same as `POST /api/engine/activate` `{"tag"}` |
+| `POST /api/engines/{tag}/check` | `admin` | `{"load_test": false}`: files, start, options, GPUs |
+| `POST /api/engines/add` | `admin`, on this machine unless `engine.custom_engines` says otherwise | `source` (`github`, `url`, `local`), `name`, `version`, and `repo`/`release`/`asset`, `url`/`sha256`, or `path` |
+| `POST /api/engines/rollback` | `admin` | The previous default becomes the default |
+| `POST /api/engines/prune` | `admin` | `{"keep": null, "dry_run": true}`: remove old official builds nothing uses |
+| `GET`, `POST /api/engines/rules`, `DELETE /api/engines/rules/{id}` | `read`, `admin` | `{"engine_tag", "architecture", "model", "note"}`; `affects` lists the models that match now |
+| `GET /api/models/{id}/engine` | `read` | `choice` (`engine_tag`, `source`, `reason`), `suggestion`, `engines[]`, `running`, `reload_needed` |
+| `PUT /api/models/{id}/engine` | `admin` | `{"engine_tag": "b13581"}` pins, `null` unpins |
+
+`GET /api/engine` and the other `/api/engine/*` routes are unchanged: `active` there is the default engine.
+A loaded model carries `resolved_engine_tag` (the build it runs on) and `engine_source`. A model that no
+installed engine can load is still `400 unsupported_architecture`; `error.studioforge.suggestion` now says
+what would help (`action`: `pin`, `install`, `unpin` or `find`).
+
 ## Usage by key (D102)
 
 Requests, prompt tokens, completion tokens and errors per API key, model and UTC day. Counts only:

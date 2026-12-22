@@ -220,9 +220,8 @@ first run, **Install engine**, `engine --install`, `engine --update` — compile
 the driver. The build takes minutes, lands in `engines/<tag>-local/`, is reused on the next
 install of the same tag, and is smoke-tested like a download. With `allow_source_build: false` the
 refusal names those prerequisites. The ROCm tarball serves AMD cards the same way a Windows zip
-does. `keep_versions` is how many old engine directories survive a prune — and pruning runs **only
-during an install**, never at startup, so a box can sit with more builds than that until the next
-one. The card says so when it does; nothing deletes your rollback engine while you are not looking.
+does. `keep_versions` is how many official builds a clean-up keeps. Nothing is cleaned up on its own:
+old builds stay until you remove them ([ENGINES.md](ENGINES.md#checking-removing-rolling-back)).
 
 ---
 
