@@ -508,6 +508,28 @@ CAPABILITIES: tuple[Capability, ...] = (
         notes="Deliberately not an MCP tool: who used what is the operator's to read.",
     ),
     Capability(
+        "backup.create",
+        "A zip of config.yaml, per-model settings, virtual models and benchmarks; no secrets.",
+        api=("POST", "/api/backup"),
+        cli="backup create",
+        panel="Advanced > Config: Download a backup",
+        notes="Deliberately not an MCP tool: what bounds an agent is in these settings.",
+    ),
+    Capability(
+        "backup.inspect",
+        "Check a settings backup and show what restoring it would change.",
+        api=("POST", "/api/backup/inspect"),
+        cli="backup inspect",
+        panel="Advanced > Config: Restore from a backup",
+    ),
+    Capability(
+        "backup.restore",
+        "Restore a settings backup, all or nothing, after backing up the current state.",
+        api=("POST", "/api/backup/restore"),
+        cli="backup restore",
+        panel="Advanced > Config: Restore from a backup",
+    ),
+    Capability(
         "metrics.get",
         "Prometheus text: gateway counters, GPU memory and every loaded model's metrics.",
         api=("GET", "/metrics"),

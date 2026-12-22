@@ -387,6 +387,26 @@ GET /api/usage?from=2026-12-01&to=2026-12-31&key=laptop&model=org/model-Q4_K_M&g
 `sfctl usage [--from] [--to] [--key] [--model] [--group-by]` prints it; in the panel:
 Advanced, Accounts & keys, Usage by key.
 
+## Settings backup (D102)
+
+Admin scope (on an install with no keys: from the server's own machine). The upload is the zip itself
+as the request body.
+
+```http
+POST /api/backup                      -> application/zip
+POST /api/backup/inspect?mode=merge   (body: the zip) -> the changes, writes nothing
+POST /api/backup/restore?mode=merge&confirm=true   (body: the zip) -> applies them
+```
+
+Without `confirm=true` a restore is a dry run. `mode` is `merge` (default: add and overwrite) or
+`replace` (also remove model settings and virtual models the backup does not have). Both answer
+`{manifest, mode, changes: {config[], model_settings, virtual_models, benchmarks}, warnings[],
+needs_restart[], needs_reload[], nothing_to_change, applied}` (`auto_backup` after a restore). A file
+that is not a valid backup is `400 invalid_backup`, one from a newer build `400 backup_too_new`, one
+over 32 MiB `413`; a config the server would refuse to save (an exposed bind with no account, say) is
+refused with that error. What is and is not in the zip:
+[`CONFIGURATION.md`](CONFIGURATION.md#backup-and-restore-d102).
+
 ## The OpenClaw-style flow
 
 OpenClaw preloads through the native load endpoint, then chats. The same three calls work for any

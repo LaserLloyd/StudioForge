@@ -2624,3 +2624,33 @@ def test_models_delete_exits_non_zero_when_a_file_was_not_removed(monkeypatch: A
     human = _sfctl(monkeypatch, _Client(), "models", "delete", "a/b/c", "--files", "--yes")
     assert human.exit_code == 1
     assert "NOT removed /m/a.gguf" in _all_output(human)
+
+
+def test_usage_prints_a_table_with_totals_and_passes_the_filters(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    seen: dict[str, Any] = {}
+    row = {
+        "key_id": "key:ab12",
+        "key_name": "laptop",
+        "model": "",
+        "requests": 1200,
+        "errors": 2,
+        "prompt_tokens": 90211,
+        "completion_tokens": 18444,
+        "unknown_usage_requests": 1,
+    }
+    payload = {"group_by": ["key", "model"], "rows": [row], "totals": row, "truncated": False}
+
+    class _Usage:
+        async def request(self, method: str, path: str, **kwargs: Any) -> Any:
+            seen.update(method=method, path=path, **kwargs)
+            return payload
+
+    monkeypatch.setattr(cli_module, "with_client", lambda work: asyncio.run(work(_Usage())))
+    result = runner.invoke(cli_module.app, ["usage", "--from", "2026-12-01", "--key", "laptop"])
+    assert result.exit_code == 0, result.output
+    assert seen["path"] == "usage" and seen["params"]["from"] == "2026-12-01"
+    assert seen["params"]["key"] == "laptop" and seen["params"]["group_by"] == "key,model"
+    for text in ("laptop", "(none)", "90,211", "18,444", "total"):
+        assert text in result.output, result.output

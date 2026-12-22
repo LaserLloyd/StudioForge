@@ -9,6 +9,10 @@ Every command accepts `--help`. Commands that read configuration take `--config 
 | Command | What it does |
 | --- | --- |
 | [`studioforge autostart`](#studioforge-autostart) | Start StudioForge automatically when you log in. |
+| [`studioforge backup`](#studioforge-backup) | Back up and restore settings. Secrets are never in the zip. |
+| [`studioforge backup create`](#studioforge-backup-create) | Write config.yaml, per-model settings, virtual models and benchmarks to one zip. |
+| [`studioforge backup inspect`](#studioforge-backup-inspect) | Check a backup and show what restoring it would change. Writes nothing. |
+| [`studioforge backup restore`](#studioforge-backup-restore) | Restore a backup, all of it or none of it, after showing what changes. |
 | [`studioforge capabilities`](#studioforge-capabilities) | Show the backend, what it can run, and what your hardware allows. |
 | [`studioforge config`](#studioforge-config) | Print the effective configuration (secrets redacted), or check config.yaml. |
 | [`studioforge config check`](#studioforge-config-check) | Validate config.yaml the way `serve` will load it; name every key that is wrong. |
@@ -69,6 +73,62 @@ studioforge autostart
 | `--config`, `-c` | path |  |  |
 | `--open` | flag |  | Also open the control panel when it starts at login |
 | `--tray` | flag |  | Start the system tray at login, which brings the server up with it (Windows) |
+
+## studioforge backup
+
+Back up and restore settings. Secrets are never in the zip.
+
+```
+studioforge backup COMMAND [ARGS]...
+```
+
+## studioforge backup create
+
+Write config.yaml, per-model settings, virtual models and benchmarks to one zip.
+
+Works with the server running or stopped. API keys, accounts and other secrets are left out.
+
+```
+studioforge backup create
+```
+
+| Option | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `--output`, `-o` | path |  | Where to write the zip. |
+| `--force` | flag |  | Overwrite an existing file. |
+| `--config`, `-c` | path |  | Path to config.yaml |
+
+## studioforge backup inspect
+
+Check a backup and show what restoring it would change. Writes nothing.
+
+```
+studioforge backup inspect
+```
+
+| Option | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `archive` | path |  | A zip made by `backup create`. |
+| `--replace` | flag |  | Compare as `restore --replace` would. |
+| `--json` | flag |  | Print machine-readable JSON. |
+| `--config`, `-c` | path |  | Path to config.yaml |
+
+## studioforge backup restore
+
+Restore a backup, all of it or none of it, after showing what changes.
+
+The current settings are backed up into the data directory first.
+
+```
+studioforge backup restore
+```
+
+| Option | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `archive` | path |  | A zip made by `backup create`. |
+| `--replace` | flag |  | Also remove settings and virtual models the backup does not have. |
+| `--yes`, `-y` | flag |  | Do not ask for confirmation. |
+| `--config`, `-c` | path |  | Path to config.yaml |
 
 ## studioforge capabilities
 

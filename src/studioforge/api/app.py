@@ -27,6 +27,7 @@ from studioforge import __version__
 from studioforge.api import (
     admin_routes,
     anthropic_routes,
+    backup_routes,
     health_routes,
     lmstudio_routes,
     mgmt_routes,
@@ -1085,6 +1086,7 @@ def create_app(
     app.include_router(security_routes.router, prefix="/api", tags=["security"])
     app.include_router(security_routes.metrics_router)
     app.include_router(usage_routes.router, prefix="/api", tags=["management"])
+    app.include_router(backup_routes.router, prefix="/api", tags=["management"])
 
     # Management-plane MCP over streamable HTTP, behind the same API key.
     # Failure here must not stop the server from serving inference.
