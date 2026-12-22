@@ -588,10 +588,10 @@ async def test_new_secret_and_edit_from_the_keys_table(
 
 
 async def test_a_locked_out_address_is_shown_and_let_back_in(ctx: tabs.GuiContext) -> None:
-    for _ in range(4):
+    for _ in range(9):  # a wait of 32 s, longer than a slow machine takes to draw the page
         GUARD.record_failure("192.168.1.50")
     async with panel(ctx, users_keys.render) as user:
-        await user.should_see("192.168.1.50: 4 wrong attempts")
+        await user.should_see("192.168.1.50: 9 wrong attempts")
         user.find("Let it try again").click()
         await user.should_not_see("wrong attempts")
     assert GUARD.locked() == []
