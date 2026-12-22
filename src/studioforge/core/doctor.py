@@ -432,7 +432,7 @@ def _check_connectivity(
 
 
 def _check_migrations(report: DoctorReport, config: Config) -> None:
-    from studioforge.db import SCHEMA_VERSION
+    from studioforge.db import SCHEMA_VERSION, readonly_uri
 
     path = config.db_path
     if not path.is_file():
@@ -444,7 +444,7 @@ def _check_migrations(report: DoctorReport, config: Config) -> None:
         )
         return
     try:
-        connection = sqlite3.connect(f"file:{path.as_posix()}?mode=ro", uri=True, timeout=2)
+        connection = sqlite3.connect(readonly_uri(path), uri=True, timeout=2)
         try:
             row = connection.execute("SELECT MAX(version) FROM schema_migrations").fetchone()
         finally:
