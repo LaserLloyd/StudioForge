@@ -2464,7 +2464,9 @@ def delete_model_everywhere(
         "removed": [str(p) for p in removed],
         "failed": [{"path": str(path), "reason": reason} for path, reason in outcome.failed],
         "download_rows_removed": forgotten,
-        "virtual_models_removed": copies,
+        # Only when there were any: the answer to an ordinary delete is relied on
+        # byte for byte (tests/unit/test_upgrade_from_2_4_0.py).
+        **({"virtual_models_removed": copies} if copies else {}),
     }
 
 

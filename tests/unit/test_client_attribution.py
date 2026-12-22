@@ -12,6 +12,7 @@ window of ``{id, started_at, client}`` beside the count, removed on every end.
 from __future__ import annotations
 
 import re
+import sys
 import time
 from pathlib import Path
 from types import SimpleNamespace
@@ -19,7 +20,6 @@ from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
-from studioforge_companion.cli import in_flight_cells
 
 from studioforge.api import openai_routes
 from studioforge.core import supervisor as supervisor_module
@@ -58,6 +58,13 @@ from tests.unit.test_supervisor import (  # noqa: F401 - fixtures and helpers
 )
 from tests.unit.test_supervisor import make_plan as sup_plan
 from tests.unit.test_supervisor import make_record as sup_record
+
+# The companion is a package of its own and is not installed beside the server.
+sys.path.insert(
+    0, str(Path(__file__).resolve().parents[2] / "packages" / "studioforge-companion" / "src")
+)
+
+from studioforge_companion.cli import in_flight_cells  # noqa: E402
 
 # ---------------------------------------------------------------------------
 # The label and the source convention

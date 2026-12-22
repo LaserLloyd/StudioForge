@@ -343,7 +343,7 @@ refused with `409 model_leased`, as a loaded one is with `model_loaded`; deletin
 model whose file, or another shard of whose set, a queued/running/paused download writes is refused
 with `409 download_active` (`error.studioforge.downloads`). The panel's delete takes the same path.
 A `.part` that any download row other than a completed one names (failed and canceled rows keep
-theirs for a Resume) is never removed. `virtual_models_removed` names the virtual copies that went
+theirs for a Resume) is never removed. `virtual_models_removed` (present when there were any) names the virtual copies that went
 with their base; no rescan brings those back.
 
 Deleting the files of a model that others name as their `draft_model_id` answers `409 model_in_use`
