@@ -27,6 +27,7 @@ from typing import Any
 import httpx
 
 from studioforge.config import (
+    CONFIG_EDIT_LOCK,
     HF_TOKEN_SECRET,
     Config,
     apply_live,
@@ -189,9 +190,10 @@ class HeldSecrets:
 
     def _save(self, updates: dict[str, Any]) -> None:
         """The same path as every other setting: validate, write owner-only, apply live."""
-        updated = apply_overrides(self.config, updates, accounts=self.accounts)
-        updated.save()
-        apply_live(self.config, updated)
+        with CONFIG_EDIT_LOCK:
+            updated = apply_overrides(self.config, updates, accounts=self.accounts)
+            updated.save()
+            apply_live(self.config, updated)
         if SERVER_KEY in updates:
             self.accounts.adopt_legacy_key(updated.server.api_key)
 

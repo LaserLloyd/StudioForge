@@ -14,7 +14,7 @@ from fastapi.responses import Response
 
 from studioforge.api.auth import is_local_admin_caller
 from studioforge.api.usage_routes import require_operator
-from studioforge.config import apply_live
+from studioforge.config import CONFIG_EDIT_LOCK, apply_live
 from studioforge.core import backup as backups
 from studioforge.errors import StudioForgeError
 from studioforge.logging import get_logger
@@ -118,11 +118,17 @@ async def restore_on(state: Any, plan: backups.Plan) -> dict[str, Any]:
             code="model_benchmarking",
             status_code=400,
         )
-    result = await asyncio.to_thread(backups.apply_restore, plan, state.config, state.db)
+
+    def restore() -> dict[str, Any]:
+        with CONFIG_EDIT_LOCK:
+            done = backups.apply_restore(plan, state.config, state.db)
+            if done["applied"] and plan.updated is not None:
+                apply_live(state.config, plan.updated)
+        return done
+
+    result = await asyncio.to_thread(restore)
     if not result["applied"]:
         return result
-    if plan.updated is not None:
-        apply_live(state.config, plan.updated)
     # Settings rows and virtual models are read into memory by a scan.
     try:
         await asyncio.to_thread(state.registry.scan)

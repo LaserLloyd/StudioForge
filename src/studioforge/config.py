@@ -23,6 +23,7 @@ import hashlib
 import json
 import os
 import re
+import threading
 import time
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -2003,6 +2004,12 @@ LIVE_SERVER_FIELDS: tuple[str, ...] = (
     # The account store reads it on every password check (``api/app.py``).
     "min_password_length",
 )
+
+
+#: Held from reading the running config to applying the new one. An edit is a whole file
+#: built from what was read, so two at once (a route on the event loop, a panel action or a
+#: restore in a worker thread) would each write back the other's old values (D101).
+CONFIG_EDIT_LOCK = threading.RLock()
 
 
 def apply_live(config: Config, updated: Config) -> None:
