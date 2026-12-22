@@ -116,7 +116,7 @@ def test_owner_only_ignores_a_localised_summary_line(
     )
 
     def fake_run(*args: Any, **kwargs: Any) -> Any:
-        return SimpleNamespace(returncode=0, stdout=stdout)
+        return SimpleNamespace(returncode=0, stdout=stdout.encode("oem"))
 
     monkeypatch.setattr(secure_files.subprocess, "run", fake_run)
     assert secure_files.is_owner_only(target) is True
