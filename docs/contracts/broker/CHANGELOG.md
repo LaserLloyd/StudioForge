@@ -6,7 +6,7 @@
 From connecting key management and from a review of the server's `observe` mode. No schema or client changed. **Nothing to re-vendor.**
 
 - `KEY-POLICY-HOOK.md`: a rotation keeps the key's id (`key_rotated(id, id)` moves nothing); `key_revoked` is for a final revoke only, an expired key keeps its row.
-- A tenant that no policy describes is called `other` in the state for callers that are not its owner or an admin: its name comes from a label or a key. `GET /tenants` shows `labels` to admins only.
+- A tenant that no policy describes is called `other` in the state for callers that are not its owner or an admin: its name comes from a label or a key. `GET /tenants` shows `labels` to admins only. The same holds for the event stream.
 - Bounds: 200 overrides stand at most (then `429 queue_limit`), a body below `admin` is at most 16 KiB, `settings.tick_s` is 1 to 60.
 - While the broker only observes, the event stream has no `resident.evicted` or `lease.preempted`: nothing of the kind happened.
 

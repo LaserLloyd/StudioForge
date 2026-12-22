@@ -79,7 +79,7 @@ class Views:
     def _sees(self, caller: Caller, actor: str) -> bool:
         return caller.is_admin or self.owns(caller, actor)
 
-    def _tenant(self, caller: Caller, tenant: str | None, mine: bool) -> str | None:
+    def tenant_name(self, caller: Caller, tenant: str | None, mine: bool) -> str | None:
         """A tenant that no policy describes has its name from a label or a key: not for others."""
         if tenant is None or mine or caller.is_admin or self._policy.has_row(tenant):
             return tenant
@@ -402,7 +402,7 @@ class Views:
         row = {name: full[name] for name in names}
         mine = self.owns(caller, lease.actor)
         row |= {
-            "tenant": self._tenant(caller, lease.tenant, mine),
+            "tenant": self.tenant_name(caller, lease.tenant, mine),
             "mode": "exclusive",
             "acquire_time": self._wall(lease.created_at),
             "mine": mine,
@@ -422,7 +422,7 @@ class Views:
             *("reserved", "estimated_wait_s", "blocked_by", "mine"),
         )
         row = {"id": request.id, **{name: meta[name] for name in names}}
-        row["tenant"] = self._tenant(caller, request.tenant, bool(meta["mine"]))
+        row["tenant"] = self.tenant_name(caller, request.tenant, bool(meta["mine"]))
         row["claims"] = [_claim_row(c) for c in request.spec.claims]
         if self._sees(caller, request.actor):
             row |= {"job_id": request.spec.job_id, "label": request.spec.label}
@@ -433,7 +433,7 @@ class Views:
         rows = []
         for resident, yields_at, deadline in self._broker.model_times():
             row: dict[str, Any] = {
-                "tenant": self._tenant(caller, resident.tenant, False),
+                "tenant": self.tenant_name(caller, resident.tenant, False),
                 "priority": resident.priority,
                 "devices": list(resident.devices),
                 "busy": resident.busy,

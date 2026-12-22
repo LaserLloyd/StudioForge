@@ -17,6 +17,7 @@ import json
 import re
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
+from functools import partial
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -660,7 +661,8 @@ class Stream:
                     None,
                     self._service.policy.identify(self._caller),
                 )
-                out.append(sse_frame(visible(event, own=own)))
+                called = partial(self._api.views.tenant_name, self._caller, mine=False)
+                out.append(sse_frame(visible(event, own=own, tenant_name=called)))
                 self._note_delivery(event)
                 self._last = event_id
             self._keep_tickets()

@@ -9,7 +9,10 @@ No GPU, no engine, no port.
 from __future__ import annotations
 
 import json
+import os
 import sqlite3
+import subprocess
+import sys
 import threading
 import time
 from collections.abc import Iterator
@@ -453,8 +456,6 @@ def test_a_card_that_stopped_answering_is_unknown_not_full() -> None:
 
 
 def test_a_process_is_named_with_its_start_and_parents() -> None:
-    import os
-
     found = reader(Cards(), lambda: {os.getpid(): {0: 2 * GIB, -1: GIB}, 0: {1: 1}}).read(
         Clock(), time.time()
     )
@@ -538,6 +539,39 @@ def test_a_driver_call_that_never_returns_stalls_nobody(app: Any) -> None:
         assert runtime._thread is not None and runtime._thread.daemon
     finally:
         release.set()
+
+
+def test_stopping_while_it_writes_never_crashes(tmp_path: Path) -> None:
+    """In a process of its own: the fault would be an access violation, not an exception."""
+    program = ROOT / "tests" / "fixtures" / "broker_stop_race.py"
+    done = subprocess.run(
+        [sys.executable, str(program), str(tmp_path), "60"],
+        capture_output=True,
+        text=True,
+        timeout=240,
+        cwd=ROOT,
+        env={**os.environ, "PYTHONPATH": os.pathsep.join([str(ROOT / "src"), str(ROOT)])},
+    )
+    assert done.returncode == 0, (done.returncode, done.stdout[-2000:], done.stderr[-2000:])
+    assert "ok: 60 rounds" in done.stdout
+
+
+def test_a_call_that_keeps_the_database_does_not_keep_the_server(app: Any) -> None:
+    runtime: BrokerRuntime = app.state.broker
+    held, release = threading.Event(), threading.Event()
+
+    def hold() -> None:
+        with runtime.service.changed:
+            held.set()
+            release.wait(30)
+
+    threading.Thread(target=hold, daemon=True).start()
+    assert held.wait(5)
+    began = time.monotonic()
+    runtime._stop()
+    assert time.monotonic() - began < broker_runtime.CLOSE_WAIT_S + 2
+    release.set()
+    assert runtime._db.execute("SELECT 1").fetchone() == (1,), "left open, not closed under it"
 
 
 def test_an_acquire_does_not_wait_for_the_brokers_lock(http: TestClient, app: Any) -> None:
@@ -653,6 +687,17 @@ def test_a_name_nobody_mapped_is_not_shown_to_others(http: TestClient, app: Any)
     assert "private-name" not in json.dumps(views.state(Caller("key:other", "read")))
     (row,) = views.state(runtime_admin())["leases"]
     assert row["tenant"] == "private-name"
+
+    def told(who: Any) -> str:
+        stream = app.state.broker.api.open_stream(who, "0")
+        try:
+            return "".join(stream.take())
+        finally:
+            stream.close()
+
+    assert "private-name" in told(runtime_admin())
+    seen = told(Caller("key:other", "read"))
+    assert "lease.granted" in seen and "private-name" not in seen
 
 
 def test_an_event_never_says_that_something_was_done(app: Any) -> None:

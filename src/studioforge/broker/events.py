@@ -12,6 +12,7 @@ import hashlib
 import hmac
 import json
 from collections import deque
+from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import Any
 
@@ -92,11 +93,19 @@ class EventLog:
         return envelope(self.last_id, EventNote("sync.required", "", None, {}), wall)
 
 
-def visible(event: Event, *, own: bool) -> Event:
-    """The event as a caller may see it: everything about its own, only the outline of others'."""
+def visible(
+    event: Event, *, own: bool, tenant_name: Callable[[str | None], str | None] = lambda name: name
+) -> Event:
+    """The event as a caller may see it: everything about its own, only the outline of others'.
+
+    ``tenant_name``: what somebody else's tenant is called for this caller.
+    """
     if own:
         return event
-    return {**event, "data": {k: v for k, v in event["data"].items() if k in _PUBLIC}}
+    data = {k: v for k, v in event["data"].items() if k in _PUBLIC}
+    if "tenant" in data:
+        data["tenant"] = tenant_name(data["tenant"])
+    return {**event, "data": data}
 
 
 def sse_frame(event: Event) -> str:

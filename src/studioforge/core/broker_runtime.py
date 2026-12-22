@@ -48,6 +48,7 @@ from studioforge.broker.wire import read_acquire
 from studioforge.core.attribution import client_label
 from studioforge.core.broker_reading import BrokerReader
 from studioforge.core.leases import lease_view
+from studioforge.db import _Connection
 from studioforge.logging import get_logger
 
 log = get_logger(__name__)
@@ -71,6 +72,8 @@ MAX_TEXT = 200
 MAX_MODELS = 50
 #: How long the end of the server waits for a round to finish.
 STOP_WAIT_S = 3.0
+#: ... and then for a call that is using the broker's database.
+CLOSE_WAIT_S = 1.0
 
 
 class _Watcher:
@@ -141,7 +144,10 @@ class BrokerRuntime:
         self._watcher = _Watcher(self._seen)
         self._book = state.leases
         self._db = sqlite3.connect(
-            str(Path(config.data_dir) / DB_FILE), check_same_thread=False, timeout=1.0
+            str(Path(config.data_dir) / DB_FILE),
+            check_same_thread=False,
+            timeout=1.0,
+            factory=_Connection,
         )
         self._db.execute("PRAGMA journal_mode=WAL")
         self._db.execute("PRAGMA synchronous=NORMAL")
@@ -198,8 +204,17 @@ class BrokerRuntime:
             if self._thread.is_alive():
                 log.warning("broker observe: a measurement hangs; left behind")
                 return  # it may still use the database, which ends with the process
-        with contextlib.suppress(sqlite3.Error):
-            self._db.close()
+        # A worker of the API may still be saving. Closing under it would end the process (D99),
+        # and ``with connection:`` commits past the lock of ``_Connection``; but every use of the
+        # database happens under the service's lock.
+        if not self.service.changed.acquire(timeout=CLOSE_WAIT_S):
+            log.warning("broker observe: its database is in use; left open")
+            return
+        try:
+            with contextlib.suppress(sqlite3.Error):
+                self._db.close_within(CLOSE_WAIT_S)
+        finally:
+            self.service.changed.release()
 
     def _run(self) -> None:
         try:
