@@ -62,6 +62,7 @@ from studioforge.config import (
     grant_cache_ram_mib,
     resolve_cache_ram_mb,
 )
+from studioforge.core.arch_support import redact_paths
 from studioforge.core.attribution import split_source
 from studioforge.core.engine import (
     ArchitectureTable,
@@ -77,13 +78,19 @@ from studioforge.core.engine import (
 from studioforge.core.gguf import is_mtp_draft
 from studioforge.core.gpu import llama_device_name
 from studioforge.core.harmony import effective_reasoning_format, record_uses_harmony
+from studioforge.core.load_failure import (
+    LoadFailure,
+    describe_exit_code,
+    exit_code_words,
+)
 from studioforge.core.planner import (
     attention_kind,
     effective_ubatch,
     engine_tensor_split,
     is_moe,
 )
-from studioforge.errors import ModelLoadError, ModelUnloadError
+from studioforge.errors import ModelLoadError, ModelUnloadError, StudioForgeError
+from studioforge.logfiles import MB, rotate_if_large
 from studioforge.logging import get_logger
 from studioforge.types import (
     AdapterRecord,
@@ -723,6 +730,20 @@ UNLOAD_POLL_S = 0.5
 #: ``VRAM_SETTLE_S``; the manager awaits :attr:`Supervisor.vram_settle_s`
 #: before its OOM-retry re-plan and its lease handover for the same reason.
 VRAM_SETTLE_S = 1.2
+#: After a crash, how long :meth:`Supervisor.settle_after_crash` waits for the
+#: cards' used memory to stop moving before a second attempt (D99), and how much
+#: movement between two samples still counts as "stopped".
+CRASH_SETTLE_MAX_S = 10.0
+CRASH_SETTLE_NOISE_BYTES = 64 * 1024 * 1024
+
+#: A child that served this long before it crashed starts a new count towards
+#: ``gateway.max_restarts`` (D99). The limit exists to stop a crash loop; a
+#: resident that falls over once a week is not one, and used to be given up on
+#: at its fourth crash however far apart they were.
+STABLE_RUN_S = 600.0
+
+#: Bytes read per step when a log's tail is taken from its end.
+_TAIL_CHUNK = 64 * 1024
 
 # ---------------------------------------------------------------------------
 # Interpreter-exit safety net
@@ -916,44 +937,6 @@ def _why(exc: BaseException) -> str:
     return type(exc).__name__
 
 
-#: Windows NTSTATUS values a crashing llama-server actually exits with, by name
-#: (D64, CR-7). ``asyncio`` reports them as large positive integers --
-#: ``3221226505`` is ``0xC0000409`` -- which nobody recognises in a log line.
-WINDOWS_EXIT_STATUS: dict[int, str] = {
-    0xC0000005: "STATUS_ACCESS_VIOLATION",
-    0xC000001D: "STATUS_ILLEGAL_INSTRUCTION",
-    0xC0000094: "STATUS_INTEGER_DIVIDE_BY_ZERO",
-    0xC00000FD: "STATUS_STACK_OVERFLOW",
-    0xC000013A: "STATUS_CONTROL_C_EXIT",
-    0xC0000374: "STATUS_HEAP_CORRUPTION",
-    0xC0000409: "STATUS_STACK_BUFFER_OVERRUN",
-}
-
-
-def describe_exit_code(code: int | None) -> dict[str, Any]:
-    """The ``model_exited`` fields for an exit code, readable on both platforms (D64).
-
-    ``None`` is said out loud (``exit_code_unavailable: true``) rather than
-    omitted. A negative code is a POSIX signal (``signal: "SIGKILL"``); a code at
-    or above ``0xC0000000`` is a Windows NTSTATUS (``exit_code_hex`` and, when
-    known, ``exit_status``).
-    """
-    if code is None:
-        return {"exit_code": None, "exit_code_unavailable": True}
-    fields: dict[str, Any] = {"exit_code": code}
-    if code < 0:
-        import signal
-
-        with contextlib.suppress(ValueError):
-            fields["signal"] = signal.Signals(-code).name
-    elif code >= 0xC0000000:
-        fields["exit_code_hex"] = f"0x{code & 0xFFFFFFFF:08X}"
-        name = WINDOWS_EXIT_STATUS.get(code & 0xFFFFFFFF)
-        if name is not None:
-            fields["exit_status"] = name
-    return fields
-
-
 def process_is_alive(pid: int, *, create_time: float | None = None) -> bool:
     """Whether ``pid`` is a live (non-zombie) process, honouring ``create_time``."""
     try:
@@ -1037,6 +1020,37 @@ def _fmt_float(value: float, places: int = 4) -> str:
     if "." in text:
         text = text.rstrip("0").rstrip(".")
     return text or "0"
+
+
+def _log_stamp() -> str:
+    return time.strftime("%Y-%m-%d %H:%M:%S")
+
+
+def tail_lines(path: Path, n: int) -> list[str]:
+    """The last ``n`` lines of a text file, read from its end (D99).
+
+    A model's log can be hundreds of MB, and its tail is read on every tick of
+    the panel's Follow and for every upstream error message.
+    """
+    if n <= 0:
+        return []
+    with path.open("rb") as handle:
+        position = handle.seek(0, os.SEEK_END)
+        chunks: list[bytes] = []
+        newlines = 0
+        # One more newline than lines wanted: the file normally ends with one.
+        while position > 0 and newlines <= n:
+            step = min(_TAIL_CHUNK, position)
+            position -= step
+            handle.seek(position)
+            chunk = handle.read(step)
+            newlines += chunk.count(b"\n")
+            chunks.append(chunk)
+    text = b"".join(reversed(chunks)).decode("utf-8", "replace")
+    lines = text.replace("\r\n", "\n").replace("\r", "\n").split("\n")
+    if lines and lines[-1] == "":
+        lines.pop()
+    return lines[-n:]
 
 
 def safe_log_name(model_id: str) -> str:
@@ -1548,13 +1562,27 @@ class _Instance:
         # The pid whose end has been logged as ``model_exited``: every exit is
         # reported by whichever path notices it first, and exactly once (D64).
         self.exit_logged_pid: int | None = None
+        #: Whether ``port`` is still booked for this instance. Cleared once,
+        #: so an instance that gave its port back can never free it again from
+        #: under the model that has it now.
+        self.owns_port = True
+        #: Crashes since the last stable run (:data:`STABLE_RUN_S`); what the
+        #: restart limit and the backoff count. ``info.restarts`` is the total.
+        self.crash_streak = 0
         self._log_file: IO[str] | None = None
 
     # --- logging -------------------------------------------------------
 
-    def open_log(self) -> None:
+    def open_log(self, *, max_bytes: int = 0, backup_count: int = 1) -> None:
+        """Open the model's log, rotating a large one first (D99).
+
+        Only this process writes the file and only while a child runs, so the
+        moment before a child starts is the one time a rename cannot hit an open
+        handle -- the rule ``tray-server.log`` follows (:mod:`studioforge.logfiles`).
+        """
         if self._log_file is None:
             self.log_path.parent.mkdir(parents=True, exist_ok=True)
+            rotate_if_large(self.log_path, max_bytes=max_bytes, backup_count=backup_count)
             self._log_file = self.log_path.open("a", encoding="utf-8", errors="replace")
 
     def write_log(self, line: str) -> None:
@@ -1676,6 +1704,12 @@ class Supervisor:
         self._cache_ram_oversub_warned: tuple[int, frozenset[tuple[str, int]]] | None = None
         self._ports_in_use: set[int] = set()
         self._unload_reports: dict[str, UnloadReport] = {}
+        # Why each model last failed to start or went down (D99). Kept past the
+        # instance, which a failed start drops from the table.
+        self._failures: dict[str, LoadFailure] = {}
+        # Set by aclose(): the job object that ties children to this process is
+        # about to close, so nothing may be started any more.
+        self._closing = False
         # Kernel-level "children die with me" net (Windows only). Held for the
         # supervisor's whole life: the guarantee IS the open handle.
         self._job = create_child_job()
@@ -2477,6 +2511,12 @@ class Supervisor:
         if port is not None:
             self._ports_in_use.discard(port)
 
+    def _give_port_back(self, inst: _Instance) -> None:
+        """Release an instance's port, once: it may be another model's by now."""
+        if inst.owns_port:
+            inst.owns_port = False
+            self._release_port(inst.port)
+
     # ------------------------------------------------------------------
     # Lifecycle
     # ------------------------------------------------------------------
@@ -2532,6 +2572,13 @@ class Supervisor:
             if existing is not None and existing.info.state in ("ready", "loading"):
                 # A concurrent caller already started this model.
                 return existing.info
+            if self._closing:
+                raise ModelLoadError(
+                    f"'{record.id}' was not loaded: the server is shutting down.",
+                    details={"cancelled": True},
+                )
+            if existing is not None:
+                await self._clear_dead(existing)
 
             tag = engine_tag or record.settings.engine_tag
             port = self._allocate_port()
@@ -2567,10 +2614,13 @@ class Supervisor:
                 await self._spawn(inst)
                 await self._await_ready(inst)
             except BaseException as exc:
+                cancelled = inst.stopping
                 inst.stopping = True
                 inst.info.state = "failed"
-                if isinstance(exc, ModelLoadError):
+                if isinstance(exc, StudioForgeError):
                     inst.info.last_error = exc.message
+                    if not cancelled:
+                        self._note_failure(inst, exc)
                 await self._teardown(inst, timeout=5.0, force=True)
                 # A child that crashed during startup was logged by
                 # _await_ready; one torn down here (a health timeout, a port
@@ -2578,15 +2628,22 @@ class Supervisor:
                 self._log_child_exit(
                     inst, phase="startup", cause=f"torn down after a failed start ({_why(exc)})"
                 )
+                if not await self._confirm_gone(inst):
+                    # Still holding its VRAM after every signal: it stays in
+                    # the table as ``failed``, like an unload that could not be
+                    # verified, so it is visible and the next start or unload
+                    # of this model deals with it first (D99).
+                    raise
                 # Only live children stay in the table; the diagnostics travel
                 # with the raised ModelLoadError (stderr tail + argv).
                 self._instances.pop(record.id, None)
-                self._release_port(port)
+                self._give_port_back(inst)
                 raise
 
             inst.info.state = "ready"
             inst.info.started_at = time.time()
             inst.info.last_activity_at = time.time()
+            self._note_recovered(record.id)
             self._ledger_attach(inst)
             inst.watcher = asyncio.create_task(self._watch(inst), name=f"sf-watch-{record.id}")
             # ``engine_tag`` here is the build this child is RUNNING, not the
@@ -2685,7 +2742,13 @@ class Supervisor:
         # `_launch_prefix` is empty there; every launch-prefix test on Linux
         # did (26 of them).
         full_argv = [*_pdeathsig_prefix(), *self._launch_prefix, *argv]
-        inst.open_log()
+        logging_cfg = self._config.logging
+        # Off the event loop: a rename and a prune on a slow or network disk.
+        await asyncio.to_thread(
+            inst.open_log,
+            max_bytes=logging_cfg.file_max_mb * MB,
+            backup_count=logging_cfg.file_backups,
+        )
         # Redacted, not raw: this file is served by GET /api/logs/models/{id}
         # (D55). The header still names every flag and every basename, which is
         # what makes a failed launch diagnosable; what it no longer names is the
@@ -2781,6 +2844,9 @@ class Supervisor:
         if proc.stderr is not None:
             inst.pumps.append(asyncio.create_task(self._pump(inst, proc.stderr, stderr=True)))
         inst.wait_task = asyncio.create_task(proc.wait(), name=f"sf-wait-{inst.record.id}")
+        # The engine stamps its lines with seconds since its own start, so this
+        # is the one place the file says when that was.
+        inst.write_log(f"=== studioforge started pid {proc.pid} at {_log_stamp()}")
 
     @staticmethod
     def _record_resolution(inst: _Instance, decided: ResolvedFeatures) -> None:
@@ -2819,7 +2885,7 @@ class Supervisor:
             raise ModelLoadError(
                 f"llama-server for '{inst.record.id}' was created suspended (so it could "
                 f"be placed in this process's job object) and could not be resumed: {exc}",
-                details={"pid": proc.pid, "argv": inst.argv},
+                details={"pid": proc.pid, "argv": redact_argv(inst.argv)},
             ) from exc
 
     async def _pump(self, inst: _Instance, stream: asyncio.StreamReader, *, stderr: bool) -> None:
@@ -2855,6 +2921,14 @@ class Supervisor:
         url = f"http://{CHILD_HOST}:{inst.port}/health"
 
         while True:
+            if inst.stopping:
+                # stop()/kill() raised the flag while this start still held the
+                # model's lock (D99): give the load up now instead of making
+                # the unload wait out a load nobody wants any more.
+                raise ModelLoadError(
+                    f"'{inst.record.id}' was unloaded while it was still loading.",
+                    details={"cancelled": True},
+                )
             code = inst.proc.returncode if inst.proc is not None else None
             if code is not None:
                 # Fail fast: waiting out a 10 minute timeout for a process that
@@ -2875,15 +2949,13 @@ class Supervisor:
                         reason = line.split(PDEATHSIG_EXEC_FAILED, 1)[1].strip()
                         raise ModelLoadError(
                             f"Could not launch llama-server for '{inst.record.id}': {reason}",
-                            details={"argv": inst.argv},
+                            details={"argv": redact_argv(inst.argv)},
                         )
-                raise ModelLoadError(
-                    self._failure_message(inst, f"exited with code {code} during startup"),
-                    details={
-                        "exit_code": code,
-                        "stderr": inst.stderr_tail(),
-                        "argv": inst.argv,
-                    },
+                raise self._load_error(
+                    inst,
+                    f"exited with code {code} during startup",
+                    code=code,
+                    details={"exit_code": code},
                 )
             try:
                 resp = await self._client.get(url, timeout=_HTTP_TIMEOUT)
@@ -2893,15 +2965,10 @@ class Supervisor:
                 pass
 
             if time.monotonic() >= deadline:
-                raise ModelLoadError(
-                    self._failure_message(
-                        inst, f"did not become healthy within {gateway.load_timeout_s:g}s"
-                    ),
-                    details={
-                        "stderr": inst.stderr_tail(),
-                        "argv": inst.argv,
-                        "port_conflict": inst.port_conflict,
-                    },
+                raise self._load_error(
+                    inst,
+                    f"did not become healthy within {gateway.load_timeout_s:g}s",
+                    details={"port_conflict": inst.port_conflict},
                 )
             await asyncio.sleep(interval)
 
@@ -2974,19 +3041,85 @@ class Supervisor:
         inst.port_conflict = None
         return True
 
-    def _failure_message(self, inst: _Instance, what: str) -> str:
-        tail = inst.stderr_tail()
-        text = f"llama-server for '{inst.record.id}' {what}."
+    def _failure(
+        self, inst: _Instance, what: str, *, code: int | None = None, phase: str = "startup"
+    ) -> LoadFailure:
+        note = None
         if inst.port_conflict is not None:
-            text += (
-                f" Port {inst.port} is held by another server "
+            note = (
+                f"Port {inst.port} is held by another server "
                 f"(alias '{inst.port_conflict}'), not by this child."
             )
-        if tail:
-            text += " Last output:\n" + "\n".join(tail)
-        else:
-            text += f" No output captured; see {inst.log_path}."
-        return text
+        return LoadFailure(
+            model_id=inst.record.id,
+            what=what,
+            phase=phase,
+            exit_code=code,
+            tail=inst.stderr_tail(),
+            note=note,
+            log_path=str(inst.log_path),
+        )
+
+    def _failure_message(
+        self, inst: _Instance, what: str, *, code: int | None = None, phase: str = "startup"
+    ) -> str:
+        """The message for a child that ended, kept as the model's last failure (D99)."""
+        failure = self._failure(inst, what, code=code, phase=phase)
+        self._failures[inst.record.id] = failure
+        return failure.text()
+
+    def _load_error(
+        self,
+        inst: _Instance,
+        what: str,
+        *,
+        code: int | None = None,
+        details: dict[str, Any] | None = None,
+    ) -> ModelLoadError:
+        failure = self._failure(
+            inst, what, code=code, phase="restart" if inst.info.restarts else "startup"
+        )
+        error = ModelLoadError(
+            failure.text(),
+            details={
+                "stderr": list(failure.tail),
+                # Redacted like the launch line in the logs: this goes to
+                # whoever asked for the load, and extra_flags is free text (D55).
+                "argv": redact_argv(inst.argv),
+                **(details or {}),
+                **failure.details(),
+            },
+        )
+        error.failure = failure
+        self._failures[inst.record.id] = failure
+        return error
+
+    def _note_failure(self, inst: _Instance, exc: StudioForgeError) -> None:
+        """Remember a start that failed before there was a child to read anything from."""
+        if getattr(exc, "failure", None) is None:
+            text = exc.message.strip().splitlines()
+            self._failures[inst.record.id] = LoadFailure(
+                model_id=inst.record.id,
+                what=f"did not start: {redact_paths(text[0]) if text else 'no reason given'}",
+                phase="startup",
+            )
+
+    def _note_recovered(self, model_id: str) -> None:
+        failure = self._failures.get(model_id)
+        if failure is not None and failure.recovered_at is None:
+            failure.recovered_at = time.time()
+
+    def last_failure(self, model_id: str) -> LoadFailure | None:
+        """Why this model last failed to start or went down, or ``None`` (D99).
+
+        Kept until the next failure replaces it; ``recovered_at`` says when a
+        later launch worked. In memory: the server log has every one of them.
+        """
+        return self._failures.get(model_id)
+
+    def failures(self) -> builtins.list[LoadFailure]:
+        """Every remembered failure, newest first."""
+        return sorted(self._failures.values(), key=lambda f: -f.at)
 
     async def _drain_pumps(
         self,
@@ -3029,6 +3162,12 @@ class Supervisor:
         inst.exit_logged_pid = pid
         if code is None and proc is not None:
             code = proc.returncode
+        words = exit_code_words(code)
+        inst.write_log(
+            f"=== studioforge exit of pid {pid} at {_log_stamp()}: "
+            + (f"code {code}" if code is not None else "exit code unknown")
+            + (f" ({words})" if words else "")
+        )
         fields: dict[str, Any] = {
             "model_id": inst.record.id,
             "pid": pid,
@@ -3065,11 +3204,35 @@ class Supervisor:
                 self._log_child_exit(
                     inst, phase="running", cause=f"supervision failed: {type(exc).__name__}"
                 )
-                inst.info.state = "failed"
-                inst.info.last_error = (
-                    f"llama-server for '{inst.record.id}' is no longer supervised: "
-                    f"{type(exc).__name__}: {exc}"
+                # A StudioForge error speaks for itself (the engine was removed
+                # between the crash and the relaunch); anything else is a bug.
+                self._give_up(
+                    inst,
+                    f"llama-server for '{inst.record.id}' could not be started again: {exc.message}"
+                    if isinstance(exc, StudioForgeError)
+                    else f"llama-server for '{inst.record.id}' is no longer supervised: "
+                    f"{type(exc).__name__}: {exc}",
                 )
+
+    def _give_up(self, inst: _Instance, message: str) -> None:
+        """The child is gone and will not be relaunched: free what it held, say so (D99).
+
+        The instance stays in the table as ``failed`` so every listing shows it
+        with its reason; the next request, load or unload of the model clears
+        it. Its port and its log file are released here -- both used to stay
+        taken until then, and the port for good once a new load replaced it.
+        """
+        inst.info.state = "failed"
+        inst.info.last_error = message
+        self._give_port_back(inst)
+        inst.close_log()
+        log.error(
+            "model is down and is not being restarted",
+            model_id=inst.record.id,
+            restarts=inst.info.restarts,
+            reason=message.partition(" Last output:\n")[0],
+            next="load it again, or just send it a request: either starts it fresh",
+        )
 
     async def _wait_for_exit(self, inst: _Instance) -> int | None:
         """The child's exit code, or ``None`` when the OS wait itself failed.
@@ -3109,46 +3272,66 @@ class Supervisor:
 
     async def _watch_loop(self, inst: _Instance) -> None:
         gateway = self._config.gateway
+        #: The last relaunch raised: its error already says what happened, and
+        #: the exit code read below may be the previous child's.
+        relaunch_failed = False
         while True:
             if inst.stopping or inst.wait_task is None:
                 return
             phase = "running" if inst.info.state == "ready" else "restart"
+            served_since = inst.info.started_at if phase == "running" else None
             code = await self._wait_for_exit(inst)
             if inst.stopping:
                 return
+            # First, before anything here waits: a request that arrives now must
+            # queue for the relaunch, not be sent to a port nobody answers (D99).
+            inst.info.state = "loading"
 
             await self._drain_pumps(inst)
-            described = f"exited with code {code}" if code is not None else "exited"
-            inst.info.last_error = self._failure_message(inst, described)
+            if not relaunch_failed:
+                what = f"exited with code {code}" if code is not None else "exited"
+                what += " while it was serving"
+                inst.info.last_error = self._failure_message(inst, what, code=code, phase=phase)
+            relaunch_failed = False
             _TRACKED_PIDS.discard(inst.info.pid or -1)
             self._ledger_release(inst)
             self._log_child_exit(inst, phase=phase, code=code)
+            if served_since is not None and time.time() - served_since >= STABLE_RUN_S:
+                inst.crash_streak = 0
 
-            if inst.info.restarts >= gateway.max_restarts:
-                inst.info.state = "failed"
+            if inst.crash_streak >= gateway.max_restarts:
                 log.error(
                     "model_restart_limit",
                     model_id=inst.record.id,
                     max_restarts=gateway.max_restarts,
                 )
+                self._give_up(inst, inst.info.last_error or "llama-server exited")
                 return
 
-            attempt = inst.info.restarts
+            attempt = inst.crash_streak
+            inst.crash_streak += 1
             inst.info.restarts += 1
-            inst.info.state = "loading"
             delay = gateway.restart_backoff_s * (2**attempt)
+            log.warning(
+                "model crashed; restarting it",
+                model_id=inst.record.id,
+                attempt=inst.crash_streak,
+                max_restarts=gateway.max_restarts,
+                in_s=round(delay, 1),
+                interrupted_requests=inst.info.active_requests,
+            )
             await asyncio.sleep(delay)
             if inst.stopping:
                 return
 
             # Reuse the same port when it is still ours and still free, so
             # anything caching the base URL keeps working across a restart.
-            self._release_port(inst.port)
+            self._give_port_back(inst)
             try:
                 inst.port = self._allocate_port(preferred=inst.port)
+                inst.owns_port = True
             except ModelLoadError as exc:
-                inst.info.state = "failed"
-                inst.info.last_error = exc.message
+                self._give_up(inst, exc.message)
                 return
             inst.info.port = inst.port
 
@@ -3164,7 +3347,9 @@ class Supervisor:
                     return
                 await self._await_ready(inst)
             except ModelLoadError as exc:
+                relaunch_failed = True
                 inst.info.last_error = exc.message
+                self._note_failure(inst, exc)
                 # A failed relaunch can leave a live child behind: _await_ready
                 # times out on a hung load with the process still running.
                 # start() tears that case down; without the same here the hung
@@ -3177,13 +3362,19 @@ class Supervisor:
                 self._log_child_exit(
                     inst, phase="restart", cause=f"torn down after a failed relaunch ({_why(exc)})"
                 )
-                if inst.info.restarts >= gateway.max_restarts:
+                if not await self._confirm_gone(inst):
+                    # Neither relaunched beside it nor forgotten: it still
+                    # holds the VRAM a relaunch would need. The port stays its.
                     inst.info.state = "failed"
+                    return
+                if inst.crash_streak >= gateway.max_restarts:
+                    self._give_up(inst, exc.message)
                     return
                 continue
 
             inst.info.state = "ready"
             inst.info.started_at = time.time()
+            self._note_recovered(inst.record.id)
             self._ledger_attach(inst)
             log.info(
                 "model_restarted",
@@ -3387,6 +3578,67 @@ class Supervisor:
                 return True
             await asyncio.sleep(UNLOAD_POLL_S)
 
+    async def _confirm_gone(self, inst: _Instance) -> bool:
+        """Whether a torn-down child really exited; patient, like an unload (D99).
+
+        A failed start used to drop its instance as soon as the kill returned,
+        so a child the driver was still tearing down was forgotten with its VRAM
+        and the next plan was made against a card that was not free yet.
+        """
+        proc, pid = inst.proc, inst.info.pid
+        if proc is None or pid is None or proc.returncode is not None:
+            return True
+        if not await self._linger(inst, pid):
+            return True
+        _TRACKED_PIDS.add(pid)
+        inst.info.last_error = (
+            f"llama-server for '{inst.record.id}' (pid {pid}) failed to start and is still "
+            "running after being killed, so its VRAM is still held. Unload the model to try "
+            "again; if that fails, end the process by hand or restart the computer."
+        )
+        log.error(
+            "failed_start_survivor", model_id=inst.record.id, pid=pid, detail=inst.info.last_error
+        )
+        return False
+
+    async def _clear_dead(self, inst: _Instance) -> None:
+        """Take a failed instance out of the way of a new start of its model (D99).
+
+        Usually the record of a child that crashed for good: its port is given
+        back (replacing the instance used to leak it) and its log closed. If its
+        process is somehow still alive it is killed first, and a new child is
+        refused while it will not go -- two would fight over the same VRAM.
+        """
+        inst.stopping = True
+        await self._teardown(inst, timeout=5.0, force=True)
+        if not await self._confirm_gone(inst):
+            raise ModelLoadError(
+                inst.info.last_error or "the previous process is still running",
+                details={"pid": inst.info.pid, "model_id": inst.record.id},
+            )
+        self._instances.pop(inst.record.id, None)
+        self._give_port_back(inst)
+
+    async def settle_after_crash(self, devices: Sequence[int]) -> None:
+        """Wait until a crashed child's VRAM has been handed back (D99).
+
+        ``start`` has already confirmed the process is gone; the driver returns
+        the memory a beat later. The usual settle, then until two samples of the
+        used memory on ``devices`` agree, at most :data:`CRASH_SETTLE_MAX_S`.
+        Another program allocating at that moment is not ours to wait out.
+        """
+        deadline = time.monotonic() + CRASH_SETTLE_MAX_S
+        await self._settle_vram()
+        if self._probe is None:
+            return
+        before = await asyncio.to_thread(self._vram_used_bytes, devices)
+        while time.monotonic() < deadline:
+            await asyncio.sleep(UNLOAD_POLL_S)
+            after = await asyncio.to_thread(self._vram_used_bytes, devices)
+            if before - after <= CRASH_SETTLE_NOISE_BYTES:
+                return
+            before = after
+
     @property
     def vram_settle_s(self) -> float:
         """How long freed VRAM takes to show up in a probe (:data:`VRAM_SETTLE_S`).
@@ -3404,6 +3656,23 @@ class Supervisor:
         """Evidence from the last unload of ``model_id``, if there was one."""
         return self._unload_reports.get(model_id)
 
+    def _abandon_start(self, model_id: str) -> bool:
+        """Tell a start in progress that nobody wants it any more (D99).
+
+        ``start`` holds the model's lock until the child is healthy, so an
+        unload (or a shutdown) of a model that was still loading used to wait
+        for the whole load -- up to ``gateway.load_timeout_s``, ten minutes on a
+        child that hangs. The flag is seen at the start's next health poll; it
+        tears its child down and lets the lock go. A crash relaunch holds no
+        lock and is cancelled by the teardown, as before.
+        """
+        inst = self._instances.get(model_id)
+        if inst is None or inst.watcher is not None or inst.info.state != "loading":
+            return False
+        inst.stopping = True
+        log.info("giving up a load in progress", model_id=model_id, pid=inst.info.pid)
+        return True
+
     async def stop(
         self,
         model_id: str,
@@ -3417,6 +3686,7 @@ class Supervisor:
         that is still held, and every subsequent plan would be computed against
         a lie.
         """
+        self._abandon_start(model_id)
         async with self._lock(model_id):
             inst = self._instances.get(model_id)
             if inst is not None:
@@ -3442,7 +3712,7 @@ class Supervisor:
                 inst.info.state = "stopped"
                 inst.info.pid = None
                 self._instances.pop(model_id, None)
-                self._release_port(inst.port)
+                self._give_port_back(inst)
                 log.info(
                     "model_stopped",
                     model_id=model_id,
@@ -3508,10 +3778,11 @@ class Supervisor:
         reports False and stays in the instance table rather than being
         forgotten while it still holds VRAM.
         """
-        killed = False
+        killed = self._abandon_start(model_id)
         async with self._lock(model_id):
             inst = self._instances.get(model_id)
             if inst is not None:
+                killed = False
                 inst.stopping = True
                 inst.info.state = "unloading"
                 pid = inst.info.pid
@@ -3525,13 +3796,17 @@ class Supervisor:
                     inst.info.state = "stopped"
                     inst.info.pid = None
                     self._instances.pop(model_id, None)
-                    self._release_port(inst.port)
+                    self._give_port_back(inst)
                     log.warning("model_killed", model_id=model_id)
                     killed = True
         self._prune_lock(model_id)
         return killed
 
     async def aclose(self) -> None:
+        # Before anything is stopped: a load that was queued behind another one
+        # would otherwise start a child between here and the job object's
+        # close, or after it with nothing left to end it with us (D99).
+        self._closing = True
         await self.stop_all(timeout=5.0)
         if self._owns_client:
             await self._client.aclose()
@@ -3549,7 +3824,12 @@ class Supervisor:
         either another live process's child or a leak. See
         :mod:`studioforge.core.vram_holders`.
         """
-        return {inst.info.pid for inst in self._instances.values() if inst.info.pid is not None}
+        return {
+            inst.info.pid
+            for inst in self._instances.values()
+            # Not one that has exited: the number may be somebody else's by now.
+            if inst.info.pid is not None and (inst.proc is None or inst.proc.returncode is None)
+        }
 
     # ------------------------------------------------------------------
     # Introspection
@@ -3587,8 +3867,7 @@ class Supervisor:
         if path is None or not path.is_file():
             return []
         try:
-            with path.open("r", encoding="utf-8", errors="replace") as handle:
-                return [line.rstrip("\n") for line in deque(handle, maxlen=n)]
+            return tail_lines(path, n)
         except OSError:
             return []
 

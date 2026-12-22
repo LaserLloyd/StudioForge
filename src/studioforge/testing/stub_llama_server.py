@@ -28,7 +28,9 @@ Tuning, as flags or environment (the flag wins):
   ledger reads it from the argv; ``/props`` echoes it).
 * ``--stub-build N`` (default 0), ``--stub-embed-dim N`` (default 64).
 
-Fault flags kept from the old in-test fake: ``--fake-exit-code N``,
+Fault flags kept from the old in-test fake: ``--fake-exit-code N`` (any code a
+process can end with: ``3221226505`` for ``0xC0000409``, ``-6`` for SIGABRT; with
+``--fake-exit-stderr 'line|line'`` and ``--fake-exit-once PATH``, D99),
 ``--fake-unhealthy``, ``--fake-unhealthy-if PATH``, ``--fake-crash-after S``,
 ``--fake-crash-once PATH``, ``--fake-touch-on-crash PATH``,
 ``--fake-no-listen``, ``--fake-ignore-sigterm``.
@@ -49,7 +51,7 @@ from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from typing import Any
+from typing import Any, NoReturn
 
 STUB_VERSION = 1
 
@@ -285,6 +287,8 @@ class StubConfig:
     embed_dim: int = 64
     # fault injection (kept from the old in-test fake)
     exit_code: int | None = None
+    exit_stderr: str | None = None
+    exit_once: str | None = None
     unhealthy: bool = False
     unhealthy_if: str | None = None
     crash_after: float | None = None
@@ -340,6 +344,8 @@ class StubConfig:
             build=_int(opt("--stub-build"), 0),
             embed_dim=max(1, _int(opt("--stub-embed-dim"), 64)),
             exit_code=_int(exit_code, 1) if exit_code is not None else None,
+            exit_stderr=opt("--fake-exit-stderr"),
+            exit_once=opt("--fake-exit-once"),
             unhealthy="--fake-unhealthy" in args,
             unhealthy_if=opt("--fake-unhealthy-if"),
             crash_after=_float(crash, 0.0) if crash is not None else None,
@@ -1178,15 +1184,38 @@ class _Handler(BaseHTTPRequestHandler):
 # ---------------------------------------------------------------------------
 
 
+def _exit_with(code: int) -> NoReturn:
+    """End this process with ``code``, including the ones ``sys.exit`` cannot say.
+
+    A Windows NTSTATUS (``0xC0000409``) does not fit a C ``int``, and a POSIX
+    signal death (a negative code, as ``subprocess`` reports it) is not an exit
+    at all. Neither goes through a real ``abort()``: no crash dump, no dialog.
+    """
+    if sys.platform == "win32" and code > 0x7FFFFFFF:
+        import ctypes
+
+        kernel32 = ctypes.windll.kernel32
+        kernel32.GetCurrentProcess.restype = ctypes.c_void_p
+        kernel32.TerminateProcess.argtypes = (ctypes.c_void_p, ctypes.c_uint)
+        kernel32.TerminateProcess(kernel32.GetCurrentProcess(), code)
+    if code < 0:
+        os.kill(os.getpid(), -code)
+        time.sleep(5)
+    sys.exit(code)
+
+
 def _apply_faults(cfg: StubConfig) -> None:
     """The start-up faults: exit immediately, schedule a crash, ignore SIGTERM."""
     sys.stderr.write(f"fake-llama-server starting on port {cfg.port}\n")
     sys.stderr.flush()
-    if cfg.exit_code is not None:
-        sys.stderr.write("CUDA error: out of memory\n")
-        sys.stderr.write("fatal: failed to load model\n")
+    if cfg.exit_code is not None and not (cfg.exit_once and Path(cfg.exit_once).exists()):
+        if cfg.exit_once:
+            Path(cfg.exit_once).write_text("1", encoding="utf-8")
+        said = cfg.exit_stderr or "CUDA error: out of memory|fatal: failed to load model"
+        # A quoted extra_flags value keeps its quotes on Windows.
+        sys.stderr.write("\n".join(said.strip("'\"").split("|")) + "\n")
         sys.stderr.flush()
-        sys.exit(cfg.exit_code)
+        _exit_with(cfg.exit_code)
     if cfg.ignore_sigterm:
         for name in ("SIGTERM", "SIGBREAK"):
             sig = getattr(signal, name, None)
