@@ -597,8 +597,13 @@ class NoticeService:
         return "" if 200 <= reply.status_code < 300 else f"HTTP {reply.status_code}"
 
     def _client(self) -> httpx.AsyncClient:
+        # trust_env off: a system proxy would be handed the whole address, which is a
+        # secret, and the message with it.
         return httpx.AsyncClient(
-            timeout=TIMEOUT_S, follow_redirects=False, transport=self.transport
+            timeout=TIMEOUT_S,
+            follow_redirects=False,
+            trust_env=False,
+            transport=self.transport,
         )
 
     async def deliver(self) -> int:

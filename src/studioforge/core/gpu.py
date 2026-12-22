@@ -31,7 +31,7 @@ import shutil
 import subprocess
 import threading
 import time
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol, runtime_checkable
@@ -137,6 +137,10 @@ class GpuProbe(Protocol):
 # ---------------------------------------------------------------------------
 
 
+#: How long a query waits for another one that the driver keeps busy.
+NVML_WAIT_S = 2.0
+
+
 class NvmlGpuProbe:
     """Real probe over NVML via ``nvidia-ml-py`` (the ``pynvml`` module).
 
@@ -175,6 +179,33 @@ class NvmlGpuProbe:
         self._most_seen = 0
         #: How many it listed last time: a change is logged once, not at each retry.
         self._last_count: int | None = None
+        #: Since when a query has kept the driver busy past :data:`NVML_WAIT_S`.
+        self._stuck_since: float | None = None
+
+    @contextlib.contextmanager
+    def _session(self) -> Iterator[bool]:
+        """Hold NVML for one query; ``False`` when another query is stuck in the driver.
+
+        A driver call about a dying card can hang. Its caller has to wait, but these
+        queries also run on the event loop, where waiting for somebody else's hung
+        call stops the whole server. So the wait has an end, and is not repeated in
+        full by every query after the first.
+        """
+        wait = NVML_WAIT_S if self._stuck_since is None else 0.05
+        if not self._lock.acquire(timeout=wait):
+            if self._stuck_since is None:
+                self._stuck_since = time.monotonic()
+                log.warning("nvml_query_stuck", waited_s=NVML_WAIT_S)
+            yield False
+            return
+        try:
+            if self._stuck_since is not None:
+                stuck_s = round(time.monotonic() - self._stuck_since, 1)
+                log.info("nvml_answers_again", stuck_s=stuck_s)
+                self._stuck_since = None
+            yield True
+        finally:
+            self._lock.release()
 
     @property
     def backend(self) -> str:
@@ -183,18 +214,19 @@ class NvmlGpuProbe:
     @property
     def dead_devices(self) -> list[int]:
         """Indices of cards that do not answer, listed or not."""
-        with self._lock:
-            return sorted(self._lost)
+        return sorted(dict(self._lost))
 
     @property
     def problems(self) -> list[str]:
         """What is wrong with the cards right now, one sentence each."""
-        with self._lock:
-            return self._problems()
-
-    def _problems(self) -> list[str]:
         out = []
-        for index, why in sorted(self._lost.items()):
+        if self._stuck_since is not None:
+            seconds = round(time.monotonic() - self._stuck_since)
+            out.append(
+                f"The GPU driver has not answered a query for {seconds} s; the figures shown are "
+                "the last ones it gave."
+            )
+        for index, why in sorted(dict(self._lost).items()):
             known = self._last_good.get(index)
             name = f" ({known.name})" if known is not None else ""
             out.append(f"CUDA {index}{name} is not answering: {why}.")
@@ -307,18 +339,22 @@ class NvmlGpuProbe:
     # -- queries --------------------------------------------------------
 
     def available(self) -> bool:
-        with self._lock:
-            return self._ensure_init() and bool(self._handles)
+        with self._session() as mine:
+            return (self._ensure_init() if mine else True) and bool(self._handles)
 
     def list_gpus(self) -> list[GpuInfo]:
-        with self._lock:
+        with self._session() as mine:
+            if not mine:
+                return [row for _index, row in sorted(dict(self._last_good).items())]
             if not self._ensure_init():
                 return []
             rows = [self._read_or_last(i, h) for i, h in enumerate(self._handles)]
             return [row for row in rows if row is not None]
 
     def get_gpu(self, index: int) -> GpuInfo | None:
-        with self._lock:
+        with self._session() as mine:
+            if not mine:
+                return self._last_good.get(index)
             if not self._ensure_init():
                 return None
             if 0 <= index < len(self._handles):
@@ -353,8 +389,8 @@ class NvmlGpuProbe:
         )
 
     def driver_version(self) -> str | None:
-        with self._lock:
-            return self._driver_version()
+        with self._session() as mine:
+            return self._driver_version() if mine else None
 
     def _driver_version(self) -> str | None:
         if not self._ensure_init():
@@ -372,8 +408,8 @@ class NvmlGpuProbe:
         ``major = v // 1000``, ``minor = (v % 1000) // 10``. The engine
         selector uses this to pick between CUDA 12.x and 13.x prebuilts.
         """
-        with self._lock:
-            return self._cuda_driver_version()
+        with self._session() as mine:
+            return self._cuda_driver_version() if mine else None
 
     def _cuda_driver_version(self) -> tuple[int, int] | None:
         if not self._ensure_init():
@@ -402,8 +438,8 @@ class NvmlGpuProbe:
         WSL and under MIG) yields an empty list, never an exception, because
         this feeds a diagnostic and must not be able to break a load.
         """
-        with self._lock:
-            return self._compute_processes()
+        with self._session() as mine:
+            return self._compute_processes() if mine else []
 
     def _compute_processes(self) -> list[VramProcess]:
         if not self._ensure_init():

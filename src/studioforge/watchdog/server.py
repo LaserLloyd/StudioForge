@@ -3018,8 +3018,11 @@ def _health_credential(
         provided, pin_carrier, expected_key, expected_pin, verifier
     ):
         return True, False
-    _CREDENTIAL_GUARD.record_guess(peer, f"{provided or ''}\n{pin_carrier or ''}")
-    return False, True
+    value = f"{provided or ''}\n{pin_carrier or ''}"
+    # A poller with one stale key sends it for ever; it is one event, not one a request.
+    known = _CREDENTIAL_GUARD.guessed_before(peer, value)
+    _CREDENTIAL_GUARD.record_guess(peer, value)
+    return False, not known
 
 
 def _guessable_ok(

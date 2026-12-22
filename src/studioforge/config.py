@@ -1244,9 +1244,10 @@ class NoticesConfig(BaseModel):
 
 
 class VerifyConfig(BaseModel):
-    """Re-hashing models on a schedule (``core/verify_schedule.py``, D104). Off by default."""
+    """Re-hashing models on a schedule. NOT ACTIVE YET: the keys are read and kept, and
+    nothing acts on them in this version (D104)."""
 
-    #: Check a few models each night, while the server is idle.
+    #: Not active yet. Check a few models each night, while the server is idle.
     nightly: bool = False
     #: Local hour the window opens (0-23).
     window_start_hour: int = Field(default=2, ge=0, le=23)
@@ -1852,6 +1853,8 @@ def _register_secrets(config: Config) -> None:
     # It is deliberately printed in the startup banner, but a PIN embedded in
     # a longer logged string (a ?pin= URL, an error message) must still scrub.
     register_secret(config.mcp.pin)
+    # Its path is usually what authorises the sender.
+    register_secret(config.notices.webhook_url)
 
 
 def remote_services(config: Config) -> list[tuple[str, str]]:
@@ -2120,9 +2123,32 @@ def apply_overrides(
             f"invalid config update (nothing was saved): {explain_validation_error(exc)}"
         ) from exc
     refuse_new_exposure(config, updated, accounts)
+    _refuse_bad_webhook(before, updated)
     updated.source_path = config.source_path
     _register_secrets(updated)
     return updated
+
+
+def _refuse_bad_webhook(before: dict[str, Any], updated: Config) -> None:
+    """Say at saving that an address will not be sent to, not in the log each round.
+
+    Only a changed one is checked, and never at start-up: a server must not stay down
+    over where it sends notices.
+    """
+    from studioforge.netguard import TenantUrlError, validate_tenant_url
+
+    url = updated.notices.webhook_url
+    old = before.get("notices")
+    if not url or (isinstance(old, dict) and old.get("webhook_url") == url):
+        return
+    try:
+        validate_tenant_url(
+            url,
+            field="notices.webhook_url",
+            allowed_hosts=list(updated.tenants.allowed_hosts),
+        )
+    except TenantUrlError as exc:
+        raise ConfigError(f"{exc} (nothing was saved)", param="notices.webhook_url") from exc
 
 
 def _merge_dotted(base: dict[str, Any], updates: dict[str, Any]) -> dict[str, Any]:

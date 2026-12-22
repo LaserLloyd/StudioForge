@@ -2293,7 +2293,7 @@
       "choices": null,
       "constraints": {},
       "default": false,
-      "description": "Check a few models each night, while the server is idle.",
+      "description": "Not active yet. Check a few models each night, while the server is idle.",
       "env": "SF_VERIFY__NIGHTLY",
       "key": "verify.nightly",
       "label": "Nightly",

@@ -6182,7 +6182,7 @@ class ModelManager:
         self._crash_retries.clear()
         # Those queued behind a load as well: "every model" includes the next one.
         self._mark_unloaded({*ids, *retrying, *self._loading, *self._load_waiters})
-        self._pin_suppressed.update([*ids, *retrying])
+        self._pin_suppressed.update([*ids, *retrying, *self._loading, *self._load_waiters])
         self._restore_entries.clear()
         for instance in residents:
             # One line per resident (D70): the busy ones say what they are

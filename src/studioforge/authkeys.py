@@ -126,7 +126,7 @@ def hash_token(token: str) -> str:
 
 #: An issued key inside other text, whole or cut short, with its random part long enough
 #: to be worth hiding.
-_TOKEN_IN_TEXT = re.compile(r"\bsf-([rima])-[0-9A-Za-z]{12,}", re.IGNORECASE)
+_TOKEN_IN_TEXT = re.compile(r"sf-([rima])-[0-9A-Za-z]{12,}", re.IGNORECASE)
 
 
 def mask_tokens(text: str) -> str:

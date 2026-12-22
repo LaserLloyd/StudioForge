@@ -183,6 +183,13 @@ class CredentialGuard:
                 record.guesses.add(mark)
         return lockout
 
+    def guessed_before(self, client: str | None, value: str) -> bool:
+        """Whether :meth:`record_guess` has this value of this client on record."""
+        mark = hashlib.sha256(value.encode("utf-8", "surrogateescape")).digest()
+        with self._lock:
+            record = self._records.get(client or "")
+            return record is not None and mark in record.guesses
+
     def record_success(self, client: str | None) -> None:
         """Forget a client's failures. Called on any accepted credential."""
         if not client:

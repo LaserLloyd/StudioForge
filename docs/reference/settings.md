@@ -254,7 +254,7 @@ Settings live in `<data dir>/config.yaml`. The machine-readable form of this pag
 
 | Key | Type | Default | Valid values | Level | Restart | Env | Description |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| `verify.nightly` | `bool` | `false` | - | advanced | no | `SF_VERIFY__NIGHTLY` | Check a few models each night, while the server is idle. |
+| `verify.nightly` | `bool` | `false` | - | advanced | no | `SF_VERIFY__NIGHTLY` | Not active yet. Check a few models each night, while the server is idle. |
 | `verify.window_start_hour` | `int` | `2` | >= 0; <= 23 | advanced | no | `SF_VERIFY__WINDOW_START_HOUR` | Local hours; equal start and end means the whole day. |
 | `verify.window_end_hour` | `int` | `6` | >= 0; <= 23 | advanced | no | `SF_VERIFY__WINDOW_END_HOUR` | Local hour it closes. Equal to the start means the whole day. |
 | `verify.models_per_night` | `int` | `3` | >= 1; <= 100 | advanced | no | `SF_VERIFY__MODELS_PER_NIGHT` | Most models checked in one window. |

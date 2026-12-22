@@ -575,8 +575,12 @@ class LiveServices:
         return self._client
 
     def _save_config(self, updates: dict[str, Any]) -> None:
-        from studioforge.config import apply_overrides
+        from studioforge.config import CONFIG_EDIT_LOCK, apply_overrides
 
+        with CONFIG_EDIT_LOCK:
+            self._save_config_locked(updates, apply_overrides)
+
+    def _save_config_locked(self, updates: dict[str, Any], apply_overrides: Any) -> None:
         # accounts=self: the bind rule asks has_admin_credential() only when the
         # edit puts a service on the network, so the database is opened only then.
         updated = apply_overrides(self.config, updates, accounts=self)
