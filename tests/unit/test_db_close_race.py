@@ -89,7 +89,14 @@ def test_a_close_waits_for_the_rows_too(tmp_path: Path) -> None:
     ):
         assert type(cursor) is db_module._Cursor
     fetching, rows = threading.Event(), []
-    conn.create_function("slow", 1, lambda n: (fetching.set(), time.sleep(0.002), n)[2])
+
+    def slow(n: int) -> int:
+        if n >= 2:  # ``execute`` computes the first row; the others are the fetch's work
+            fetching.set()
+        time.sleep(0.002)
+        return n
+
+    conn.create_function("slow", 1, slow)
     many = "WITH RECURSIVE c(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM c WHERE n < 200) "
 
     def read() -> None:
