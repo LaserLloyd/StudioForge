@@ -439,8 +439,8 @@ async def test_the_metrics_panel_reads_the_same_renderer_as_the_endpoint(
 ) -> None:
     from studioforge.gui.tabs import logs
 
-    async def fake_render(api_state: Any) -> str:
-        assert api_state is state
+    async def fake_render(api_state: Any, *, per_key: bool) -> str:
+        assert api_state is state and per_key is True  # a viewer on this machine is an admin
         return "studioforge_up 1\n"
 
     monkeypatch.setattr("studioforge.core.metrics.render_metrics", fake_render)

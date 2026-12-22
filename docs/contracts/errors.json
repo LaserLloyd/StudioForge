@@ -702,6 +702,15 @@
       "surface": "api"
     },
     {
+      "code": "model_files_moved",
+      "docs": "errors/model_files_moved",
+      "error_type": "invalid_request_error",
+      "fix": "Rescan the library (POST /api/models/scan) and repeat the delete. If the files are being moved between drives, wait until that is done.",
+      "http_status": 409,
+      "message": "A file of the model is not where the last scan found it; nothing was changed.",
+      "surface": "api"
+    },
+    {
       "code": "model_files_unavailable",
       "docs": "errors/model_files_unavailable",
       "error_type": "server_error",

@@ -74,6 +74,7 @@ from studioforge.api.auth import (
 from studioforge.authkeys import Principal
 from studioforge.build import build_id
 from studioforge.config import (
+    CONFIG_EDIT_LOCK,
     RESTART_REQUIRED_KEYS,
     Config,
     apply_overrides,
@@ -2790,21 +2791,16 @@ def build_management_mcp(state: Any) -> MCPServer:
                 "unload_model first",
                 code="model_loaded",
             )
-        virtual_children = [
-            r.id
-            for r in state.registry.all()
-            if getattr(r, "is_virtual", False) and getattr(r, "base_model_id", None) == record.id
-        ]
-        body = delete_model_everywhere(state, record, delete_files=delete_files)
+        body = await delete_model_everywhere(state, record, delete_files=delete_files)
         return {
-            # False when any path could not be removed: the registry entry is
-            # gone, but the files in ``failed`` are still on disk.
+            # False when any path could not be removed: the files in ``failed``
+            # are still on disk (all of them: the model is unchanged).
             "ok": not body["failed"],
             **body,
             # Personas built on this base go with it and a rescan will not
             # bring them back; the docstring's "the next scan finds the files
             # again" is true of the files, not of these.
-            "virtual_models_removed": virtual_children,
+            "virtual_models_removed": body.get("virtual_models_removed", []),
         }
 
     # -- status ----------------------------------------------------------
@@ -3043,21 +3039,22 @@ def build_management_mcp(state: Any) -> MCPServer:
         config: Config = state.config
         # Same validation as PATCH /api/config, bind rule and credential rules
         # included (it used to skip the bind rule entirely).
-        previous = saved_dump(config)
-        updated = apply_overrides(config, updates, accounts=getattr(state, "accounts", None))
-        updated.save()
-        changed = sorted(updates)
-        needs_restart = sorted(
-            {key for key in changed if key in RESTART_REQUIRED_KEYS}
-            | set(restart_required_for(previous, updated.to_yaml_dict()))
-        )
+        with CONFIG_EDIT_LOCK:
+            previous = saved_dump(config)
+            updated = apply_overrides(config, updates, accounts=getattr(state, "accounts", None))
+            updated.save()
+            changed = sorted(updates)
+            needs_restart = sorted(
+                {key for key in changed if key in RESTART_REQUIRED_KEYS}
+                | set(restart_required_for(previous, updated.to_yaml_dict()))
+            )
 
-        # Mutate the shared config in place for what is safe to swap live; every
-        # component holds the same Config by reference. One helper with
-        # mgmt_routes.set_config, so both surfaces behave the same way.
-        from studioforge.config import apply_live
+            # Mutate the shared config in place for what is safe to swap live; every
+            # component holds the same Config by reference. One helper with
+            # mgmt_routes.set_config, so both surfaces behave the same way.
+            from studioforge.config import apply_live
 
-        apply_live(config, updated)
+            apply_live(config, updated)
 
         log.info("config updated via mcp", keys=changed, restart_required=needs_restart)
         return {
@@ -3246,9 +3243,10 @@ def build_management_mcp(state: Any) -> MCPServer:
             )
 
             await manager.activate(tag)
-            pinned = apply_overrides(state.config, {"engine.pinned_tag": tag})
-            pinned.save()
-            state.config.engine = pinned.engine
+            with CONFIG_EDIT_LOCK:
+                pinned = apply_overrides(state.config, {"engine.pinned_tag": tag})
+                pinned.save()
+                state.config.engine = pinned.engine
             result["activated"] = True
             result["offenders"] = await _flag_revalidation_sweep(state, tag)
             result["note"] = ENGINE_ACTIVATE_NOTE

@@ -928,6 +928,28 @@ def test_who_may_add_a_custom_engine(tmp_path: Path, monkeypatch: pytest.MonkeyP
     assert here.post("/api/engines/add", json=body, headers=bearer(token)).status_code == 403
 
 
+def test_the_pin_of_a_model_that_is_not_listed_still_counts_and_can_be_cleared(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A script moves model files between drives: for a while a pinned model is gone."""
+    app, token = app_with_engines(tmp_path)
+    fake_program(monkeypatch, app.state.engine_manager)
+    app.state.db.save_model_settings("x/judge", {"engine_tag": "B200", "ctx_size": 4096})
+    client = TestClient(app, client=LAN, headers=bearer(token))
+    refused = client.delete("/api/engines/b200")
+    if engine_mod.os.name == "nt":
+        assert refused.status_code == 409 and "x/judge" in refused.json()["error"]["message"]
+    app.state.db.save_model_settings("x/judge", {"engine_tag": "b200", "ctx_size": 4096})
+    refused = client.delete("/api/engines/b200")
+    assert refused.status_code == 409 and "not listed right now" in refused.text
+    assert client.put("/api/models/x/judge/engine", json={"engine_tag": "b200"}).status_code == 404
+    cleared = client.put("/api/models/x/judge/engine", json={"engine_tag": None})
+    assert cleared.json() == {"model_id": "x/judge", "pinned": None, "listed": False}
+    assert app.state.db.get_model_settings("x/judge")["ctx_size"] == 4096
+    assert client.put("/api/models/x/none/engine", json={"engine_tag": None}).status_code == 404
+    assert client.delete("/api/engines/b200").status_code == 200
+
+
 def test_default_rollback_and_the_older_routes_agree(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

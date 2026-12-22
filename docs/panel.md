@@ -59,13 +59,16 @@ The setup guide the panel opens on first run, with its eight optional steps:
   uses it. **Make default** says which loaded models follow the default and asks whether to reload them now;
   **Back to previous** undoes it. **Check** looks at files, options and GPUs without loading a model; **Details** has
   the files with their sha256, the name and notes, and a check with a test load on a GPU. **Remove** is off, with
-  the reason, while anything uses the engine.
+  the reason, while anything uses the engine. In a long list, builds nothing uses are folded away.
+* **Clean up old engines** removes old official builds. It first lists what would go, the space that frees, and what
+  stays and why; the default, the one before it, custom engines and anything in use always stay.
 * **Add custom engine** takes a fork's GitHub release, an archive with its sha256, or a build on the server's own
   disk. An engine is a program the server runs, so with the default `engine.custom_engines: local` the browser has to
   be on the server itself; elsewhere the dialog explains that instead of the form.
 * **Rules** give every model of an architecture, or whose id fits a pattern, an engine. The form shows which models
   match while you type. An engine chosen for one model comes before any rule.
-* Installing official builds, the update check and the engine settings are below the list, as before.
+* **Install and update** takes a build tag, or one picked from the list of releases, and checks for a newer build.
+  The engine settings are folded into the same card.
 
 ## Language and accessibility
 
@@ -183,9 +186,14 @@ canonical form above, keeping `repo`, `quant` and `model`. The protocol handler'
 | Advanced (Start with Windows, every remaining setting, raw configuration, planner quant affinity, Unload all models) | Config |
 | Watchdog port and bind address (inside Serving and the settings catch-all) | Watchdog & recovery shows the same schema fields, plus restart/unload-all |
 
-Accounts & keys, since D101: each key has **Renew** (extend its life), **Edit** (name, expiry, limit, notices) and **New secret** (rotate, with a
-choice of how long the old one keeps working), a **Check** column that says what needs attention, and
-*Last used* names the address and client. **Locked out** appears while an address is shut out for wrong
+Accounts & keys, since D101: each key has **Test** (does it get in, and what may it do), **Renew** (extend
+its life), **Edit** (name, expiry, limit, notices), **Rotate** (a new secret, with a choice of how long the
+old one keeps working) and **Revoke**, a **Check** column that says what needs attention, and *Last used*
+names the address and client. **Test a key** below the table takes one you paste. With a policy layer
+installed there is also a *Counts as* column and **Priority**: the tenants a key may act as, its best
+priority, and rules by model id. **Secrets this server holds** lists what StudioForge itself keeps (the
+Hugging Face token, the shared server key, the MCP PIN, this computer's own key, a GitHub token from the
+environment), where each is, and **Set**, **Replace**, **Test** and **Remove**. **Locked out** appears while an address is shut out for wrong
 credentials. The audit log can be searched, and filtered by result and period.
 
 New in 2.2.0 (presentation only): Status page, Models search/filter chips/drawer/fit bars,

@@ -35,6 +35,7 @@ from studioforge.api import (
     mgmt_routes,
     model_files_routes,
     native_routes,
+    notices_routes,
     openai_routes,
     responses_routes,
     security_routes,
@@ -63,10 +64,12 @@ from studioforge.core.engine import EngineManager, same_tag
 from studioforge.core.engine_library import EngineLibrary, protected_tags
 from studioforge.core.gpu import probe_for_config
 from studioforge.core.health import PROBE_MAX_TOKENS, PROBE_TIMEOUT_S, deep_health
+from studioforge.core.held_secrets import HeldSecrets
 from studioforge.core.key_notices import KeyNotices
 from studioforge.core.leases import LeaseBook, configure_holder_kinds
 from studioforge.core.manager import ModelManager
 from studioforge.core.metrics import GatewayMetrics
+from studioforge.core.notices import NoticeService, NoticeStore
 from studioforge.core.planner import Planner
 from studioforge.core.registry import Registry
 from studioforge.core.supervisor import Supervisor
@@ -653,6 +656,25 @@ async def _reclaim_orphaned_engines(state: Any) -> None:
         )
 
 
+#: How often the watchdog's key list is compared with the key table.
+KEY_LIST_CHECK_S = 5.0
+
+
+async def _keep_key_list(accounts: Any) -> None:
+    """Keep ``keys.snapshot.json`` in step with the key table (D101).
+
+    A revocation made with the CLI, a write that failed because the file was in use, an
+    older list that overtook a newer one: whatever happened, the file is right again
+    within seconds.
+    """
+    while True:
+        await asyncio.sleep(KEY_LIST_CHECK_S)
+        try:
+            await asyncio.to_thread(accounts.repair_snapshot)
+        except Exception as exc:  # noqa: BLE001 - the next round may do better
+            log.warning("could not check the watchdog's key list", error=str(exc))
+
+
 class BootStatus:
     """Where startup is, for /health and for the routes that wait on it.
 
@@ -823,6 +845,12 @@ async def _boot(state: Any, *, start_background: bool) -> None:
             if notices is not None:
                 with contextlib.suppress(Exception):
                     notices.start()
+            if getattr(state, "notices", None) is not None:
+                with contextlib.suppress(Exception):
+                    state.notices.start()
+            state.key_list_keeper = asyncio.create_task(
+                _keep_key_list(state.accounts), name="studioforge-key-list"
+            )
             # Resumes anything a crash left half-downloaded. Never fatal --
             # but never silent either: a queue that could not be read stays
             # "running" with no task behind it, and the log is the only place
@@ -914,6 +942,11 @@ def build_state(config: Config, *, version: str = __version__) -> Any:
     # model use", and prune() keeps every build something depends on.
     engine_library = EngineLibrary(engine_manager)
     engine_library.models = lambda: registry.all()
+    engine_library.saved_pins = lambda: {
+        model_id: str(saved["engine_tag"])
+        for model_id, saved in db.all_model_settings().items()
+        if saved.get("engine_tag")
+    }
     engine_library.loading = lambda: set(manager._loading)
     engine_manager.protected = lambda: protected_tags(
         engine_library, [info.tag for info in engine_manager.installed()]
@@ -945,6 +978,15 @@ def build_state(config: Config, *, version: str = __version__) -> Any:
         state.audit,  # type: ignore[attr-defined]
         allowed_hosts=lambda: list(config.tenants.allowed_hosts),
     )
+    # Where a policy layer registers itself, and the secrets this server keeps (D101).
+    state.key_policy = state.accounts.policy  # type: ignore[attr-defined]
+    state.held_secrets = HeldSecrets(  # type: ignore[attr-defined]
+        config,
+        state.accounts,  # type: ignore[attr-defined]
+        db,
+    )
+    # What a person would want to hear about (D104): the inbox and its webhook.
+    state.notices = NoticeService(state, NoticeStore(db))  # type: ignore[attr-defined]
     state.probe = probe  # type: ignore[attr-defined]
     state.engine_manager = engine_manager  # type: ignore[attr-defined]
     state.registry = registry  # type: ignore[attr-defined]
@@ -965,6 +1007,9 @@ def build_state(config: Config, *, version: str = __version__) -> Any:
     state.downloader = downloader  # type: ignore[attr-defined]
     state.updater = Updater(config)  # type: ignore[attr-defined]
     state.started_at = time.time()  # type: ignore[attr-defined]
+    # What this process listens on. The live config moves when a new address is
+    # saved, long before the restart that applies it.
+    state.bound_address = f"{config.server.host}:{config.server.port}"  # type: ignore[attr-defined]
     state.version = version  # type: ignore[attr-defined]
     # Defaults, so every composed state answers the question even when nobody
     # asked for the lock. `create_app` overwrites these when it is the process
@@ -1082,10 +1127,18 @@ def create_app(
             if tenants is not None:
                 with contextlib.suppress(Exception):
                     await tenants.stop()
+            keeper = getattr(app.state, "key_list_keeper", None)
+            if keeper is not None:
+                keeper.cancel()
+                with contextlib.suppress(BaseException):
+                    await keeper
             notices = getattr(app.state, "key_notices", None)
             if notices is not None:
                 with contextlib.suppress(Exception):
                     await notices.stop()
+            if getattr(app.state, "notices", None) is not None:
+                with contextlib.suppress(Exception):
+                    await app.state.notices.stop()
             with contextlib.suppress(Exception):
                 await app.state.manager.stop()
             # After the manager has stopped every model: the supervisor's own
@@ -1214,6 +1267,7 @@ def create_app(
     app.include_router(security_routes.router, prefix="/api", tags=["security"])
     app.include_router(security_routes.metrics_router)
     app.include_router(usage_routes.router, prefix="/api", tags=["management"])
+    app.include_router(notices_routes.router, prefix="/api", tags=["management"])
     app.include_router(backup_routes.router, prefix="/api", tags=["management"])
     if getattr(app.state, "broker", None) is not None:
         app.include_router(broker_routes.router)
@@ -1376,11 +1430,14 @@ async def _serving_readiness(state: Any) -> dict[str, Any]:
     # Off the event loop: the ROCm / Vulkan / Metal probes wait on a vendor tool.
     def usable_gpus() -> int:
         probe = state.planner.probe
-        # A card that stopped answering is still listed; it cannot serve (D99).
-        return len(probe.list_gpus()) - len(getattr(probe, "dead_devices", None) or [])
+        rows = probe.list_gpus()
+        # A card that stopped answering is still listed and cannot serve (D99); one that
+        # never answered is dead without being listed, so the rows are what is counted.
+        dead = set(getattr(probe, "dead_devices", None) or [])
+        return sum(getattr(row, "index", None) not in dead for row in rows)
 
     try:
-        gpu_count = max(0, await asyncio.to_thread(usable_gpus))
+        gpu_count = await asyncio.to_thread(usable_gpus)
     except Exception:  # noqa: BLE001
         gpu_count = 0
     blocked = getattr(state.planner.probe, "blocked_reason", None) if gpu_count == 0 else None
@@ -1493,8 +1550,8 @@ def _install_error_handlers(app: FastAPI) -> None:
     @app.exception_handler(RequestValidationError)
     async def _validation_error(request: Request, exc: RequestValidationError) -> JSONResponse:
         errors: Any = exc.errors()
-        if request_path(request).startswith("/api/users"):
-            # Pydantic quotes the offending input, which here is a password (D101).
+        if request_path(request).startswith(("/api/users", "/api/secrets")):
+            # Pydantic quotes the offending input, which here is a secret (D101).
             errors = [{k: v for k, v in e.items() if k not in ("input", "ctx")} for e in errors]
         return error_response(
             request,

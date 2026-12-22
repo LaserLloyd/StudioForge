@@ -110,7 +110,7 @@
         "path": "/api/backup"
       },
       "cli": "backup create",
-      "description": "A zip of config.yaml, per-model settings, virtual models and benchmarks; no secrets.",
+      "description": "A zip of settings: config, per-model settings and notes, engine rules, virtual models.",
       "id": "backup.create",
       "mcp": null,
       "notes": "Deliberately not an MCP tool: what bounds an agent is in these settings.",
@@ -600,8 +600,8 @@
       "id": "engines.prune",
       "mcp": null,
       "notes": "",
-      "panel": null,
-      "sfctl": null
+      "panel": "Advanced > Engines: Clean up old engines",
+      "sfctl": "engine prune"
     },
     {
       "api": {
@@ -950,7 +950,7 @@
       "id": "keys.rotate",
       "mcp": null,
       "notes": "The key keeps its id, scope and leases (D101).",
-      "panel": "Advanced > Accounts & keys: New secret",
+      "panel": "Advanced > Accounts & keys: Rotate",
       "sfctl": "keys rotate"
     },
     {
@@ -1854,6 +1854,45 @@
     {
       "api": {
         "method": "GET",
+        "path": "/api/notices"
+      },
+      "cli": null,
+      "description": "What the server thinks a person should know: drives, disks, keys, failures.",
+      "id": "notices.list",
+      "mcp": null,
+      "notes": "Deliberately not an MCP tool: notices name keys and paths.",
+      "panel": "Status tab: Notices",
+      "sfctl": "notices"
+    },
+    {
+      "api": {
+        "method": "POST",
+        "path": "/api/notices/read"
+      },
+      "cli": null,
+      "description": "Mark notices as read.",
+      "id": "notices.read",
+      "mcp": null,
+      "notes": "",
+      "panel": "Status tab: Notices: Mark all as read",
+      "sfctl": "notices --mark-read"
+    },
+    {
+      "api": {
+        "method": "POST",
+        "path": "/api/notices/test"
+      },
+      "cli": null,
+      "description": "Send one test notice to the webhook and say whether it arrived.",
+      "id": "notices.test",
+      "mcp": null,
+      "notes": "",
+      "panel": "Status tab: Notices: Send a test",
+      "sfctl": "notices --test"
+    },
+    {
+      "api": {
+        "method": "GET",
         "path": "/api/openclaw-setup"
       },
       "cli": null,
@@ -2034,6 +2073,58 @@
       "mcp": null,
       "notes": "",
       "panel": null,
+      "sfctl": null
+    },
+    {
+      "api": {
+        "method": "GET",
+        "path": "/api/secrets"
+      },
+      "cli": "secrets list",
+      "description": "The secrets the server itself holds: set or not, where, and how the last test went.",
+      "id": "secrets.list",
+      "mcp": null,
+      "notes": "hf.token, server.api_key, mcp.pin, cli.key, github.token. Never a value.",
+      "panel": "Advanced > Accounts & keys: Secrets this server holds",
+      "sfctl": null
+    },
+    {
+      "api": {
+        "method": "DELETE",
+        "path": "/api/secrets/{name}"
+      },
+      "cli": "secrets remove",
+      "description": "Forget one of them.",
+      "id": "secrets.remove",
+      "mcp": null,
+      "notes": "",
+      "panel": "Advanced > Accounts & keys: Remove",
+      "sfctl": null
+    },
+    {
+      "api": {
+        "method": "PUT",
+        "path": "/api/secrets/{name}"
+      },
+      "cli": "secrets set",
+      "description": "Set or replace one of them.",
+      "id": "secrets.set",
+      "mcp": null,
+      "notes": "",
+      "panel": "Advanced > Accounts & keys: Set / Replace",
+      "sfctl": null
+    },
+    {
+      "api": {
+        "method": "POST",
+        "path": "/api/secrets/{name}/test"
+      },
+      "cli": "secrets test",
+      "description": "Try one where it is used and say in words whether it works; changes nothing.",
+      "id": "secrets.test",
+      "mcp": null,
+      "notes": "",
+      "panel": "Advanced > Accounts & keys: Test",
       "sfctl": null
     },
     {

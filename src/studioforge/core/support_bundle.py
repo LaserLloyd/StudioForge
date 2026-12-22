@@ -95,7 +95,12 @@ AUDIT_LINES = 500
 
 def secret_values(config: Config) -> list[str]:
     """Every credential value the config holds (>= 4 chars), longest first."""
-    found = [config.server.api_key, config.mcp.pin, config.hf.token]
+    found = [
+        config.server.api_key,
+        config.mcp.pin,
+        config.hf.token,
+        config.notices.webhook_url,
+    ]
     values = {str(v) for v in found if v and len(str(v)) >= 4}
     return sorted(values, key=len, reverse=True)
 

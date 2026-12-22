@@ -14,6 +14,7 @@ the call that created it, and is never stored or logged; only its SHA-256 is.
 from __future__ import annotations
 
 import time
+from collections.abc import Callable
 from typing import Any, Literal
 
 from fastapi import APIRouter, Query, Request, Response
@@ -27,6 +28,7 @@ from studioforge.api.auth import (
     extract_key,
     extract_pin,
     has_admin_credential,
+    is_admin_caller,
     principal_of,
     remote_services,
 )
@@ -40,6 +42,8 @@ from studioforge.authkeys import (
     lapse_notice,
     scopes_of,
 )
+from studioforge.core.accounts import WATCHDOG_NOT_TOLD
+from studioforge.core.held_secrets import HeldSecrets
 from studioforge.credential_guard import client_key
 from studioforge.errors import AuthError, BadRequestError, StudioForgeError
 from studioforge.logging import get_logger
@@ -266,7 +270,30 @@ async def clear_lockout(request: Request, address: str) -> dict[str, Any]:
 async def list_keys(request: Request) -> dict[str, Any]:
     """Every key (revoked ones included), without hashes or tokens."""
     accounts = _accounts(request)
-    return {"keys": [k.public() for k in accounts.list_keys()]}
+    policy = accounts.policy
+    rows = []
+    for key in accounts.list_keys():
+        row = key.public()
+        if policy.installed and not key.revoked:
+            # Only with a policy layer: what it says this key counts as (key_policy.py).
+            row["policy"] = policy.describe(key.id, key.scope)
+        rows.append(row)
+    return {"keys": rows}
+
+
+async def _change[T](accounts: Any, work: Callable[[], T]) -> tuple[T, dict[str, Any]]:
+    """Make a change to the keys, then tell the watchdog, off the event loop.
+
+    Returns the result and what the answer says about it: ``watchdog_updated``, and a
+    ``warning`` when its key list could not be written (it is tried again).
+    """
+    with accounts.snapshot_later():
+        result = work()
+    told = await run_in_threadpool(accounts.sync_snapshot)
+    return result, {
+        "watchdog_updated": told,
+        **({} if told else {"warning": WATCHDOG_NOT_TOLD}),
+    }
 
 
 @router.post("/keys")
@@ -274,19 +301,23 @@ async def create_key(request: Request, body: CreateKeyBody) -> dict[str, Any]:
     """Create a named, scoped key. The ``token`` in the answer is shown only now."""
     accounts = _accounts(request)
     principal = getattr(getattr(request, "state", None), "principal", None)
-    record, token = accounts.create_key(
-        body.name,
-        body.scope,
-        expires_in_days=body.expires_in_days,
-        rate_limit_rpm=body.rate_limit_rpm,
-        created_by=principal.actor if principal else None,
-        notice_url=body.notice_url,
+    (record, token), told = await _change(
+        accounts,
+        lambda: accounts.create_key(
+            body.name,
+            body.scope,
+            expires_in_days=body.expires_in_days,
+            rate_limit_rpm=body.rate_limit_rpm,
+            created_by=principal.actor if principal else None,
+            notice_url=body.notice_url,
+        ),
     )
     _set_audit_target(request, f"{record.name} ({record.scope}) id={record.id}")
     return {
         "key": record.public(),
         "token": token,
         "note": "Copy the token now; it is not stored and cannot be shown again.",
+        **told,
     }
 
 
@@ -301,11 +332,14 @@ async def rotate_key(
     """
     accounts = _accounts(request)
     want = body or RotateKeyBody()
-    record, token = accounts.rotate_key(
-        key_id,
-        overlap_hours=want.overlap_hours,
-        expires_in_days=want.expires_in_days,
-        replace_previous=want.replace_previous,
+    (record, token), told = await _change(
+        accounts,
+        lambda: accounts.rotate_key(
+            key_id,
+            overlap_hours=want.overlap_hours,
+            expires_in_days=want.expires_in_days,
+            replace_previous=want.replace_previous,
+        ),
     )
     _set_audit_target(request, f"{record.name} id={record.id} overlap_hours={want.overlap_hours:g}")
     public = record.public()
@@ -314,6 +348,7 @@ async def rotate_key(
         "token": token,
         "previous_valid_until": public["previous_valid_until"],
         "note": "Copy the token now; it is not stored and cannot be shown again.",
+        **told,
     }
 
 
@@ -327,7 +362,11 @@ async def renew_key(
     expired and works again. A revoked key is refused.
     """
     want = body or RenewKeyBody()
-    done = _accounts(request).renew_key(key_id, days=want.days, allow_shorter=want.allow_shorter)
+    accounts = _accounts(request)
+    done, told = await _change(
+        accounts,
+        lambda: accounts.renew_key(key_id, days=want.days, allow_shorter=want.allow_shorter),
+    )
     _set_audit_target(request, done.audit_target)
     return {
         "key": done.key.public(),
@@ -336,6 +375,7 @@ async def renew_key(
         "had_lapsed": done.had_lapsed,
         "changed": done.changed,
         "message": done.message,
+        **told,
     }
 
 
@@ -351,19 +391,23 @@ async def update_key(request: Request, key_id: str, body: UpdateKeyBody) -> dict
             code="invalid_request",
         )
     before = accounts.find_key(key_id)
-    record = accounts.update_key(key_id, **sent)
+    record, told = await _change(accounts, lambda: accounts.update_key(key_id, **sent))
     renamed = f" (was {before.name})" if before and before.name != record.name else ""
     if before and before.expires_at != record.expires_at:
         renamed += f" (expires {iso_time(before.expires_at)} -> {iso_time(record.expires_at)})"
     _set_audit_target(request, f"{record.name}{renamed} id={record.id}: {', '.join(sorted(sent))}")
-    return {"key": record.public()}
+    return {"key": record.public(), **told}
 
 
 @router.delete("/keys/{key_id}")
 async def revoke_key(request: Request, key_id: str) -> dict[str, Any]:
-    """Revoke a key by id (or by name when unambiguous). Idempotent."""
+    """Revoke a key by id (or by name when unambiguous). Idempotent.
+
+    ``watchdog_updated: false``: it no longer works here, but the recovery watchdog may
+    take it until its key list can be written.
+    """
     accounts = _accounts(request)
-    record = accounts.revoke_key(key_id)
+    record, told = await _change(accounts, lambda: accounts.revoke_key(key_id))
     if record is None:
         raise BadRequestError(
             f"There is no key '{key_id}', or several share that name (then use the id). List "
@@ -372,7 +416,62 @@ async def revoke_key(request: Request, key_id: str) -> dict[str, Any]:
             param="key_id",
         )
     _set_audit_target(request, f"{record.name} id={record.id}")
-    return {"key": record.public()}
+    return {"key": record.public(), **told}
+
+
+# ---------------------------------------------------------------------------
+# Secrets the server itself holds
+# ---------------------------------------------------------------------------
+
+
+class SecretBody(BaseModel):
+    #: Left out: let the server make one (``mcp.pin``, ``cli.key``).
+    value: str | None = Field(default=None, max_length=4096)
+
+
+def _held(request: Request) -> HeldSecrets:
+    held = getattr(_state(request), "held_secrets", None)
+    if held is None:
+        raise StudioForgeError(
+            "Stored secrets are not available on this server build.",
+            code="internal_error",
+            status_code=500,
+        )
+    return held
+
+
+@router.get("/secrets")
+async def list_secrets(request: Request) -> dict[str, Any]:
+    """The secrets this server keeps: set or not, where, last test. Never a value."""
+    return {"secrets": await run_in_threadpool(_held(request).list)}
+
+
+@router.put("/secrets/{name}")
+async def set_secret(request: Request, name: str, body: SecretBody) -> dict[str, Any]:
+    """Set or replace one. ``generated`` is a PIN the server just made, shown only now."""
+    held = _held(request)
+    _set_audit_target(request, name)
+    made = await run_in_threadpool(held.set, name, body.value)
+    answer: dict[str, Any] = {"secret": held.describe(name)}
+    if made is not None:
+        answer["generated"] = made
+    return answer
+
+
+@router.post("/secrets/{name}/test")
+async def test_secret(request: Request, name: str) -> dict[str, Any]:
+    """Try one where it is used, changing nothing: ``ok`` (null: could not ask), ``message``."""
+    _set_audit_target(request, name)
+    return {"name": name, **await _held(request).test(name)}
+
+
+@router.delete("/secrets/{name}")
+async def remove_secret(request: Request, name: str) -> dict[str, Any]:
+    """Forget one."""
+    held = _held(request)
+    _set_audit_target(request, name)
+    await run_in_threadpool(held.remove, name)
+    return {"secret": held.describe(name)}
 
 
 # ---------------------------------------------------------------------------
@@ -498,5 +597,8 @@ async def metrics(request: Request) -> Response:
     """Prometheus text: gateway counters, GPU memory and every loaded model's own metrics."""
     from studioforge.core.metrics import render_metrics
 
-    text = await render_metrics(_state(request))
+    state = _state(request)
+    # Who uses the server how much is an admin's to know, as on GET /api/usage; every
+    # other line is the same for any key that may read.
+    text = await render_metrics(state, per_key=is_admin_caller(request, state.config))
     return Response(text, media_type="text/plain; version=0.0.4; charset=utf-8")

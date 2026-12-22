@@ -400,3 +400,27 @@ usage:
   enabled: true
   # Days of daily totals kept, today included; older rows are deleted.
   retention_days: 400
+
+# Things worth knowing without looking: a model given up on, a model drive gone,
+# a disk nearly full, a key about to lapse, a failed engine check, download or
+# backup, damaged files. Status > Notices, `sfctl notices`, GET /api/notices.
+notices:
+  # Keep the inbox and check for new conditions.
+  enabled: true
+  # One URL each notice is POSTed to (loopback, tailnet or tenants.allowed_hosts).
+  # Treated as a secret. Unset sends nothing.
+  webhook_url: null
+  # Seconds between checks.
+  check_interval_s: 60
+  # A model or data drive with less free space raises a notice; 0 = never.
+  low_disk_gb: 20
+
+# Re-hash a few models each night while the server is idle. Off by default.
+verify:
+  nightly: false
+  # Local hours; equal start and end means the whole day.
+  window_start_hour: 2
+  window_end_hour: 6
+  models_per_night: 3
+  # A model checked this recently is left alone.
+  recheck_days: 7

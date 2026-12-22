@@ -2626,8 +2626,18 @@ def wrap_asgi(
             # behind a proxy every client is a loopback peer, and a rebinding
             # page is one whose Host is not this server's.
             trusted = local_peer and _trusted_local(scope, _server_settings())
-            if not trusted and not _credential_ok(scope, expected_key, expected_pin, verifier):
-                result = _public_health(result)
+            if not trusted:
+                shown, guessed = _health_credential(scope, expected_key, expected_pin, verifier)
+                if guessed:
+                    _audit(
+                        f"watchdog.{method} {path}",
+                        actor="anonymous",
+                        result="denied",
+                        scope=scope,
+                        detail="invalid_api_key",
+                    )
+                if not shown:
+                    result = _public_health(result)
             await _send_json(send, status, result)
             return
         restart_route = path.rstrip("/") == "/restart" and method == "POST"
@@ -2979,29 +2989,56 @@ def _trusted_local(scope: dict[str, Any], server: Any) -> bool:
     return not cross_site_origin(_scope_header(scope, b"origin"), host, scheme)
 
 
-def _credential_ok(
+def _health_credential(
     scope: dict[str, Any],
     expected_key: str | None,
     expected_pin: str | None,
     verifier: SnapshotVerifier | None = None,
-) -> bool:
-    """Whether this request carries a credential the watchdog accepts.
+) -> tuple[bool, bool]:
+    """``(may see the full /health, that was a wrong guess to record)``.
 
-    Read-only: unlike the gate below it records nothing in the lockout, because
-    it answers "how much of /health may this caller see" rather than "may this
-    caller in". Counting a health poller's empty request as a failed attempt
-    would lock an address out of a surface nobody was attacking.
+    ``/health`` never refuses, so for a while it was a free oracle: the long answer meant
+    "that PIN is right", nothing was counted, and a locked-out address could go on asking
+    (D101). It now keeps the gate's rules without its refusal. A locked-out address is
+    compared with issued keys only, which cannot be guessed; anybody else's wrong
+    credential feeds the lockout, each different value once, so a poller with one stale
+    key is not locked out. A request that carries nothing counts as nothing.
     """
     provided = _bearer_from_headers(scope.get("headers") or [])
     pin_carrier = _pin_from_request(scope)
+    if not (provided or pin_carrier):
+        return False, False
+    scoped = verifier.verify(provided) if verifier is not None and provided else None
+    if passes_lockout(provided, scoped):
+        return True, False
+    peer = _peer_key(scope)
+    if _CREDENTIAL_GUARD.retry_after(peer) > 0:
+        return False, False
+    if scoped is not None or _guessable_ok(
+        provided, pin_carrier, expected_key, expected_pin, verifier
+    ):
+        return True, False
+    value = f"{provided or ''}\n{pin_carrier or ''}"
+    # A poller with one stale key sends it for ever; it is one event, not one a request.
+    known = _CREDENTIAL_GUARD.guessed_before(peer, value)
+    _CREDENTIAL_GUARD.record_guess(peer, value)
+    return False, not known
+
+
+def _guessable_ok(
+    provided: str | None,
+    pin_carrier: str | None,
+    expected_key: str | None,
+    expected_pin: str | None,
+    verifier: SnapshotVerifier | None,
+) -> bool:
+    """Whether ``server.api_key`` or the pairing PIN was sent."""
     if (
         expected_key
         and provided
         and _constant_time_eq(provided, expected_key)
         and not (verifier is not None and verifier.legacy_revoked(expected_key))
     ):
-        return True
-    if verifier is not None and provided and verifier.verify(provided) is not None:
         return True
     return bool(
         expected_pin

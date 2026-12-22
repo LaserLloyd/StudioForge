@@ -18,6 +18,7 @@ from typing import Any
 
 import structlog
 
+from studioforge.authkeys import mask_tokens
 from studioforge.logfiles import (
     DEFAULT_BACKUP_COUNT,
     DEFAULT_MAX_BYTES,
@@ -56,7 +57,8 @@ def _scrub_text(text: str) -> str:
     for secret in tuple(_secret_values):
         if secret in text:
             text = text.replace(secret, _REDACTED)
-    return text
+    # An issued key is not registered (only its hash is known), but it has a shape.
+    return mask_tokens(text)
 
 
 def _redact_value(value: Any) -> Any:

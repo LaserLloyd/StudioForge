@@ -522,11 +522,11 @@ def test_require_local_admin_is_the_one_rule_every_box_changing_action_uses(
             "_warm_tenant_dialog",
         ],
         "models.py": ["_toggle_pin", "_delete_dialog", "_settings_dialog"],
-        # ``smoke_engine`` joined the list in D49-9: it reads like a read, but
-        # it spawns the engine and takes VRAM on a live rig, and the REST twin
-        # has been D32-gated all along -- the panel being the more permissive of
-        # the two was the drift worth closing.
-        "server.py": ["install_engine", "activate_engine", "smoke_engine", "_register_protocol"],
+        "server.py": ["install_engine", "activate_engine", "_register_protocol"],
+        # Every change on the Engines page and in a model's Engine picker goes
+        # through ``_act``, the check with a test load included (D49-9: it reads
+        # like a read, but it takes VRAM on a live rig).
+        "engines.py": ["_act", "_add_dialog"],
         "setup.py": ["_set_autostart", "_restart_dialog"],
         "download.py": ["_enqueue", "_control"],
         # D55: the Logs tab is prose written for the operator (absolute paths,
@@ -3222,18 +3222,13 @@ def test_the_drift_badge_appears_only_when_the_pin_and_the_engine_disagree() -> 
     assert "active.json" in st.ENGINE_DRIFT_NOTE
 
 
-def test_the_keep_versions_note_reports_the_overage_without_acting_on_it() -> None:
-    """Pruning runs only during an install, so the overage is otherwise invisible.
+def test_the_keep_versions_setting_does_not_promise_an_automatic_clean_up() -> None:
+    """It said older engines "are pruned"; nothing has ever done that on its own."""
+    from studioforge.settings_schema import _FALLBACK_DESCRIPTIONS as SUMMARIES
 
-    Deleting the extras at startup would be worse -- b10425 is the rollback
-    engine on the live rig -- so D49-15 surfaces it and changes nothing.
-    """
-    assert st.engine_keep_versions_note(4, 3) == (
-        "4 installed, keep_versions 3 — older unpinned builds are pruned at the next install."
-    )
-    assert st.engine_keep_versions_note(3, 3) is None
-    assert st.engine_keep_versions_note(2, 3) is None
-    assert st.engine_keep_versions_note(4, 0) is None
+    for text in (SUMMARIES["engine.keep_versions"], st.CONFIG_FIELD_HELP["engine.keep_versions"]):
+        assert "until you run" in text or "when you run" in text
+        assert "releases" in text, "an update does prune old StudioForge releases by it"
 
 
 def test_the_flag_offender_warning_names_every_model_and_its_rejected_flag() -> None:
@@ -3272,9 +3267,9 @@ def test_server_tab_update_check_delegates_to_the_engine_manager() -> None:
     """
     import inspect
 
-    from studioforge.gui.tabs import server as server_tab
+    from studioforge.gui.tabs import setup
 
-    source = inspect.getsource(server_tab._capabilities_panel)
+    source = inspect.getsource(setup._engine_body)
     assert "check_update(limit=" in source
     assert "releases[0]" not in source
     assert "update_available" not in source  # the manager decides, not the GUI
@@ -3603,12 +3598,12 @@ def test_every_long_gui_action_claims_a_single_flight_key() -> None:
     """
     import inspect
 
-    from studioforge.gui.tabs import dashboard, server
+    from studioforge.gui.tabs import dashboard, engines, server
 
     for func in (
         server.activate_engine,
         server.install_engine,
-        server.smoke_engine,
+        engines.check_engine,
         dashboard._restart_engines,
         dashboard._restart_model,
         dashboard._unload_one,
@@ -3885,12 +3880,13 @@ def test_the_repaint_closures_bail_out_on_a_deleted_panel() -> None:
     """
     import inspect
 
-    from studioforge.gui.tabs import dashboard, logs
+    from studioforge.gui.tabs import dashboard, engines, logs, setup
     from studioforge.gui.tabs import server as server_tab
 
     for func in (
         dashboard._loaded_panel,
-        server_tab._engine_panel,
+        engines.library_panel,
+        setup._engine_card,
         server_tab._capabilities_panel,
         logs.render,
     ):

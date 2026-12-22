@@ -797,7 +797,7 @@ def _delete_dialog(ctx: GuiContext, record: Any, table: Any) -> None:
                 # writes its files, keeps a .part a download row still owns,
                 # and drops the download rows of the files it removed. On the
                 # event loop, like the API route, because it edits the queue.
-                body = delete_model_everywhere(
+                body = await delete_model_everywhere(
                     ctx.api_state,
                     record,
                     delete_files=delete_files,
@@ -814,8 +814,12 @@ def _delete_dialog(ctx: GuiContext, record: Any, table: Any) -> None:
                 # Said, not swallowed: a file another process holds open is
                 # still on disk, and "deleted" would be the wrong thing to read.
                 ui.notify(
-                    f"{record.id} removed from the library, but "
-                    f"{len(failed)} path(s) could not be deleted: "
+                    (
+                        f"{record.id} removed from the library, but "
+                        if body["removed"]
+                        else f"{record.id} was not deleted: "
+                    )
+                    + f"{len(failed)} path(s) could not be deleted: "
                     + "; ".join(f"{Path(f['path']).name} ({f['reason']})" for f in failed),
                     type="warning",
                     multi_line=True,
@@ -825,8 +829,15 @@ def _delete_dialog(ctx: GuiContext, record: Any, table: Any) -> None:
             else:
                 ui.notify(
                     f"{record.id} removed ({len(body['removed'])} file(s) "
-                    f"{'deleted' if delete_files else 'left on disk'})",
+                    f"{'deleted' if delete_files else 'left on disk'})"
+                    + (
+                        f". It is also at {body['other_copy']}: rescan to list that copy, with "
+                        "its settings and notes"
+                        if body.get("other_copy")
+                        else ""
+                    ),
                     type="positive",
+                    multi_line=bool(body.get("other_copy")),
                 )
             table.refresh()
 

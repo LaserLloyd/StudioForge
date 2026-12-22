@@ -78,7 +78,7 @@ FEATURE_NOTES: dict[str, str] = {
 #: ``DECISIONS.md`` and fails until the two agree.
 LATEST_DECISION = 110
 #: Numbers kept free for work on another branch; none of them is in this build.
-RESERVED_DECISIONS = frozenset(range(103, 110))
+RESERVED_DECISIONS = frozenset(range(105, 110))
 
 #: Every decision number this build includes, ``"D1"`` .. ``"D<LATEST_DECISION>"``.
 IMPLEMENTED_DECISIONS: tuple[str, ...] = tuple(
@@ -280,10 +280,13 @@ SERVER_FEATURES: dict[str, str] = {
     # POST /api/keys/{id}/rotate and PATCH /api/keys/{id}; X-SF-Key-Notice.
     "key_rotation": "D101",
     "key_update": "D101",
+    "key_renewal": "D101",
+    "held_secrets": "D101",
     # GET /api/whoami: which key am I, and what may I do?
     "whoami": "D101",
     "usage_per_key": "D102",
     "settings_backup": "D102",
+    "notices": "D104",
 }
 
 

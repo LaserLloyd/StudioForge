@@ -64,7 +64,7 @@ curl http://127.0.0.1:1234/v1/chat/completions \
 
 You should see the model load on the first request and a reply come back. Any OpenAI client works the same way with base URL `http://127.0.0.1:1234/v1`.
 
-Everything binds `127.0.0.1` until you say otherwise. To use it from another machine, run `studioforge setup` and give each client its own key (`studioforge keys create --name my-agent --scope inference`). Locked out? See "Accounts and lockout recovery" in [`docs/ACCOUNTS.md`](docs/ACCOUNTS.md) (the `RESET_LOGIN` file).
+Everything binds `127.0.0.1` until you say otherwise. To use it from another machine, run `studioforge setup` and give each client its own key (`studioforge keys create --name my-agent --scope inference`). Its own secrets (Hugging Face token and the like) are set and tested under Advanced > Accounts & keys or with `studioforge secrets`; they live in `config.yaml` in the data directory (`studioforge config --path`), readable by you only, or in the OS keyring. Locked out? See "Accounts and lockout recovery" in [`docs/ACCOUNTS.md`](docs/ACCOUNTS.md) (the `RESET_LOGIN` file).
 
 Windows, Docker and service installs: [`docs/INSTALL.md`](docs/INSTALL.md). Windows has double-click launchers ([what each does](docs/INSTALL.md#windows-launchers)).
 

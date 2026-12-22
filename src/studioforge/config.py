@@ -23,6 +23,7 @@ import hashlib
 import json
 import os
 import re
+import threading
 import time
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -989,6 +990,7 @@ SECRET_CONFIG_PATHS: tuple[tuple[str, str], ...] = (
     ("server", "api_key"),
     ("mcp", "pin"),
     ("hf", "token"),
+    ("notices", "webhook_url"),
 )
 
 
@@ -1239,6 +1241,37 @@ class UsageConfig(BaseModel):
     retention_days: int = Field(default=400, ge=1, le=3650)
 
 
+class NoticesConfig(BaseModel):
+    """Notices about things a person would want to hear of (``core/notices.py``, D104)."""
+
+    #: Keep the inbox and check for new conditions. Off stops both.
+    enabled: bool = True
+    #: One URL every notice is POSTed to, as JSON. Unset sends nothing. Loopback, a
+    #: tailnet address or a host listed in ``tenants.allowed_hosts``. Redirects are
+    #: not followed. Treated as a secret: its path may carry the receiver's own.
+    webhook_url: str | None = None
+    #: Seconds between checks of the conditions.
+    check_interval_s: float = Field(default=60.0, ge=10.0, le=3600.0)
+    #: A library or data drive with less free space than this raises a notice; 0 = never.
+    low_disk_gb: float = Field(default=20.0, ge=0.0)
+
+
+class VerifyConfig(BaseModel):
+    """Re-hashing models on a schedule. NOT ACTIVE YET: the keys are read and kept, and
+    nothing acts on them in this version (D104)."""
+
+    #: Not active yet. Check a few models each night, while the server is idle.
+    nightly: bool = False
+    #: Local hour the window opens (0-23).
+    window_start_hour: int = Field(default=2, ge=0, le=23)
+    #: Local hour it closes. Equal to the start means the whole day.
+    window_end_hour: int = Field(default=6, ge=0, le=23)
+    #: Most models checked in one window.
+    models_per_night: int = Field(default=3, ge=1, le=100)
+    #: A model checked this recently is left alone.
+    recheck_days: int = Field(default=7, ge=1, le=365)
+
+
 class HfConfig(BaseModel):
     token: str | None = None
     #: Where parsed remote GGUF headers are cached between runs. Unset = the
@@ -1349,6 +1382,8 @@ class Config(BaseSettings):
     logging: LoggingConfig = Field(default_factory=LoggingConfig)
     update: UpdateConfig = Field(default_factory=UpdateConfig)
     usage: UsageConfig = Field(default_factory=UsageConfig)
+    notices: NoticesConfig = Field(default_factory=NoticesConfig)
+    verify: VerifyConfig = Field(default_factory=VerifyConfig)
 
     # Set when loaded from disk so save() knows where to write back.
     source_path: Path | None = Field(default=None, exclude=True)
@@ -1832,6 +1867,8 @@ def _register_secrets(config: Config) -> None:
     # It is deliberately printed in the startup banner, but a PIN embedded in
     # a longer logged string (a ?pin= URL, an error message) must still scrub.
     register_secret(config.mcp.pin)
+    # Its path is usually what authorises the sender.
+    register_secret(config.notices.webhook_url)
 
 
 def remote_services(config: Config) -> list[tuple[str, str]]:
@@ -1998,6 +2035,9 @@ LIVE_SECTIONS: tuple[str, ...] = (
     "engine",
     "mcp",
     "usage",
+    # Both read the shared config on every pass (D104).
+    "notices",
+    "verify",
     # Read from the shared config on every monitor pass (core/monitor_runner.py).
     "monitor",
 )
@@ -2017,6 +2057,12 @@ LIVE_SERVER_FIELDS: tuple[str, ...] = (
     # The account store reads it on every password check (``api/app.py``).
     "min_password_length",
 )
+
+
+#: Held from reading the running config to applying the new one. An edit is a whole file
+#: built from what was read, so two at once (a route on the event loop, a panel action or a
+#: restore in a worker thread) would each write back the other's old values (D101).
+CONFIG_EDIT_LOCK = threading.RLock()
 
 
 def apply_live(config: Config, updated: Config) -> None:
@@ -2041,6 +2087,8 @@ def saved_dump(config: Config) -> dict[str, Any]:
     for. An update layered on it alone wrote the old values back: change the
     panel port, then change anything else, and the port change was gone.
     """
+    from studioforge.config_explain import drop_empty_entries  # it imports this module
+
     data = config.to_yaml_dict()
     try:
         on_disk = yaml.safe_load(config.config_path.read_text(encoding="utf-8-sig"))
@@ -2048,7 +2096,9 @@ def saved_dump(config: Config) -> dict[str, Any]:
         return data
     if not isinstance(on_disk, dict):
         return data
-    for section, saved in on_disk.items():
+    # An emptied nested section (``server:`` with a bare ``tls:``) loads as "the
+    # defaults"; layered raw it made every later settings change fail.
+    for section, saved in drop_empty_entries(on_disk).items():
         current = data.get(section)
         if section in LIVE_SECTIONS or not isinstance(saved, dict):
             continue
@@ -2087,9 +2137,32 @@ def apply_overrides(
             f"invalid config update (nothing was saved): {explain_validation_error(exc)}"
         ) from exc
     refuse_new_exposure(config, updated, accounts)
+    _refuse_bad_webhook(before, updated)
     updated.source_path = config.source_path
     _register_secrets(updated)
     return updated
+
+
+def _refuse_bad_webhook(before: dict[str, Any], updated: Config) -> None:
+    """Say at saving that an address will not be sent to, not in the log each round.
+
+    Only a changed one is checked, and never at start-up: a server must not stay down
+    over where it sends notices.
+    """
+    from studioforge.netguard import TenantUrlError, validate_tenant_url
+
+    url = updated.notices.webhook_url
+    old = before.get("notices")
+    if not url or (isinstance(old, dict) and old.get("webhook_url") == url):
+        return
+    try:
+        validate_tenant_url(
+            url,
+            field="notices.webhook_url",
+            allowed_hosts=list(updated.tenants.allowed_hosts),
+        )
+    except TenantUrlError as exc:
+        raise ConfigError(f"{exc} (nothing was saved)", param="notices.webhook_url") from exc
 
 
 def _merge_dotted(base: dict[str, Any], updates: dict[str, Any]) -> dict[str, Any]:

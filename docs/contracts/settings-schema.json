@@ -1,5 +1,5 @@
 {
-  "count": 143,
+  "count": 152,
   "env_nested_delimiter": "__",
   "env_prefix": "SF_",
   "levels": [
@@ -833,7 +833,7 @@
         "gt": 0
       },
       "default": 3,
-      "description": "Installed engine builds to keep; older ones are pruned.",
+      "description": "How many of the newest official engines a clean-up keeps. Engines are only removed when you run one. Also how many old StudioForge releases an update keeps (at least 2).",
       "env": "SF_ENGINE__KEEP_VERSIONS",
       "key": "engine.keep_versions",
       "label": "Keep versions",
@@ -2257,6 +2257,149 @@
       "restart_required": false,
       "secret": false,
       "section": "usage",
+      "type": "int"
+    },
+    {
+      "choices": null,
+      "constraints": {},
+      "default": true,
+      "description": "Keep the inbox and check for new conditions.",
+      "env": "SF_NOTICES__ENABLED",
+      "key": "notices.enabled",
+      "label": "Enabled",
+      "level": "advanced",
+      "restart_required": false,
+      "secret": false,
+      "section": "notices",
+      "type": "bool"
+    },
+    {
+      "choices": null,
+      "constraints": {},
+      "default": null,
+      "description": "One URL each notice is POSTed to (loopback, tailnet or tenants.allowed_hosts). Treated as a secret. Unset sends nothing.",
+      "env": "SF_NOTICES__WEBHOOK_URL",
+      "key": "notices.webhook_url",
+      "label": "Webhook url",
+      "level": "advanced",
+      "restart_required": false,
+      "secret": true,
+      "section": "notices",
+      "type": "string | null"
+    },
+    {
+      "choices": null,
+      "constraints": {
+        "ge": 10.0,
+        "le": 3600.0
+      },
+      "default": 60.0,
+      "description": "Seconds between checks.",
+      "env": "SF_NOTICES__CHECK_INTERVAL_S",
+      "key": "notices.check_interval_s",
+      "label": "Check interval s",
+      "level": "advanced",
+      "restart_required": false,
+      "secret": false,
+      "section": "notices",
+      "type": "float"
+    },
+    {
+      "choices": null,
+      "constraints": {
+        "ge": 0.0
+      },
+      "default": 20.0,
+      "description": "A model or data drive with less free space raises a notice; 0 = never.",
+      "env": "SF_NOTICES__LOW_DISK_GB",
+      "key": "notices.low_disk_gb",
+      "label": "Low disk gb",
+      "level": "advanced",
+      "restart_required": false,
+      "secret": false,
+      "section": "notices",
+      "type": "float"
+    },
+    {
+      "choices": null,
+      "constraints": {},
+      "default": false,
+      "description": "Not active yet. Check a few models each night, while the server is idle.",
+      "env": "SF_VERIFY__NIGHTLY",
+      "key": "verify.nightly",
+      "label": "Nightly",
+      "level": "advanced",
+      "restart_required": false,
+      "secret": false,
+      "section": "verify",
+      "type": "bool"
+    },
+    {
+      "choices": null,
+      "constraints": {
+        "ge": 0,
+        "le": 23
+      },
+      "default": 2,
+      "description": "Local hours; equal start and end means the whole day.",
+      "env": "SF_VERIFY__WINDOW_START_HOUR",
+      "key": "verify.window_start_hour",
+      "label": "Window start hour",
+      "level": "advanced",
+      "restart_required": false,
+      "secret": false,
+      "section": "verify",
+      "type": "int"
+    },
+    {
+      "choices": null,
+      "constraints": {
+        "ge": 0,
+        "le": 23
+      },
+      "default": 6,
+      "description": "Local hour it closes. Equal to the start means the whole day.",
+      "env": "SF_VERIFY__WINDOW_END_HOUR",
+      "key": "verify.window_end_hour",
+      "label": "Window end hour",
+      "level": "advanced",
+      "restart_required": false,
+      "secret": false,
+      "section": "verify",
+      "type": "int"
+    },
+    {
+      "choices": null,
+      "constraints": {
+        "ge": 1,
+        "le": 100
+      },
+      "default": 3,
+      "description": "Most models checked in one window.",
+      "env": "SF_VERIFY__MODELS_PER_NIGHT",
+      "key": "verify.models_per_night",
+      "label": "Models per night",
+      "level": "advanced",
+      "restart_required": false,
+      "secret": false,
+      "section": "verify",
+      "type": "int"
+    },
+    {
+      "choices": null,
+      "constraints": {
+        "ge": 1,
+        "le": 365
+      },
+      "default": 7,
+      "description": "A model checked this recently is left alone.",
+      "env": "SF_VERIFY__RECHECK_DAYS",
+      "key": "verify.recheck_days",
+      "label": "Recheck days",
+      "level": "advanced",
+      "restart_required": false,
+      "secret": false,
+      "section": "verify",
       "type": "int"
     }
   ]

@@ -254,6 +254,9 @@ each progress row's, is the commit the repository listing named; files are fetch
 **Disk floor (D93).** A queue is refused with `400 insufficient_disk` when the free space left after
 everything queued would fall below the larger of 10 GiB and `models.download_min_free_gb`;
 `error.studioforge` carries `free_bytes`, `queued_bytes`, `min_free_bytes` and `short_bytes`.
+Counted are this download and everything else queued or running, not paused downloads. A refused resume
+leaves the download as it was. A forced download counts the files it replaces as free, and deletes them
+only after this check.
 
 **Files in a repo folder** are stored flat in `<models.dir>/<publisher>/<repo>/` under their
 basename. Allowed: a single file, or one complete shard set whose parts share a folder (a projector
@@ -299,6 +302,10 @@ running returns that job. A virtual model is checked as its base. The `verdict` 
 | `no_recorded_hash` | nothing to compare with: the header is readable and no tensor is cut off, which does not prove the contents |
 | `damaged` | a hash differs, or a file is not a complete GGUF |
 | `unavailable` | a file is missing or cannot be read |
+
+A file moved to another library folder keeps its recorded hash: it is found by the same path under the
+other folder and the same size. `GET /api/models` then gives `verified` as `length-only` at most, because
+nobody has hashed the file since the move.
 
 Each file's `status` is `ok`, `mismatch`, `structure_ok`, `structure_bad`, `missing`, `unreadable` or
 `not_checked`, with `detail`, `expected_sha256` and `actual_sha256`.
@@ -350,9 +357,16 @@ Deleting the files of a model that others name as their `draft_model_id` answers
 (`error.studioforge.draft_for`); `force=true` deletes them anyway, unless one of those models is
 loaded (`model_loaded`). `DELETE /api/adapters/{id}` answers `409 adapter_in_use` for an adapter a
 model's saved settings attach (`force=true` overrides) or a loaded model has applied (nothing
-overrides). A model file that is a symlink is unlinked; what it points to stays. When none of a
-model's files could be deleted, its saved settings, note and virtual copies are kept for the next
-scan (D100).
+overrides). A model file that is a symlink is unlinked; what it points to stays.
+
+**When the files move (D100).** A model whose file is not where the last scan found it is refused with
+`409 model_files_moved`, and nothing is changed: rescan (`POST /api/models/scan`) and delete again. When
+none of a model's files could be deleted, the model stays listed as it was, with its saved settings,
+note and virtual copies. When the same file also exists under another library folder, that copy stays;
+the answer names it in `other_copy`, and the settings, note and virtual copies are kept for it. The next
+scan lists it. A projector stays while any other model file is in its folder, also one the scan could not
+use because a shard is missing. A model found in two library folders is read from the first one, unless
+that copy is cut short and the other is not.
 
 **Leftovers.** `GET /api/downloads/leftovers` (admin: it shows absolute paths) lists stale
 `<name>.gguf.part` and `<name>.gguf.corrupt-YYYYmmdd-HHMMSS[-n]` files under the model directories
@@ -418,13 +432,13 @@ for the models that need another. What that means is in [`ENGINES.md`](ENGINES.m
 | `GET /api/engines` | `read` | `default`, `previous_default`, `engines[]` (tag, name, version, source, health, `used_by`, ...), `rules[]` |
 | `GET /api/engines/{tag}` | `read` | The same row with `files` (sha256 each), `size_bytes` and `features` |
 | `PATCH /api/engines/{tag}` | `admin` | `name`, `notes` |
-| `DELETE /api/engines/{tag}` | `admin` | `409 engine_in_use` names what still uses it |
+| `DELETE /api/engines/{tag}` | `admin` | `409 engine_in_use` names what still uses it; `leftovers` names the folder of files that were in use and stayed |
 | `POST /api/engines/{tag}/default` | `admin` | The same as `POST /api/engine/activate` `{"tag"}` |
 | `POST /api/engines/{tag}/check` | `admin` | `{"load_test": false}`: files, start, options, GPUs |
 | `POST /api/engines/add` | `admin`, on this machine unless `engine.custom_engines` says otherwise | `source` (`github`, `url`, `local`), `name`, `version`, and `repo`/`release`/`asset`, `url`/`sha256`, or `path` |
 | `POST /api/engines/rollback` | `admin` | The previous default becomes the default |
 | `POST /api/engines/prune` | `admin` | `{"keep": null, "dry_run": true}`: remove old official builds nothing uses |
-| `GET`, `POST /api/engines/rules`, `DELETE /api/engines/rules/{id}` | `read`, `admin` | `{"engine_tag", "architecture", "model", "note"}`; `affects` lists the models that match now |
+| `GET`, `POST /api/engines/rules`, `DELETE /api/engines/rules/{id}` | `read`, `admin` | `{"engine_tag", "architecture", "model", "note"}`; `affects` lists the models that match now, `cannot_load` those among them the engine cannot load |
 | `GET /api/models/{id}/engine` | `read` | `choice` (`engine_tag`, `source`, `reason`), `suggestion`, `engines[]`, `running`, `reload_needed` |
 | `PUT /api/models/{id}/engine` | `admin` | `{"engine_tag": "b13581"}` pins, `null` unpins |
 
@@ -477,7 +491,7 @@ GET /api/usage?from=2026-12-01&to=2026-12-31&key=laptop&model=org/model-Q4_K_M&g
 - `GET /metrics` carries the same counters since start, per key:
   `studioforge_key_requests_total`, `_errors_total`, `_prompt_tokens_total`,
   `_completion_tokens_total`, `_unknown_usage_total` (`key` and `name` labels; past 100 keys the rest
-  share `key="other"`). `/metrics` is `read` scope.
+  share `key="other"`), for an `admin` caller only, like `GET /api/usage`. The rest of `/metrics` is `read`.
 
 `sfctl usage [--from] [--to] [--key] [--model] [--group-by]` prints it; in the panel:
 Advanced, Accounts & keys, Usage by key.
@@ -494,13 +508,53 @@ POST /api/backup/restore?mode=merge&confirm=true   (body: the zip) -> applies th
 ```
 
 Without `confirm=true` a restore is a dry run. `mode` is `merge` (default: add and overwrite) or
-`replace` (also remove model settings and virtual models the backup does not have). Both answer
-`{manifest, mode, changes: {config[], model_settings, virtual_models, benchmarks}, warnings[],
+`replace` (also remove model settings, tags and notes, engine rules and virtual models the backup
+does not have). Both answer `{manifest, mode, changes: {config[], model_settings, virtual_models,
+model_notes, engine_rules, benchmarks}, warnings[],
 needs_restart[], needs_reload[], nothing_to_change, applied}` (`auto_backup` after a restore). A file
 that is not a valid backup is `400 invalid_backup`, one from a newer build `400 backup_too_new`, one
 over 32 MiB `413`; a config the server would refuse to save (an exposed bind with no account, say) is
 refused with that error. What is and is not in the zip:
 [`CONFIGURATION.md`](CONFIGURATION.md#backup-and-restore-d102).
+
+## Notices (D104)
+
+What a person would want to hear about without looking. Admin scope (on an install with no keys: from
+the server's own machine).
+
+```http
+GET  /api/notices?unread=false&active=false&limit=100
+POST /api/notices/read    {"ids": [3, 4]}   or {"all": true}
+POST /api/notices/test    -> {"ok": bool, "detail": "..."}
+```
+
+`GET` answers `{notices: [{id, kind, severity, subject, message, action, raised_at, resolved_at,
+active, read}], unread, active, enabled, webhook: {configured, host, last_error}}`, newest change
+first. `severity` is `info`, `warning` or `error`. One row per episode of a condition: it is not repeated
+while the condition lasts, and it gets a `resolved_at` (and turns unread once more) when it ends.
+
+| `kind` | Raised when |
+| --- | --- |
+| `model_gave_up` | a model kept crashing and is no longer restarted |
+| `library_drive` | a model folder cannot be reached |
+| `disk_space` | a model or data drive has less free than `notices.low_disk_gb` |
+| `key_expiry` | an API key lapses within 14 days (`info`), 3 days (`warning`) or has (`error`) |
+| `engine_check` | an installed engine failed its check, or there is no engine |
+| `download_failed` | a download is in the failed state |
+| `backup` | the last settings backup could not be made |
+| `damaged_files` | verification found a model file damaged |
+
+With `notices.webhook_url` set, each `raised`, `updated` (it got worse) and `resolved` is POSTed
+there:
+
+```json
+{"schema": "studioforge.notice/v1", "event": "raised", "id": 12, "kind": "disk_space",
+ "severity": "warning", "subject": "...", "message": "...", "action": "...",
+ "raised_at": "2026-01-31T12:00:00Z", "resolved_at": null, "text": "..."}
+```
+
+The address follows the tenant URL rule (loopback, a tailnet address, or a host in
+`tenants.allowed_hosts`), redirects are not followed, each send has 5 seconds and 3 attempts.
 
 ## The OpenClaw-style flow
 

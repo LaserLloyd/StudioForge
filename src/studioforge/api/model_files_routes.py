@@ -35,7 +35,7 @@ def verify_jobs(state: Any) -> VerifyJobs:
     """The process-wide verify queue, created on first use."""
     jobs = getattr(state, "verify_jobs", None)
     if jobs is None:
-        jobs = VerifyJobs(state.db)
+        jobs = VerifyJobs(state.db, roots=lambda: state.config.model_dirs())
         state.verify_jobs = jobs
     return jobs
 
@@ -96,7 +96,9 @@ async def verify_status(model_id: str, request: Request) -> dict[str, Any]:
     """
     state = request.app.state
     record = _with_files(state, _record(state, model_id))
-    last = await asyncio.to_thread(model_files.last_check, state.db, record)
+    last = await asyncio.to_thread(
+        model_files.last_check, state.db, record, state.config.model_dirs()
+    )
     job = verify_jobs(state).active_for(record.id)
     return {"model_id": record.id, **last, "job": job.to_dict() if job is not None else None}
 

@@ -63,8 +63,9 @@ rest, and a change still waiting for a restart survives later saves.
 
 ## Backup and restore (D102)
 
-One zip holds `config.yaml`, each model's saved settings, the virtual models and the benchmark
-reports, with a `manifest.json` (app version, database schema version, a sha256 per entry).
+One zip holds `config.yaml`, each model's saved settings with its tags and note, the engine rules,
+the virtual models and the benchmark reports, with a `manifest.json` (app version, database schema
+version, a sha256 per entry, and the custom engines by name).
 
 ```bash
 studioforge backup create --output settings.zip
@@ -75,15 +76,36 @@ studioforge backup restore settings.zip --replace    # also remove what the back
 
 In the panel: **Advanced, Config, Backup and restore**. Over the API: [`API.md`](API.md#settings-backup-d102).
 
-- **Not in the zip:** `server.api_key`, `mcp.pin`, `hf.token`, API keys and accounts (their hashes),
-  GPU leases, the `tenants` section, model files, download history, usage totals. A restore keeps
-  what the install has.
+- **Not in the zip:** `server.api_key`, `mcp.pin`, `hf.token`, `notices.webhook_url`, API keys and accounts (their hashes),
+  GPU leases, the `tenants` section, model files, engine builds, download history, usage totals. A
+  restore keeps what the install has. A custom engine nobody can download again is only listed:
+  keep its files yourself.
+- A stored value this version cannot read is left out on its own (the rest of that row is kept), and
+  is named in the manifest and in the dry run. A restore never deletes a row the file could not carry.
 - A restore is validated in full first, then applied together or not at all. The current state is
   saved to `<data dir>/backups/pre-restore-*.zip` (the newest 10 are kept). To undo, restore that
   file with `--replace` (benchmarks are only ever added).
 - The default mode merges: it adds and overwrites, and keeps what only this install has.
 - It says which settings wait for a restart and which loaded models keep old settings until reloaded.
-- A backup from a newer StudioForge is refused; update first.
+- A backup from a newer StudioForge is refused; update first. Backups made before tags, notes and
+  engine rules were included (format 1) still restore, and leave those as they are.
+
+## Notices (D104)
+
+The server keeps a short inbox of things worth knowing (**Status, Notices**; `sfctl notices`;
+[`API.md`](API.md#notices-d104)). To be told elsewhere, give it one address:
+
+```yaml
+notices:
+  webhook_url: http://127.0.0.1:8099/studioforge   # loopback, tailnet or tenants.allowed_hosts
+  low_disk_gb: 20          # 0 = no disk notices
+  check_interval_s: 60
+  # enabled: false         # no inbox, no checks
+```
+
+The URL is treated as a secret: config views show a fingerprint and backups leave it out. Messages
+carry model ids, folder paths, engine tags and key names, never key values, prompts or replies. Test it
+with **Send a test** on the Status card or `sfctl notices --test`.
 
 ## Configuration, data directory, accounts, launchers (moved from the README)
 

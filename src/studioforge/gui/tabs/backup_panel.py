@@ -26,16 +26,25 @@ from studioforge.gui.tabs import (
 from studioforge.gui.tabs.widgets import confirm
 
 BACKUP_NOTE = (
-    "One zip with the settings, each model's saved settings, your virtual models and benchmark "
-    "results. API keys, accounts, the MCP PIN and the Hugging Face token are left out, and a "
-    "restore keeps the ones this install has."
+    "One zip with the settings, each model's saved settings, tags and notes, your virtual "
+    "models, engine rules and benchmark results. Engine builds and model files are not in it "
+    "(custom engines are only listed). API keys, accounts, the MCP PIN and the Hugging Face "
+    "token are left out, and a restore keeps the ones this install has."
 )
-REPLACE_LABEL = "Also remove model settings and virtual models that are not in the backup"
+REPLACE_LABEL = "Also remove settings, notes, rules and virtual models not in the backup"
 
 
 async def make_backup(ctx: GuiContext) -> tuple[str, bytes]:
     require_local_admin(ctx, "make a settings backup")
-    payload = await run_blocking(backups.create_backup, ctx.config, ctx.api_state.db)
+    notices = getattr(ctx.api_state, "notices", None)
+    try:
+        payload = await run_blocking(backups.create_backup, ctx.config, ctx.api_state.db)
+    except Exception as exc:
+        if notices is not None:
+            notices.backup_result(exc)
+        raise
+    if notices is not None:
+        notices.backup_result(None)
     audit_panel(ctx, "panel.backup_create", f"{len(payload)} bytes")
     return backups.backup_name(), payload
 

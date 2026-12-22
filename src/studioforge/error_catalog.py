@@ -937,6 +937,14 @@ _ENTRIES: tuple[ErrorEntry, ...] = (
         "error.studioforge.used_by, or repeat with force=true when none of them is loaded.",
     ),
     _e(
+        "model_files_moved",
+        409,
+        _INVALID,
+        "A file of the model is not where the last scan found it; nothing was changed.",
+        "Rescan the library (POST /api/models/scan) and repeat the delete. If the files are "
+        "being moved between drives, wait until that is done.",
+    ),
+    _e(
         "library_unavailable",
         409,
         _INVALID,

@@ -41,6 +41,7 @@ box; this makes the default install defensible rather than perfect.
 
 from __future__ import annotations
 
+import hashlib
 import ipaddress
 import math
 import threading
@@ -63,6 +64,9 @@ BASE_LOCKOUT_S = 1.0
 #: operator locked out by a stale script is not stuck for the afternoon.
 MAX_LOCKOUT_S = 300.0
 
+#: Unique local addresses (RFC 4193).
+_PRIVATE_V6 = ipaddress.IPv6Network("fc00::/7")
+
 #: Ceiling on how many client records are tracked at once. Reached only under
 #: a spray from many addresses -- exactly when unbounded growth would be a
 #: memory-exhaustion bug -- and the oldest records are evicted first.
@@ -74,6 +78,8 @@ class _Record:
     failures: int = 0
     locked_until: float = 0.0
     last_seen: float = field(default_factory=time.monotonic)
+    #: Fingerprints of the values :meth:`CredentialGuard.record_guess` has counted.
+    guesses: set[bytes] = field(default_factory=set)
 
 
 class CredentialGuard:
@@ -153,6 +159,37 @@ class CredentialGuard:
             self._evict_locked()
         return lockout
 
+    def record_guess(self, client: str | None, value: str) -> float:
+        """Count a wrong credential on a route that did not ask for one.
+
+        ``/health``, a log listing or the panel's pages answer without a credential and
+        say a little more with one, so a difference in the answer is a way to guess
+        (D101). The same wrong value again tells nobody anything new and is not
+        counted: a poller or a browser holding one stale credential sends it forever, and
+        must not lock out its address. Returns the lockout in seconds.
+        """
+        if not client:
+            return 0.0
+        mark = hashlib.sha256(value.encode("utf-8", "surrogateescape")).digest()
+        with self._lock:
+            record = self._records.get(client)
+            fresh = record is not None and time.monotonic() - record.last_seen < self.window_s
+            if record is not None and fresh and mark in record.guesses:
+                return 0.0
+        lockout = self.record_failure(client)
+        with self._lock:
+            record = self._records.get(client)
+            if record is not None and len(record.guesses) < 256:
+                record.guesses.add(mark)
+        return lockout
+
+    def guessed_before(self, client: str | None, value: str) -> bool:
+        """Whether :meth:`record_guess` has this value of this client on record."""
+        mark = hashlib.sha256(value.encode("utf-8", "surrogateescape")).digest()
+        with self._lock:
+            record = self._records.get(client or "")
+            return record is not None and mark in record.guesses
+
     def record_success(self, client: str | None) -> None:
         """Forget a client's failures. Called on any accepted credential."""
         if not client:
@@ -203,7 +240,9 @@ def client_key(host: str | None) -> str | None:
 
     A routed IPv6 address counts by its /64: that is what one subscriber is handed, so
     per-address counting would give a single machine 2**64 fresh sets of free guesses
-    (D101). Link-local addresses share one /64 across the whole LAN and stay separate.
+    (D101). Link-local addresses share one /64 across the whole LAN, and private ones
+    (``fc00::/7``, which a tailnet hands out) one across every machine of the owner's:
+    both stay separate, or one stale key would lock out all of them.
     """
     text = (host or "").strip().lower()
     if ":" in text:
@@ -213,6 +252,6 @@ def client_key(host: str | None) -> str | None:
             return text
         if address.ipv4_mapped is not None:
             return str(address.ipv4_mapped)
-        if not (address.is_loopback or address.is_link_local):
+        if not (address.is_loopback or address.is_link_local or address in _PRIVATE_V6):
             return str(ipaddress.IPv6Network((address, 64), strict=False))
     return text or None

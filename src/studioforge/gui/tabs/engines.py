@@ -59,6 +59,10 @@ HEALTH_COLOURS: Final[Mapping[str, str]] = {
 
 LIST_POLL_S: Final = 5.0
 
+#: Up to this many installed engines, every one has its row. Above it, the ones nobody
+#: uses are folded away: they are the reason the list is long, not what it is read for.
+FOLD_ABOVE: Final = 6
+
 
 # ---------------------------------------------------------------------------
 # Words (pure: tested without a browser)
@@ -86,6 +90,8 @@ def used_by_text(row: Mapping[str, Any]) -> str:
         parts.append(f"running now: {names(used['running'])}")
     if used.get("pinned"):
         parts.append(f"chosen for: {names(used['pinned'])}")
+    if used.get("automatic"):
+        parts.append(f"chosen automatically for: {names(used['automatic'])}")
     if used.get("rules"):
         count = len(used["rules"])
         parts.append(f"{count} rule{'s' if count != 1 else ''}")
@@ -109,6 +115,73 @@ def remove_blocker(row: Mapping[str, Any], pinned_tag: str | None) -> str | None
     return None
 
 
+def removed_text(tag: str, result: Mapping[str, Any]) -> str:
+    """What a removal did, naming the folder when part of the build is still there."""
+    text = f"{tag} removed, {st.format_bytes(result.get('freed_bytes') or 0)} freed"
+    if result.get("leftovers"):
+        text += (
+            f". Some of its files are in use and stayed in the folder {result['leftovers']} "
+            "beside the other engines; delete that folder later"
+        )
+    return text
+
+
+def cannot_load_text(tag: str, models: Sequence[str]) -> str:
+    """The warning after a rule sends models to an engine without their architecture."""
+    named = ", ".join(models[:4]) + (f" and {len(models) - 4} more" if len(models) > 4 else "")
+    return (
+        f"{tag} cannot load {named}: it does not include the architecture. With this rule "
+        f"{'it' if len(models) == 1 else 'they'} will not load; change or remove the rule."
+    )
+
+
+def split_rows(
+    rows: Sequence[Mapping[str, Any]], previous: str | None
+) -> tuple[list[Mapping[str, Any]], list[Mapping[str, Any]]]:
+    """``(shown, folded)``: the default first, then what is used, custom or failing.
+
+    A short list is never folded. The newest official build stays visible too: somebody
+    who has just installed one is looking for it.
+    """
+    ordered = sorted(rows, key=lambda row: not row.get("is_default"))
+    if len(ordered) <= FOLD_ABOVE:
+        return ordered, []
+    newest = max(
+        (row for row in rows if not row.get("custom")),
+        key=lambda row: float(row.get("installed_at") or 0.0),
+        default=None,
+    )
+
+    def matters(row: Mapping[str, Any]) -> bool:
+        return bool(
+            row.get("is_default")
+            or row.get("custom")
+            or row is newest
+            or row.get("tag") == previous
+            or any((row.get("used_by") or {}).values())
+            or (row.get("health") or {}).get("state") == "failed"
+        )
+
+    return [r for r in ordered if matters(r)], [r for r in ordered if not matters(r)]
+
+
+def cleanup_lines(plan: Mapping[str, Any]) -> tuple[str, str]:
+    """What a clean-up would remove, and what stays and why, as two sentences."""
+    removed = plan.get("removed") or []
+    if removed:
+        goes = (
+            f"{len(removed)} engine{'s' if len(removed) != 1 else ''} would be removed, freeing "
+            f"{st.format_bytes(plan.get('freed_bytes') or 0)}."
+        )
+    else:
+        goes = "Nothing to remove."
+    reasons: dict[str, list[str]] = {}
+    for row in plan.get("kept") or []:
+        reasons.setdefault(str(row["why"]), []).append(str(row["tag"]))
+    stays = "; ".join(f"{', '.join(tags)} ({why})" for why, tags in reasons.items())
+    return goes, f"Stays: {stays}. Custom engines always stay." if stays else ""
+
+
 def engine_options(payload: Mapping[str, Any]) -> dict[str, str]:
     """The picker of one model: ``{tag or "": label}``; ``""`` is "no choice of its own"."""
     choice = payload.get("choice") or {}
@@ -119,7 +192,9 @@ def engine_options(payload: Mapping[str, Any]) -> dict[str, str]:
         options = {"": f"No fixed choice: {choice.get('engine_tag')} ({how})"}
     else:
         options = {"": f"Default ({default})"}
-    for row in payload.get("engines") or []:
+    # Those that can load the model first: a long list is read from the top.
+    rows = payload.get("engines") or []
+    for row in sorted(rows, key=lambda r: r.get("includes_architecture") is False):
         tag, name = str(row.get("tag")), short_name(row)
         label = tag if name in (tag, "llama.cpp") else f"{name} ({tag})"
         if row.get("includes_architecture") is False:
@@ -257,13 +332,18 @@ def library_panel(ctx: GuiContext) -> Callable[[], Awaitable[None]] | None:
     """The one list of installed engines, its actions, and the rules under it."""
     if ctx.engine_library is None:
         return None
-    seen: dict[str, Any] = {"signature": None, "busy": False}
+    seen: dict[str, Any] = {"signature": None, "busy": False, "unfolded": False}
     may_change = viewer_may_change_box(ctx)
     with ui.card().classes("w-full"):
-        with ui.row().classes("w-full items-center gap-2"):
+        with ui.row().classes("w-full items-center gap-2 flex-wrap"):
             ui.label("Installed engines").classes("text-lg font-medium grow")
             back = ui.button(
                 "Back to previous", icon="undo", on_click=lambda: _go_back(ctx, refresh)
+            ).props("outline dense no-caps")
+            clean = ui.button(
+                "Clean up old engines",
+                icon="cleaning_services",
+                on_click=lambda: _cleanup_dialog(ctx, refresh),
             ).props("outline dense no-caps")
             add = ui.button(
                 "Add custom engine", icon="add", on_click=lambda: _add_dialog(ctx, refresh)
@@ -286,6 +366,12 @@ def library_panel(ctx: GuiContext) -> Callable[[], Awaitable[None]] | None:
             may_change=may_change,
             what="change the default engine",
             tooltip="Make the engine that was the default before the default again",
+        )
+        admin_control(
+            clean,
+            may_change=may_change,
+            what="remove old engines",
+            tooltip="Shows what would go and how much space it frees before anything is removed",
         )
         back.set_visibility(False)
         stale = ui.label("").classes("text-xs text-warning")
@@ -318,7 +404,7 @@ def library_panel(ctx: GuiContext) -> Callable[[], Awaitable[None]] | None:
         back.set_visibility(bool(overview.get("previous_default")))
         body.clear()
         with body, panel_guard("Installed engines"):
-            _engine_rows(ctx, overview, refresh, may_change=may_change)
+            _engine_rows(ctx, overview, refresh, seen, may_change=may_change)
         # The rule form holds what is being typed: rebuilt only when the rules moved, or
         # when the engines it offers did.
         tags = [row["tag"] for row in overview["engines"]]
@@ -334,74 +420,103 @@ def library_panel(ctx: GuiContext) -> Callable[[], Awaitable[None]] | None:
 
 
 def _engine_rows(
-    ctx: GuiContext, overview: Mapping[str, Any], refresh: Any, *, may_change: bool
+    ctx: GuiContext,
+    overview: Mapping[str, Any],
+    refresh: Any,
+    seen: dict[str, Any],
+    *,
+    may_change: bool,
 ) -> None:
     rows = overview.get("engines") or []
     if not rows:
         ui.label("No engine is installed. Install one below.").classes("text-sm text-warning")
         return
-    for row in sorted(rows, key=lambda r: not r.get("is_default")):
-        with ui.column().classes("w-full gap-1 border-b border-white/10 pb-2"):
-            _engine_row(ctx, row, refresh, may_change=may_change)
+    shown, folded = split_rows(rows, overview.get("previous_default"))
+
+    def draw(group: Sequence[Mapping[str, Any]]) -> None:
+        for row in group:
+            with ui.column().classes("w-full gap-1 border-b border-white/10 pb-2"):
+                before = row.get("tag") == overview.get("previous_default")
+                _engine_row(ctx, row, refresh, may_change=may_change, previous=before)
+
+    draw(shown)
+    if folded:
+        more = ui.expansion(
+            f"{len(folded)} more that nothing uses", icon="inventory_2", value=seen["unfolded"]
+        ).classes("w-full")
+        # Remembered here, because the list repaints itself and would close it again.
+        more.on_value_change(lambda e: seen.update(unfolded=bool(e.value)))
+        with more:
+            draw(folded)
 
 
-def _engine_row(ctx: GuiContext, row: Mapping[str, Any], refresh: Any, *, may_change: bool) -> None:
+def _engine_row(
+    ctx: GuiContext, row: Mapping[str, Any], refresh: Any, *, may_change: bool, previous: bool
+) -> None:
     tag = str(row["tag"])
     health = row.get("health") or {}
     state = str(health.get("state") or "unknown")
-    with ui.row().classes("w-full items-center gap-2 flex-wrap"):
-        ui.label(short_name(row)).classes("text-sm font-medium")
-        ui.label(tag).classes("text-xs font-mono opacity-80")
-        if row.get("version") and row["version"] != tag:
-            ui.label(str(row["version"])).classes("text-xs font-mono opacity-80")
-        if row.get("is_default"):
-            ui.badge("default", color="primary").classes("text-xs")
-        label, meaning = SOURCE_LABELS.get(
-            str(row.get("source")), (str(row.get("source")), "Where it came from.")
-        )
-        ui.badge(label, color="blue-grey").classes("text-xs").tooltip(
-            f"{meaning} {row['origin']}" if row.get("origin") else meaning
-        )
-        if row.get("backend"):
-            ui.badge(str(row["backend"]), color="blue-grey").props("outline").classes("text-xs")
-        ui.badge(
-            {"unknown": "not checked"}.get(state, state), color=HEALTH_COLOURS.get(state, "grey")
-        ).classes("text-xs").tooltip(str(health.get("summary") or "not checked yet"))
-        ui.space()
-        if not row.get("is_default"):
+    # Two groups, so that on a narrow page the buttons go to the next line together.
+    with ui.row().classes("w-full items-center gap-x-2 gap-y-1 flex-wrap"):
+        with ui.row().classes("items-center gap-2 flex-wrap grow"):
+            ui.label(short_name(row)).classes("text-sm font-medium")
+            ui.label(tag).classes("text-xs font-mono opacity-80")
+            if row.get("version") and row["version"] != tag:
+                ui.label(str(row["version"])).classes("text-xs font-mono opacity-80")
+            if row.get("is_default"):
+                ui.badge("default", color="primary").classes("text-xs")
+            elif previous:
+                was = ui.badge("previous default", color="blue-grey")
+                was.props("outline").classes("text-xs")
+            label, meaning = SOURCE_LABELS.get(
+                str(row.get("source")), (str(row.get("source")), "Where it came from.")
+            )
+            ui.badge(label, color="blue-grey").classes("text-xs").tooltip(
+                f"{meaning} {row['origin']}" if row.get("origin") else meaning
+            )
+            if row.get("backend"):
+                ui.badge(str(row["backend"]), color="blue-grey").props("outline").classes("text-xs")
+            ui.badge(
+                {"unknown": "not checked"}.get(state, state),
+                color=HEALTH_COLOURS.get(state, "grey"),
+            ).classes("text-xs").tooltip(str(health.get("summary") or "not checked yet"))
+        with ui.row().classes("items-center gap-1 flex-wrap ml-auto"):
+            if not row.get("is_default"):
+                admin_control(
+                    ui.button(
+                        "Make default",
+                        icon="star",
+                        on_click=lambda: _ask_default(ctx, tag, refresh),
+                    ).props("flat dense no-caps"),
+                    may_change=may_change,
+                    what="change the default engine",
+                    tooltip="Every model without its own choice uses it from its next load",
+                )
             admin_control(
                 ui.button(
-                    "Make default", icon="star", on_click=lambda: _ask_default(ctx, tag, refresh)
+                    "Check", icon="fact_check", on_click=lambda: check_engine(ctx, tag, refresh)
                 ).props("flat dense no-caps"),
                 may_change=may_change,
-                what="change the default engine",
-                tooltip="Every model without its own choice uses it from its next load",
+                what="check an engine",
+                tooltip="Files unchanged, program runs, options present, GPUs seen; no model load",
             )
-        admin_control(
             ui.button(
-                "Check", icon="fact_check", on_click=lambda: check_engine(ctx, tag, refresh)
-            ).props("flat dense no-caps"),
-            may_change=may_change,
-            what="check an engine",
-            tooltip="Files unchanged, program runs, options present, GPUs seen. Loads no model.",
-        )
-        ui.button(
-            "Details", icon="info", on_click=lambda: _details_dialog(ctx, tag, refresh)
-        ).props("flat dense no-caps")
-        blocker = remove_blocker(row, ctx.config.engine.pinned_tag)
-        remove = ui.button(
-            "Remove", icon="delete", on_click=lambda: _ask_remove(ctx, tag, refresh)
-        ).props("flat dense no-caps color=negative")
-        if blocker and may_change:
-            remove.disable()
-            remove.tooltip(blocker)
-        else:
-            admin_control(remove, may_change=may_change, what="remove an engine")
+                "Details", icon="info", on_click=lambda: _details_dialog(ctx, tag, refresh)
+            ).props("flat dense no-caps")
+            blocker = remove_blocker(row, ctx.config.engine.pinned_tag)
+            remove = ui.button(
+                "Remove", icon="delete", on_click=lambda: _ask_remove(ctx, row, refresh)
+            ).props("flat dense no-caps color=negative")
+            if blocker and may_change:
+                remove.disable()
+                remove.tooltip(blocker)
+            else:
+                admin_control(remove, may_change=may_change, what="remove an engine")
     if state in ("warning", "failed"):
         ui.label(str(health.get("summary"))).classes(
             "text-xs " + ("text-negative" if state == "failed" else "text-warning")
         )
-    ui.label(f"Used by: {used_by_text(row)}").classes("text-xs opacity-80 break-all")
+    ui.label(f"Used by: {used_by_text(row)}").classes("text-xs opacity-80 break-words")
     if row.get("notes"):
         ui.label(str(row["notes"])).classes("text-xs opacity-80 whitespace-pre-line")
 
@@ -490,7 +605,10 @@ async def _go_back(ctx: GuiContext, refresh: Any) -> None:
         _ask_default(ctx, previous, refresh)
 
 
-def _ask_remove(ctx: GuiContext, tag: str, refresh: Any) -> None:
+def _ask_remove(ctx: GuiContext, row: Mapping[str, Any], refresh: Any) -> None:
+    tag = str(row["tag"])
+    automatic = list((row.get("used_by") or {}).get("automatic") or [])
+
     async def confirm() -> None:
         page = _page()
         done, result = await _act(
@@ -503,9 +621,13 @@ def _ask_remove(ctx: GuiContext, tag: str, refresh: Any) -> None:
         dialog.close()
         if done:
             with page:
+                left = bool(result.get("leftovers"))
                 page.notify(
-                    f"{tag} removed, {st.format_bytes(result['freed_bytes'])} freed",
-                    type="positive",
+                    removed_text(tag, result),
+                    type="warning" if left else "positive",
+                    multi_line=left,
+                    timeout=0 if left else 5000,
+                    close_button=left,
                 )
         await refresh()
 
@@ -515,10 +637,104 @@ def _ask_remove(ctx: GuiContext, tag: str, refresh: Any) -> None:
             "Its files are deleted from this server. An official build can be installed again; "
             "for your own build, keep a copy."
         ).classes("text-sm")
+        if automatic:
+            named = ", ".join(automatic[:4])
+            more = f" and {len(automatic) - 4} more" if len(automatic) > 4 else ""
+            ui.label(
+                f"Chosen automatically for {named}{more}, which the default engine cannot load. "
+                "Another installed engine takes over; if there is none, this one is not removed."
+            ).classes("text-sm break-words")
         with ui.row().classes("w-full justify-end gap-2"):
             ui.button("Cancel", on_click=dialog.close).props("flat no-caps")
             ui.button("Remove engine", on_click=confirm).props("color=negative no-caps")
     dialog.open()
+
+
+def _cleanup_dialog(ctx: GuiContext, refresh: Any) -> None:
+    """Remove old official builds: always the list first, then the question."""
+    page = _page()
+    with page, ui.dialog() as dialog, ui.card().classes("min-w-[min(34rem,95vw)] max-w-[95vw]"):
+        ui.label("Clean up old engines").classes("text-lg font-medium")
+        ui.label(
+            "Removes official builds nothing uses. Any of them can be installed again."
+        ).classes("text-sm")
+        keep = ui.number(
+            "Newest official engines to keep",
+            value=int(ctx.config.engine.keep_versions),
+            min=1,
+            precision=0,
+        )
+        keep.props("dense outlined").classes("w-64 max-w-full")
+        body = ui.column().classes("w-full gap-1")
+        with ui.row().classes("w-full justify-end gap-2"):
+            ui.button("Cancel", on_click=dialog.close).props("flat no-caps")
+            go = ui.button("Remove", icon="delete", on_click=lambda: confirm())
+            go.props("color=negative no-caps")
+    go.disable()
+    asked = {"count": 0}
+
+    async def plan() -> None:
+        """The dry run for the number in the box; only the latest question is answered."""
+        asked["count"] += 1
+        mine = asked["count"]
+        go.disable()
+        try:
+            count = int(keep.value or 0)
+            answer = await run_blocking(ctx.engine_library.prune, count, dry_run=True)
+        except Exception as exc:  # noqa: BLE001 - "keep at least 1" among others
+            if element_alive(body) and mine == asked["count"]:
+                body.clear()
+                with body:
+                    ui.label(error_text(exc)).classes("text-sm text-warning")
+            return
+        if not element_alive(body) or mine != asked["count"]:
+            return
+        body.clear()
+        goes, stays = cleanup_lines(answer)
+        with body:
+            ui.label(goes).classes("text-sm font-medium").props('role="status"')
+            with ui.column().classes("w-full gap-0 max-h-[30vh] overflow-auto no-wrap"):
+                for row in answer["removed"]:
+                    ui.label(f"{row['tag']} · {st.format_bytes(row['size_bytes'])}").classes(
+                        "text-xs font-mono"
+                    )
+            if stays:
+                ui.label(stays).classes("text-xs opacity-80 break-words")
+        go.set_text(f"Remove {len(answer['removed'])}")
+        go.set_enabled(bool(answer["removed"]))
+
+    async def confirm() -> None:
+        count = int(keep.value or 0)
+        done, result = await _act(
+            ctx,
+            "remove old engines",
+            f"keep={count}",
+            lambda: run_blocking(ctx.engine_library.prune, count, dry_run=False),
+            message="Removing old engines…",
+        )
+        if not done:
+            return
+        dialog.close()
+        failed = result.get("failed") or []
+        text = (
+            f"{len(result['removed'])} engine(s) removed, "
+            f"{st.format_bytes(result['freed_bytes'])} freed"
+        )
+        if failed:
+            text += ". Not removed: " + "; ".join(f"{r['tag']}: {r['why']}" for r in failed)
+        with page:
+            page.notify(
+                text,
+                type="warning" if failed else "positive",
+                multi_line=True,
+                close_button=bool(failed),
+            )
+        await refresh()
+
+    keep.on_value_change(plan)
+    dialog.open()
+    with dialog:
+        ui.timer(0.05, plan, once=True)
 
 
 # ---------------------------------------------------------------------------
@@ -629,7 +845,7 @@ def _details_body(row: Mapping[str, Any]) -> None:
         for label, value in facts:
             if value:
                 ui.label(label).classes("text-xs opacity-70")
-                ui.label(str(value)).classes("text-xs font-mono break-all")
+                ui.label(str(value)).classes("text-xs font-mono break-words")
     for warning in row.get("warnings") or []:
         ui.label(str(warning)).classes("text-xs text-warning")
     health = row.get("health") or {}
@@ -638,12 +854,12 @@ def _details_body(row: Mapping[str, Any]) -> None:
         colour = HEALTH_COLOURS.get(str(entry.get("state")), "grey")
         with ui.row().classes("items-center gap-2 no-wrap"):
             ui.badge(str(entry.get("check")), color=colour).classes("text-xs")
-            ui.label(str(entry.get("text") or "")).classes("text-xs break-all")
+            ui.label(str(entry.get("text") or "")).classes("text-xs break-words")
     files = row.get("files") or {}
     if files:
         with ui.expansion(f"Files ({len(files)}) with their sha256").classes("w-full"):
             for name, digest in sorted(files.items())[:200]:
-                ui.label(f"{digest}  {name}").classes("text-xs font-mono break-all opacity-80")
+                ui.label(f"{digest}  {name}").classes("text-xs font-mono break-words opacity-80")
             if len(files) > 200:
                 ui.label(f"and {len(files) - 200} more").classes("text-xs opacity-70")
 
@@ -700,7 +916,7 @@ def _add_dialog(ctx: GuiContext, refresh: Any) -> None:
         fields = {
             "repo": text("Repository", "owner/llama.cpp"),
             "release": text("Release tag", "v1.2"),
-            "asset": text("Archive name (only if the release has several that fit)"),
+            "asset": text("Archive name (optional)", "Only if the release has several that fit"),
             "url": text("Address (https) of the archive"),
             "path": text("Path on the server"),
             "sha256": text("sha256 of the archive"),
@@ -711,7 +927,7 @@ def _add_dialog(ctx: GuiContext, refresh: Any) -> None:
             "local": ("path",),
         }
         name = text("Name", "What you want to call it")
-        version = text("Version (empty: the release tag, or today's date)")
+        version = text("Version (optional)", "Default: the release tag, or today's date")
         notes = (
             ui.textarea("Notes, for example which model needs it")
             .props("dense outlined autogrow")
@@ -905,21 +1121,36 @@ def _rules_section(
     async def add() -> None:
         rule = draft()
 
-        async def save() -> Any:
-            return await run_blocking(
-                lambda: ctx.engine_library.add_rule(
-                    rule.engine_tag,
-                    architecture=rule.architecture,
-                    model=rule.model,
-                    note=str(note.value or ""),
-                )
+        def work() -> list[str]:
+            added = ctx.engine_library.add_rule(
+                rule.engine_tag,
+                architecture=rule.architecture,
+                model=rule.model,
+                note=str(note.value or ""),
             )
+            # The same answer as POST /api/engines/rules.
+            _affected, cannot_load = ctx.engine_library.rule_effect(added, records)
+            return list(cannot_load)
 
-        done, _ = await _act(
-            ctx, "add an engine rule", rule.describe(), save, message="Adding the rule…"
+        page = _page()
+        done, cannot_load = await _act(
+            ctx,
+            "add an engine rule",
+            rule.describe(),
+            lambda: run_blocking(work),
+            message="Adding the rule…",
         )
         if done:
             _forget_refusals(ctx)
+            if cannot_load:
+                with page:
+                    page.notify(
+                        cannot_load_text(rule.engine_tag, cannot_load),
+                        type="warning",
+                        multi_line=True,
+                        timeout=0,
+                        close_button=True,
+                    )
             await refresh()
 
     admin_control(

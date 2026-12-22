@@ -2621,6 +2621,11 @@ class Supervisor:
             try:
                 await self._spawn(inst)
                 await self._await_ready(inst)
+                if inst.stopping:
+                    # An unload arrived during the last health check. It may have been
+                    # cancelled since, so nobody else ends this child: left alone it
+                    # would be ``ready`` with a watcher that has already returned.
+                    raise self._unloaded_while_loading(inst)
             except BaseException as exc:
                 cancelled = inst.stopping
                 inst.stopping = True
@@ -2921,6 +2926,13 @@ class Supervisor:
                 inst.stderr_ring.append(line)
             inst.write_log(line)
 
+    @staticmethod
+    def _unloaded_while_loading(inst: _Instance) -> ModelLoadError:
+        return ModelLoadError(
+            f"'{inst.record.id}' was unloaded while it was still loading.",
+            details={"cancelled": True},
+        )
+
     async def _await_ready(self, inst: _Instance) -> None:
         """Poll ``GET /health`` until ok, the process dies, or we time out."""
         gateway = self._config.gateway
@@ -2933,10 +2945,7 @@ class Supervisor:
                 # stop()/kill() raised the flag while this start still held the
                 # model's lock (D99): give the load up now instead of making
                 # the unload wait out a load nobody wants any more.
-                raise ModelLoadError(
-                    f"'{inst.record.id}' was unloaded while it was still loading.",
-                    details={"cancelled": True},
-                )
+                raise self._unloaded_while_loading(inst)
             code = inst.proc.returncode if inst.proc is not None else None
             if code is not None:
                 # Fail fast: waiting out a 10 minute timeout for a process that

@@ -14,7 +14,7 @@ from fastapi.responses import Response
 
 from studioforge.api.auth import is_local_admin_caller
 from studioforge.api.usage_routes import require_operator
-from studioforge.config import apply_live
+from studioforge.config import CONFIG_EDIT_LOCK, apply_live
 from studioforge.core import backup as backups
 from studioforge.errors import StudioForgeError
 from studioforge.logging import get_logger
@@ -101,6 +101,13 @@ async def _flag_warnings(state: Any, plan: backups.Plan) -> list[str]:
     return warnings
 
 
+def _backup_notice(state: Any, error: BaseException | None) -> None:
+    """Tell the inbox a backup failed, or that one has worked again (D104)."""
+    notices = getattr(state, "notices", None)
+    if notices is not None:
+        notices.backup_result(error)
+
+
 async def restore_on(state: Any, plan: backups.Plan) -> dict[str, Any]:
     """Apply ``plan`` to the running server: disk first, then what is in memory."""
     if getattr(state, "instance_role", "primary") != "primary":
@@ -118,11 +125,22 @@ async def restore_on(state: Any, plan: backups.Plan) -> dict[str, Any]:
             code="model_benchmarking",
             status_code=400,
         )
-    result = await asyncio.to_thread(backups.apply_restore, plan, state.config, state.db)
+    try:
+        before = None
+        if not plan.empty:
+            before = await asyncio.to_thread(backups.auto_backup, state.config, state.db)
+        # On the loop on purpose, with no await from here to the write: the
+        # configuration is rebuilt from what is there now, and no settings request
+        # can change it in between. The lock keeps out the edits made in threads (D101).
+        with CONFIG_EDIT_LOCK:
+            result = backups.apply_restore(plan, state.config, state.db, pre_restore=before)
+            if result["applied"] and plan.updated is not None:
+                apply_live(state.config, plan.updated)
+    except OSError as exc:  # the backup taken first, or the write, failed
+        _backup_notice(state, exc)
+        raise
     if not result["applied"]:
         return result
-    if plan.updated is not None:
-        apply_live(state.config, plan.updated)
     # Settings rows and virtual models are read into memory by a scan.
     try:
         await asyncio.to_thread(state.registry.scan)
@@ -144,11 +162,17 @@ async def restore_on(state: Any, plan: backups.Plan) -> dict[str, Any]:
 
 @router.post("/backup")
 async def create(request: Request) -> Response:
-    """A zip of the settings: config.yaml, per-model settings, virtual models and
-    benchmark reports, with a manifest. No secret is included."""
+    """A zip of the settings: config.yaml, per-model settings, tags and notes, engine
+    rules, virtual models and benchmark reports, with a manifest. No secret is
+    included. Engine builds are not in it: custom ones are listed by name."""
     state = request.app.state
     require_operator(request, state.config, "making a settings backup")
-    payload = await asyncio.to_thread(backups.create_backup, state.config, state.db)
+    try:
+        payload = await asyncio.to_thread(backups.create_backup, state.config, state.db)
+    except Exception as exc:
+        _backup_notice(state, exc)
+        raise
+    _backup_notice(state, None)
     name = backups.backup_name()
     request.state.audit_target = f"{len(payload)} bytes"
     return Response(

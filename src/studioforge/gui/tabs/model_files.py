@@ -156,7 +156,7 @@ def _verify_box(ctx: GuiContext, record: Any) -> None:
     seen: dict[str, Any] = {"active": None}
 
     async def paint_result() -> None:
-        last = await run_blocking(model_files.last_check, ctx.db, target)
+        last = await run_blocking(model_files.last_check, ctx.db, target, ctx.config.model_dirs())
         result.clear()
         with result:
             _draw_result(last)
@@ -238,7 +238,7 @@ def _draw_result(last: Mapping[str, Any]) -> None:
         status = str(entry.get("status"))
         recorded = "sha256 recorded" if entry.get("has_recorded_hash") else "no sha256 recorded"
         ui.label(f"{entry.get('file')} · {recorded} · {status.replace('_', ' ')}").classes(
-            "text-xs font-mono opacity-80 break-all"
+            "text-xs font-mono opacity-80 break-words"
         )
         if entry.get("detail") and status not in (
             model_files.FILE_OK,
@@ -301,7 +301,7 @@ def disk_dialog(ctx: GuiContext, open_model: Callable[[str], Any]) -> None:
             for row in report["folders"]:
                 warn = row["low"] or not row["available"]
                 ui.label(folder_line(row)).classes(
-                    "text-xs font-mono break-all " + ("text-warning" if warn else "opacity-80")
+                    "text-xs font-mono break-words " + ("text-warning" if warn else "opacity-80")
                 )
             if not report["models"]:
                 ui.label("No models yet.").classes("text-sm")
@@ -334,7 +334,7 @@ def _disk_row(
         with ui.row().classes("w-full items-center justify-between no-wrap gap-2"):
             ui.button(str(row["model_id"]), on_click=show).props(
                 "flat dense no-caps size=sm align=left"
-            ).classes("min-w-0 break-all")
+            ).classes("min-w-0 break-words")
             ui.label(size + ("" if row["available"] else " · unavailable")).classes(
                 "text-xs font-mono whitespace-nowrap"
             )

@@ -2306,6 +2306,62 @@ def usage(
 
 
 @app.command()
+def notices(
+    unread: bool = typer.Option(False, "--unread", help="Only the ones not marked as read."),
+    active: bool = typer.Option(False, "--active", help="Only conditions that still hold."),
+    limit: int = typer.Option(50, "--limit", min=1, max=500),
+    mark_read: bool = typer.Option(False, "--mark-read", help="Mark everything as read."),
+    test: bool = typer.Option(False, "--test", help="Send a test notice to the webhook."),
+    json_out: bool = JSON_OPTION,
+) -> None:
+    """What the server thinks you should know (admin scope).
+
+    A model given up on, a model drive gone, a disk nearly full, a key about to
+    lapse, a failed engine check, download or backup, damaged files. "*" marks
+    the unread ones.
+    """
+
+    async def work(client: StudioForgeClient) -> Any:
+        if test:
+            return await client.request("POST", "notices/test")
+        if mark_read:
+            return await client.request("POST", "notices/read", json_body={"all": True})
+        params = {"unread": unread, "active": active, "limit": limit}
+        return await client.request("GET", "notices", params=params)
+
+    payload = with_client(work)
+    if want_json(json_out):
+        emit(payload)
+    elif test:
+        STATE.console.print(f"webhook test: {payload.get('detail')}")
+    elif mark_read:
+        STATE.console.print(f"marked {payload.get('marked')} as read")
+    else:
+        _print_notices(payload)
+    if test and not payload.get("ok"):
+        raise typer.Exit(1)
+
+
+def _print_notices(payload: dict[str, Any]) -> None:
+    rows = payload.get("notices") or []
+    if not rows:
+        STATE.console.print("nothing to report")
+    for row in rows:
+        stamp = row.get("resolved_at") or row.get("raised_at") or 0
+        state = "resolved" if row.get("resolved_at") else str(row.get("severity"))
+        mark = " " if row.get("read") else "*"
+        when = time.strftime("%Y-%m-%d %H:%M", time.localtime(stamp))
+        STATE.console.print(
+            f"{mark} {when}  {state:<8} {row.get('message')}", markup=False, soft_wrap=True
+        )
+        if not row.get("resolved_at"):
+            STATE.console.print(f"      {row.get('action')}", markup=False, soft_wrap=True)
+    hook = payload.get("webhook") or {}
+    if hook.get("last_error"):
+        STATE.err.print(f"webhook to {hook.get('host')} failed: {hook['last_error']}", markup=False)
+
+
+@app.command()
 def logs(
     model: str | None = typer.Argument(None, help="Model id for per-model llama-server logs."),
     follow: bool = typer.Option(False, "--follow", "-f", help="Poll and print new lines."),
@@ -3422,12 +3478,13 @@ _ENGINE_POLL_S = 1.0
 
 
 def _engine_uses(used_by: Any) -> str:
-    """``{"running": [...], "pinned": [...], "rules": [...]}`` as ``2 pinned, 1 rule``."""
+    """``{"pinned": [...], "rules": [...], ...}`` as ``2 pinned, 1 rule``."""
     used = used_by if isinstance(used_by, dict) else {}
     counts = [
         (len(used.get("running") or []), "running"),
         (len(used.get("pinned") or []), "pinned"),
         (len(used.get("rules") or []), "rule" if len(used.get("rules") or []) == 1 else "rules"),
+        (len(used.get("automatic") or []), "automatic"),
     ]
     return ", ".join(f"{count} {word}" for count, word in counts if count)
 
@@ -3587,7 +3644,12 @@ def engine_show(tag: str, json_out: bool = JSON_OPTION) -> None:
         if value:
             facts.add_row(label, str(value))
     used = row.get("used_by") or {}
-    for key, label in (("running", "running now"), ("pinned", "pinned by"), ("rules", "rules")):
+    for key, label in (
+        ("running", "running now"),
+        ("pinned", "pinned by"),
+        ("rules", "rules"),
+        ("automatic", "chosen automatically by"),
+    ):
         if used.get(key):
             facts.add_row(label, "\n".join(str(item) for item in used[key]))
     STATE.console.print(facts)
@@ -3842,6 +3904,66 @@ def engine_remove(
         emit(result)
         return
     STATE.console.print(f"removed {tag}, {fmt_bytes(result.get('freed_bytes'))} freed")
+    if result.get("leftovers"):
+        STATE.err.print(
+            f"some of its files are in use and stayed in the folder {result['leftovers']} "
+            "beside the other engines; delete that folder later"
+        )
+
+
+@engine_app.command("prune")
+def engine_prune(
+    keep: int | None = typer.Option(
+        None, "--keep", min=1, help="Newest official builds to keep. Default: engine.keep_versions."
+    ),
+    dry_run: bool = typer.Option(False, "--dry-run", help="Only show what would go."),
+    yes: bool = typer.Option(False, "--yes", help="Skip the confirmation prompt."),
+    json_out: bool = JSON_OPTION,
+) -> None:
+    """Free disk space: remove old official engines nothing uses.
+
+    The default, the one before it, custom engines and everything a model, a
+    rule or a running server uses always stay. Shows the list and asks first.
+    """
+    use_json = want_json(json_out)
+
+    async def ask(client: StudioForgeClient) -> Any:
+        return await client.engine_prune(keep, dry_run=True)
+
+    plan = with_client(ask)
+    doomed = plan.get("removed") or []
+    if not use_json:
+        for row in doomed:
+            STATE.console.print(f"  {row.get('tag')}  {fmt_bytes(row.get('size_bytes'))}")
+        for row in plan.get("kept") or []:
+            STATE.console.print(f"  {row.get('tag')}  stays: {row.get('why')}")
+        STATE.console.print(
+            f"{len(doomed)} engine(s) to remove, {fmt_bytes(plan.get('freed_bytes') or 0)}"
+            if doomed
+            else "nothing to remove"
+        )
+    if dry_run or not doomed:
+        if use_json:
+            emit(plan)
+        return
+    _confirm(f"remove {len(doomed)} old engine(s) from the server?", yes=yes)
+
+    async def work(client: StudioForgeClient) -> Any:
+        return await client.engine_prune(keep, dry_run=False)
+
+    result = with_client(work)
+    failed = result.get("failed") or []
+    if use_json:
+        emit(result)
+    else:
+        STATE.console.print(
+            f"removed {len(result.get('removed') or [])} engine(s), "
+            f"{fmt_bytes(result.get('freed_bytes') or 0)} freed"
+        )
+        for row in failed:
+            STATE.err.print(f"not removed: {row.get('tag')}: {row.get('why')}")
+    if failed:
+        raise typer.Exit(1)
 
 
 @engine_rules_app.command("list")
@@ -3899,6 +4021,12 @@ def engine_rules_add(
         STATE.console.print(f"  {model_id}")
     if affects:
         STATE.console.print("They use it from their next load.")
+    cannot_load = rule.get("cannot_load") or []
+    if cannot_load:
+        STATE.err.print(
+            f"warning: {tag} does not include the architecture of {', '.join(cannot_load)}: with "
+            f"this rule they will not load. Undo: sfctl engine rules remove {rule.get('id')}"
+        )
 
 
 @engine_rules_app.command("remove")

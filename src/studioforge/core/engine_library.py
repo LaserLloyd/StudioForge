@@ -40,7 +40,7 @@ import stat
 import threading
 import time
 import uuid
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Final, Literal
@@ -102,6 +102,10 @@ __all__ = [
 ABOUT_FILE: Final = "about.json"
 RULES_FILE: Final = "rules.json"
 REQUIREMENTS_FILE: Final = "engine_requirements.json"
+
+#: Moving a build's folder back after a refused removal (:meth:`EngineLibrary.remove`).
+PUT_BACK_TRIES: Final = 10
+PUT_BACK_WAIT_S: Final = 0.3
 
 MAX_NAME: Final = 80
 MAX_NOTES: Final = 4000
@@ -352,6 +356,10 @@ def _delete_tree(directory: Path) -> bool:
     return not directory.exists()
 
 
+def _reason(exc: BaseException) -> str:
+    return str(getattr(exc, "message", None) or exc or type(exc).__name__)
+
+
 def _slug(text: str) -> str:
     return re.sub(r"[^a-z0-9._]+", "-", text.strip().lower()).strip("-._")
 
@@ -470,9 +478,15 @@ class EngineLibrary:
         #: Every known model, to tell which of them depend on a build -- wired to the
         #: registry by ``api.app.build_state``; an unwired library (the CLI) cannot tell.
         self.models: Callable[[], Iterable[ModelRecord]] | None = None
+        #: ``{model id: engine tag}`` of every saved pin, the ones of models that are
+        #: not listed at the moment included (files being moved, a drive away).
+        self.saved_pins: Callable[[], Mapping[str, str]] | None = None
         #: Ids of models being loaded right now. Between a crash and its one retry a
         #: load has no process, so the list of running ones does not show it.
         self.loading: Callable[[], Iterable[str]] | None = None
+        #: Who else needs a build: a trial that may go back to it, a comparison that is
+        #: about to load it (D103). Shown and refused like a pin.
+        self.also_needed_by: Callable[[str], Iterable[str]] | None = None
         self._rules: tuple[tuple[int, int] | None, list[EngineRule]] | None = None
         self._requirements: list[dict[str, Any]] | None = None
         #: For archives from a URL; tests put a fake here.
@@ -550,7 +564,9 @@ class EngineLibrary:
             if memo is not None:
                 memo[key] = found
         mine = found.get(tag_key(tag), {})
-        unknown = found.get("?", {}).get("pin", [])
+        unknown = list(found.get("?", {}).get("pin", []))
+        if self.also_needed_by is not None:
+            unknown += self.also_needed_by(tag)
         return {
             "running": sorted({*self.engines._tag_holders(tag), *self._loading_on(tag)}),
             "pinned": sorted([*mine.get("pin", []), *unknown]),
@@ -582,11 +598,19 @@ class EngineLibrary:
             return out
         try:
             memo: dict[Any, Any] = {}
+            listed: set[str] = set()
             for record in self.models():
+                listed.add(record.id)
                 choice = self.choose(record, memo=memo)
                 if choice.source in ("pin", "automatic"):
                     row = out.setdefault(tag_key(choice.tag), {})
                     row.setdefault(choice.source, []).append(record.id)
+            saved = self.saved_pins() if self.saved_pins is not None else {}
+            for model_id, tag in saved.items():
+                if model_id not in listed:
+                    info = self._get(tag)
+                    row = out.setdefault(tag_key(info.tag if info is not None else tag), {})
+                    row.setdefault("pin", []).append(f"{model_id} (not listed right now)")
         except Exception as exc:  # noqa: BLE001 - never read "cannot tell" as "nobody"
             log.warning("engine.model_choices.failed", error=str(exc))
             out["?"] = {"pin": ["(could not check which models use it)"]}
@@ -929,17 +953,22 @@ class EngineLibrary:
             self._auto[key] = found
         return found
 
-    def suggestion(self, record: ModelRecord) -> dict[str, Any] | None:
+    def suggestion(
+        self, record: ModelRecord, *, memo: dict[Any, Any] | None = None
+    ) -> dict[str, Any] | None:
         """What to do about a model its build cannot load, or ``None`` when there is nothing to say.
 
+        ``memo`` is :meth:`choose`'s: a listing passes its own, so that this does not
+        read the rules file once more for every model that cannot be loaded.
         ``action`` is ``pin`` (an installed build includes it), ``install`` (the
         table of known requirements names one) or ``find`` (nobody here knows one).
         """
+        memo = {} if memo is None else memo
         arch = _arch_of(record)
-        choice = self.choose(record)
+        choice = self.choose(record, memo=memo)
         if not arch or self.engines.knows_architecture(choice.tag, arch) is not False:
             return None
-        default = self._default_tag()
+        default: str | None = memo["engine-library:default"]
         if choice.tag is not None and self.engines.knows_architecture(None, arch) is True:
             text = f"The default engine {default} includes '{arch}': "
             if choice.source == "rule":
@@ -989,6 +1018,7 @@ class EngineLibrary:
     def for_model(self, record: ModelRecord) -> dict[str, Any]:
         """Everything the engine picker of one model needs."""
         arch = _arch_of(record)
+        memo: dict[Any, Any] = {}
         rows = []
         for info in sorted(self.engines.installed(), key=lambda i: i.installed_at, reverse=True):
             about = self.about(info)
@@ -1006,8 +1036,8 @@ class EngineLibrary:
             "architecture": arch,
             "pinned": record.settings.engine_tag,
             "default": self._default_tag(),
-            "choice": self.choose(record).to_dict(),
-            "suggestion": self.suggestion(record),
+            "choice": self.choose(record, memo=memo).to_dict(),
+            "suggestion": self.suggestion(record, memo=memo),
             "engines": rows,
         }
 
@@ -1045,8 +1075,9 @@ class EngineLibrary:
             ) from exc
         try:
             self._refuse_removal(tag, gone=True)
-        except EngineInUseError:
-            doomed.rename(info.path)
+        except BaseException as exc:
+            # Whatever stopped the question, the build is not known to be free.
+            self._put_folder_back(tag, doomed, info.path, exc)
             raise
         gone = _delete_tree(doomed)
         self._changed(tag, "remove")
@@ -1061,6 +1092,32 @@ class EngineLibrary:
             }
         log.info("engine.removed", tag=tag, freed_bytes=freed)
         return {"tag": tag, "removed": True, "freed_bytes": freed}
+
+    def _put_folder_back(self, tag: str, doomed: Path, home: Path, why: BaseException) -> None:
+        """Undo the rename of a build that turned out to be needed.
+
+        A virus scanner or an indexer opens a folder the moment it is renamed, so
+        the first try may be refused; a second later it no longer is.
+        """
+        try:
+            for attempt in range(PUT_BACK_TRIES):
+                try:
+                    doomed.rename(home)
+                    return
+                except OSError as exc:
+                    log.warning("engine.remove.put_back_failed", tag=tag, error=str(exc))
+                    if attempt + 1 == PUT_BACK_TRIES:
+                        raise EngineInUseError(
+                            f"engine '{tag}' is still needed ({_reason(why)}), but its folder "
+                            "could not be moved back. Nothing was deleted: rename "
+                            f"'{doomed.name}' to '{home.name}' in the engines folder",
+                            details={"tag": tag, "leftovers": doomed.name},
+                        ) from exc
+                    time.sleep(PUT_BACK_WAIT_S)
+        finally:
+            # Anything asked while the folder was away was told the build is gone.
+            self.engines.forget_caches(tag)
+            self.forget()
 
     def _refuse_removal(self, tag: str, *, gone: bool = False) -> None:
         """409 naming everything that still depends on ``tag``.

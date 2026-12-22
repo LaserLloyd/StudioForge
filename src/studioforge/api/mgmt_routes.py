@@ -33,6 +33,7 @@ from studioforge.api.auth import (
 from studioforge.api.holder import caller_of
 from studioforge.build import build_id
 from studioforge.config import (
+    CONFIG_EDIT_LOCK,
     RESTART_REQUIRED_KEYS,
     apply_live,
     apply_overrides,
@@ -61,7 +62,7 @@ from studioforge.core.leases import (
     lease_view,
 )
 from studioforge.core.manager import validate_load_args
-from studioforge.core.model_files import forget_files
+from studioforge.core.model_files import forget_files, former_places
 from studioforge.core.model_gate import (
     GateRequirement,
     gate_answer,
@@ -1172,7 +1173,9 @@ async def list_models(
     db = getattr(state, "db", None)
     if db is not None:
         try:
-            integrity_index = await asyncio.to_thread(completed_download_index, db)
+            integrity_index = await asyncio.to_thread(
+                completed_download_index, db, state.config.model_dirs()
+            )
         except Exception as exc:  # noqa: BLE001 - a listing never fails on integrity
             log.debug("models.integrity_unavailable", error=str(exc))
     notes: dict[str, ModelNote] = {}
@@ -1183,6 +1186,10 @@ async def list_models(
             log.warning("models.notes_unavailable", error=str(exc))
     if wanted_tags:
         records = [r for r in records if has_tags(notes.get(r.id), wanted_tags)]
+    # Off the loop: for a file that moved since its download this asks the disk.
+    integrity = await asyncio.to_thread(
+        lambda: {record.id: file_integrity(record, integrity_index) for record in records}
+    )
     models = []
     for record in records:
         # Preset-only virtual models serve from their base's instance; report
@@ -1216,7 +1223,7 @@ async def list_models(
                     if instance is not None and instance.effective is not None
                     else None
                 ),
-                "file_integrity": file_integrity(record, integrity_index),
+                "file_integrity": integrity[record.id],
                 # D100: the owner's own words, not the model gate's derived tags.
                 "tags": list(notes[record.id].tags) if record.id in notes else [],
                 "note": notes[record.id].note if record.id in notes else "",
@@ -2345,11 +2352,10 @@ async def delete_model(
     holder = _instance_holding(state, record.id)
     if holder is not None:
         raise _model_loaded_error(record.id, holder, "deleting")
-    body = delete_model_everywhere(state, record, delete_files=delete_files, force=force)
+    body = await delete_model_everywhere(state, record, delete_files=delete_files, force=force)
     if body["failed"]:
         raise BadRequestError(
-            f"model '{record.id}' was removed from the registry but "
-            f"{len(body['failed'])} path(s) could not be deleted; see error.studioforge.failed",
+            delete_failure_text(record.id, body),
             code="delete_incomplete",
             status_code=500,
             details=body,
@@ -2440,7 +2446,25 @@ def refuse_delete_of_a_draft(state: Any, record: Any) -> None:
         )
 
 
-def delete_model_everywhere(
+def delete_failure_text(model_id: str, body: dict[str, Any]) -> str:
+    """What a delete with ``failed`` paths left behind, in one sentence."""
+    failed = len(body["failed"])
+    if not body["removed"]:
+        return (
+            f"model '{model_id}' was not deleted and is unchanged: {failed} path(s) could not "
+            "be deleted; see error.studioforge.failed"
+        )
+    return (
+        f"model '{model_id}' was removed from the registry but "
+        f"{failed} path(s) could not be deleted; see error.studioforge.failed"
+    )
+
+
+def _not_there(paths: list[Any]) -> list[Any]:
+    return [path for path in paths if not os.path.lexists(path)]
+
+
+async def delete_model_everywhere(
     state: Any, record: Any, *, delete_files: bool, force: bool = False
 ) -> dict[str, Any]:
     """Registry entry, files, download debris and download rows, reported honestly.
@@ -2456,30 +2480,41 @@ def delete_model_everywhere(
     ``removed`` keeps its old meaning for a dry run (the model's files, which a
     rescan will find again) and lists only what is really gone when files were
     deleted; ``failed`` lists every path that could not be removed and why.
+    ``other_copy``, only when there is one, is the same model under another
+    library folder: its settings, note and copies were kept for it.
+
+    Our own hashing of these files is stopped first, in a thread: it lets go
+    within one read, which on a slow drive is not something to wait for on the
+    event loop. Everything is asked again afterwards, as a load may have started
+    in between.
     """
-    refuse_delete_while_leased(state, record)
-    if delete_files:
-        refuse_delete_while_downloading(state, record)
-        if not force and not getattr(record, "is_virtual", False):
-            refuse_delete_of_a_draft(state, record)
-    copies = [
-        str(other.id)
-        for other in state.registry.all()
-        if getattr(other, "is_virtual", False) and other.base_model_id == record.id
-    ]
+
+    def refuse() -> None:
+        refuse_delete_while_leased(state, record)
+        if delete_files:
+            refuse_delete_while_downloading(state, record)
+            if not force and not getattr(record, "is_virtual", False):
+                refuse_delete_of_a_draft(state, record)
+
+    refuse()
     jobs = getattr(state, "verify_jobs", None)
-    if delete_files and jobs is not None:
-        jobs.release(record.all_files)  # our own hashing must not hold the file open
+    if delete_files and jobs is not None and not getattr(record, "is_virtual", False):
+        await asyncio.to_thread(jobs.release, record.all_files)
+        holder = _instance_holding(state, record.id)
+        if holder is not None:
+            raise _model_loaded_error(record.id, holder, "deleting")
+        refuse()
     downloader = getattr(state, "downloader", None)
     keep = downloader.owns_part if delete_files and downloader is not None else None
     outcome = state.registry.delete_model_detailed(record.id, delete_files=delete_files, keep=keep)
     forgotten: list[str] = []
     if delete_files and downloader is not None and outcome.targets:
         gone = [p for p in outcome.targets if p in set(outcome.removed)]
+        if gone:
+            gone += former_places(gone, state.config.model_dirs())
         forgotten = downloader.forget_finished_rows(gone)
-        forget_files(
-            downloader.db, [*gone, *(p for p in record.all_files if not os.path.lexists(p))]
-        )
+        if gone:
+            forget_files(downloader.db, [*gone, *_not_there(record.all_files)])
     removed = outcome.removed if delete_files else outcome.targets
     return {
         "model_id": record.id,
@@ -2489,7 +2524,8 @@ def delete_model_everywhere(
         "download_rows_removed": forgotten,
         # Only when there were any: the answer to an ordinary delete is relied on
         # byte for byte (tests/unit/test_upgrade_from_2_4_0.py).
-        **({"virtual_models_removed": copies} if copies else {}),
+        **({"virtual_models_removed": outcome.copies_removed} if outcome.copies_removed else {}),
+        **({"other_copy": str(outcome.other_copy)} if outcome.other_copy is not None else {}),
     }
 
 
@@ -2908,9 +2944,10 @@ async def engine_activate(request: Request, tag: str = Body(..., embed=True)) ->
     # the value is validated by the config model, save() to disk, then the
     # section swapped onto the live config object -- which every component
     # shares by reference, so the new pin is in force without a restart.
-    updated = apply_overrides(state.config, {"engine.pinned_tag": tag})
-    updated.save()
-    state.config.engine = updated.engine
+    with CONFIG_EDIT_LOCK:
+        updated = apply_overrides(state.config, {"engine.pinned_tag": tag})
+        updated.save()
+        state.config.engine = updated.engine
 
     offenders = await _flag_revalidation_sweep(state, tag)
     log.info(
@@ -3026,25 +3063,26 @@ async def set_config(request: Request, updates: dict[str, Any] = Body(...)) -> d
     # machine holding an admin credential; every other surface refuses it.
     from studioforge.api.auth import is_local_admin_caller
 
-    previous = saved_dump(state.config)
-    updated = apply_overrides(
-        state.config,
-        updates,
-        accounts=getattr(state, "accounts", None),
-        local_admin=is_local_admin_caller(request, state.config),
-    )
-    updated.save()
-    changed = sorted(updates)
-    needs_restart = sorted(
-        {k for k in changed if k in RESTART_REQUIRED_KEYS}
-        | set(restart_required_for(previous, updated.to_yaml_dict()))
-    )
+    with CONFIG_EDIT_LOCK:
+        previous = saved_dump(state.config)
+        updated = apply_overrides(
+            state.config,
+            updates,
+            accounts=getattr(state, "accounts", None),
+            local_admin=is_local_admin_caller(request, state.config),
+        )
+        updated.save()
+        changed = sorted(updates)
+        needs_restart = sorted(
+            {k for k in changed if k in RESTART_REQUIRED_KEYS}
+            | set(restart_required_for(previous, updated.to_yaml_dict()))
+        )
 
-    # Apply live where it is safe to do so: the running config object is shared
-    # by reference with every component, so mutating the sub-models in place is
-    # what makes a change take effect without a restart. The list of what is
-    # live lives in config.apply_live, shared with the MCP set_config tool.
-    apply_live(state.config, updated)
+        # Apply live where it is safe to do so: the running config object is shared
+        # by reference with every component, so mutating the sub-models in place is
+        # what makes a change take effect without a restart. The list of what is
+        # live lives in config.apply_live, shared with the MCP set_config tool.
+        apply_live(state.config, updated)
     if "server.api_key" in updates:
         accounts = getattr(state, "accounts", None)
         if accounts is not None:
@@ -3183,6 +3221,9 @@ async def unload_all(request: Request) -> dict[str, Any]:
     """
     state = _state(request)
     resident = [i.model_id for i in state.supervisor.list()]
+    retrying = getattr(state.manager, "awaiting_retry", None)
+    if retrying is not None:
+        resident += retrying()
     unloaded = await state.manager.unload_all(
         force=may_unload_lease_held(request, state, resident),
         source="rest",

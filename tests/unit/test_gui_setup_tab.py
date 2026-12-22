@@ -812,18 +812,6 @@ def test_cuda_variant_note_shows_the_driver_and_why_13_x() -> None:
     assert st.UNKNOWN in st.cuda_variant_note(None, "auto")
 
 
-def test_engine_install_rows_mark_the_active_build() -> None:
-    rows = st.engine_install_rows(
-        [
-            {"tag": "b10425", "variant": "cuda-13.3", "active": True, "smoke_tested": True},
-            {"tag": "b10441", "variant": "cuda-13.3", "active": False, "smoke_tested": False},
-        ]
-    )
-    assert rows[0].startswith("★ b10425 (cuda-13.3) · smoke tested")
-    assert rows[1].startswith("· b10441")
-    assert "not smoke tested" in rows[1]
-
-
 def test_bind_and_port_notes_say_what_is_actually_exposed() -> None:
     assert "every interface" in st.bind_note("0.0.0.0")
     assert "this machine only" in st.bind_note("127.0.0.1")

@@ -8689,6 +8689,11 @@ its next request loaded the model 0.2 s later.
    memory and named. `/health` notices an engine installed after boot.
 6. Model logs rotate under `logging.file_max_mb` / `file_backups` when the model next starts.
 
+7. **Amended 2026-12-23.** Every NVML query and the reopening share one lock: a reader that met the reopening
+   saw healthy cards as lost and full. A deliberate unload also ends the requests queued for that load and a
+   load between a crash and its second try; they fail with `502 model_load_failed` saying so, instead of the
+   model starting again.
+
 **Not changed.** The eviction retry: a bare `GGML_ASSERT` with an evictable model on the card still
 evicts it.
 
@@ -8727,6 +8732,18 @@ lost with its download row after 30 days, so nothing could be verified later.
    override, giving a persona its own server and asking for reloads.
 6. **Disk use** reports what a delete really frees: a projector another model uses is left out.
 
+7. **Files that move while the server runs** (amended 2026-12-23). A delete is refused (`409
+   model_files_moved`) when a file is not where the last scan found it. When none of the model's weight files
+   could be removed, nothing else is dropped. Settings, note and virtual copies stay when the same relative
+   path exists under another library folder; the answer names that copy in `other_copy`. A recorded sha256
+   follows a file to another library folder by relative path and size, and the listing then says
+   `length-only` until the file is verified again. A projector stays while any other model file is in its
+   folder. Of two copies of one model the first folder's is used, unless it is cut short and the other is
+   whole.
+8. **Disk space for downloads.** Counted are this download and what is queued or running, not what is paused.
+   A refused resume leaves the download as it was. A forced download checks the space before it deletes, with
+   the replaced files counted as free. Not done: keeping the old file until the new one is complete.
+
 **Not changed.** An unmounted Linux mount point that is an empty folder still reads as removed.
 
 **Files.** `core/registry.py`, `core/downloader.py`, `core/diskspace.py`, `core/model_files.py`,
@@ -8752,21 +8769,53 @@ left none; one client could flush the files with refusals. A key could only be r
    404/405. `tests/unit/test_route_scopes.py` holds a row per route and fails without one.
 2. **Foreign pages** may not write to such an install (`403 origin_not_allowed`). No Origin, loopback pages,
    `server.cors_origins` (`*` included) and browser extensions are unaffected.
-3. **Rotation keeps the key.** Same id, so leases and registrations hold; the old secret works for an overlap
-   (24 h, at most 90 days, 0 for a leak). One old secret is remembered, so rotating again inside the overlap
-   is `409 key_rotation_pending` unless confirmed. Scope never changes. Migration 019, additive.
-4. **Warnings from one rule** (`authkeys.key_warnings`) in the keys list, panel, doctor and start-up log; the
-   client itself gets `X-SF-Key-Notice` and `you` in `GET /api/auth/status`.
+3. **A key has a life, not just a secret.** Rotation keeps the id, so leases and registrations hold; the old
+   secret works for an overlap (24 h, at most 90 days, 0 for a leak), and rotating again inside it is
+   `409 key_rotation_pending` unless confirmed. Renewal moves only the expiry: by default for as long as the
+   key was made for (else 30 days), never sooner than it was unless asked. A lapsed key works again and the
+   answer says so; a revoked one is refused. Scope never changes. Migration 019, additive.
+4. **Nobody is surprised by an expiry.** One rule (`authkeys.key_warnings`) feeds both `keys list` commands,
+   the panel, the doctor and the start-up log; the client gets `X-SF-Key-Notice`. A key may have a
+   `notice_url`, told 14 and 3 days before and at the lapse, once each across restarts, under the tenant URL
+   rule, without any part of the key.
 5. **Audit.** Newest file first; crashes, panel, CLI, sign-in, watchdog and credential refusals recorded with
    the address; refusals limited per address and counted; filters in the panel, API and `studioforge audit`.
    Not tamper-evident: whoever can write the data directory can edit it.
-6. **Lockouts** are listed and can be cleared; IPv6 counts by /64.
+6. **A lockout stops guesses, not programs.** On 2026-11-15 one stale key on 127.0.0.1 stopped every other
+   program of the machine. A valid issued key (256 random bits) is let through without ending the lockout or
+   forgiving what led to it; the PIN, `server.api_key` (also one shaped like an issued key) and passwords
+   wait, right or wrong. Lockouts are listed and can be cleared; IPv6 counts by /64, private and link-local
+   addresses one by one.
 7. `legacy` and `local-cli` are refused as key names: the server revokes whatever carries them.
+8. **`GET /api/whoami`** answers any valid key about itself, in switches and in words. Only there does a
+   missing key (`missing_api_key`) differ from a wrong one.
+9. **Policy stays outside.** `studioforge.key_policy` holds an optional `KeyPolicyHook` and shares only a
+   key's public id. A rotation keeps the id, so `key_rotated` receives it twice. A hook that raises never
+   stops key management; without one nothing is shown.
+10. **The secrets the server keeps** (`hf.token`, `server.api_key`, `mcp.pin`, `cli.key`, a GitHub token from
+    the environment) are listed in one place with where they live and their last test, and set, replaced,
+    tested or removed where that is safe. The last way in to a networked server is not removed.
+11. The watchdog compares the key snapshot's size and file id as well as its time: on a drive with coarse
+    timestamps a revocation could be missed.
+12. **An optional credential is still a guess** (12 to 16: 2026-12-23, after a review of the live code). Where a
+    route answers without one and says more with one (the watchdog's `/health`, listings on an open install,
+    the panel's pages), a wrong PIN or `server.api_key` feeds the lockout, each value once, and nothing
+    guessable is compared during one. The review made 2,000 guesses at the PIN from a locked address.
+13. **The watchdog's key list follows the key table.** One lock for its writers, the CLI included; rewritten in
+    place when it cannot be replaced; compared every five seconds. A change says when the watchdog was not told.
+14. **A replaced secret stays replaced.** Migration 022 keeps the hash of every secret a rotation replaced: it
+    is refused for good, also as `server.api_key`. A renewal never extends the old secret of a rotated key.
+15. **A key is not an id.** Pasted where an id belongs it is refused without being repeated, and anything
+    shaped like a key is masked in the audit log and the server log.
+16. The policy hook hears of revocation, not of expiry, because an expired key can be renewed. Per-key lines in
+    `/metrics` are for an admin, like `/api/usage`. Config edits are made one at a time.
 
 **Files.** `api/auth.py`, `api/app.py`, `api/security_routes.py`, `api/native_routes.py`, `authkeys.py`,
 `auditlog.py`, `core/accounts.py`, `core/doctor.py`, `credential_guard.py`, `mcp_policy.py`,
 `watchdog/server.py`, `cli_commands.py`, `gui/app.py`, `gui/tabs/users_keys.py`, migration 019, the companion,
-`tests/unit/test_route_scopes.py`, `test_key_rotation.py`, `test_audit_and_guards_d101.py`.
+`tests/unit/test_route_scopes.py`, `test_key_rotation.py`, `test_audit_and_guards_d101.py`, `key_policy.py`,
+`core/key_notices.py`, `core/held_secrets.py`, `gui/tabs/key_policy_panel.py`, `gui/tabs/held_secrets_panel.py`,
+the companion's `keys_cli.py`.
 
 ## D102 -- Usage per key, settings backup, and config errors a person can act on
 
@@ -8785,13 +8834,52 @@ section-shaped PATCH reset the keys it did not name, and an empty file overwrote
 3. An update is layered on what is saved, not only on what is running. Sections merge. A conflict with a
    pending change is refused rather than resolved by dropping it.
 
+4. **Amended 2026-12-23.** Backup format 2 adds tags, notes and engine rules and lists the custom engines; format
+   1 still reads, and an older build refuses a format 2 file as made by a newer one. One unreadable stored
+   value costs that value, not the model's row, and a replace never removes a row the file could not carry.
+   The configuration is rebuilt when a restore is applied, not when it was planned.
+
 **Files.** `core/usage.py`, `core/backup.py`, `config_explain.py`, `config.py`, `api/usage_routes.py`,
 `api/backup_routes.py`, `core/metrics.py`, migration 018, `gui/tabs/usage_panel.py`,
 `gui/tabs/backup_panel.py`, `cli_commands.py`, the companion.
 
+## D103 -- Comparing engines for a model, and trying one before it is the default
+
+**Status.** Decided, not in this build: the number is taken so that later entries keep theirs. A server that has
+it lists the features `engine_compare` and `engine_trials`; do not infer them from the decision list.
+
+**Context.** With several engines installed (D98), which one suits a model is still found out by hand, and a new
+default is all or nothing.
+
+**Decision.** Run the existing benchmark for one model on several installed engines and compare, saying when the
+difference is noise; and pin one model to a new build for a limited time with a record of what happened. Neither
+changes the default or moves a model without being asked.
+
+## D104 -- Notices: what a person would want to hear about, once each
+
+**Context.** A drive that went away, a model given up on, a key about to lapse, a failed backup: each was visible
+to somebody who looked at the right page and to nobody else. On 2026-12-23 a client's key was found to lapse
+within a day only because a deploy script printed the doctor's warnings.
+
+**Decision.**
+
+1. A condition is one row per episode: raised once, updated in place while it lasts, announced again only if it
+   gets worse, resolved once. Kinds: a model given up on, a library folder gone, low disk space, a key near its
+   end, a failed engine check, a failed download or settings backup, damaged files.
+2. The facts come from what the server already holds. Nothing polls a GPU or asks an engine.
+3. They are shown on the Status page, at `GET /api/notices` and by `sfctl notices`, and optionally sent to one
+   webhook: off unless set, under the tenant URL rule, no redirects, five seconds, three attempts, from one
+   background task. Names, never keys, prompts or completions.
+4. The per-key owner notice of D101 stays separate: it goes to the key's client, these to the server's owner.
+
+Migration 021, additive.
+
+**Files.** `core/notices.py`, `api/notices_routes.py`, `gui/tabs/notices_panel.py`, `config.py`, `sfctl notices`,
+`tests/unit/test_notices.py`.
+
 ## D110 -- A GPU broker beside the lease book, first only watching
 
-(D103 to D109 are reserved for work on another branch.)
+(D105 to D109 are reserved for work on another branch.)
 
 **Context.** The lease book (D43) says who has a card. It has no queue: a refused client polls, whoever asks at the right
 moment wins, a holder without a `vacate_url` cannot be asked to leave, an idle model can block a whole card, and programs that
@@ -8804,12 +8892,12 @@ in one evening, with RAM free.
    the contract (`vt.2`), `studioforge/broker/` the core. The core is pure; it knows no model, no HTTP and does no I/O.
 2. **It is switched on in steps.** `broker.mode` is `off` (default: no object, no route, no feature flag) or `observe`: it runs beside today's lease
    logic, decides nothing, shows what it sees under `/api/broker/v1` and logs what it would have done. `enforce` is not in this build.
-3. Nothing of it can cost the server anything. It measures on a thread, a GPU probe and counters of its own, so a driver call that hangs holds no lock and no
-   worker of a request; its API has four worker threads of its own; the acquire route leaves a note in a bounded list and goes on; a failing round is
+3. Nothing of it can cost the server anything. It measures on a thread of its own; the driver it asks only through the server's probe (NVML is one session per
+   process, D99), so a call that hangs costs others what D99 says and takes no worker thread; its API has four worker threads of its own; the acquire route leaves a note in a bounded list and goes on; a failing round is
    counted and after five the broker stops itself; a broken policy or database means "no broker". Only the process that owns the data directory has one.
 4. Old clients see no difference in either mode. Only a request that asks to be queued is told `409 broker_disabled`.
 5. The broker keeps its state in a file of its own, `broker.sqlite3` next to the registry: no migration, no write lock that the server could wait for, and
-   deleting it is a complete reset. Its size is bounded (200 overrides, 50 000 audit lines or 180 days). The lease book stays the only record of who has a card.
+   deleting it is a complete reset. Its size is bounded (200 overrides, 200 ended leases, 20 000 audit lines or 180 days). The lease book stays the only record of who has a card.
 
 **Files.** `broker/`, `core/broker_reading.py`, `core/broker_runtime.py`, `api/broker_routes.py`, `api/mgmt_routes.py` (`_broker_beside`), `config.py` (`BrokerConfig`),
 `packages/studioforge-tenant`, `scripts/broker_sim.py`, `docs/BROKER.md`, `docs/BROKER-INTEGRATION.md`, `tests/unit/broker/`, `tests/unit/test_broker_observe.py`.

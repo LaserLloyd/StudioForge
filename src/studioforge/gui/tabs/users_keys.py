@@ -24,14 +24,16 @@ from typing import Any
 from nicegui import ui
 from pydantic import ValidationError
 
-from studioforge.api.auth import GUARD, auth_enforced, remote_services
+from studioforge.api.auth import GUARD, _matches, auth_enforced, remote_services
 from studioforge.auditlog import AuditFilter, parse_when
-from studioforge.authkeys import RESERVED_KEY_NAMES, iso_time
-from studioforge.errors import StudioForgeError
+from studioforge.authkeys import RESERVED_KEY_NAMES, SCOPE_ADDS, iso_time, scopes_of
+from studioforge.errors import AuthError, StudioForgeError
 from studioforge.gui.tabs import (
     GuiContext,
     api_request,
     audit_panel,
+    held_secrets_panel,
+    key_policy_panel,
     notify_error,
     panel_guard,
     remote_viewer_banner,
@@ -39,6 +41,7 @@ from studioforge.gui.tabs import (
     run_blocking,
     usage_panel,
     viewer_actor,
+    viewer_label,
     viewer_may_change_box,
 )
 from studioforge.gui.tabs.widgets import (
@@ -112,19 +115,33 @@ def key_state(row: dict[str, Any]) -> str:
     return "active"
 
 
+def policy_shown(ctx: GuiContext) -> bool:
+    """Whether the page has anything to say about priority: a policy layer is installed
+    (:mod:`studioforge.key_policy`) and the viewer is an admin."""
+    accounts = getattr(ctx.api_state, "accounts", None)
+    policy = getattr(accounts, "policy", None)
+    return bool(policy is not None and policy.installed and viewer_may_change_box(ctx))
+
+
 def key_rows(ctx: GuiContext) -> list[dict[str, Any]]:
     """The keys table rows. Built from ``KeyRecord.public()``: no hash, no token."""
     accounts = getattr(ctx.api_state, "accounts", None)
     if accounts is None:
         return []
+    with_policy = policy_shown(ctx)
     rows: list[dict[str, Any]] = []
     for record in accounts.list_keys():
         public = record.public()
+        counts_as = None
+        if with_policy and not record.revoked:
+            counts_as = accounts.policy.describe(record.id, record.scope)
         rows.append(
             {
                 "id": public["id"],
                 "name": public["name"],
                 "scope": public["scope"],
+                "may": SCOPE_HELP.get(public["scope"], ""),
+                "policy": str((counts_as or {}).get("summary") or ""),
                 "prefix": f"{public['prefix']}…",
                 "created": fmt_ts(public["created_at"]),
                 "last_used": fmt_ts(public["last_used_at"], empty="never")
@@ -280,6 +297,12 @@ async def create_key(
     return record, str(payload["token"])
 
 
+def _warn_not_told(payload: dict[str, Any]) -> None:
+    """Say so when the watchdog's key list could not be written with the change."""
+    if payload.get("warning"):
+        ui.notify(str(payload["warning"]), type="warning", multi_line=True, close_button=True)
+
+
 async def revoke_key(ctx: GuiContext, key_id: str) -> dict[str, Any]:
     require_local_admin(ctx, "revoke an API key", audit=False)
     from studioforge.api.security_routes import revoke_key as route
@@ -287,6 +310,7 @@ async def revoke_key(ctx: GuiContext, key_id: str) -> dict[str, Any]:
     payload = await route(api_request(ctx), key_id)
     record = dict(payload["key"])
     audit_panel(ctx, "panel.key.revoke", f"{record['name']} id={record['id']}")
+    _warn_not_told(payload)
     return record
 
 
@@ -306,6 +330,7 @@ async def rotate_key(
         "panel.key.rotate",
         f"{record['name']} id={record['id']} overlap_hours={overlap_hours:g}",
     )
+    _warn_not_told(payload)
     return record, str(payload["token"])
 
 
@@ -345,6 +370,67 @@ async def renew_key(ctx: GuiContext, key_id: str, days: float | None) -> str:
             f"{iso_time(payload['previous_expires_at'])} -> {iso_time(payload['expires_at'])}",
         )
     return f"{record['name']}: {payload['message']}"
+
+
+def may_do(scope: str) -> str:
+    """Everything a scope allows, in the words ``GET /api/whoami`` uses."""
+    return "It may " + "; ".join(t for s in scopes_of(scope) for t in SCOPE_ADDS[s]) + "."
+
+
+def test_row(ctx: GuiContext, key_id: str) -> str:
+    """What "Test" says about a key of the list. The server keeps no secret to try, so it
+    answers from what it knows: whether a client with it gets in, and what it may do."""
+    accounts = _accounts(ctx)
+    record = next((k for k in accounts.list_keys() if k.id == key_id), None)
+    if record is None:
+        return "This key no longer exists."
+    if record.revoked:
+        return "A client that sends this key is refused: it was revoked."
+    if record.expired():
+        return (
+            "A client that sends this key is refused: it has expired. Renew it to let it back in."
+        )
+    text = [f"A client that sends this key gets in. {may_do(record.scope)}"]
+    if record.last_used_at is None:
+        text.append("Nothing has used it yet.")
+    else:
+        where = f" from {record.last_used_from}" if record.last_used_from else ""
+        text.append(f"It was last used {fmt_ts(record.last_used_at)}{where}.")
+    if policy_shown(ctx):
+        summary = (accounts.policy.describe(record.id, record.scope) or {}).get("summary")
+        if summary:
+            text.append(str(summary))
+    return " ".join([*text, *(w["message"] for w in record.public()["warnings"])])
+
+
+test_row.__test__ = False  # type: ignore[attr-defined]  # not a pytest test
+
+
+def check_token(ctx: GuiContext, token: str) -> tuple[bool, str]:
+    """Whether a pasted key works here, and which one it is. Nothing is stored or logged."""
+    require_local_admin(ctx, "test a key", audit=False)
+    text = (token or "").strip()
+    config = ctx.config
+    try:
+        found = _accounts(ctx).authenticate(text, count=False)
+        if (
+            found is None
+            and text
+            and config.server.api_key
+            and _matches(text, config.server.api_key)
+        ):
+            _accounts(ctx).authenticate_legacy(text, count=False)
+            return True, (
+                "It works. It is the shared server key (server.api_key), with full admin access. "
+                "It is deprecated: give each program a key of its own."
+            )
+    except AuthError as exc:
+        return False, f"It does not work. {exc.message}"
+    if found is None and text and config.mcp.pin and _matches(text, str(config.mcp.pin)):
+        return True, "It is the MCP pairing PIN: it opens the MCP tools with admin rights, only."
+    if found is None:
+        return False, "It does not work: this server does not know it."
+    return True, f"It works. It is the key '{found.name}'. {may_do(found.scope)}"
 
 
 def clear_lockout(ctx: GuiContext, address: str) -> bool:
@@ -429,7 +515,7 @@ def posture_card(ctx: GuiContext) -> None:
             with ui.row().classes("w-full items-start gap-2 no-wrap"):
                 ui.icon(icon, color=colour, size="1.1rem").props('aria-hidden="true"')
                 ui.label(text).classes("text-sm")
-        ui.label(f"You are signed in as: {viewer_actor()}").classes("text-xs opacity-70")
+        ui.label(f"You are signed in as: {viewer_label(ctx)}").classes("text-xs opacity-70")
 
 
 def _accounts_card(ctx: GuiContext, refresh: Any) -> None:
@@ -558,6 +644,19 @@ def _keys_card(ctx: GuiContext, refresh: Any) -> None:
                             "field": "expires",
                             "align": "left",
                         },
+                        *(
+                            [
+                                {
+                                    "name": "policy",
+                                    "label": "Counts as",
+                                    "field": "policy",
+                                    "align": "left",
+                                    "style": "white-space: normal; min-width: 12rem",
+                                }
+                            ]
+                            if policy_shown(ctx)
+                            else []
+                        ),
                         {"name": "notes", "label": "Check", "field": "notes", "align": "left"},
                         {"name": "rpm", "label": "Requests/min", "field": "rpm", "align": "left"},
                         {"name": "state", "label": "State", "field": "state", "align": "left"},
@@ -568,6 +667,15 @@ def _keys_card(ctx: GuiContext, refresh: Any) -> None:
                 )
                 .props("dense flat")
                 .classes("w-full")
+            )
+            table.add_slot(
+                "body-cell-scope",
+                """
+                <q-td :props="props" style="white-space: normal; min-width: 10rem">
+                  <div>{{ props.row.scope }}</div>
+                  <div class="text-xs opacity-70">{{ props.row.may }}</div>
+                </q-td>
+                """,
             )
             table.add_slot(
                 "body-cell-notes",
@@ -584,6 +692,9 @@ def _keys_card(ctx: GuiContext, refresh: Any) -> None:
                 "body-cell-actions",
                 """
                 <q-td :props="props">
+                  <q-btn v-if="props.row.state !== 'revoked'" flat dense
+                         label="Test" :aria-label="'Test key ' + props.row.name"
+                         @click="() => $parent.$emit('test', props.row.id)" />
                   <q-btn v-if="props.row.renewable && props.row.state !== 'revoked'
                                && !props.row.managed"
                          flat dense
@@ -594,9 +705,20 @@ def _keys_card(ctx: GuiContext, refresh: Any) -> None:
                          label="Edit" :aria-label="'Edit key ' + props.row.name"
                          @click="() => $parent.$emit('edit', props.row.id)" />
                   <q-btn v-if="props.row.state === 'active' && !props.row.managed" flat dense
-                         label="New secret" :aria-label="'New secret for key ' + props.row.name"
+                         label="Rotate" :aria-label="'New secret for key ' + props.row.name"
                          @click="() => $parent.$emit('rotate', props.row.id)" />
-                  <q-btn v-if="props.row.state === 'active'" flat dense color="negative"
+                """
+                + (
+                    """
+                  <q-btn v-if="props.row.state === 'active'" flat dense
+                         label="Priority" :aria-label="'Priority of key ' + props.row.name"
+                         @click="() => $parent.$emit('policy', props.row.id)" />
+                """
+                    if policy_shown(ctx)
+                    else ""
+                )
+                + """
+                  <q-btn v-if="props.row.state !== 'revoked'" flat dense color="negative"
                          label="Revoke" :aria-label="'Revoke key ' + props.row.name"
                          @click="() => $parent.$emit('revoke', props.row.id)" />
                 </q-td>
@@ -634,10 +756,42 @@ def _keys_card(ctx: GuiContext, refresh: Any) -> None:
             table.on("rotate", lambda event: open_for(event, rotate_key_dialog))
             table.on("renew", lambda event: open_for(event, renew_key_dialog))
             table.on("edit", lambda event: open_for(event, edit_key_dialog))
+            table.on("policy", lambda event: open_for(event, key_policy_panel.policy_dialog))
+            table.on(
+                "test",
+                lambda event: ui.notify(
+                    test_row(ctx, str(event.args)), multi_line=True, close_button=True, timeout=0
+                ),
+            )
         else:
             ui.label("No keys yet.").classes("text-sm opacity-70")
 
         create_key_form(ctx, refresh)
+        _check_token_form(ctx)
+
+
+def _check_token_form(ctx: GuiContext) -> None:
+    """Paste a key you found somewhere: does it work here, and which one is it?"""
+    with ui.expansion("Test a key", icon="fact_check").classes("w-full"):
+        field = ui.input("Paste the key", password=True).props('dense outlined autocomplete="off"')
+        verdict = ui.label("").classes("text-sm")
+
+        def check() -> None:
+            token = field.value or ""
+            field.set_value("")  # it has no business staying on the page
+            try:
+                works, text = check_token(ctx, token)
+            except Exception as exc:  # noqa: BLE001
+                notify_error(exc, what="test a key")
+                return
+            verdict.set_text(text)
+            verdict.classes(
+                add="text-positive" if works else "text-negative",
+                remove="text-negative" if works else "text-positive",
+            )
+
+        field.on("keydown.enter", check)
+        ui.button("Test this key", icon="fact_check", on_click=check).props("outline dense")
 
 
 def rotate_key_dialog(ctx: GuiContext, row: dict[str, Any], refresh: Any) -> None:
@@ -958,6 +1112,8 @@ def render(ctx: GuiContext) -> None:
             # Who tried what from where is the owner's: on an open install a viewer on
             # another machine sees neither list (the API's rule for GET /api/audit).
             if viewer_may_change_box(ctx):
+                with panel_guard("Secrets this server holds"):
+                    held_secrets_panel.held_secrets_card(ctx, draw)
                 with panel_guard("Usage"):
                     usage_panel.usage_card(ctx)
                 with panel_guard("Locked out addresses"):
@@ -972,6 +1128,7 @@ __all__ = [
     "account_rows",
     "audit_rows",
     "auth_posture",
+    "check_token",
     "clear_lockout",
     "change_password",
     "create_account",
@@ -983,5 +1140,6 @@ __all__ = [
     "renew_key",
     "revoke_key",
     "rotate_key",
+    "test_row",
     "update_key",
 ]
