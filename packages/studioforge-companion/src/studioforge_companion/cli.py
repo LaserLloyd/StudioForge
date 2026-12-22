@@ -2240,6 +2240,69 @@ def _failure_line(failure: dict[str, Any]) -> str:
 
 
 @app.command()
+def usage(
+    since: str | None = typer.Option(None, "--from", help="First UTC day, YYYY-MM-DD."),
+    until: str | None = typer.Option(None, "--to", help="Last UTC day, YYYY-MM-DD."),
+    key: str | None = typer.Option(None, "--key", help="A key id or key name."),
+    model: str | None = typer.Option(None, "--model", help="An exact model id."),
+    group_by: str = typer.Option(
+        "key,model", "--group-by", help="Comma list of day, key, model ('' for one total)."
+    ),
+    json_out: bool = JSON_OPTION,
+) -> None:
+    """Requests, tokens and errors per API key, model and day (admin scope).
+
+    "Unknown" counts requests the engine reported no token numbers for; they are
+    not estimated into the token columns.
+    """
+
+    async def work(client: StudioForgeClient) -> Any:
+        params = {"from": since, "to": until, "key": key, "model": model, "group_by": group_by}
+        return await client.request("GET", "usage", params=params)
+
+    payload = with_client(work)
+    if want_json(json_out):
+        emit(payload)
+        return
+    groups = payload.get("group_by") or []
+    rows = payload.get("rows") or []
+    totals = payload.get("totals") or {}
+    if not totals.get("requests"):
+        STATE.console.print("no usage recorded for that selection")
+        return
+    names = {"day": "Day", "key": "Key", "model": "Model"}
+    table = _table(
+        *[names[g] for g in groups],
+        "Requests",
+        "Errors",
+        "Prompt",
+        "Completion",
+        "Unknown",
+        title="usage (days are UTC)",
+    )
+
+    def numbers(row: dict[str, Any]) -> list[str]:
+        columns = ("requests", "errors", "prompt_tokens", "completion_tokens")
+        return [f"{row.get(c, 0):,}" for c in (*columns, "unknown_usage_requests")]
+
+    for row in rows:
+        cells = {
+            "day": row.get("day"),
+            "key": row.get("key_name") or row.get("key_id"),
+            "model": row.get("model") or "(none)",
+        }
+        table.add_row(*[str(cells[g]) for g in groups], *numbers(row))
+    if groups:
+        table.add_section()
+        table.add_row("total", *[""] * (len(groups) - 1), *numbers(totals))
+    else:
+        table.add_row(*numbers(totals))
+    STATE.console.print(table)
+    if payload.get("truncated"):
+        STATE.err.print("more rows than shown: narrow with --from/--to/--key/--model")
+
+
+@app.command()
 def logs(
     model: str | None = typer.Argument(None, help="Model id for per-model llama-server logs."),
     follow: bool = typer.Option(False, "--follow", "-f", help="Poll and print new lines."),

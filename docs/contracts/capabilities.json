@@ -93,6 +93,45 @@
     },
     {
       "api": {
+        "method": "POST",
+        "path": "/api/backup"
+      },
+      "cli": "backup create",
+      "description": "A zip of config.yaml, per-model settings, virtual models and benchmarks; no secrets.",
+      "id": "backup.create",
+      "mcp": null,
+      "notes": "Deliberately not an MCP tool: what bounds an agent is in these settings.",
+      "panel": "Advanced > Config: Download a backup",
+      "sfctl": null
+    },
+    {
+      "api": {
+        "method": "POST",
+        "path": "/api/backup/inspect"
+      },
+      "cli": "backup inspect",
+      "description": "Check a settings backup and show what restoring it would change.",
+      "id": "backup.inspect",
+      "mcp": null,
+      "notes": "",
+      "panel": "Advanced > Config: Restore from a backup",
+      "sfctl": null
+    },
+    {
+      "api": {
+        "method": "POST",
+        "path": "/api/backup/restore"
+      },
+      "cli": "backup restore",
+      "description": "Restore a settings backup, all or nothing, after backing up the current state.",
+      "id": "backup.restore",
+      "mcp": null,
+      "notes": "",
+      "panel": "Advanced > Config: Restore from a backup",
+      "sfctl": null
+    },
+    {
+      "api": {
         "method": "GET",
         "path": "/api/models/{model_id}/benchmarks"
       },
@@ -1982,6 +2021,19 @@
       "notes": "",
       "panel": "Advanced > About & updates: Roll back",
       "sfctl": null
+    },
+    {
+      "api": {
+        "method": "GET",
+        "path": "/api/usage"
+      },
+      "cli": null,
+      "description": "Requests, tokens and errors per API key, model and day (counts only, never text).",
+      "id": "usage.get",
+      "mcp": null,
+      "notes": "Deliberately not an MCP tool: who used what is the operator's to read.",
+      "panel": "Advanced > Accounts & keys: Usage by key",
+      "sfctl": "usage"
     },
     {
       "api": {

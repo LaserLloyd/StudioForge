@@ -40,6 +40,9 @@ users_app = typer.Typer(help="Owner accounts for the control panel.", no_args_is
 server_app = typer.Typer(help="Start, stop and inspect the local server.", no_args_is_help=True)
 log_app = typer.Typer(help="Server logs.", no_args_is_help=True)
 update_app = typer.Typer(help="Check for, install and roll back updates.", no_args_is_help=True)
+backup_app = typer.Typer(
+    help="Back up and restore settings. Secrets are never in the zip.", no_args_is_help=True
+)
 
 
 # ---------------------------------------------------------------------------
@@ -1057,6 +1060,169 @@ def support_bundle_cmd(
     )
 
 
+# ---------------------------------------------------------------------------
+# backup: create / inspect / restore (D102)
+# ---------------------------------------------------------------------------
+
+
+@backup_app.command("create")
+def backup_create_cmd(
+    output: Path | None = typer.Option(None, "--output", "-o", help="Where to write the zip."),
+    force: bool = typer.Option(False, "--force", help="Overwrite an existing file."),
+    config_path: Path | None = CONFIG_OPTION,
+) -> None:
+    """Write config.yaml, per-model settings, virtual models and benchmarks to one zip.
+
+    Works with the server running or stopped. API keys, accounts and other
+    secrets are left out.
+    """
+    from studioforge.core import backup as backups
+    from studioforge.db import Database
+
+    config = _config(config_path, announce=True)
+    target = output or Path(backups.backup_name())
+    if target.exists() and not force:
+        typer.echo(f"error: {target} exists; pass --force to overwrite it", err=True)
+        raise typer.Exit(1)
+    db = Database(config.db_path)
+    try:
+        db.migrate_with_recovery()
+        payload = backups.create_backup(config, db)
+    except backups.BackupError as exc:
+        typer.echo(f"error: {exc.message}", err=True)
+        raise typer.Exit(1) from exc
+    finally:
+        db.close()
+    try:
+        target.write_bytes(payload)
+    except OSError as exc:
+        typer.echo(f"error: could not write {target}: {exc}", err=True)
+        raise typer.Exit(1) from exc
+    typer.echo(f"Wrote {target} ({len(payload) // 1024} KiB). No secrets are in it.")
+
+
+def _read_archive(path: Path) -> bytes:
+    from studioforge.core.backup import MAX_ARCHIVE_BYTES
+
+    try:
+        if path.stat().st_size > MAX_ARCHIVE_BYTES:
+            raise CliError(f"{path} is larger than a settings backup can be.")
+        return path.read_bytes()
+    except OSError as exc:
+        raise CliError(f"Could not read {path}: {exc}") from exc
+
+
+def _backup_call(config: Any, data: bytes, *, mode: str, confirm: bool) -> dict[str, Any]:
+    """Plan (and with ``confirm`` apply) on the running server, else on the files.
+
+    A running server does it itself, so its in-memory settings follow. With the
+    server stopped the files are changed directly.
+    """
+    from studioforge.core import backup as backups
+    from studioforge.core.accounts import AccountStore
+    from studioforge.core.instance_lock import InstanceLock
+    from studioforge.db import Database
+    from studioforge.errors import StudioForgeError
+
+    with LocalClient(config, timeout_s=120.0) as client:
+        if client.is_up():
+            path = "/api/backup/restore" if confirm else "/api/backup/inspect"
+            params: dict[str, Any] = {"mode": mode}
+            if confirm:
+                params["confirm"] = "true"
+            result: dict[str, Any] = client.request("POST", path, content=data, params=params)
+            return result
+    lock = InstanceLock(config.data_dir)
+    if confirm and not lock.acquire():
+        raise CliError(
+            "A StudioForge server owns this data directory but does not answer here.",
+            "Stop it, or restore through its API.",
+        )
+    db = Database(config.db_path)
+    try:
+        db.migrate_with_recovery()
+        plan = backups.plan_restore(
+            backups.read_backup(data),
+            config,
+            db,
+            mode=mode,
+            accounts=AccountStore(db, config.data_dir),
+            local_admin=True,
+        )
+        if confirm:
+            return backups.apply_restore(plan, config, db)
+        return {**plan.to_dict(), "applied": False}
+    except StudioForgeError as exc:
+        raise CliError(exc.message) from exc
+    finally:
+        db.close()
+        if confirm:
+            lock.release()
+
+
+@backup_app.command("inspect")
+def backup_inspect_cmd(
+    archive: Path = typer.Argument(..., help="A zip made by `backup create`."),
+    replace: bool = typer.Option(False, "--replace", help="Compare as `restore --replace` would."),
+    json_out: bool = JSON_OPTION,
+    config_path: Path | None = CONFIG_OPTION,
+) -> None:
+    """Check a backup and show what restoring it would change. Writes nothing."""
+    from studioforge.core.backup import plan_to_text
+
+    config = _config(config_path, announce=True)
+    try:
+        result = _backup_call(
+            config, _read_archive(archive), mode="replace" if replace else "merge", confirm=False
+        )
+    except CliError as exc:
+        raise _fail(exc) from exc
+    if json_out:
+        _emit(result)
+        return
+    typer.echo(plan_to_text(result))
+
+
+@backup_app.command("restore")
+def backup_restore_cmd(
+    archive: Path = typer.Argument(..., help="A zip made by `backup create`."),
+    replace: bool = typer.Option(
+        False,
+        "--replace",
+        help="Also remove settings and virtual models the backup does not have.",
+    ),
+    yes: bool = typer.Option(False, "--yes", "-y", help="Do not ask for confirmation."),
+    config_path: Path | None = CONFIG_OPTION,
+) -> None:
+    """Restore a backup, all of it or none of it, after showing what changes.
+
+    The current settings are backed up into the data directory first.
+    """
+    from studioforge.core.backup import plan_to_text
+
+    config = _config(config_path, announce=True)
+    mode = "replace" if replace else "merge"
+    try:
+        data = _read_archive(archive)
+        planned = _backup_call(config, data, mode=mode, confirm=False)
+        typer.echo(plan_to_text(planned))
+        if planned["nothing_to_change"]:
+            return
+        if not yes:
+            if not sys.stdin.isatty():
+                typer.echo("error: pass --yes to restore without being asked", err=True)
+                raise typer.Exit(3)
+            if not typer.confirm("Restore these changes?"):
+                typer.echo("Nothing was changed.")
+                raise typer.Exit(4)
+        result = _backup_call(config, data, mode=mode, confirm=True)
+    except CliError as exc:
+        raise _fail(exc) from exc
+    typer.echo("Restored." if result["applied"] else "Nothing was changed.")
+    if result.get("auto_backup"):
+        typer.echo(f"The previous settings were saved to {result['auto_backup']}")
+
+
 def migrate_cmd(
     dry_run: bool = typer.Option(False, "--dry-run", help="Show what would change; touch nothing."),
     json_out: bool = JSON_OPTION,
@@ -1316,3 +1482,4 @@ def register(app: typer.Typer) -> None:
     app.add_typer(keys_app, name="keys")
     app.add_typer(users_app, name="users")
     app.add_typer(update_app, name="update")
+    app.add_typer(backup_app, name="backup")

@@ -74,6 +74,7 @@ entirely — handy in CI.
 | `sfctl models note <model> [text] [--clear]` | Show or replace the note kept with the model |
 | `sfctl models disk [--top N]` | Disk use per model (largest first) and per library folder, with the space left |
 | `sfctl download <hf-repo> [--quant Q \| --file PATH \| --group-id ID] [--no-mmproj] [--wait [--timeout S]]` | Download with a live progress bar (MB/s + ETA). `--file`/`--group-id` pick one option exactly (a quant two options share is refused); `--json --wait` blocks until the files are finished (or paused), prints the final state, and exits `0` only when it completed (codes `7`-`9` below) |
+| `sfctl usage [--from D] [--to D] [--key K] [--model M] [--group-by day,key,model]` | Requests, tokens and errors per API key, model and day (needs an admin key on a keyed server) |
 | `sfctl downloads list\|pause\|resume\|cancel` | The server's download queue, with how each finished file was verified (`sha256` or `length-only`) |
 | `sfctl downloads leftovers [--delete --yes]` | Stale `.part` and `.corrupt-*` files no download owns; `--delete` removes them |
 | `sfctl logs [model] [--follow] [-n N] [--level L]` | Server ring buffer or one model's `llama-server` output |

@@ -123,7 +123,8 @@ def test_the_panel_save_path_rejects_the_pair_and_writes_nothing(good: Path) -> 
 
 def test_a_drifted_in_memory_config_cannot_write_the_pair_either(good: Path) -> None:
     """The in-memory ``server`` section is not swapped live for restart-required keys, so an
-    earlier save can leave memory and disk disagreeing; save() is the chokepoint that holds."""
+    earlier save can leave memory and disk disagreeing. The next update is checked against what
+    is saved: it used to succeed by silently writing the earlier change back to its old value."""
     config = load_config(good)
     app = create_app(config, state=build_state(config), start_background=False)
     state_config = app.state.config
@@ -134,9 +135,11 @@ def test_a_drifted_in_memory_config_cannot_write_the_pair_either(good: Path) -> 
         # The wildcard now arrives while disk says credentials=true and memory still says false.
         assert state_config.server.cors_allow_credentials is False
         second = http.patch("/api/config", json={"server.cors_origins": ["*"]}, headers=pin)
-        assert second.status_code == 200, second.text
+        assert second.status_code == 400, second.text
+        assert "requires explicit server.cors_origins" in second.json()["error"]["message"]
     on_disk = load_config(good)  # whatever was written must load
-    assert not (on_disk.server.cors_allow_credentials and "*" in on_disk.server.cors_origins)
+    assert on_disk.server.cors_allow_credentials is True
+    assert "*" not in on_disk.server.cors_origins
 
 
 # --- load error message ------------------------------------------------------

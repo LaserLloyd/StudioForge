@@ -32,7 +32,13 @@ from studioforge.api.auth import (
 )
 from studioforge.api.holder import caller_of
 from studioforge.build import build_id
-from studioforge.config import RESTART_REQUIRED_KEYS, apply_live, apply_overrides
+from studioforge.config import (
+    RESTART_REQUIRED_KEYS,
+    apply_live,
+    apply_overrides,
+    restart_required_for,
+    saved_dump,
+)
 from studioforge.core import parallel_bench
 from studioforge.core.attribution import attributed_source, client_of
 from studioforge.core.attribution import client_label as clean_client_label
@@ -2980,6 +2986,7 @@ async def set_config(request: Request, updates: dict[str, Any] = Body(...)) -> d
     # machine holding an admin credential; every other surface refuses it.
     from studioforge.api.auth import is_local_admin_caller
 
+    previous = saved_dump(state.config)
     updated = apply_overrides(
         state.config,
         updates,
@@ -2988,7 +2995,10 @@ async def set_config(request: Request, updates: dict[str, Any] = Body(...)) -> d
     )
     updated.save()
     changed = sorted(updates)
-    needs_restart = [k for k in changed if k in RESTART_REQUIRED_KEYS]
+    needs_restart = sorted(
+        {k for k in changed if k in RESTART_REQUIRED_KEYS}
+        | set(restart_required_for(previous, updated.to_yaml_dict()))
+    )
 
     # Apply live where it is safe to do so: the running config object is shared
     # by reference with every component, so mutating the sub-models in place is

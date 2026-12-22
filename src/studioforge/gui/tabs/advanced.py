@@ -189,7 +189,7 @@ def logs_page(ctx: GuiContext) -> None:
 
 
 def config_page(ctx: GuiContext, go: Go | None = None) -> None:
-    from studioforge.gui.tabs import server, setup
+    from studioforge.gui.tabs import backup_panel, server, setup
 
     with _column():
         if go is not None:
@@ -202,6 +202,8 @@ def config_page(ctx: GuiContext, go: Go | None = None) -> None:
                 ).props("flat dense no-caps")
         setup.advanced_cards(ctx)
         server.config_panels(ctx)
+        with panel_guard("Backup and restore"):
+            backup_panel.backup_card(ctx)
         ui.label(
             "Raw engine flags for one model are set in its settings: Models, open the model, "
             "Advanced options, All settings, then Expert."

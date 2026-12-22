@@ -1717,6 +1717,134 @@
         ]
       }
     },
+    "/api/backup": {
+      "post": {
+        "description": "A zip of the settings: config.yaml, per-model settings, virtual models and\nbenchmark reports, with a manifest. No secret is included.",
+        "operationId": "create_api_backup_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Create",
+        "tags": [
+          "management"
+        ]
+      }
+    },
+    "/api/backup/inspect": {
+      "post": {
+        "description": "What restoring the uploaded backup would change. Writes nothing.",
+        "operationId": "inspect_api_backup_inspect_post",
+        "parameters": [
+          {
+            "description": "merge or replace",
+            "in": "query",
+            "name": "mode",
+            "required": false,
+            "schema": {
+              "default": "merge",
+              "description": "merge or replace",
+              "title": "Mode",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Inspect Api Backup Inspect Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Inspect",
+        "tags": [
+          "management"
+        ]
+      }
+    },
+    "/api/backup/restore": {
+      "post": {
+        "description": "Restore the uploaded backup: all of it or none of it.\n\nWithout ``confirm=true`` it only reports the changes. The current state is\nbacked up into the data directory first; ``needs_restart`` names the settings\nthat wait for a restart and ``needs_reload`` the loaded models that keep\ntheir old settings until reloaded.",
+        "operationId": "restore_api_backup_restore_post",
+        "parameters": [
+          {
+            "description": "merge or replace",
+            "in": "query",
+            "name": "mode",
+            "required": false,
+            "schema": {
+              "default": "merge",
+              "description": "merge or replace",
+              "title": "Mode",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Without it this is a dry run.",
+            "in": "query",
+            "name": "confirm",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Without it this is a dry run.",
+              "title": "Confirm",
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Restore Api Backup Restore Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Restore",
+        "tags": [
+          "management"
+        ]
+      }
+    },
     "/api/benchmark/jobs": {
       "get": {
         "description": "Every known benchmark job, newest first.\n\nWithout this the job table was write-only -- ``job_id`` or nothing. A\nsecond client, or the same client after a crash, could not discover a\nrunning benchmark except by getting ``503 benchmark_busy`` on its next\nPOST; the playbook literally said \"poll the job_id you started\".",
@@ -6319,6 +6447,144 @@
           }
         },
         "summary": "Update Rollback",
+        "tags": [
+          "management"
+        ]
+      }
+    },
+    "/api/usage": {
+      "get": {
+        "description": "Requests, tokens and errors by API key, model and day.\n\n``unknown_usage_requests`` counts requests whose token numbers the engine did\nnot report; they are not estimated into the token columns. No prompt or\nresponse text is stored.",
+        "operationId": "usage_api_usage_get",
+        "parameters": [
+          {
+            "description": "First UTC day, YYYY-MM-DD.",
+            "in": "query",
+            "name": "from",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "First UTC day, YYYY-MM-DD.",
+              "title": "From"
+            }
+          },
+          {
+            "description": "Last UTC day, YYYY-MM-DD.",
+            "in": "query",
+            "name": "to",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Last UTC day, YYYY-MM-DD.",
+              "title": "To"
+            }
+          },
+          {
+            "description": "A key id or key name.",
+            "in": "query",
+            "name": "key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "A key id or key name.",
+              "title": "Key"
+            }
+          },
+          {
+            "description": "An exact model id.",
+            "in": "query",
+            "name": "model",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "An exact model id.",
+              "title": "Model"
+            }
+          },
+          {
+            "description": "Comma list of day, key, model (default all three).",
+            "in": "query",
+            "name": "group_by",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Comma list of day, key, model (default all three).",
+              "title": "Group By"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 1000,
+              "maximum": 10000,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Usage Api Usage Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Usage",
         "tags": [
           "management"
         ]

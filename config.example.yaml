@@ -376,3 +376,11 @@ update:
   repo: null
   channel: stable
   health_check_timeout_s: 60.0
+# Per-key usage totals (requests, tokens, errors per key, model and UTC day),
+# read with `sfctl usage` or Advanced > Accounts & keys. Counts only: no prompt
+# or reply text and no key secret is stored.
+usage:
+  # Count requests and tokens. Off records nothing new.
+  enabled: true
+  # Days of daily totals kept, today included; older rows are deleted.
+  retention_days: 400

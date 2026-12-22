@@ -26,6 +26,7 @@ from studioforge.__main__ import app as cli
 from studioforge.api.app import build_state, create_app
 from studioforge.cli_client import CliError, LocalClient, base_url_for
 from studioforge.config import Config
+from studioforge.db import SCHEMA_VERSION, _migration_sources
 
 runner = CliRunner()
 
@@ -611,16 +612,13 @@ def test_migrate_dry_run_changes_nothing(scratch: Path) -> None:
     before = db.read_bytes()
     result = invoke(scratch, "migrate", "--dry-run", "--json")
     summary = json.loads(result.stdout)
-    assert summary["current"] == 9 and summary["pending"] == [
+    assert summary["current"] == 9
+    assert summary["pending"][:2] == [
         {"version": 10, "name": "010_lease_holder_key.sql"},
         {"version": 11, "name": "011_observation_device_class.sql"},
-        {"version": 12, "name": "012_lease_instances.sql"},
-        {"version": 13, "name": "013_lease_holder_label.sql"},
-        {"version": 14, "name": "014_download_verified.sql"},
-        {"version": 15, "name": "015_download_revision.sql"},
-        {"version": 16, "name": "016_api_key_models_scope.sql"},
-        {"version": 17, "name": "017_model_files.sql"},
-        {"version": 19, "name": "019_api_key_rotation.sql"},
+    ]
+    assert [row["version"] for row in summary["pending"]] == [
+        version for version, _name, _sql in _migration_sources() if version > 9
     ]
     assert summary["dry_run"] is True and "backup" not in summary
     assert db.read_bytes() == before
@@ -634,8 +632,8 @@ def test_migrate_applies_after_taking_a_backup(scratch: Path) -> None:
     old_database(db)
     result = invoke(scratch, "migrate", "--json")
     summary = json.loads(result.stdout)
-    assert summary["applied"] == [10, 11, 12, 13, 14, 15, 16, 17, 19]
-    assert summary["current"] == 19
+    assert summary["applied"] == [v for v, _n, _s in _migration_sources() if v > 9]
+    assert summary["current"] == SCHEMA_VERSION
     backup = Path(summary["backup"])
     assert backup.is_file() and backup.name == "registry.sqlite3"
     assert backup.parent.parent.name == "backups" and "schema9" in backup.parent.name
@@ -683,7 +681,7 @@ def test_migrate_prunes_only_its_own_backup_folders(scratch: Path) -> None:
 def test_migrate_with_no_database_previews_the_whole_chain(scratch: Path) -> None:
     summary = json.loads(invoke(scratch, "migrate", "--dry-run", "--json").stdout)
     assert summary["exists"] is False and summary["current"] == 0
-    assert summary["pending"][-1]["version"] == summary["target"]
+    assert len(summary["pending"]) == len(_migration_sources())
 
 
 def test_doctor_text_and_json_and_exit_codes(scratch: Path) -> None:

@@ -73,7 +73,14 @@ from studioforge.api.auth import (
 )
 from studioforge.authkeys import Principal
 from studioforge.build import build_id
-from studioforge.config import RESTART_REQUIRED_KEYS, Config, apply_overrides, load_config
+from studioforge.config import (
+    RESTART_REQUIRED_KEYS,
+    Config,
+    apply_overrides,
+    load_config,
+    restart_required_for,
+    saved_dump,
+)
 from studioforge.core import parallel_bench, throughput
 from studioforge.core.chat_template import (
     diagnose,
@@ -3036,10 +3043,14 @@ def build_management_mcp(state: Any) -> MCPServer:
         config: Config = state.config
         # Same validation as PATCH /api/config, bind rule and credential rules
         # included (it used to skip the bind rule entirely).
+        previous = saved_dump(config)
         updated = apply_overrides(config, updates, accounts=getattr(state, "accounts", None))
         updated.save()
         changed = sorted(updates)
-        needs_restart = [key for key in changed if key in RESTART_REQUIRED_KEYS]
+        needs_restart = sorted(
+            {key for key in changed if key in RESTART_REQUIRED_KEYS}
+            | set(restart_required_for(previous, updated.to_yaml_dict()))
+        )
 
         # Mutate the shared config in place for what is safe to swap live; every
         # component holds the same Config by reference. One helper with

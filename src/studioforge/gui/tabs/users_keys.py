@@ -37,6 +37,7 @@ from studioforge.gui.tabs import (
     remote_viewer_banner,
     require_local_admin,
     run_blocking,
+    usage_panel,
     viewer_actor,
     viewer_may_change_box,
 )
@@ -888,6 +889,8 @@ def render(ctx: GuiContext) -> None:
             # Who tried what from where is the owner's: on an open install a viewer on
             # another machine sees neither list (the API's rule for GET /api/audit).
             if viewer_may_change_box(ctx):
+                with panel_guard("Usage"):
+                    usage_panel.usage_card(ctx)
                 with panel_guard("Locked out addresses"):
                     _lockouts_card(ctx, draw)
                 with panel_guard("The audit log"):

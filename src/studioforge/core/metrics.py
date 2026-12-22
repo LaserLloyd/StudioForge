@@ -4,7 +4,8 @@ Two sources, one page:
 
 * **The gateway's counters.** Requests by route and status class, request
   duration (a sum and a count, so ``rate(sum)/rate(count)`` is the mean), in-flight
-  requests, uptime, loaded models, per-GPU memory and the active-key count. Kept in
+  requests, uptime, loaded models, per-GPU memory, the active-key count and the
+  per-key usage counters (``core/usage.py``). Kept in
   memory by :class:`GatewayMetrics` -- a few dicts behind one lock, observed once
   per request by the auth middleware.
 * **Every loaded model's ``llama-server --metrics``.** Each child is launched with
@@ -228,6 +229,10 @@ async def render_metrics(state: Any, *, include_children: bool = True) -> str:
             )
         except Exception:  # noqa: BLE001
             pass
+
+    usage = getattr(state, "usage", None)
+    if usage is not None:
+        lines += usage.metric_lines()
 
     if include_children and loaded:
         seen_meta: set[str] = set()

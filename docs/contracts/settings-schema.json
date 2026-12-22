@@ -1,5 +1,5 @@
 {
-  "count": 137,
+  "count": 139,
   "env_nested_delimiter": "__",
   "env_prefix": "SF_",
   "levels": [
@@ -1997,7 +1997,7 @@
       "key": "hf.max_concurrent_downloads",
       "label": "Max concurrent downloads",
       "level": "advanced",
-      "restart_required": false,
+      "restart_required": true,
       "secret": false,
       "section": "hf",
       "type": "int"
@@ -2033,7 +2033,7 @@
       "key": "logging.level",
       "label": "Level",
       "level": "advanced",
-      "restart_required": false,
+      "restart_required": true,
       "secret": false,
       "section": "logging",
       "type": "\"DEBUG\" | \"INFO\" | \"WARNING\" | \"ERROR\" | \"CRITICAL\""
@@ -2047,7 +2047,7 @@
       "key": "logging.json",
       "label": "JSON logs",
       "level": "advanced",
-      "restart_required": false,
+      "restart_required": true,
       "secret": false,
       "section": "logging",
       "type": "bool"
@@ -2096,7 +2096,7 @@
       "key": "logging.audit_file_max_mb",
       "label": "Audit file max mb",
       "level": "advanced",
-      "restart_required": false,
+      "restart_required": true,
       "secret": false,
       "section": "logging",
       "type": "int"
@@ -2113,7 +2113,7 @@
       "key": "logging.audit_file_backups",
       "label": "Audit file backups",
       "level": "advanced",
-      "restart_required": false,
+      "restart_required": true,
       "secret": false,
       "section": "logging",
       "type": "int"
@@ -2164,6 +2164,37 @@
       "secret": false,
       "section": "update",
       "type": "float"
+    },
+    {
+      "choices": null,
+      "constraints": {},
+      "default": true,
+      "description": "Count requests and tokens. Off records nothing new.",
+      "env": "SF_USAGE__ENABLED",
+      "key": "usage.enabled",
+      "label": "Enabled",
+      "level": "advanced",
+      "restart_required": false,
+      "secret": false,
+      "section": "usage",
+      "type": "bool"
+    },
+    {
+      "choices": null,
+      "constraints": {
+        "ge": 1,
+        "le": 3650
+      },
+      "default": 400,
+      "description": "Days of daily totals kept, today included; older rows are deleted.",
+      "env": "SF_USAGE__RETENTION_DAYS",
+      "key": "usage.retention_days",
+      "label": "Retention days",
+      "level": "advanced",
+      "restart_required": false,
+      "secret": false,
+      "section": "usage",
+      "type": "int"
     }
   ]
 }
