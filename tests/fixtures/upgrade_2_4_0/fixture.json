@@ -1,0 +1,1964 @@
+{
+ "config_yaml": {
+  "$long": [
+   "schema: 1\nserver:\n  host: 127.0.0.1\n  port: 11234\n  api_key: null\n  cors_origins: []\n  cors_allow_credentials: false\n  b",
+   "ehind_proxy: false\n  allowed_hosts: []\n  tls:\n    mode: 'off'\n    cert_file: null\n    key_file: null\n  drain_timeout_s: ",
+   "30.0\n  request_timeout_s: 900.0\n  identity_headers: true\n  public_capabilities_brief: true\n  min_password_length: 10\ngui",
+   ":\n  enabled: true\n  host: 127.0.0.1\n  port: 8080\n  refresh_interval_s: 2.0\nwatchdog:\n  enabled: true\n  host: 127.0.0.1\n ",
+   " port: 1235\n  poll_interval_s: 10.0\n  health_timeout_s: 5.0\n  wedged_after_failures: 3\nmcp:\n  enabled: true\n  path: /mcp",
+   "\n  pin: '246810'\n  pin_required: true\n  advertise: true\nmodels:\n  dir: {ROOT}/models\n  extra_dirs: []\n  default_ctx: 819",
+   "2\n  default_ttl_s: 600\n  ttl_by_priority:\n    '1': 900\n    '2': 900\n    '3': 600\n  auto_unload_idle_s: null\n  default_kv",
+   "_cache_type: auto\n  default_parallel: auto\n  ctx_per_slot_default: 32768\n  default_flash_attn: 'on'\n  default_cache_reus",
+   "e: 256\n  auto_ctx_checkpoints: 8\n  auto_checkpoint_min_step: null\n  default_reasoning_format: none\n  thinking_default_ct",
+   "x: 32768\n  target_ctx: 1048576\n  auto_load_pinned: true\n  default_model: null\n  preload_default_model: false\n  download_",
+   "min_free_gb: 10\nengine:\n  pinned_tag: b10200\n  cuda_variant: auto\n  keep_versions: 3\n  allow_source_build: true\n  repo: ",
+   "ggml-org/llama.cpp\n  update_channel: stable\n  smoke_test_timeout_s: 180.0\n  cache_ram_mb: auto\n  ubatch_size: null\n  uba",
+   "tch_many_slots: 1024\n  backend_sampling: false\n  strict_gpu: true\n  preference: balanced\n  require_verified: false\n  stu",
+   "b: false\ngpu:\n  backend: auto\n  probe_cache_s: 2.0\n  probe_timeout_s: 15.0\nplanner:\n  headroom_fraction: 0.1\n  on_insuff",
+   "icient: evict\n  compute_overhead_fraction: 0.06\n  compute_overhead_floor_mb: 400\n  cuda_context_mb: 300\n  image_tokens_d",
+   "efault: 1024\n  mmproj_compute_mb: 512\n  prefer_single_gpu: true\n  loop_contained_split: false\n  mixed_generation_split: ",
+   "fallback\n  observed_correction: true\n  post_load_headroom_check: true\n  rebalance: auto\n  preference: quality\n  quant_af",
+   "finity:\n    NVFP4:\n      min_compute_capability: '12.0'\n      mode: prefer\n    MXFP4:\n      min_compute_capability: '12.",
+   "0'\n      mode: prefer\n  excluded_devices: []\n  reserved_mb: {}\nmonitor:\n  enabled: true\n  interval_s: 300\n  min_gen_tps:",
+   " 5.0\n  slow_fraction: 0.4\n  history_slow_fraction: 0.5\n  min_free_mb: 768\n  strikes_to_fix: 2\n  fix_cooldown_s: 600\n  ma",
+   "x_fixes: 3\n  min_slots: 1\n  min_ctx_per_slot: 8192\n  history: 48\n  report_file: true\ngateway:\n  child_port_start: 39100\n",
+   "  child_port_end: 39200\n  load_timeout_s: 600.0\n  health_poll_interval_s: 0.5\n  max_restarts: 3\n  restart_backoff_s: 2.0",
+   "\n  max_images_per_request: 8\n  max_image_bytes: 20971520\n  allow_private_image_hosts: false\n  image_fetch_timeout_s: 20.",
+   "0\n  max_image_dim: 2048\n  ttl_sweep_interval_s: 15.0\n  stream_keepalive_interval_s: 5.0\n  merge_reasoning_into_content: ",
+   "true\n  deep_probe_timeout_s: 20.0\n  deep_probe_max_tokens: 8\nleases:\n  vacate_timeout_s: 180.0\n  vacate_retry_after_s: 1",
+   "5.0\n  vacate_callback_timeout_s: 30.0\n  holder_kinds: {}\ntenants:\n  registry: []\n  health_interval_s: 30.0\n  health_time",
+   "out_s: 2.0\n  allowed_hosts: []\nbenchmark:\n  lease_priority: 2\nhf:\n  token: null\n  cache_dir: null\n  max_concurrent_downl",
+   "oads: 2\n  chunk_bytes: 8388608\nlogging:\n  level: INFO\n  json: false\n  file_max_mb: 20\n  file_backups: 5\n  audit_file_max",
+   "_mb: 10\n  audit_file_backups: 10\nupdate:\n  repo: null\n  channel: stable\n  health_check_timeout_s: 60.0\n"
+  ]
+ },
+ "database": {
+  "rows": {
+   "api_keys": {
+    "columns": [
+     "id",
+     "name",
+     "scope",
+     "key_hash",
+     "prefix",
+     "created_at",
+     "expires_at",
+     "last_used_at",
+     "rate_limit_rpm",
+     "revoked_at",
+     "created_by"
+    ],
+    "values": [
+     [
+      "8b4b872be2eb",
+      "ops",
+      "admin",
+      "af72db1da758a0442f0a702742358d074b236953934aebdc4b4e1b30bb3be2dc",
+      "sf-a-upgr",
+      1797958586.6968374,
+      null,
+      1797958595.1966774,
+      null,
+      null,
+      "cli"
+     ],
+     [
+      "f32d9cd9c926",
+      "general",
+      "inference",
+      "389a216deef03b5dec2214535311ae55dacb16d86347d60d0e9fbe6f5dc78489",
+      "sf-i-upgr",
+      1797958587.3458338,
+      null,
+      null,
+      null,
+      null,
+      "cli"
+     ],
+     [
+      "2225ae4ce338",
+      "bench",
+      "models",
+      "569c543ba4f8328d711cb18bf6c3439bfd7becf801862c864475907e7765545d",
+      "sf-m-upgr",
+      1797958588.1340852,
+      null,
+      null,
+      null,
+      null,
+      "cli"
+     ]
+    ]
+   },
+   "gguf_cache": {
+    "columns": [
+     "path",
+     "mtime",
+     "size_bytes",
+     "meta_json",
+     "cached_at"
+    ],
+    "values": [
+     [
+      "{ROOT}/models/acme/chat-7b-GGUF/chat-7b-Q4_K_M.gguf#meta10",
+      1797958576.0,
+      416,
+      {
+       "$long": [
+        "{\"architecture\": \"llama\", \"n_layer\": 4, \"n_embd\": 128, \"n_head\": 8, \"n_head_kv\": 8, \"n_ctx_train\": 4096, \"n_vocab\": 0, \"",
+        "n_embd_head_k\": 16, \"n_embd_head_v\": 16, \"rope_freq_base\": 0.0, \"n_expert\": 0, \"n_expert_used\": 0, \"file_type\": null, \"q",
+        "uant_label\": \"Q4_K_M\", \"param_count\": null, \"tensor_bytes\": 128, \"tokenizer_model\": \"\", \"chat_template\": null, \"has_visi",
+        "on_tensors\": false, \"is_mmproj\": false, \"is_adapter\": false, \"vision_n_patch\": null, \"vision_image_size\": null, \"vision_",
+        "patch_size\": null, \"extra\": {\"gguf_version\": 3, \"tensor_count\": 1, \"alignment\": 32, \"data_offset\": 288}}"
+       ]
+      },
+      1797958586.439674
+     ],
+     [
+      "{ROOT}/models/acme/doomed-1b-GGUF/doomed-1b-Q4_K_M.gguf#meta10",
+      1797958576.0,
+      416,
+      {
+       "$long": [
+        "{\"architecture\": \"llama\", \"n_layer\": 4, \"n_embd\": 128, \"n_head\": 8, \"n_head_kv\": 8, \"n_ctx_train\": 4096, \"n_vocab\": 0, \"",
+        "n_embd_head_k\": 16, \"n_embd_head_v\": 16, \"rope_freq_base\": 0.0, \"n_expert\": 0, \"n_expert_used\": 0, \"file_type\": null, \"q",
+        "uant_label\": \"Q4_K_M\", \"param_count\": null, \"tensor_bytes\": 128, \"tokenizer_model\": \"\", \"chat_template\": null, \"has_visi",
+        "on_tensors\": false, \"is_mmproj\": false, \"is_adapter\": false, \"vision_n_patch\": null, \"vision_image_size\": null, \"vision_",
+        "patch_size\": null, \"extra\": {\"gguf_version\": 3, \"tensor_count\": 1, \"alignment\": 32, \"data_offset\": 288}}"
+       ]
+      },
+      1797958586.4537516
+     ],
+     [
+      "{ROOT}/models/acme/doomed-cli-1b-GGUF/doomed-cli-1b-Q4_K_M.gguf#meta10",
+      1797958576.0,
+      416,
+      {
+       "$long": [
+        "{\"architecture\": \"llama\", \"n_layer\": 4, \"n_embd\": 128, \"n_head\": 8, \"n_head_kv\": 8, \"n_ctx_train\": 4096, \"n_vocab\": 0, \"",
+        "n_embd_head_k\": 16, \"n_embd_head_v\": 16, \"rope_freq_base\": 0.0, \"n_expert\": 0, \"n_expert_used\": 0, \"file_type\": null, \"q",
+        "uant_label\": \"Q4_K_M\", \"param_count\": null, \"tensor_bytes\": 128, \"tokenizer_model\": \"\", \"chat_template\": null, \"has_visi",
+        "on_tensors\": false, \"is_mmproj\": false, \"is_adapter\": false, \"vision_n_patch\": null, \"vision_image_size\": null, \"vision_",
+        "patch_size\": null, \"extra\": {\"gguf_version\": 3, \"tensor_count\": 1, \"alignment\": 32, \"data_offset\": 288}}"
+       ]
+      },
+      1797958586.4674428
+     ],
+     [
+      "{ROOT}/models/acme/embed-small-GGUF/embed-small-Q4_K_M.gguf#meta10",
+      1797958576.0,
+      448,
+      {
+       "$long": [
+        "{\"architecture\": \"bert\", \"n_layer\": 4, \"n_embd\": 128, \"n_head\": 8, \"n_head_kv\": 8, \"n_ctx_train\": 4096, \"n_vocab\": 0, \"n",
+        "_embd_head_k\": 16, \"n_embd_head_v\": 16, \"rope_freq_base\": 0.0, \"n_expert\": 0, \"n_expert_used\": 0, \"file_type\": null, \"qu",
+        "ant_label\": \"Q4_K_M\", \"param_count\": null, \"tensor_bytes\": 128, \"tokenizer_model\": \"\", \"chat_template\": null, \"has_visio",
+        "n_tensors\": false, \"is_mmproj\": false, \"is_adapter\": false, \"vision_n_patch\": null, \"vision_image_size\": null, \"vision_p",
+        "atch_size\": null, \"extra\": {\"gguf_version\": 3, \"tensor_count\": 1, \"alignment\": 32, \"data_offset\": 320}}"
+       ]
+      },
+      1797958586.4787948
+     ],
+     [
+      "{ROOT}/models/acme/judge-8b-GGUF/judge-8b-Q4_K_M.gguf#meta10",
+      1797958576.0,
+      416,
+      {
+       "$long": [
+        "{\"architecture\": \"llama\", \"n_layer\": 4, \"n_embd\": 128, \"n_head\": 8, \"n_head_kv\": 8, \"n_ctx_train\": 4096, \"n_vocab\": 0, \"",
+        "n_embd_head_k\": 16, \"n_embd_head_v\": 16, \"rope_freq_base\": 0.0, \"n_expert\": 0, \"n_expert_used\": 0, \"file_type\": null, \"q",
+        "uant_label\": \"Q4_K_M\", \"param_count\": null, \"tensor_bytes\": 128, \"tokenizer_model\": \"\", \"chat_template\": null, \"has_visi",
+        "on_tensors\": false, \"is_mmproj\": false, \"is_adapter\": false, \"vision_n_patch\": null, \"vision_image_size\": null, \"vision_",
+        "patch_size\": null, \"extra\": {\"gguf_version\": 3, \"tensor_count\": 1, \"alignment\": 32, \"data_offset\": 288}}"
+       ]
+      },
+      1797958586.5684457
+     ],
+     [
+      "{ROOT}/models/acme/translate-2b-GGUF/translate-2b-Q4_K_M.gguf#meta10",
+      1797958576.0,
+      416,
+      {
+       "$long": [
+        "{\"architecture\": \"llama\", \"n_layer\": 4, \"n_embd\": 128, \"n_head\": 8, \"n_head_kv\": 8, \"n_ctx_train\": 4096, \"n_vocab\": 0, \"",
+        "n_embd_head_k\": 16, \"n_embd_head_v\": 16, \"rope_freq_base\": 0.0, \"n_expert\": 0, \"n_expert_used\": 0, \"file_type\": null, \"q",
+        "uant_label\": \"Q4_K_M\", \"param_count\": null, \"tensor_bytes\": 128, \"tokenizer_model\": \"\", \"chat_template\": null, \"has_visi",
+        "on_tensors\": false, \"is_mmproj\": false, \"is_adapter\": false, \"vision_n_patch\": null, \"vision_image_size\": null, \"vision_",
+        "patch_size\": null, \"extra\": {\"gguf_version\": 3, \"tensor_count\": 1, \"alignment\": 32, \"data_offset\": 288}}"
+       ]
+      },
+      1797958586.5881076
+     ]
+    ]
+   },
+   "model_settings": {
+    "columns": [
+     "model_id",
+     "settings_json",
+     "updated_at"
+    ],
+    "values": [
+     [
+      "acme/chat-7b-GGUF/chat-7b-Q4_K_M",
+      {
+       "$long": [
+        "{\"ctx_size\": 2048, \"min_ctx\": null, \"kv_cache_type\": \"q8_0\", \"kv_cache_type_v\": null, \"ttl_s\": 900, \"pinned\": false, \"pr",
+        "iority\": null, \"draft_model_id\": null, \"mtp_draft_file\": null, \"device_override\": null, \"allowed_devices\": null, \"prefer",
+        "_single_gpu\": null, \"engine_tag\": null, \"batch_size\": null, \"ubatch_size\": null, \"threads\": null, \"threads_batch\": null,",
+        " \"parallel\": 2, \"cont_batching\": null, \"flash_attn\": null, \"split_mode\": null, \"main_gpu\": null, \"mlock\": false, \"no_mma",
+        "p\": null, \"rope_freq_base\": null, \"rope_freq_scale\": null, \"rope_scaling\": null, \"cache_reuse\": null, \"reasoning_format\"",
+        ": null, \"reasoning\": null, \"reasoning_budget\": null, \"no_context_shift\": null, \"defrag_thold\": null, \"max_parallel_cap\":",
+        " null, \"kv_unified\": null, \"ctx_checkpoints\": null, \"checkpoint_min_step\": null, \"slots_debug\": false, \"temperature\": nu",
+        "ll, \"top_p\": null, \"top_k\": null, \"min_p\": null, \"repeat_penalty\": null, \"spec_type\": \"auto\", \"spec_draft_n_max\": null, ",
+        "\"spec_draft_n_min\": null, \"spec_draft_p_min\": null, \"draft_device_override\": null, \"draft_ctx_size\": null, \"chat_templat",
+        "e_file\": null, \"extra_flags\": \"\", \"allow_partial_cpu_offload\": false, \"adapters\": []}"
+       ]
+      },
+      1797958595.3187325
+     ],
+     [
+      "acme/translate-2b-GGUF/translate-2b-Q4_K_M",
+      {
+       "$long": [
+        "{\"ctx_size\": 1024, \"min_ctx\": null, \"kv_cache_type\": null, \"kv_cache_type_v\": null, \"ttl_s\": null, \"pinned\": false, \"pri",
+        "ority\": null, \"draft_model_id\": null, \"mtp_draft_file\": null, \"device_override\": null, \"allowed_devices\": [1], \"prefer_s",
+        "ingle_gpu\": null, \"engine_tag\": \"b10100\", \"batch_size\": null, \"ubatch_size\": null, \"threads\": null, \"threads_batch\": nul",
+        "l, \"parallel\": null, \"cont_batching\": null, \"flash_attn\": null, \"split_mode\": null, \"main_gpu\": null, \"mlock\": false, \"n",
+        "o_mmap\": null, \"rope_freq_base\": null, \"rope_freq_scale\": null, \"rope_scaling\": null, \"cache_reuse\": null, \"reasoning_fo",
+        "rmat\": null, \"reasoning\": null, \"reasoning_budget\": null, \"no_context_shift\": null, \"defrag_thold\": null, \"max_parallel_",
+        "cap\": null, \"kv_unified\": null, \"ctx_checkpoints\": null, \"checkpoint_min_step\": null, \"slots_debug\": false, \"temperature",
+        "\": null, \"top_p\": null, \"top_k\": null, \"min_p\": null, \"repeat_penalty\": null, \"spec_type\": \"auto\", \"spec_draft_n_max\": n",
+        "ull, \"spec_draft_n_min\": null, \"spec_draft_p_min\": null, \"draft_device_override\": null, \"draft_ctx_size\": null, \"chat_te",
+        "mplate_file\": null, \"extra_flags\": \"\", \"allow_partial_cpu_offload\": false, \"adapters\": []}"
+       ]
+      },
+      1797958595.5379474
+     ],
+     [
+      "acme/embed-small-GGUF/embed-small-Q4_K_M",
+      {
+       "$long": [
+        "{\"ctx_size\": null, \"min_ctx\": null, \"kv_cache_type\": null, \"kv_cache_type_v\": null, \"ttl_s\": null, \"pinned\": false, \"pri",
+        "ority\": null, \"draft_model_id\": null, \"mtp_draft_file\": null, \"device_override\": null, \"allowed_devices\": null, \"prefer_",
+        "single_gpu\": null, \"engine_tag\": null, \"batch_size\": null, \"ubatch_size\": null, \"threads\": null, \"threads_batch\": null, ",
+        "\"parallel\": 1, \"cont_batching\": null, \"flash_attn\": null, \"split_mode\": null, \"main_gpu\": null, \"mlock\": false, \"no_mmap",
+        "\": null, \"rope_freq_base\": null, \"rope_freq_scale\": null, \"rope_scaling\": null, \"cache_reuse\": null, \"reasoning_format\":",
+        " null, \"reasoning\": null, \"reasoning_budget\": null, \"no_context_shift\": null, \"defrag_thold\": null, \"max_parallel_cap\": ",
+        "null, \"kv_unified\": null, \"ctx_checkpoints\": null, \"checkpoint_min_step\": null, \"slots_debug\": false, \"temperature\": nul",
+        "l, \"top_p\": null, \"top_k\": null, \"min_p\": null, \"repeat_penalty\": null, \"spec_type\": \"auto\", \"spec_draft_n_max\": null, \"",
+        "spec_draft_n_min\": null, \"spec_draft_p_min\": null, \"draft_device_override\": null, \"draft_ctx_size\": null, \"chat_template",
+        "_file\": null, \"extra_flags\": \"\", \"allow_partial_cpu_offload\": false, \"adapters\": []}"
+       ]
+      },
+      1797958595.6255598
+     ]
+    ]
+   },
+   "schema_migrations": {
+    "columns": [
+     "version",
+     "applied_at",
+     "name"
+    ],
+    "values": [
+     [
+      1,
+      1797958578.472001,
+      "001_initial.sql"
+     ],
+     [
+      2,
+      1797958578.4768639,
+      "002_benchmarks.sql"
+     ],
+     [
+      3,
+      1797958578.4808638,
+      "003_throughput.sql"
+     ],
+     [
+      4,
+      1797958578.4858856,
+      "004_throughput_version.sql"
+     ],
+     [
+      5,
+      1797958578.4890962,
+      "005_parallel.sql"
+     ],
+     [
+      6,
+      1797958578.4926026,
+      "006_per_device_observations.sql"
+     ],
+     [
+      7,
+      1797958578.504124,
+      "007_observation_kv_v.sql"
+     ],
+     [
+      8,
+      1797958578.5254898,
+      "008_gpu_leases.sql"
+     ],
+     [
+      9,
+      1797958578.5335095,
+      "009_accounts_keys.sql"
+     ],
+     [
+      10,
+      1797958578.5390556,
+      "010_lease_holder_key.sql"
+     ],
+     [
+      11,
+      1797958578.5430627,
+      "011_observation_device_class.sql"
+     ],
+     [
+      12,
+      1797958578.5460699,
+      "012_lease_instances.sql"
+     ],
+     [
+      13,
+      1797958578.5527005,
+      "013_lease_holder_label.sql"
+     ],
+     [
+      14,
+      1797958578.5567157,
+      "014_download_verified.sql"
+     ],
+     [
+      15,
+      1797958578.5607471,
+      "015_download_revision.sql"
+     ],
+     [
+      16,
+      1797958578.5688179,
+      "016_api_key_models_scope.sql"
+     ]
+    ]
+   },
+   "virtual_models": {
+    "columns": [
+     "id",
+     "base_model_id",
+     "name",
+     "adapters_json",
+     "created_at"
+    ],
+    "values": [
+     [
+      "judge-alias",
+      "acme/judge-8b-GGUF/judge-8b-Q4_K_M",
+      "judge-alias",
+      "{\"adapters\": [], \"preset\": {\"system_prompt\": \"Judge.\"}}",
+      1797958595.6408236
+     ]
+    ]
+   }
+  },
+  "schema": [
+   "CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, applied_at REAL, name TEXT)",
+   {
+    "$long": [
+     "CREATE TABLE model_settings (\n    model_id      TEXT PRIMARY KEY,\n    settings_json TEXT NOT NULL,\n    updated_at    REA",
+     "L NOT NULL\n)"
+    ]
+   },
+   {
+    "$long": [
+     "CREATE TABLE virtual_models (\n    id            TEXT PRIMARY KEY,\n    base_model_id TEXT NOT NULL,\n    name          TEX",
+     "T NOT NULL,\n    adapters_json TEXT NOT NULL,\n    created_at    REAL NOT NULL\n)"
+    ]
+   },
+   {
+    "$long": [
+     "CREATE TABLE adapters (\n    id                TEXT PRIMARY KEY,\n    name              TEXT NOT NULL,\n    path           ",
+     "   TEXT NOT NULL UNIQUE,\n    size_bytes        INTEGER,\n    base_architecture TEXT,\n    base_model_hint   TEXT,\n    publ",
+     "isher         TEXT,\n    repo              TEXT,\n    n_layer           INTEGER,\n    rank              INTEGER,\n    added_",
+     "at          REAL NOT NULL\n)"
+    ]
+   },
+   {
+    "$long": [
+     "CREATE TABLE downloads (\n    id               TEXT PRIMARY KEY,\n    repo_id          TEXT NOT NULL,\n    filename        ",
+     " TEXT NOT NULL,\n    dest_path        TEXT NOT NULL,\n    status           TEXT NOT NULL CHECK (\n        status IN ('queue",
+     "d', 'running', 'paused', 'completed', 'failed', 'canceled')\n    ),\n    total_bytes      INTEGER,\n    downloaded_bytes IN",
+     "TEGER,\n    sha256           TEXT,\n    etag             TEXT,\n    error            TEXT,\n    created_at       REAL NOT NU",
+     "LL,\n    updated_at       REAL NOT NULL,\n    group_id         TEXT\n, verified TEXT, revision TEXT)"
+    ]
+   },
+   {
+    "$long": [
+     "CREATE TABLE gguf_cache (\n    path       TEXT PRIMARY KEY,\n    mtime      REAL NOT NULL,\n    size_bytes INTEGER NOT NULL",
+     ",\n    meta_json  TEXT NOT NULL,\n    cached_at  REAL NOT NULL\n)"
+    ]
+   },
+   {
+    "$long": [
+     "CREATE TABLE load_observations (\n    id              INTEGER PRIMARY KEY AUTOINCREMENT,\n    model_id        TEXT NOT NUL",
+     "L,\n    ts              REAL NOT NULL,\n    ctx_size        INTEGER,\n    parallel        INTEGER,\n    kv_cache_type   TEXT",
+     ",\n    devices         TEXT,\n    predicted_bytes INTEGER,\n    actual_bytes    INTEGER,\n    weights_bytes   INTEGER,\n    o",
+     "k              INTEGER,\n    note            TEXT\n, per_gpu_planned TEXT, per_gpu_actual TEXT, kv_cache_type_v TEXT, clas",
+     "s_key TEXT, split_mode TEXT, gguf_size INTEGER)"
+    ]
+   },
+   "CREATE TABLE kv (\n    key        TEXT PRIMARY KEY,\n    value      TEXT NOT NULL,\n    updated_at REAL NOT NULL\n)",
+   {
+    "$long": [
+     "CREATE TABLE benchmarks (\n    id          INTEGER PRIMARY KEY AUTOINCREMENT,\n    model_id    TEXT NOT NULL,\n    ts      ",
+     "    REAL NOT NULL,\n    ctx_size    INTEGER,\n    max_tokens  INTEGER,\n    report_json TEXT NOT NULL\n)"
+    ]
+   },
+   {
+    "$long": [
+     "CREATE TABLE throughput_observations (\n    id                INTEGER PRIMARY KEY AUTOINCREMENT,\n    model_id          TE",
+     "XT NOT NULL,\n    ts                REAL NOT NULL,\n    devices           TEXT,\n    gpu_class         TEXT,\n    ctx_size  ",
+     "        INTEGER,\n    parallel          INTEGER,\n    kv_cache_type     TEXT,\n    prompt_tps        REAL,\n    gen_tps     ",
+     "      REAL,\n    est_prompt_tps    REAL,\n    est_gen_tps       REAL,\n    n_busy_slots      REAL,\n    requests_deferred RE",
+     "AL,\n    sample_s          REAL\n, estimator_version INTEGER)"
+    ]
+   },
+   {
+    "$long": [
+     "CREATE TABLE parallel_observations (\n    id                INTEGER PRIMARY KEY AUTOINCREMENT,\n    model_id          TEXT",
+     " NOT NULL,\n    ts                REAL NOT NULL,\n    run_id            TEXT,\n    devices           TEXT,\n    gpu_class   ",
+     "      TEXT,\n    ctx_per_slot      INTEGER,\n    kv_cache_type     TEXT,\n    kv_cache_type_v   TEXT,\n    n_streams        ",
+     " INTEGER,\n    per_stream_tps    REAL,\n    aggregate_tps     REAL,\n    p95_latency_s     REAL,\n    prompt_tokens     INTE",
+     "GER,\n    completion_tokens INTEGER,\n    n_busy_slots      REAL,\n    engine_tag        TEXT\n)"
+    ]
+   },
+   {
+    "$long": [
+     "CREATE TABLE gpu_leases (\n    id TEXT PRIMARY KEY,\n    devices_json TEXT NOT NULL,\n    holder TEXT NOT NULL,\n    model_i",
+     "ds_json TEXT NOT NULL,\n    reason TEXT NOT NULL DEFAULT '',\n    created_at REAL NOT NULL,\n    last_activity_at REAL NOT ",
+     "NULL,\n    idle_ttl_s REAL,\n    priority INTEGER NOT NULL DEFAULT 3,\n    vacate_url TEXT,\n    vacate_token TEXT,\n    hold",
+     "er_peer TEXT,\n    updated_at REAL NOT NULL\n, holder_key TEXT, instances_json TEXT NOT NULL DEFAULT '[]', holder_label TE",
+     "XT)"
+    ]
+   },
+   {
+    "$long": [
+     "CREATE TABLE accounts (\n    id                  TEXT PRIMARY KEY,\n    username            TEXT NOT NULL UNIQUE,\n    role",
+     "                TEXT NOT NULL DEFAULT 'owner',\n    created_at          REAL NOT NULL,\n    password_changed_at REAL,\n    ",
+     "last_login_at       REAL,\n    disabled            INTEGER NOT NULL DEFAULT 0\n)"
+    ]
+   },
+   {
+    "$long": [
+     "CREATE TABLE \"api_keys\" (\n    id             TEXT PRIMARY KEY,\n    name           TEXT NOT NULL,\n    scope          TEXT",
+     " NOT NULL CHECK (scope IN ('read', 'inference', 'models', 'admin')),\n    key_hash       TEXT NOT NULL UNIQUE,\n    prefix",
+     "         TEXT NOT NULL,\n    created_at     REAL NOT NULL,\n    expires_at     REAL,\n    last_used_at   REAL,\n    rate_lim",
+     "it_rpm INTEGER,\n    revoked_at     REAL,\n    created_by     TEXT\n)"
+    ]
+   },
+   "CREATE INDEX idx_virtual_models_base\n    ON virtual_models (base_model_id)",
+   "CREATE INDEX idx_downloads_status\n    ON downloads (status)",
+   "CREATE INDEX idx_downloads_group\n    ON downloads (group_id)",
+   "CREATE INDEX idx_load_observations_model\n    ON load_observations (model_id)",
+   "CREATE INDEX idx_benchmarks_model_ts\n    ON benchmarks (model_id, ts)",
+   "CREATE INDEX idx_throughput_model_ts\n    ON throughput_observations (model_id, ts)",
+   "CREATE INDEX idx_throughput_class_ts\n    ON throughput_observations (gpu_class, ts)",
+   "CREATE INDEX idx_parallel_model_ts\n    ON parallel_observations (model_id, ts)",
+   "CREATE INDEX idx_api_keys_active ON api_keys (revoked_at, expires_at)"
+  ]
+ },
+ "files": {
+  "data/engines/active.json": "eyJ0YWciOiAiYjEwMjAwIiwgInVwZGF0ZWRfYXQiOiAxNzAwMDAwMTAwfQ==",
+  "data/engines/b10100/engine.json": {
+   "$long": [
+    "ew0KICJpbnN0YWxsZWRfYXQiOiAxNzAwMDAwMDAxLA0KICJ2YXJpYW50IjogImN1ZGEiLA0KICJiYWNrZW5kIjogImN1ZGEiLA0KICJzbW9rZV90ZXN0ZWQi",
+    "OiB0cnVlLA0KICJzbW9rZV9yZXN1bHQiOiAicGFzc2VkIiwNCiAidmVyc2lvbl9zdHJpbmciOiAidmVyc2lvbjogMTAxMDAgKGZha2UpIg0KfQ=="
+   ]
+  },
+  "data/engines/b10100/llama-server": "ZmFrZSBlbmdpbmUgYjEwMTAwCg==",
+  "data/engines/b10100/llama-server.exe": "ZmFrZSBlbmdpbmUgYjEwMTAwCg==",
+  "data/engines/b10200/engine.json": {
+   "$long": [
+    "ew0KICJpbnN0YWxsZWRfYXQiOiAxNzAwMDAwMDAyLA0KICJ2YXJpYW50IjogImN1ZGEiLA0KICJiYWNrZW5kIjogImN1ZGEiLA0KICJzbW9rZV90ZXN0ZWQi",
+    "OiB0cnVlLA0KICJzbW9rZV9yZXN1bHQiOiAicGFzc2VkIiwNCiAidmVyc2lvbl9zdHJpbmciOiAidmVyc2lvbjogMTAyMDAgKGZha2UpIg0KfQ=="
+   ]
+  },
+  "data/engines/b10200/llama-server": "ZmFrZSBlbmdpbmUgYjEwMjAwCg==",
+  "data/engines/b10200/llama-server.exe": "ZmFrZSBlbmdpbmUgYjEwMjAwCg==",
+  "data/engines/b10300/engine.json": {
+   "$long": [
+    "ew0KICJpbnN0YWxsZWRfYXQiOiAxNzAwMDAwMDAzLA0KICJ2YXJpYW50IjogImN1ZGEiLA0KICJiYWNrZW5kIjogImN1ZGEiLA0KICJzbW9rZV90ZXN0ZWQi",
+    "OiB0cnVlLA0KICJzbW9rZV9yZXN1bHQiOiAicGFzc2VkIiwNCiAidmVyc2lvbl9zdHJpbmciOiAidmVyc2lvbjogMTAzMDAgKGZha2UpIg0KfQ=="
+   ]
+  },
+  "data/engines/b10300/llama-server": "ZmFrZSBlbmdpbmUgYjEwMzAwCg==",
+  "data/engines/b10300/llama-server.exe": "ZmFrZSBlbmdpbmUgYjEwMzAwCg==",
+  "models/acme/chat-7b-GGUF/chat-7b-Q4_K_M.gguf": {
+   "$long": [
+    "R0dVRgMAAAABAAAAAAAAAAUAAAAAAAAAFAAAAAAAAABnZW5lcmFsLmFyY2hpdGVjdHVyZQgAAAAFAAAAAAAAAGxsYW1hEQAAAAAAAABsbGFtYS5ibG9ja19j",
+    "b3VudAQAAAAEAAAAFgAAAAAAAABsbGFtYS5lbWJlZGRpbmdfbGVuZ3RoBAAAAIAAAAAaAAAAAAAAAGxsYW1hLmF0dGVudGlvbi5oZWFkX2NvdW50BAAAAAgA",
+    "AAAUAAAAAAAAAGxsYW1hLmNvbnRleHRfbGVuZ3RoBAAAAAAQAAARAAAAAAAAAHRva2VuX2VtYmQud2VpZ2h0AgAAAAgAAAAAAAAABAAAAAAAAAAAAAAAAAAA",
+    "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+    "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+   ]
+  },
+  "models/acme/doomed-1b-GGUF/doomed-1b-Q4_K_M.gguf": {
+   "$long": [
+    "R0dVRgMAAAABAAAAAAAAAAUAAAAAAAAAFAAAAAAAAABnZW5lcmFsLmFyY2hpdGVjdHVyZQgAAAAFAAAAAAAAAGxsYW1hEQAAAAAAAABsbGFtYS5ibG9ja19j",
+    "b3VudAQAAAAEAAAAFgAAAAAAAABsbGFtYS5lbWJlZGRpbmdfbGVuZ3RoBAAAAIAAAAAaAAAAAAAAAGxsYW1hLmF0dGVudGlvbi5oZWFkX2NvdW50BAAAAAgA",
+    "AAAUAAAAAAAAAGxsYW1hLmNvbnRleHRfbGVuZ3RoBAAAAAAQAAARAAAAAAAAAHRva2VuX2VtYmQud2VpZ2h0AgAAAAgAAAAAAAAABAAAAAAAAAAAAAAAAAAA",
+    "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+    "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+   ]
+  },
+  "models/acme/doomed-cli-1b-GGUF/doomed-cli-1b-Q4_K_M.gguf": {
+   "$long": [
+    "R0dVRgMAAAABAAAAAAAAAAUAAAAAAAAAFAAAAAAAAABnZW5lcmFsLmFyY2hpdGVjdHVyZQgAAAAFAAAAAAAAAGxsYW1hEQAAAAAAAABsbGFtYS5ibG9ja19j",
+    "b3VudAQAAAAEAAAAFgAAAAAAAABsbGFtYS5lbWJlZGRpbmdfbGVuZ3RoBAAAAIAAAAAaAAAAAAAAAGxsYW1hLmF0dGVudGlvbi5oZWFkX2NvdW50BAAAAAgA",
+    "AAAUAAAAAAAAAGxsYW1hLmNvbnRleHRfbGVuZ3RoBAAAAAAQAAARAAAAAAAAAHRva2VuX2VtYmQud2VpZ2h0AgAAAAgAAAAAAAAABAAAAAAAAAAAAAAAAAAA",
+    "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+    "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+   ]
+  },
+  "models/acme/embed-small-GGUF/embed-small-Q4_K_M.gguf": {
+   "$long": [
+    "R0dVRgMAAAABAAAAAAAAAAYAAAAAAAAAFAAAAAAAAABnZW5lcmFsLmFyY2hpdGVjdHVyZQgAAAAEAAAAAAAAAGJlcnQQAAAAAAAAAGJlcnQuYmxvY2tfY291",
+    "bnQEAAAABAAAABUAAAAAAAAAYmVydC5lbWJlZGRpbmdfbGVuZ3RoBAAAAIAAAAAZAAAAAAAAAGJlcnQuYXR0ZW50aW9uLmhlYWRfY291bnQEAAAACAAAABMA",
+    "AAAAAAAAYmVydC5jb250ZXh0X2xlbmd0aAQAAAAAEAAAEQAAAAAAAABiZXJ0LnBvb2xpbmdfdHlwZQQAAAABAAAAEQAAAAAAAAB0b2tlbl9lbWJkLndlaWdo",
+    "dAIAAAAIAAAAAAAAAAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+    "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=="
+   ]
+  },
+  "models/acme/judge-8b-GGUF/judge-8b-Q4_K_M.gguf": {
+   "$long": [
+    "R0dVRgMAAAABAAAAAAAAAAUAAAAAAAAAFAAAAAAAAABnZW5lcmFsLmFyY2hpdGVjdHVyZQgAAAAFAAAAAAAAAGxsYW1hEQAAAAAAAABsbGFtYS5ibG9ja19j",
+    "b3VudAQAAAAEAAAAFgAAAAAAAABsbGFtYS5lbWJlZGRpbmdfbGVuZ3RoBAAAAIAAAAAaAAAAAAAAAGxsYW1hLmF0dGVudGlvbi5oZWFkX2NvdW50BAAAAAgA",
+    "AAAUAAAAAAAAAGxsYW1hLmNvbnRleHRfbGVuZ3RoBAAAAAAQAAARAAAAAAAAAHRva2VuX2VtYmQud2VpZ2h0AgAAAAgAAAAAAAAABAAAAAAAAAAAAAAAAAAA",
+    "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+    "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+   ]
+  },
+  "models/acme/translate-2b-GGUF/translate-2b-Q4_K_M.gguf": {
+   "$long": [
+    "R0dVRgMAAAABAAAAAAAAAAUAAAAAAAAAFAAAAAAAAABnZW5lcmFsLmFyY2hpdGVjdHVyZQgAAAAFAAAAAAAAAGxsYW1hEQAAAAAAAABsbGFtYS5ibG9ja19j",
+    "b3VudAQAAAAEAAAAFgAAAAAAAABsbGFtYS5lbWJlZGRpbmdfbGVuZ3RoBAAAAIAAAAAaAAAAAAAAAGxsYW1hLmF0dGVudGlvbi5oZWFkX2NvdW50BAAAAAgA",
+    "AAAUAAAAAAAAAGxsYW1hLmNvbnRleHRfbGVuZ3RoBAAAAAAQAAARAAAAAAAAAHRva2VuX2VtYmQud2VpZ2h0AgAAAAgAAAAAAAAABAAAAAAAAAAAAAAAAAAA",
+    "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+    "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+   ]
+  }
+ },
+ "ids": {
+  "alias": "judge-alias",
+  "chat": "acme/chat-7b-GGUF/chat-7b-Q4_K_M",
+  "doomed": "acme/doomed-1b-GGUF/doomed-1b-Q4_K_M",
+  "doomed_cli": "acme/doomed-cli-1b-GGUF/doomed-cli-1b-Q4_K_M",
+  "embed": "acme/embed-small-GGUF/embed-small-Q4_K_M",
+  "judge": "acme/judge-8b-GGUF/judge-8b-Q4_K_M",
+  "translate": "acme/translate-2b-GGUF/translate-2b-Q4_K_M"
+ },
+ "made_with": "c8f62ba",
+ "recorded": {
+  "delete": {
+   "again": {
+    "body": {
+     "$long": [
+      "{\"error\":{\"message\":\"The model 'acme/doomed-1b-GGUF/doomed-1b-Q4_K_M' does not exist. Known models include: acme/chat-7b",
+      "-GGUF/chat-7b-Q4_K_M, acme/doomed-cli-1b-GGUF/doomed-cli-1b-Q4_K_M, acme/embed-small-GGUF/embed-small-Q4_K_M, acme/judge",
+      "-8b-GGUF/judge-8b-Q4_K_M, acme/translate-2b-GGUF/translate-2b-Q4_K_M, judge-alias.\",\"type\":\"invalid_request_error\",\"code",
+      "\":\"model_not_found\",\"param\":\"model\",\"fix\":\"List the ids the server knows with GET /v1/models (or `sfctl models list`); r",
+      "escan the library if the file was added recently.\",\"docs\":\"errors/model_not_found\"}}"
+     ]
+    },
+    "headers": {
+     "content-type": "application/json",
+     "deprecation": "@1794182400",
+     "link": "<docs/MIGRATION.md>; rel=\"deprecation\""
+    },
+    "status": 404
+   },
+   "as_admin": {
+    "body": {
+     "$long": [
+      "{\"model_id\":\"acme/doomed-1b-GGUF/doomed-1b-Q4_K_M\",\"files_deleted\":true,\"removed\":[\"{ROOT}/models/acme/doomed-1b-GGUF/do",
+      "omed-1b-Q4_K_M.gguf\",\"{ROOT}/models/acme/doomed-1b-GGUF\"],\"failed\":[],\"download_rows_removed\":[]}"
+     ]
+    },
+    "headers": {
+     "content-type": "application/json"
+    },
+    "status": 200
+   },
+   "as_inference": {
+    "body": {
+     "$long": [
+      "{\"error\":{\"message\":\"This credential's scope (inference) is not enough for DELETE /api/models/acme/doomed-1b-GGUF/doomed",
+      "-1b-Q4_K_M; it needs admin. Use a key with the scope the message names (read < inference < models < admin): `studioforge",
+      " keys create --scope admin`, or the panel's Users & Keys page.\",\"type\":\"invalid_request_error\",\"code\":\"permission_denied",
+      "\",\"param\":null,\"fix\":\"Use a key with the scope the message names (read < inference < models < admin). Create one with `s",
+      "tudioforge keys create --scope admin`, or in the panel under Users & Keys.\",\"docs\":\"errors/permission_denied\",\"studiofor",
+      "ge\":{\"scope\":\"inference\",\"needed\":\"admin\"}}}"
+     ]
+    },
+    "headers": {
+     "content-type": "application/json",
+     "deprecation": "@1794182400",
+     "link": "<docs/MIGRATION.md>; rel=\"deprecation\""
+    },
+    "status": 403
+   },
+   "as_models": {
+    "body": {
+     "$long": [
+      "{\"error\":{\"message\":\"This credential's scope (models) is not enough for DELETE /api/models/acme/doomed-1b-GGUF/doomed-1b",
+      "-Q4_K_M; it needs admin. Use a key with the scope the message names (read < inference < models < admin): `studioforge ke",
+      "ys create --scope admin`, or the panel's Users & Keys page.\",\"type\":\"invalid_request_error\",\"code\":\"permission_denied\",\"",
+      "param\":null,\"fix\":\"Use a key with the scope the message names (read < inference < models < admin). Create one with `stud",
+      "ioforge keys create --scope admin`, or in the panel under Users & Keys.\",\"docs\":\"errors/permission_denied\",\"studioforge\"",
+      ":{\"scope\":\"models\",\"needed\":\"admin\"}}}"
+     ]
+    },
+    "headers": {
+     "content-type": "application/json",
+     "deprecation": "@1794182400",
+     "link": "<docs/MIGRATION.md>; rel=\"deprecation\""
+    },
+    "status": 403
+   },
+   "unconfirmed": {
+    "body": {
+     "$long": [
+      "{\"error\":{\"message\":\"deleting files requires confirm=true\",\"type\":\"invalid_request_error\",\"code\":\"confirmation_required\"",
+      ",\"param\":\"confirm\",\"fix\":\"Repeat the call with confirm=true once you are sure. Nothing was changed.\",\"docs\":\"errors/conf",
+      "irmation_required\"}}"
+     ]
+    },
+    "headers": {
+     "content-type": "application/json",
+     "deprecation": "@1794182400",
+     "link": "<docs/MIGRATION.md>; rel=\"deprecation\""
+    },
+    "status": 400
+   }
+  },
+  "files_after_delete": [
+   "models/acme/chat-7b-GGUF/chat-7b-Q4_K_M.gguf",
+   "models/acme/embed-small-GGUF/embed-small-Q4_K_M.gguf",
+   "models/acme/judge-8b-GGUF/judge-8b-Q4_K_M.gguf",
+   "models/acme/translate-2b-GGUF/translate-2b-Q4_K_M.gguf"
+  ],
+  "health": {
+   "body": {
+    "$long": [
+     "{\"status\":\"ok\",\"product\":\"StudioForge\",\"api\":{\"openai\":\"v1\",\"studioforge\":\"v1\",\"capabilities\":\"/api/capabilities\"},\"vers",
+     "ion\":\"2.4.0\",\"build\":\"c8f62ba\",\"uptime_s\":2.5,\"loaded_models\":[],\"busy\":{\"active_requests\":0,\"busy_models\":[],\"loading\":",
+     "[],\"testing\":null,\"priority_hold\":null},\"draining\":false,\"monitor_issues\":0,\"instance\":\"primary\",\"boot\":{\"phase\":\"ready\"",
+     ",\"ready\":true,\"elapsed_s\":1.0,\"error\":null},\"engine\":{\"ok\":true,\"tag\":\"b10200\",\"variant\":\"cuda\",\"smoke_tested\":true},\"gp",
+     "u_count\":2,\"models_indexed\":7,\"can_serve\":true}"
+    ]
+   },
+   "headers": {
+    "content-type": "application/json"
+   },
+   "status": 200
+  },
+  "keys": [
+   {
+    "created_at": 1797958588.1340852,
+    "expired": false,
+    "expires_at": null,
+    "id": "2225ae4ce338",
+    "name": "bench",
+    "prefix": "sf-m-upgr",
+    "rate_limit_rpm": null,
+    "revoked": false,
+    "scope": "models"
+   },
+   {
+    "created_at": 1797958587.3458338,
+    "expired": false,
+    "expires_at": null,
+    "id": "f32d9cd9c926",
+    "name": "general",
+    "prefix": "sf-i-upgr",
+    "rate_limit_rpm": null,
+    "revoked": false,
+    "scope": "inference"
+   },
+   {
+    "created_at": 1797958586.6968374,
+    "expired": false,
+    "expires_at": null,
+    "id": "8b4b872be2eb",
+    "name": "ops",
+    "prefix": "sf-a-upgr",
+    "rate_limit_rpm": null,
+    "revoked": false,
+    "scope": "admin"
+   }
+  ],
+  "launches": [
+   {
+    "argv": [
+     "--model",
+     "{ROOT}/models/acme/chat-7b-GGUF/chat-7b-Q4_K_M.gguf",
+     "--alias",
+     "acme/chat-7b-GGUF/chat-7b-Q4_K_M",
+     "--host",
+     "127.0.0.1",
+     "--port",
+     "<port>",
+     "--ctx-size",
+     "4096",
+     "--parallel",
+     "2",
+     "--device",
+     "CUDA0",
+     "--main-gpu",
+     "0",
+     "--split-mode",
+     "none",
+     "--cache-type-k",
+     "q8_0",
+     "--cache-type-v",
+     "q8_0",
+     "--flash-attn",
+     "on",
+     "--no-webui",
+     "--props",
+     "--slots",
+     "--metrics",
+     "--cache-reuse",
+     "256",
+     "--reasoning-format",
+     "none",
+     "--slot-prompt-similarity",
+     "0.3",
+     "--n-gpu-layers",
+     "999",
+     "--fit",
+     "off"
+    ],
+    "build": "b10200",
+    "model": "acme/chat-7b-GGUF/chat-7b-Q4_K_M"
+   },
+   {
+    "argv": [
+     "--model",
+     "{ROOT}/models/acme/judge-8b-GGUF/judge-8b-Q4_K_M.gguf",
+     "--alias",
+     "acme/judge-8b-GGUF/judge-8b-Q4_K_M",
+     "--host",
+     "127.0.0.1",
+     "--port",
+     "<port>",
+     "--ctx-size",
+     "4096",
+     "--parallel",
+     "1",
+     "--device",
+     "CUDA0",
+     "--main-gpu",
+     "0",
+     "--split-mode",
+     "none",
+     "--cache-type-k",
+     "f16",
+     "--cache-type-v",
+     "f16",
+     "--flash-attn",
+     "on",
+     "--no-webui",
+     "--props",
+     "--slots",
+     "--metrics",
+     "--cache-reuse",
+     "256",
+     "--reasoning-format",
+     "none",
+     "--n-gpu-layers",
+     "999",
+     "--fit",
+     "off"
+    ],
+    "build": "b10200",
+    "model": "acme/judge-8b-GGUF/judge-8b-Q4_K_M"
+   },
+   {
+    "argv": [
+     "--model",
+     "{ROOT}/models/acme/translate-2b-GGUF/translate-2b-Q4_K_M.gguf",
+     "--alias",
+     "acme/translate-2b-GGUF/translate-2b-Q4_K_M",
+     "--host",
+     "127.0.0.1",
+     "--port",
+     "<port>",
+     "--ctx-size",
+     "1024",
+     "--parallel",
+     "1",
+     "--device",
+     "CUDA1",
+     "--main-gpu",
+     "0",
+     "--split-mode",
+     "none",
+     "--cache-type-k",
+     "f16",
+     "--cache-type-v",
+     "f16",
+     "--flash-attn",
+     "on",
+     "--no-webui",
+     "--props",
+     "--slots",
+     "--metrics",
+     "--cache-reuse",
+     "256",
+     "--reasoning-format",
+     "none",
+     "--n-gpu-layers",
+     "999",
+     "--fit",
+     "off"
+    ],
+    "build": "b10100",
+    "model": "acme/translate-2b-GGUF/translate-2b-Q4_K_M"
+   },
+   {
+    "argv": [
+     "--model",
+     "{ROOT}/models/acme/embed-small-GGUF/embed-small-Q4_K_M.gguf",
+     "--alias",
+     "acme/embed-small-GGUF/embed-small-Q4_K_M",
+     "--host",
+     "127.0.0.1",
+     "--port",
+     "<port>",
+     "--ctx-size",
+     "4096",
+     "--parallel",
+     "1",
+     "--device",
+     "CUDA0",
+     "--main-gpu",
+     "0",
+     "--split-mode",
+     "none",
+     "--cache-type-k",
+     "f16",
+     "--cache-type-v",
+     "f16",
+     "--flash-attn",
+     "on",
+     "--no-webui",
+     "--props",
+     "--slots",
+     "--metrics",
+     "--cache-reuse",
+     "256",
+     "--reasoning-format",
+     "none",
+     "--embedding",
+     "--n-gpu-layers",
+     "999",
+     "--fit",
+     "off"
+    ],
+    "build": "b10200",
+    "model": "acme/embed-small-GGUF/embed-small-Q4_K_M"
+   }
+  ],
+  "leases": {
+   "acquire": {
+    "body": {
+     "$long": [
+      "{\"id\":\"<lease-0>\",\"devices\":[1],\"holder\":\"bench-a\",\"model_ids\":[],\"reason\":\"upgrade-test\",\"created_at\":0.0,\"last_activit",
+      "y_at\":0.0,\"idle_ttl_s\":3600.0,\"priority\":3,\"vacate_requested_at\":null,\"vacate_requested_by\":null,\"vacate_deadline\":null,",
+      "\"vacate_reask_at\":null,\"vacate_delivery\":null,\"vacate_delivery_status\":null,\"restored_at\":null,\"instances\":[],\"vacate_ur",
+      "l\":null,\"vacate_registered\":false,\"idle_s\":0,\"expires_at\":0.0,\"state\":\"active\",\"holder_family\":\"bench\",\"kind\":\"other\",\"r",
+      "etry_after_s\":300,\"holder_identity\":\"bench-a\",\"lease_duration_seconds\":3600.0,\"acquire_time\":0.0,\"renew_time\":0.0,\"lease",
+      "_transitions\":0,\"allocation\":{\"devices\":[{\"index\":1,\"uuid\":\"GPU-00000000-0000-0000-0000-000000000001\"}]},\"lease_id\":\"<le",
+      "ase-0>\",\"expires_in_s\":0,\"lease\":{\"id\":\"<lease-0>\",\"devices\":[1],\"holder\":\"bench-a\",\"model_ids\":[],\"reason\":\"upgrade-tes",
+      "t\",\"created_at\":0.0,\"last_activity_at\":0.0,\"idle_ttl_s\":3600.0,\"priority\":3,\"vacate_requested_at\":null,\"vacate_requested",
+      "_by\":null,\"vacate_deadline\":null,\"vacate_reask_at\":null,\"vacate_delivery\":null,\"vacate_delivery_status\":null,\"restored_a",
+      "t\":null,\"instances\":[],\"vacate_url\":null,\"vacate_registered\":false,\"idle_s\":0,\"expires_at\":0.0,\"state\":\"active\",\"holder_",
+      "family\":\"bench\",\"kind\":\"other\",\"retry_after_s\":300,\"holder_identity\":\"bench-a\",\"lease_duration_seconds\":3600.0,\"acquire_",
+      "time\":0.0,\"renew_time\":0.0,\"lease_transitions\":0,\"allocation\":{\"devices\":[{\"index\":1,\"uuid\":\"GPU-00000000-0000-0000-0000",
+      "-000000000001\"}]},\"lease_id\":\"<lease-0>\",\"expires_in_s\":0},\"evicted\":[],\"adopted\":[],\"deprecated_fields\":[\"holder\",\"idle",
+      "_ttl_s\",\"created_at\",\"last_activity_at\",\"lease_id\",\"expires_in_s\"]}"
+     ]
+    },
+    "headers": {
+     "content-type": "application/json"
+    },
+    "status": 200
+   },
+   "acquire_models": {
+    "body": {
+     "$long": [
+      "{\"id\":\"<lease-1>\",\"devices\":[0],\"holder\":\"bench-a\",\"model_ids\":[\"acme/chat-7b-GGUF/chat-7b-Q4_K_M\"],\"reason\":\"\",\"created",
+      "_at\":0.0,\"last_activity_at\":0.0,\"idle_ttl_s\":3600.0,\"priority\":3,\"vacate_requested_at\":null,\"vacate_requested_by\":null,\"",
+      "vacate_deadline\":null,\"vacate_reask_at\":null,\"vacate_delivery\":null,\"vacate_delivery_status\":null,\"restored_at\":null,\"in",
+      "stances\":[],\"vacate_url\":null,\"vacate_registered\":false,\"idle_s\":0,\"expires_at\":0.0,\"state\":\"active\",\"holder_family\":\"be",
+      "nch\",\"kind\":\"other\",\"retry_after_s\":300,\"holder_identity\":\"bench-a\",\"lease_duration_seconds\":3600.0,\"acquire_time\":0.0,\"",
+      "renew_time\":0.0,\"lease_transitions\":0,\"allocation\":{\"devices\":[{\"index\":0,\"uuid\":\"GPU-00000000-0000-0000-0000-0000000000",
+      "00\"}]},\"lease_id\":\"<lease-1>\",\"expires_in_s\":0,\"lease\":{\"id\":\"<lease-1>\",\"devices\":[0],\"holder\":\"bench-a\",\"model_ids\":[\"",
+      "acme/chat-7b-GGUF/chat-7b-Q4_K_M\"],\"reason\":\"\",\"created_at\":0.0,\"last_activity_at\":0.0,\"idle_ttl_s\":3600.0,\"priority\":3,",
+      "\"vacate_requested_at\":null,\"vacate_requested_by\":null,\"vacate_deadline\":null,\"vacate_reask_at\":null,\"vacate_delivery\":nu",
+      "ll,\"vacate_delivery_status\":null,\"restored_at\":null,\"instances\":[],\"vacate_url\":null,\"vacate_registered\":false,\"idle_s\":",
+      "0,\"expires_at\":0.0,\"state\":\"active\",\"holder_family\":\"bench\",\"kind\":\"other\",\"retry_after_s\":300,\"holder_identity\":\"bench-",
+      "a\",\"lease_duration_seconds\":3600.0,\"acquire_time\":0.0,\"renew_time\":0.0,\"lease_transitions\":0,\"allocation\":{\"devices\":[{\"",
+      "index\":0,\"uuid\":\"GPU-00000000-0000-0000-0000-000000000000\"}]},\"lease_id\":\"<lease-1>\",\"expires_in_s\":0},\"evicted\":[],\"ado",
+      "pted\":[],\"deprecated_fields\":[\"holder\",\"idle_ttl_s\",\"created_at\",\"last_activity_at\",\"lease_id\",\"expires_in_s\"]}"
+     ]
+    },
+    "headers": {
+     "content-type": "application/json"
+    },
+    "status": 200
+   },
+   "refused": {
+    "body": {
+     "$long": [
+      "{\"error\":{\"message\":\"CUDA [1] is already leased: lease <lease-0> (bench-a) holds CUDA [1]. Release it first, or wait for",
+      " it to idle out.\",\"type\":\"invalid_request_error\",\"code\":\"lease_conflict\",\"param\":\"devices\",\"fix\":\"Release the lease (DEL",
+      "ETE /api/leases/{id}) or choose other devices.\",\"docs\":\"errors/lease_conflict\",\"studioforge\":{\"code\":\"lease_outranked\",\"",
+      "leases\":[{\"id\":\"<lease-0>\",\"devices\":[1],\"holder\":\"bench-a\",\"model_ids\":[],\"reason\":\"upgrade-test\",\"created_at\":0.0,\"las",
+      "t_activity_at\":0.0,\"idle_ttl_s\":3600.0,\"priority\":3,\"vacate_requested_at\":null,\"vacate_requested_by\":null,\"vacate_deadli",
+      "ne\":null,\"vacate_reask_at\":null,\"vacate_delivery\":null,\"vacate_delivery_status\":null,\"restored_at\":null,\"instances\":[],\"",
+      "vacate_registered\":false,\"idle_s\":0,\"expires_at\":0.0,\"state\":\"active\",\"holder_family\":\"bench\",\"kind\":\"other\",\"retry_afte",
+      "r_s\":300,\"holder_identity\":\"bench-a\",\"lease_duration_seconds\":3600.0,\"acquire_time\":0.0,\"renew_time\":0.0,\"lease_transiti",
+      "ons\":0,\"allocation\":{\"devices\":[{\"index\":1,\"uuid\":null}]},\"lease_id\":\"<lease-0>\",\"expires_in_s\":0}],\"retry_after_s\":300}",
+      "}}"
+     ]
+    },
+    "headers": {
+     "content-type": "application/json",
+     "deprecation": "@1794182400",
+     "link": "<docs/MIGRATION.md>; rel=\"deprecation\"",
+     "retry-after": "300"
+    },
+    "status": 409
+   },
+   "release": {
+    "body": {
+     "$long": [
+      "{\"released\":{\"id\":\"<lease-0>\",\"devices\":[1],\"holder\":\"bench-a\",\"model_ids\":[],\"reason\":\"upgrade-test\",\"created_at\":0.0,\"",
+      "last_activity_at\":0.0,\"idle_ttl_s\":3600.0,\"priority\":3,\"vacate_requested_at\":null,\"vacate_requested_by\":null,\"vacate_dea",
+      "dline\":null,\"vacate_reask_at\":null,\"vacate_delivery\":null,\"vacate_delivery_status\":null,\"restored_at\":null,\"instances\":[",
+      "],\"vacate_registered\":false,\"idle_s\":0,\"expires_at\":0.0,\"state\":\"active\",\"holder_family\":\"bench\",\"kind\":\"other\",\"retry_a",
+      "fter_s\":300,\"holder_identity\":\"bench-a\",\"lease_duration_seconds\":3600.0,\"acquire_time\":0.0,\"renew_time\":0.0,\"lease_trans",
+      "itions\":0,\"allocation\":{\"devices\":[{\"index\":1,\"uuid\":\"GPU-00000000-0000-0000-0000-000000000001\"}]},\"lease_id\":\"<lease-0>",
+      "\",\"expires_in_s\":0},\"unloaded\":[],\"kept\":[],\"instances_ended\":[]}"
+     ]
+    },
+    "headers": {
+     "content-type": "application/json"
+    },
+    "status": 200
+   },
+   "release_models": {
+    "body": {
+     "$long": [
+      "{\"released\":{\"id\":\"<lease-1>\",\"devices\":[0],\"holder\":\"bench-a\",\"model_ids\":[\"acme/chat-7b-GGUF/chat-7b-Q4_K_M\"],\"reason\"",
+      ":\"\",\"created_at\":0.0,\"last_activity_at\":0.0,\"idle_ttl_s\":3600.0,\"priority\":3,\"vacate_requested_at\":null,\"vacate_requeste",
+      "d_by\":null,\"vacate_deadline\":null,\"vacate_reask_at\":null,\"vacate_delivery\":null,\"vacate_delivery_status\":null,\"restored_",
+      "at\":null,\"instances\":[],\"vacate_registered\":false,\"idle_s\":0,\"expires_at\":0.0,\"state\":\"active\",\"holder_family\":\"bench\",\"",
+      "kind\":\"other\",\"retry_after_s\":300,\"holder_identity\":\"bench-a\",\"lease_duration_seconds\":3600.0,\"acquire_time\":0.0,\"renew_",
+      "time\":0.0,\"lease_transitions\":0,\"allocation\":{\"devices\":[{\"index\":0,\"uuid\":\"GPU-00000000-0000-0000-0000-000000000000\"}]}",
+      ",\"lease_id\":\"<lease-1>\",\"expires_in_s\":0},\"unloaded\":[],\"kept\":[],\"instances_ended\":[]}"
+     ]
+    },
+    "headers": {
+     "content-type": "application/json"
+    },
+    "status": 200
+   },
+   "renew": {
+    "body": {
+     "$long": [
+      "{\"id\":\"<lease-0>\",\"devices\":[1],\"holder\":\"bench-a\",\"model_ids\":[],\"reason\":\"upgrade-test\",\"created_at\":0.0,\"last_activit",
+      "y_at\":0.0,\"idle_ttl_s\":3600.0,\"priority\":3,\"vacate_requested_at\":null,\"vacate_requested_by\":null,\"vacate_deadline\":null,",
+      "\"vacate_reask_at\":null,\"vacate_delivery\":null,\"vacate_delivery_status\":null,\"restored_at\":null,\"instances\":[],\"vacate_re",
+      "gistered\":false,\"idle_s\":0,\"expires_at\":0.0,\"state\":\"active\",\"holder_family\":\"bench\",\"kind\":\"other\",\"retry_after_s\":300,",
+      "\"holder_identity\":\"bench-a\",\"lease_duration_seconds\":3600.0,\"acquire_time\":0.0,\"renew_time\":0.0,\"lease_transitions\":0,\"a",
+      "llocation\":{\"devices\":[{\"index\":1,\"uuid\":\"GPU-00000000-0000-0000-0000-000000000001\"}]},\"lease_id\":\"<lease-0>\",\"expires_i",
+      "n_s\":0}"
+     ]
+    },
+    "headers": {
+     "content-type": "application/json"
+    },
+    "status": 200
+   },
+   "touch": {
+    "body": {
+     "$long": [
+      "{\"id\":\"<lease-0>\",\"devices\":[1],\"holder\":\"bench-a\",\"model_ids\":[],\"reason\":\"upgrade-test\",\"created_at\":0.0,\"last_activit",
+      "y_at\":0.0,\"idle_ttl_s\":3600.0,\"priority\":3,\"vacate_requested_at\":null,\"vacate_requested_by\":null,\"vacate_deadline\":null,",
+      "\"vacate_reask_at\":null,\"vacate_delivery\":null,\"vacate_delivery_status\":null,\"restored_at\":null,\"instances\":[],\"vacate_re",
+      "gistered\":false,\"idle_s\":0,\"expires_at\":0.0,\"state\":\"active\",\"holder_family\":\"bench\",\"kind\":\"other\",\"retry_after_s\":300,",
+      "\"holder_identity\":\"bench-a\",\"lease_duration_seconds\":3600.0,\"acquire_time\":0.0,\"renew_time\":0.0,\"lease_transitions\":0,\"a",
+      "llocation\":{\"devices\":[{\"index\":1,\"uuid\":\"GPU-00000000-0000-0000-0000-000000000001\"}]},\"lease_id\":\"<lease-0>\",\"expires_i",
+      "n_s\":0}"
+     ]
+    },
+    "headers": {
+     "content-type": "application/json",
+     "deprecation": "@1794182400",
+     "link": "<docs/MIGRATION.md>; rel=\"deprecation\""
+    },
+    "status": 200
+   }
+  },
+  "loads": {
+   "alias": {
+    "status": 200
+   },
+   "chat": {
+    "status": 200
+   },
+   "completion": {
+    "status": 200
+   },
+   "embed": {
+    "status": 200
+   },
+   "judge": {
+    "status": 200
+   },
+   "translate": {
+    "status": 200
+   }
+  },
+  "model_ids": [
+   "acme/chat-7b-GGUF/chat-7b-Q4_K_M",
+   "acme/doomed-1b-GGUF/doomed-1b-Q4_K_M",
+   "acme/doomed-cli-1b-GGUF/doomed-cli-1b-Q4_K_M",
+   "acme/embed-small-GGUF/embed-small-Q4_K_M",
+   "acme/judge-8b-GGUF/judge-8b-Q4_K_M",
+   "acme/translate-2b-GGUF/translate-2b-Q4_K_M",
+   "judge-alias"
+  ],
+  "priority_hold": {
+   "chat": {
+    "body": {
+     "$long": [
+      "{\"error\":{\"message\":\"a priority 1 model ('acme/judge-8b-GGUF/judge-8b-Q4_K_M') is loading; requests and loads for lower-",
+      "priority models are held off until it is serving so it gets the cards and the bandwidth. Retry shortly.\",\"type\":\"server_",
+      "error\",\"code\":\"priority_hold\",\"param\":null,\"fix\":\"Retry after the Retry-After interval, or raise the request's priority.",
+      "\",\"docs\":\"errors/priority_hold\",\"studioforge\":{\"busy\":{\"active_requests\":0,\"busy_models\":[],\"loading\":[],\"testing\":null,",
+      "\"priority_hold\":{\"model_id\":\"acme/judge-8b-GGUF/judge-8b-Q4_K_M\",\"priority\":1}},\"retry_after_s\":15.0,\"priority_hold\":{\"m",
+      "odel_id\":\"acme/judge-8b-GGUF/judge-8b-Q4_K_M\",\"priority\":1}}}}"
+     ]
+    },
+    "headers": {
+     "content-type": "application/json",
+     "retry-after": "15.0"
+    },
+    "status": 503
+   },
+   "chat_stream": {
+    "body": {
+     "$long": [
+      "{\"error\":{\"message\":\"a priority 1 model ('acme/judge-8b-GGUF/judge-8b-Q4_K_M') is loading; requests and loads for lower-",
+      "priority models are held off until it is serving so it gets the cards and the bandwidth. Retry shortly.\",\"type\":\"server_",
+      "error\",\"code\":\"priority_hold\",\"param\":null,\"fix\":\"Retry after the Retry-After interval, or raise the request's priority.",
+      "\",\"docs\":\"errors/priority_hold\",\"studioforge\":{\"busy\":{\"active_requests\":0,\"busy_models\":[],\"loading\":[],\"testing\":null,",
+      "\"priority_hold\":{\"model_id\":\"acme/judge-8b-GGUF/judge-8b-Q4_K_M\",\"priority\":1}},\"retry_after_s\":15.0,\"priority_hold\":{\"m",
+      "odel_id\":\"acme/judge-8b-GGUF/judge-8b-Q4_K_M\",\"priority\":1}}}}"
+     ]
+    },
+    "headers": {
+     "content-type": "application/json",
+     "retry-after": "15.0"
+    },
+    "status": 503
+   },
+   "embeddings": {
+    "body": {
+     "$long": [
+      "{\"error\":{\"message\":\"a priority 1 model ('acme/judge-8b-GGUF/judge-8b-Q4_K_M') is loading; requests and loads for lower-",
+      "priority models are held off until it is serving so it gets the cards and the bandwidth. Retry shortly.\",\"type\":\"server_",
+      "error\",\"code\":\"priority_hold\",\"param\":null,\"fix\":\"Retry after the Retry-After interval, or raise the request's priority.",
+      "\",\"docs\":\"errors/priority_hold\",\"studioforge\":{\"busy\":{\"active_requests\":0,\"busy_models\":[],\"loading\":[],\"testing\":null,",
+      "\"priority_hold\":{\"model_id\":\"acme/judge-8b-GGUF/judge-8b-Q4_K_M\",\"priority\":1}},\"retry_after_s\":15.0,\"priority_hold\":{\"m",
+      "odel_id\":\"acme/judge-8b-GGUF/judge-8b-Q4_K_M\",\"priority\":1}}}}"
+     ]
+    },
+    "headers": {
+     "content-type": "application/json",
+     "retry-after": "15.0"
+    },
+    "status": 503
+   },
+   "load": {
+    "body": {
+     "$long": [
+      "{\"error\":{\"message\":\"a priority 1 model ('acme/judge-8b-GGUF/judge-8b-Q4_K_M') is loading; requests and loads for lower-",
+      "priority models are held off until it is serving so it gets the cards and the bandwidth. Retry shortly.\",\"type\":\"server_",
+      "error\",\"code\":\"priority_hold\",\"param\":null,\"fix\":\"Retry after the Retry-After interval, or raise the request's priority.",
+      "\",\"docs\":\"errors/priority_hold\",\"studioforge\":{\"busy\":{\"active_requests\":0,\"busy_models\":[],\"loading\":[],\"testing\":null,",
+      "\"priority_hold\":{\"model_id\":\"acme/judge-8b-GGUF/judge-8b-Q4_K_M\",\"priority\":1}},\"retry_after_s\":15.0,\"priority_hold\":{\"m",
+      "odel_id\":\"acme/judge-8b-GGUF/judge-8b-Q4_K_M\",\"priority\":1}}}}"
+     ]
+    },
+    "headers": {
+     "content-type": "application/json",
+     "deprecation": "@1794182400",
+     "link": "<docs/MIGRATION.md>; rel=\"deprecation\"",
+     "retry-after": "15.0"
+    },
+    "status": 503
+   }
+  },
+  "scopes": {
+   "None": {
+    "config": 401,
+    "delete_unknown": 401,
+    "download_empty": 401,
+    "engine_activate_unknown": 401,
+    "keys": 401,
+    "lease_bad_body": 401,
+    "settings_unknown": 401,
+    "status": 401,
+    "v1_models": 401
+   },
+   "admin": {
+    "config": 200,
+    "delete_unknown": 404,
+    "download_empty": 400,
+    "engine_activate_unknown": 500,
+    "keys": 200,
+    "lease_bad_body": 400,
+    "settings_unknown": 404,
+    "status": 200,
+    "v1_models": 200
+   },
+   "inference": {
+    "config": 200,
+    "delete_unknown": 403,
+    "download_empty": 403,
+    "engine_activate_unknown": 403,
+    "keys": 403,
+    "lease_bad_body": 400,
+    "settings_unknown": 403,
+    "status": 200,
+    "v1_models": 200
+   },
+   "models": {
+    "config": 200,
+    "delete_unknown": 403,
+    "download_empty": 400,
+    "engine_activate_unknown": 403,
+    "keys": 403,
+    "lease_bad_body": 400,
+    "settings_unknown": 403,
+    "status": 200,
+    "v1_models": 200
+   },
+   "wrong": {
+    "status": 401
+   }
+  },
+  "settings": {
+   "acme/chat-7b-GGUF/chat-7b-Q4_K_M": {
+    "adapters": [],
+    "allow_partial_cpu_offload": false,
+    "allowed_devices": null,
+    "batch_size": null,
+    "cache_reuse": null,
+    "chat_template_file": null,
+    "checkpoint_min_step": null,
+    "cont_batching": null,
+    "ctx_checkpoints": null,
+    "ctx_size": 2048,
+    "defrag_thold": null,
+    "device_override": null,
+    "draft_ctx_size": null,
+    "draft_device_override": null,
+    "draft_model_id": null,
+    "engine_tag": null,
+    "extra_flags": "",
+    "flash_attn": null,
+    "kv_cache_type": "q8_0",
+    "kv_cache_type_v": null,
+    "kv_unified": null,
+    "main_gpu": null,
+    "max_parallel_cap": null,
+    "min_ctx": null,
+    "min_p": null,
+    "mlock": false,
+    "mtp_draft_file": null,
+    "no_context_shift": null,
+    "no_mmap": null,
+    "parallel": 2,
+    "pinned": false,
+    "prefer_single_gpu": null,
+    "priority": null,
+    "reasoning": null,
+    "reasoning_budget": null,
+    "reasoning_format": null,
+    "repeat_penalty": null,
+    "rope_freq_base": null,
+    "rope_freq_scale": null,
+    "rope_scaling": null,
+    "slots_debug": false,
+    "spec_draft_n_max": null,
+    "spec_draft_n_min": null,
+    "spec_draft_p_min": null,
+    "spec_type": "auto",
+    "split_mode": null,
+    "temperature": null,
+    "threads": null,
+    "threads_batch": null,
+    "top_k": null,
+    "top_p": null,
+    "ttl_s": 900,
+    "ubatch_size": null
+   },
+   "acme/doomed-1b-GGUF/doomed-1b-Q4_K_M": {
+    "adapters": [],
+    "allow_partial_cpu_offload": false,
+    "allowed_devices": null,
+    "batch_size": null,
+    "cache_reuse": null,
+    "chat_template_file": null,
+    "checkpoint_min_step": null,
+    "cont_batching": null,
+    "ctx_checkpoints": null,
+    "ctx_size": null,
+    "defrag_thold": null,
+    "device_override": null,
+    "draft_ctx_size": null,
+    "draft_device_override": null,
+    "draft_model_id": null,
+    "engine_tag": null,
+    "extra_flags": "",
+    "flash_attn": null,
+    "kv_cache_type": null,
+    "kv_cache_type_v": null,
+    "kv_unified": null,
+    "main_gpu": null,
+    "max_parallel_cap": null,
+    "min_ctx": null,
+    "min_p": null,
+    "mlock": false,
+    "mtp_draft_file": null,
+    "no_context_shift": null,
+    "no_mmap": null,
+    "parallel": null,
+    "pinned": false,
+    "prefer_single_gpu": null,
+    "priority": null,
+    "reasoning": null,
+    "reasoning_budget": null,
+    "reasoning_format": null,
+    "repeat_penalty": null,
+    "rope_freq_base": null,
+    "rope_freq_scale": null,
+    "rope_scaling": null,
+    "slots_debug": false,
+    "spec_draft_n_max": null,
+    "spec_draft_n_min": null,
+    "spec_draft_p_min": null,
+    "spec_type": "auto",
+    "split_mode": null,
+    "temperature": null,
+    "threads": null,
+    "threads_batch": null,
+    "top_k": null,
+    "top_p": null,
+    "ttl_s": null,
+    "ubatch_size": null
+   },
+   "acme/doomed-cli-1b-GGUF/doomed-cli-1b-Q4_K_M": {
+    "adapters": [],
+    "allow_partial_cpu_offload": false,
+    "allowed_devices": null,
+    "batch_size": null,
+    "cache_reuse": null,
+    "chat_template_file": null,
+    "checkpoint_min_step": null,
+    "cont_batching": null,
+    "ctx_checkpoints": null,
+    "ctx_size": null,
+    "defrag_thold": null,
+    "device_override": null,
+    "draft_ctx_size": null,
+    "draft_device_override": null,
+    "draft_model_id": null,
+    "engine_tag": null,
+    "extra_flags": "",
+    "flash_attn": null,
+    "kv_cache_type": null,
+    "kv_cache_type_v": null,
+    "kv_unified": null,
+    "main_gpu": null,
+    "max_parallel_cap": null,
+    "min_ctx": null,
+    "min_p": null,
+    "mlock": false,
+    "mtp_draft_file": null,
+    "no_context_shift": null,
+    "no_mmap": null,
+    "parallel": null,
+    "pinned": false,
+    "prefer_single_gpu": null,
+    "priority": null,
+    "reasoning": null,
+    "reasoning_budget": null,
+    "reasoning_format": null,
+    "repeat_penalty": null,
+    "rope_freq_base": null,
+    "rope_freq_scale": null,
+    "rope_scaling": null,
+    "slots_debug": false,
+    "spec_draft_n_max": null,
+    "spec_draft_n_min": null,
+    "spec_draft_p_min": null,
+    "spec_type": "auto",
+    "split_mode": null,
+    "temperature": null,
+    "threads": null,
+    "threads_batch": null,
+    "top_k": null,
+    "top_p": null,
+    "ttl_s": null,
+    "ubatch_size": null
+   },
+   "acme/embed-small-GGUF/embed-small-Q4_K_M": {
+    "adapters": [],
+    "allow_partial_cpu_offload": false,
+    "allowed_devices": null,
+    "batch_size": null,
+    "cache_reuse": null,
+    "chat_template_file": null,
+    "checkpoint_min_step": null,
+    "cont_batching": null,
+    "ctx_checkpoints": null,
+    "ctx_size": null,
+    "defrag_thold": null,
+    "device_override": null,
+    "draft_ctx_size": null,
+    "draft_device_override": null,
+    "draft_model_id": null,
+    "engine_tag": null,
+    "extra_flags": "",
+    "flash_attn": null,
+    "kv_cache_type": null,
+    "kv_cache_type_v": null,
+    "kv_unified": null,
+    "main_gpu": null,
+    "max_parallel_cap": null,
+    "min_ctx": null,
+    "min_p": null,
+    "mlock": false,
+    "mtp_draft_file": null,
+    "no_context_shift": null,
+    "no_mmap": null,
+    "parallel": 1,
+    "pinned": false,
+    "prefer_single_gpu": null,
+    "priority": null,
+    "reasoning": null,
+    "reasoning_budget": null,
+    "reasoning_format": null,
+    "repeat_penalty": null,
+    "rope_freq_base": null,
+    "rope_freq_scale": null,
+    "rope_scaling": null,
+    "slots_debug": false,
+    "spec_draft_n_max": null,
+    "spec_draft_n_min": null,
+    "spec_draft_p_min": null,
+    "spec_type": "auto",
+    "split_mode": null,
+    "temperature": null,
+    "threads": null,
+    "threads_batch": null,
+    "top_k": null,
+    "top_p": null,
+    "ttl_s": null,
+    "ubatch_size": null
+   },
+   "acme/judge-8b-GGUF/judge-8b-Q4_K_M": {
+    "adapters": [],
+    "allow_partial_cpu_offload": false,
+    "allowed_devices": null,
+    "batch_size": null,
+    "cache_reuse": null,
+    "chat_template_file": null,
+    "checkpoint_min_step": null,
+    "cont_batching": null,
+    "ctx_checkpoints": null,
+    "ctx_size": null,
+    "defrag_thold": null,
+    "device_override": null,
+    "draft_ctx_size": null,
+    "draft_device_override": null,
+    "draft_model_id": null,
+    "engine_tag": null,
+    "extra_flags": "",
+    "flash_attn": null,
+    "kv_cache_type": null,
+    "kv_cache_type_v": null,
+    "kv_unified": null,
+    "main_gpu": null,
+    "max_parallel_cap": null,
+    "min_ctx": null,
+    "min_p": null,
+    "mlock": false,
+    "mtp_draft_file": null,
+    "no_context_shift": null,
+    "no_mmap": null,
+    "parallel": null,
+    "pinned": false,
+    "prefer_single_gpu": null,
+    "priority": null,
+    "reasoning": null,
+    "reasoning_budget": null,
+    "reasoning_format": null,
+    "repeat_penalty": null,
+    "rope_freq_base": null,
+    "rope_freq_scale": null,
+    "rope_scaling": null,
+    "slots_debug": false,
+    "spec_draft_n_max": null,
+    "spec_draft_n_min": null,
+    "spec_draft_p_min": null,
+    "spec_type": "auto",
+    "split_mode": null,
+    "temperature": null,
+    "threads": null,
+    "threads_batch": null,
+    "top_k": null,
+    "top_p": null,
+    "ttl_s": null,
+    "ubatch_size": null
+   },
+   "acme/translate-2b-GGUF/translate-2b-Q4_K_M": {
+    "adapters": [],
+    "allow_partial_cpu_offload": false,
+    "allowed_devices": [
+     1
+    ],
+    "batch_size": null,
+    "cache_reuse": null,
+    "chat_template_file": null,
+    "checkpoint_min_step": null,
+    "cont_batching": null,
+    "ctx_checkpoints": null,
+    "ctx_size": 1024,
+    "defrag_thold": null,
+    "device_override": null,
+    "draft_ctx_size": null,
+    "draft_device_override": null,
+    "draft_model_id": null,
+    "engine_tag": "b10100",
+    "extra_flags": "",
+    "flash_attn": null,
+    "kv_cache_type": null,
+    "kv_cache_type_v": null,
+    "kv_unified": null,
+    "main_gpu": null,
+    "max_parallel_cap": null,
+    "min_ctx": null,
+    "min_p": null,
+    "mlock": false,
+    "mtp_draft_file": null,
+    "no_context_shift": null,
+    "no_mmap": null,
+    "parallel": null,
+    "pinned": false,
+    "prefer_single_gpu": null,
+    "priority": null,
+    "reasoning": null,
+    "reasoning_budget": null,
+    "reasoning_format": null,
+    "repeat_penalty": null,
+    "rope_freq_base": null,
+    "rope_freq_scale": null,
+    "rope_scaling": null,
+    "slots_debug": false,
+    "spec_draft_n_max": null,
+    "spec_draft_n_min": null,
+    "spec_draft_p_min": null,
+    "spec_type": "auto",
+    "split_mode": null,
+    "temperature": null,
+    "threads": null,
+    "threads_batch": null,
+    "top_k": null,
+    "top_p": null,
+    "ttl_s": null,
+    "ubatch_size": null
+   },
+   "judge-alias": {
+    "adapters": [],
+    "allow_partial_cpu_offload": false,
+    "allowed_devices": null,
+    "batch_size": null,
+    "cache_reuse": null,
+    "chat_template_file": null,
+    "checkpoint_min_step": null,
+    "cont_batching": null,
+    "ctx_checkpoints": null,
+    "ctx_size": null,
+    "defrag_thold": null,
+    "device_override": null,
+    "draft_ctx_size": null,
+    "draft_device_override": null,
+    "draft_model_id": null,
+    "engine_tag": null,
+    "extra_flags": "",
+    "flash_attn": null,
+    "kv_cache_type": null,
+    "kv_cache_type_v": null,
+    "kv_unified": null,
+    "main_gpu": null,
+    "max_parallel_cap": null,
+    "min_ctx": null,
+    "min_p": null,
+    "mlock": false,
+    "mtp_draft_file": null,
+    "no_context_shift": null,
+    "no_mmap": null,
+    "parallel": null,
+    "pinned": false,
+    "prefer_single_gpu": null,
+    "priority": null,
+    "reasoning": null,
+    "reasoning_budget": null,
+    "reasoning_format": null,
+    "repeat_penalty": null,
+    "rope_freq_base": null,
+    "rope_freq_scale": null,
+    "rope_scaling": null,
+    "slots_debug": false,
+    "spec_draft_n_max": null,
+    "spec_draft_n_min": null,
+    "spec_draft_p_min": null,
+    "spec_type": "auto",
+    "split_mode": null,
+    "temperature": null,
+    "threads": null,
+    "threads_batch": null,
+    "top_k": null,
+    "top_p": null,
+    "ttl_s": null,
+    "ubatch_size": null
+   }
+  },
+  "sfctl_delete": {
+   "exit": 0,
+   "output": {
+    "$long": [
+     "{\n  \"model_id\": \"acme/doomed-cli-1b-GGUF/doomed-cli-1b-Q4_K_M\",\n  \"files_deleted\": true,\n  \"removed\": [\n    \"{ROOT}/mode",
+     "ls/acme/doomed-cli-1b-GGUF/doomed-cli-1b-Q4_K_M.gguf\",\n    \"{ROOT}/models/acme/doomed-cli-1b-GGUF\"\n  ],\n  \"failed\": [],\n",
+     "  \"download_rows_removed\": []\n}\n"
+    ]
+   },
+   "sent": [
+    "DELETE /api/models/acme/doomed-cli-1b-GGUF/doomed-cli-1b-Q4_K_M?delete_files=true&confirm=true"
+   ]
+  },
+  "sfctl_status": {
+   "$long": [
+    "{\n  \"version\": \"2.4.0\",\n  \"uptime_s\": 10.425616979598999,\n  \"gpus\": [\n    {\n      \"index\": 0,\n      \"name\": \"Fake GPU\",\n",
+    "      \"total_bytes\": 25769803776,\n      \"free_bytes\": 25769803776,\n      \"used_bytes\": 0,\n      \"utilization_pct\": null,",
+    "\n      \"temperature_c\": null,\n      \"compute_capability\": [\n        8,\n        6\n      ],\n      \"backend\": null,\n      \"",
+    "vendor\": null,\n      \"gfx_target\": null,\n      \"unified_memory\": false,\n      \"uuid\": \"GPU-00000000-0000-0000-0000-00000",
+    "0000000\",\n      \"pci_bus_id\": \"00000000:01:00.0\",\n      \"memory_bandwidth_gbps\": null,\n      \"driver_version\": null,\n   ",
+    "   \"product\": \"Fake GPU\",\n      \"memory_mib\": 24576,\n      \"memory_free_mib\": 24576,\n      \"compute_major\": 8,\n      \"co",
+    "mpute_minor\": 6,\n      \"arch\": \"sm_86\",\n      \"family\": \"ampere\",\n      \"class_key\": \"sm_86-24g\",\n      \"class_label\": \"",
+    "Fake GPU\",\n      \"studioforge\": {\n        \"class_key\": \"sm_86-24g\",\n        \"memory_bandwidth_gbps\": null,\n        \"clas",
+    "s_label\": \"Fake GPU\"\n      }\n    },\n    {\n      \"index\": 1,\n      \"name\": \"Fake GPU\",\n      \"total_bytes\": 25769803776,\n",
+    "      \"free_bytes\": 25769803776,\n      \"used_bytes\": 0,\n      \"utilization_pct\": null,\n      \"temperature_c\": null,\n    ",
+    "  \"compute_capability\": [\n        8,\n        6\n      ],\n      \"backend\": null,\n      \"vendor\": null,\n      \"gfx_target\":",
+    " null,\n      \"unified_memory\": false,\n      \"uuid\": \"GPU-00000000-0000-0000-0000-000000000001\",\n      \"pci_bus_id\": \"000",
+    "00000:02:00.0\",\n      \"memory_bandwidth_gbps\": null,\n      \"driver_version\": null,\n      \"product\": \"Fake GPU\",\n      \"m",
+    "emory_mib\": 24576,\n      \"memory_free_mib\": 24576,\n      \"compute_major\": 8,\n      \"compute_minor\": 6,\n      \"arch\": \"sm",
+    "_86\",\n      \"family\": \"ampere\",\n      \"class_key\": \"sm_86-24g\",\n      \"class_label\": \"Fake GPU\",\n      \"studioforge\": {\n",
+    "        \"class_key\": \"sm_86-24g\",\n        \"memory_bandwidth_gbps\": null,\n        \"class_label\": \"Fake GPU\"\n      }\n    }",
+    "\n  ],\n  \"system_ram_total_bytes\": 136749690880,\n  \"system_ram_used_bytes\": 78865473536,\n  \"loaded\": [\n    {\n      \"model",
+    "_id\": \"acme/chat-7b-GGUF/chat-7b-Q4_K_M\",\n      \"state\": \"ready\",\n      \"port\": 39100,\n      \"pid\": 51972,\n      \"engine",
+    "_tag\": null,\n      \"resolved_engine_tag\": \"b10200\",\n      \"spawn_seq\": 1,\n      \"cache_ram_mib\": null,\n      \"effective\"",
+    ": {\n        \"cache_prompt\": true,\n        \"cache_reuse\": 256,\n        \"cache_ram_mib\": 8192,\n        \"cache_idle_slots\":",
+    " true,\n        \"cont_batching\": true,\n        \"kv_unified\": false,\n        \"slot_prompt_similarity\": 0.3,\n        \"paral",
+    "lel\": 2,\n        \"ctx_per_slot\": 2048,\n        \"ctx_total\": 4096,\n        \"batch_size\": 2048,\n        \"ubatch_size\": 512",
+    ",\n        \"ctx_checkpoints\": 32,\n        \"checkpoint_min_step\": 8192,\n        \"checkpoint_sources\": {\n          \"ctx_che",
+    "ckpoints\": \"engine_default\",\n          \"checkpoint_min_step\": \"engine_default\"\n        },\n        \"slots_debug\": false,\n",
+    "        \"spec_type\": \"none\",\n        \"flash_attn\": \"on\",\n        \"n_gpu_layers\": \"999\",\n        \"fit\": \"off\",\n        \"d",
+    "evice\": \"CUDA0\",\n        \"split_mode\": \"none\",\n        \"load_mode\": null,\n        \"kv_offload\": true,\n        \"policy_vi",
+    "olations\": [],\n        \"sources\": {\n          \"parallel\": \"argv\",\n          \"ctx_total\": \"argv\",\n          \"cache_prompt",
+    "\": \"engine_default\",\n          \"cache_reuse\": \"argv\",\n          \"cache_ram_mib\": \"engine_default\",\n          \"cache_idle",
+    "_slots\": \"engine_default\",\n          \"cont_batching\": \"engine_default\",\n          \"kv_unified\": \"engine_default\",\n      ",
+    "    \"slot_prompt_similarity\": \"argv\",\n          \"batch_size\": \"engine_default\",\n          \"ubatch_size\": \"engine_default",
+    "\",\n          \"ctx_checkpoints\": \"engine_default\",\n          \"checkpoint_min_step\": \"engine_default\",\n          \"spec_typ",
+    "e\": \"engine_default\",\n          \"flash_attn\": \"argv\",\n          \"n_gpu_layers\": \"argv\",\n          \"fit\": \"argv\",\n       ",
+    "   \"device\": \"argv\",\n          \"split_mode\": \"argv\",\n          \"load_mode\": \"engine_default\",\n          \"kv_offload\": \"e",
+    "ngine_default\"\n        },\n        \"inert\": [],\n        \"summary\": \"prefix cache on (reuse 256, host 8192 MiB, routing 0.",
+    "3), continuous batching on, 2 slots x 2048, partitioned KV, spec none, GPU-only\",\n        \"gpu_only\": true\n      },\n    ",
+    "  \"launch_args\": [\n        \"llama-server.exe\",\n        \"--model\",\n        \"chat-7b-Q4_K_M.gguf\",\n        \"--alias\",\n    ",
+    "    \"acme/chat-7b-GGUF/chat-7b-Q4_K_M\",\n        \"--host\",\n        \"127.0.0.1\",\n        \"--port\",\n        \"39100\",\n      ",
+    "  \"--ctx-size\",\n        \"4096\",\n        \"--parallel\",\n        \"2\",\n        \"--device\",\n        \"CUDA0\",\n        \"--main-",
+    "gpu\",\n        \"0\",\n        \"--split-mode\",\n        \"none\",\n        \"--cache-type-k\",\n        \"q8_0\",\n        \"--cache-ty",
+    "pe-v\",\n        \"q8_0\",\n        \"--flash-attn\",\n        \"on\",\n        \"--no-webui\",\n        \"--props\",\n        \"--slots\",",
+    "\n        \"--metrics\",\n        \"--cache-reuse\",\n        \"256\",\n        \"--reasoning-format\",\n        \"none\",\n        \"--s",
+    "lot-prompt-similarity\",\n        \"0.3\",\n        \"--n-gpu-layers\",\n        \"999\",\n        \"--fit\",\n        \"off\"\n      ],\n",
+    "      \"plan\": {\n        \"model_id\": \"acme/chat-7b-GGUF/chat-7b-Q4_K_M\",\n        \"devices\": [\n          0\n        ],\n    ",
+    "    \"tensor_split\": null,\n        \"tensor_split_space\": \"layers\",\n        \"split_mode\": \"none\",\n        \"main_gpu\": 0,\n ",
+    "       \"ctx_size\": 2048,\n        \"parallel\": 2,\n        \"kv_cache_type\": \"q8_0\",\n        \"kv_cache_type_v\": \"q8_0\",\n    ",
+    "    \"flash_attn\": \"on\",\n        \"estimate\": {\n          \"weights_bytes\": 128,\n          \"kv_bytes\": 4456448,\n          \"",
+    "compute_bytes\": 419430400,\n          \"mmproj_bytes\": 0,\n          \"mmproj_compute_bytes\": 0,\n          \"adapter_bytes\": ",
+    "0,\n          \"draft_weights_bytes\": 0,\n          \"draft_kv_bytes\": 0,\n          \"cuda_context_bytes\": 314572800\n        ",
+    "},\n        \"per_gpu_bytes\": {\n          \"0\": 738459776\n        },\n        \"evict_model_ids\": [],\n        \"notes\": [\n    ",
+    "      \"single-GPU placement on CUDA0 (no tensor-split overhead)\"\n        ],\n        \"allowed_devices\": null,\n        \"us",
+    "able_bytes_per_gpu\": {\n          \"0\": 23192823399\n        },\n        \"max_parallel\": 2,\n        \"parallel_limited_by\": \"",
+    "explicit\",\n        \"ctx_per_slot\": 2048,\n        \"kv_unified\": false,\n        \"kv_bytes_per_token\": 1088,\n        \"specu",
+    "lative\": {\n          \"type\": \"none\",\n          \"draft_n_max\": null,\n          \"draft_model_id\": null,\n          \"reason\"",
+    ": \"engine feature list unavailable\"\n        },\n        \"split_mode_reason\": null,\n        \"placement_tier\": \"optimal\"\n  ",
+    "    },\n      \"started_at\": 1797958609.4657302,\n      \"last_activity_at\": 1797958611.8091352,\n      \"ttl_s\": 900,\n      \"",
+    "active_requests\": 0,\n      \"total_requests\": 1,\n      \"loaded_by\": \"api:/api/models/{id}/load (127.0.0.1)\",\n      \"loade",
+    "d_by_client\": \"127.0.0.1\",\n      \"in_flight\": [],\n      \"priority\": 3,\n      \"restarts\": 0,\n      \"last_error\": null,\n  ",
+    "    \"log_path\": \"{ROOT}/data/logs/models/acme_chat-7b-GGUF_chat-7b-Q4_K_M.log\",\n      \"last_tokens_per_second\": 5119.24,",
+    "\n      \"speculative\": {\n        \"type\": \"none\",\n        \"draft_n_max\": null,\n        \"draft_model_id\": null,\n        \"re",
+    "ason\": \"engine feature list unavailable\"\n      },\n      \"ephemeral\": false,\n      \"base_model_id\": null,\n      \"lease_id",
+    "\": null,\n      \"holder\": null,\n      \"requests_deferred\": null,\n      \"requests_processing\": null,\n      \"busy_slots_per",
+    "_decode\": null,\n      \"metrics_sampled_at\": null,\n      \"monitor\": null,\n      \"prompt_cache\": null,\n      \"max_parallel",
+    "\": 2,\n      \"ctx_per_slot\": 2048\n    },\n    {\n      \"model_id\": \"acme/judge-8b-GGUF/judge-8b-Q4_K_M\",\n      \"state\": \"re",
+    "ady\",\n      \"port\": 39101,\n      \"pid\": 56064,\n      \"engine_tag\": null,\n      \"resolved_engine_tag\": \"b10200\",\n      \"s",
+    "pawn_seq\": 2,\n      \"cache_ram_mib\": null,\n      \"effective\": {\n        \"cache_prompt\": true,\n        \"cache_reuse\": 256",
+    ",\n        \"cache_ram_mib\": 8192,\n        \"cache_idle_slots\": true,\n        \"cont_batching\": true,\n        \"kv_unified\": ",
+    "false,\n        \"slot_prompt_similarity\": 0.1,\n        \"parallel\": 1,\n        \"ctx_per_slot\": 4096,\n        \"ctx_total\": ",
+    "4096,\n        \"batch_size\": 2048,\n        \"ubatch_size\": 512,\n        \"ctx_checkpoints\": 32,\n        \"checkpoint_min_ste",
+    "p\": 8192,\n        \"checkpoint_sources\": {\n          \"ctx_checkpoints\": \"engine_default\",\n          \"checkpoint_min_step\"",
+    ": \"engine_default\"\n        },\n        \"slots_debug\": false,\n        \"spec_type\": \"none\",\n        \"flash_attn\": \"on\",\n   ",
+    "     \"n_gpu_layers\": \"999\",\n        \"fit\": \"off\",\n        \"device\": \"CUDA0\",\n        \"split_mode\": \"none\",\n        \"load",
+    "_mode\": null,\n        \"kv_offload\": true,\n        \"policy_violations\": [],\n        \"sources\": {\n          \"parallel\": \"a",
+    "rgv\",\n          \"ctx_total\": \"argv\",\n          \"cache_prompt\": \"engine_default\",\n          \"cache_reuse\": \"argv\",\n      ",
+    "    \"cache_ram_mib\": \"engine_default\",\n          \"cache_idle_slots\": \"engine_default\",\n          \"cont_batching\": \"engin",
+    "e_default\",\n          \"kv_unified\": \"engine_default\",\n          \"slot_prompt_similarity\": \"engine_default\",\n          \"b",
+    "atch_size\": \"engine_default\",\n          \"ubatch_size\": \"engine_default\",\n          \"ctx_checkpoints\": \"engine_default\",\n",
+    "          \"checkpoint_min_step\": \"engine_default\",\n          \"spec_type\": \"engine_default\",\n          \"flash_attn\": \"arg",
+    "v\",\n          \"n_gpu_layers\": \"argv\",\n          \"fit\": \"argv\",\n          \"device\": \"argv\",\n          \"split_mode\": \"argv",
+    "\",\n          \"load_mode\": \"engine_default\",\n          \"kv_offload\": \"engine_default\"\n        },\n        \"inert\": [],\n   ",
+    "     \"summary\": \"prefix cache on (reuse 256, host 8192 MiB, routing 0.1), continuous batching on, 1 slot x 4096, partiti",
+    "oned KV, spec none, GPU-only\",\n        \"gpu_only\": true\n      },\n      \"launch_args\": [\n        \"llama-server.exe\",\n    ",
+    "    \"--model\",\n        \"judge-8b-Q4_K_M.gguf\",\n        \"--alias\",\n        \"acme/judge-8b-GGUF/judge-8b-Q4_K_M\",\n        ",
+    "\"--host\",\n        \"127.0.0.1\",\n        \"--port\",\n        \"39101\",\n        \"--ctx-size\",\n        \"4096\",\n        \"--paral",
+    "lel\",\n        \"1\",\n        \"--device\",\n        \"CUDA0\",\n        \"--main-gpu\",\n        \"0\",\n        \"--split-mode\",\n     ",
+    "   \"none\",\n        \"--cache-type-k\",\n        \"f16\",\n        \"--cache-type-v\",\n        \"f16\",\n        \"--flash-attn\",\n   ",
+    "     \"on\",\n        \"--no-webui\",\n        \"--props\",\n        \"--slots\",\n        \"--metrics\",\n        \"--cache-reuse\",\n   ",
+    "     \"256\",\n        \"--reasoning-format\",\n        \"none\",\n        \"--n-gpu-layers\",\n        \"999\",\n        \"--fit\",\n    ",
+    "    \"off\"\n      ],\n      \"plan\": {\n        \"model_id\": \"acme/judge-8b-GGUF/judge-8b-Q4_K_M\",\n        \"devices\": [\n      ",
+    "    0\n        ],\n        \"tensor_split\": null,\n        \"tensor_split_space\": \"layers\",\n        \"split_mode\": \"none\",\n   ",
+    "     \"main_gpu\": 0,\n        \"ctx_size\": 4096,\n        \"parallel\": 1,\n        \"kv_cache_type\": \"f16\",\n        \"kv_cache_t",
+    "ype_v\": \"f16\",\n        \"flash_attn\": \"on\",\n        \"estimate\": {\n          \"weights_bytes\": 128,\n          \"kv_bytes\": 8",
+    "388608,\n          \"compute_bytes\": 419430400,\n          \"mmproj_bytes\": 0,\n          \"mmproj_compute_bytes\": 0,\n        ",
+    "  \"adapter_bytes\": 0,\n          \"draft_weights_bytes\": 0,\n          \"draft_kv_bytes\": 0,\n          \"cuda_context_bytes\":",
+    " 314572800\n        },\n        \"per_gpu_bytes\": {\n          \"0\": 742391936\n        },\n        \"evict_model_ids\": [],\n    ",
+    "    \"notes\": [\n          \"single-GPU placement on CUDA0 (no tensor-split overhead)\"\n        ],\n        \"allowed_devices\"",
+    ": null,\n        \"usable_bytes_per_gpu\": {\n          \"0\": 23192823399\n        },\n        \"max_parallel\": 1,\n        \"para",
+    "llel_limited_by\": \"knee\",\n        \"ctx_per_slot\": 4096,\n        \"kv_unified\": false,\n        \"kv_bytes_per_token\": 2048,",
+    "\n        \"speculative\": {\n          \"type\": \"none\",\n          \"draft_n_max\": null,\n          \"draft_model_id\": null,\n   ",
+    "       \"reason\": \"engine feature list unavailable\"\n        },\n        \"split_mode_reason\": null,\n        \"placement_tier",
+    "\": \"optimal\"\n      },\n      \"started_at\": 1797958610.222558,\n      \"last_activity_at\": 1797958610.222558,\n      \"ttl_s\":",
+    " 600,\n      \"active_requests\": 0,\n      \"total_requests\": 0,\n      \"loaded_by\": \"api:/api/models/{id}/load (127.0.0.1)\",",
+    "\n      \"loaded_by_client\": \"127.0.0.1\",\n      \"in_flight\": [],\n      \"priority\": 3,\n      \"restarts\": 0,\n      \"last_err",
+    "or\": null,\n      \"log_path\": \"{ROOT}/data/logs/models/acme_judge-8b-GGUF_judge-8b-Q4_K_M.log\",\n      \"last_tokens_per_se",
+    "cond\": null,\n      \"speculative\": {\n        \"type\": \"none\",\n        \"draft_n_max\": null,\n        \"draft_model_id\": null,",
+    "\n        \"reason\": \"engine feature list unavailable\"\n      },\n      \"ephemeral\": false,\n      \"base_model_id\": null,\n   ",
+    "   \"lease_id\": null,\n      \"holder\": null,\n      \"requests_deferred\": null,\n      \"requests_processing\": null,\n      \"bu",
+    "sy_slots_per_decode\": null,\n      \"metrics_sampled_at\": null,\n      \"monitor\": null,\n      \"prompt_cache\": null,\n      \"",
+    "max_parallel\": 1,\n      \"ctx_per_slot\": 4096\n    },\n    {\n      \"model_id\": \"acme/translate-2b-GGUF/translate-2b-Q4_K_M\"",
+    ",\n      \"state\": \"ready\",\n      \"port\": 39102,\n      \"pid\": 42752,\n      \"engine_tag\": \"b10100\",\n      \"resolved_engine_",
+    "tag\": \"b10100\",\n      \"spawn_seq\": 3,\n      \"cache_ram_mib\": null,\n      \"effective\": {\n        \"cache_prompt\": true,\n  ",
+    "      \"cache_reuse\": 256,\n        \"cache_ram_mib\": 8192,\n        \"cache_idle_slots\": true,\n        \"cont_batching\": true",
+    ",\n        \"kv_unified\": false,\n        \"slot_prompt_similarity\": 0.1,\n        \"parallel\": 1,\n        \"ctx_per_slot\": 102",
+    "4,\n        \"ctx_total\": 1024,\n        \"batch_size\": 2048,\n        \"ubatch_size\": 512,\n        \"ctx_checkpoints\": 32,\n   ",
+    "     \"checkpoint_min_step\": 8192,\n        \"checkpoint_sources\": {\n          \"ctx_checkpoints\": \"engine_default\",\n       ",
+    "   \"checkpoint_min_step\": \"engine_default\"\n        },\n        \"slots_debug\": false,\n        \"spec_type\": \"none\",\n       ",
+    " \"flash_attn\": \"on\",\n        \"n_gpu_layers\": \"999\",\n        \"fit\": \"off\",\n        \"device\": \"CUDA1\",\n        \"split_mode",
+    "\": \"none\",\n        \"load_mode\": null,\n        \"kv_offload\": true,\n        \"policy_violations\": [],\n        \"sources\": {\n",
+    "          \"parallel\": \"argv\",\n          \"ctx_total\": \"argv\",\n          \"cache_prompt\": \"engine_default\",\n          \"cach",
+    "e_reuse\": \"argv\",\n          \"cache_ram_mib\": \"engine_default\",\n          \"cache_idle_slots\": \"engine_default\",\n         ",
+    " \"cont_batching\": \"engine_default\",\n          \"kv_unified\": \"engine_default\",\n          \"slot_prompt_similarity\": \"engin",
+    "e_default\",\n          \"batch_size\": \"engine_default\",\n          \"ubatch_size\": \"engine_default\",\n          \"ctx_checkpoi",
+    "nts\": \"engine_default\",\n          \"checkpoint_min_step\": \"engine_default\",\n          \"spec_type\": \"engine_default\",\n    ",
+    "      \"flash_attn\": \"argv\",\n          \"n_gpu_layers\": \"argv\",\n          \"fit\": \"argv\",\n          \"device\": \"argv\",\n     ",
+    "     \"split_mode\": \"argv\",\n          \"load_mode\": \"engine_default\",\n          \"kv_offload\": \"engine_default\"\n        },\n",
+    "        \"inert\": [],\n        \"summary\": \"prefix cache on (reuse 256, host 8192 MiB, routing 0.1), continuous batching on",
+    ", 1 slot x 1024, partitioned KV, spec none, GPU-only\",\n        \"gpu_only\": true\n      },\n      \"launch_args\": [\n        ",
+    "\"llama-server.exe\",\n        \"--model\",\n        \"translate-2b-Q4_K_M.gguf\",\n        \"--alias\",\n        \"acme/translate-2b",
+    "-GGUF/translate-2b-Q4_K_M\",\n        \"--host\",\n        \"127.0.0.1\",\n        \"--port\",\n        \"39102\",\n        \"--ctx-siz",
+    "e\",\n        \"1024\",\n        \"--parallel\",\n        \"1\",\n        \"--device\",\n        \"CUDA1\",\n        \"--main-gpu\",\n      ",
+    "  \"0\",\n        \"--split-mode\",\n        \"none\",\n        \"--cache-type-k\",\n        \"f16\",\n        \"--cache-type-v\",\n      ",
+    "  \"f16\",\n        \"--flash-attn\",\n        \"on\",\n        \"--no-webui\",\n        \"--props\",\n        \"--slots\",\n        \"--me",
+    "trics\",\n        \"--cache-reuse\",\n        \"256\",\n        \"--reasoning-format\",\n        \"none\",\n        \"--n-gpu-layers\",\n",
+    "        \"999\",\n        \"--fit\",\n        \"off\"\n      ],\n      \"plan\": {\n        \"model_id\": \"acme/translate-2b-GGUF/trans",
+    "late-2b-Q4_K_M\",\n        \"devices\": [\n          1\n        ],\n        \"tensor_split\": null,\n        \"tensor_split_space\":",
+    " \"layers\",\n        \"split_mode\": \"none\",\n        \"main_gpu\": 1,\n        \"ctx_size\": 1024,\n        \"parallel\": 1,\n       ",
+    " \"kv_cache_type\": \"f16\",\n        \"kv_cache_type_v\": \"f16\",\n        \"flash_attn\": \"on\",\n        \"estimate\": {\n          \"",
+    "weights_bytes\": 128,\n          \"kv_bytes\": 2097152,\n          \"compute_bytes\": 419430400,\n          \"mmproj_bytes\": 0,\n ",
+    "         \"mmproj_compute_bytes\": 0,\n          \"adapter_bytes\": 0,\n          \"draft_weights_bytes\": 0,\n          \"draft_k",
+    "v_bytes\": 0,\n          \"cuda_context_bytes\": 314572800\n        },\n        \"per_gpu_bytes\": {\n          \"1\": 736100480\n  ",
+    "      },\n        \"evict_model_ids\": [],\n        \"notes\": [\n          \"single-GPU placement on CUDA1 (no tensor-split ove",
+    "rhead)\",\n          \"placement restricted to CUDA [1] by allowed_devices\"\n        ],\n        \"allowed_devices\": [\n       ",
+    "   1\n        ],\n        \"usable_bytes_per_gpu\": {\n          \"1\": 23192823399\n        },\n        \"max_parallel\": 1,\n     ",
+    "   \"parallel_limited_by\": \"knee\",\n        \"ctx_per_slot\": 1024,\n        \"kv_unified\": false,\n        \"kv_bytes_per_token",
+    "\": 2048,\n        \"speculative\": {\n          \"type\": \"none\",\n          \"draft_n_max\": null,\n          \"draft_model_id\": n",
+    "ull,\n          \"reason\": \"engine feature list unavailable\"\n        },\n        \"split_mode_reason\": null,\n        \"placem",
+    "ent_tier\": \"optimal\"\n      },\n      \"started_at\": 1797958611.1489694,\n      \"last_activity_at\": 1797958611.1489694,\n    ",
+    "  \"ttl_s\": 600,\n      \"active_requests\": 0,\n      \"total_requests\": 0,\n      \"loaded_by\": \"api:/api/models/{id}/load (12",
+    "7.0.0.1)\",\n      \"loaded_by_client\": \"127.0.0.1\",\n      \"in_flight\": [],\n      \"priority\": 3,\n      \"restarts\": 0,\n     ",
+    " \"last_error\": null,\n      \"log_path\": \"{ROOT}/data/logs/models/acme_translate-2b-GGUF_translate-2b-Q4_K_M.log\",\n      \"",
+    "last_tokens_per_second\": null,\n      \"speculative\": {\n        \"type\": \"none\",\n        \"draft_n_max\": null,\n        \"draf",
+    "t_model_id\": null,\n        \"reason\": \"engine feature list unavailable\"\n      },\n      \"ephemeral\": false,\n      \"base_mo",
+    "del_id\": null,\n      \"lease_id\": null,\n      \"holder\": null,\n      \"requests_deferred\": null,\n      \"requests_processing",
+    "\": null,\n      \"busy_slots_per_decode\": null,\n      \"metrics_sampled_at\": null,\n      \"monitor\": null,\n      \"prompt_cac",
+    "he\": null,\n      \"max_parallel\": 1,\n      \"ctx_per_slot\": 1024\n    },\n    {\n      \"model_id\": \"acme/embed-small-GGUF/emb",
+    "ed-small-Q4_K_M\",\n      \"state\": \"ready\",\n      \"port\": 39103,\n      \"pid\": 52116,\n      \"engine_tag\": null,\n      \"reso",
+    "lved_engine_tag\": \"b10200\",\n      \"spawn_seq\": 4,\n      \"cache_ram_mib\": null,\n      \"effective\": {\n        \"cache_promp",
+    "t\": true,\n        \"cache_reuse\": 256,\n        \"cache_ram_mib\": 8192,\n        \"cache_idle_slots\": true,\n        \"cont_bat",
+    "ching\": true,\n        \"kv_unified\": false,\n        \"slot_prompt_similarity\": 0.1,\n        \"parallel\": 1,\n        \"ctx_pe",
+    "r_slot\": 4096,\n        \"ctx_total\": 4096,\n        \"batch_size\": 2048,\n        \"ubatch_size\": 512,\n        \"ctx_checkpoin",
+    "ts\": 32,\n        \"checkpoint_min_step\": 8192,\n        \"checkpoint_sources\": {\n          \"ctx_checkpoints\": \"engine_defau",
+    "lt\",\n          \"checkpoint_min_step\": \"engine_default\"\n        },\n        \"slots_debug\": false,\n        \"spec_type\": \"no",
+    "ne\",\n        \"flash_attn\": \"on\",\n        \"n_gpu_layers\": \"999\",\n        \"fit\": \"off\",\n        \"device\": \"CUDA0\",\n       ",
+    " \"split_mode\": \"none\",\n        \"load_mode\": null,\n        \"kv_offload\": true,\n        \"policy_violations\": [],\n        \"",
+    "sources\": {\n          \"parallel\": \"argv\",\n          \"ctx_total\": \"argv\",\n          \"cache_prompt\": \"engine_default\",\n   ",
+    "       \"cache_reuse\": \"argv\",\n          \"cache_ram_mib\": \"engine_default\",\n          \"cache_idle_slots\": \"engine_default",
+    "\",\n          \"cont_batching\": \"engine_default\",\n          \"kv_unified\": \"engine_default\",\n          \"slot_prompt_similar",
+    "ity\": \"engine_default\",\n          \"batch_size\": \"engine_default\",\n          \"ubatch_size\": \"engine_default\",\n          \"",
+    "ctx_checkpoints\": \"engine_default\",\n          \"checkpoint_min_step\": \"engine_default\",\n          \"spec_type\": \"engine_de",
+    "fault\",\n          \"flash_attn\": \"argv\",\n          \"n_gpu_layers\": \"argv\",\n          \"fit\": \"argv\",\n          \"device\": \"",
+    "argv\",\n          \"split_mode\": \"argv\",\n          \"load_mode\": \"engine_default\",\n          \"kv_offload\": \"engine_default\"",
+    "\n        },\n        \"inert\": [],\n        \"summary\": \"prefix cache on (reuse 256, host 8192 MiB, routing 0.1), continuous",
+    " batching on, 1 slot x 4096, partitioned KV, spec none, GPU-only\",\n        \"gpu_only\": true\n      },\n      \"launch_args\"",
+    ": [\n        \"llama-server.exe\",\n        \"--model\",\n        \"embed-small-Q4_K_M.gguf\",\n        \"--alias\",\n        \"acme/e",
+    "mbed-small-GGUF/embed-small-Q4_K_M\",\n        \"--host\",\n        \"127.0.0.1\",\n        \"--port\",\n        \"39103\",\n        \"",
+    "--ctx-size\",\n        \"4096\",\n        \"--parallel\",\n        \"1\",\n        \"--device\",\n        \"CUDA0\",\n        \"--main-gpu",
+    "\",\n        \"0\",\n        \"--split-mode\",\n        \"none\",\n        \"--cache-type-k\",\n        \"f16\",\n        \"--cache-type-v",
+    "\",\n        \"f16\",\n        \"--flash-attn\",\n        \"on\",\n        \"--no-webui\",\n        \"--props\",\n        \"--slots\",\n    ",
+    "    \"--metrics\",\n        \"--cache-reuse\",\n        \"256\",\n        \"--reasoning-format\",\n        \"none\",\n        \"--embedd",
+    "ing\",\n        \"--n-gpu-layers\",\n        \"999\",\n        \"--fit\",\n        \"off\"\n      ],\n      \"plan\": {\n        \"model_id",
+    "\": \"acme/embed-small-GGUF/embed-small-Q4_K_M\",\n        \"devices\": [\n          0\n        ],\n        \"tensor_split\": null,",
+    "\n        \"tensor_split_space\": \"layers\",\n        \"split_mode\": \"none\",\n        \"main_gpu\": 0,\n        \"ctx_size\": 4096,\n",
+    "        \"parallel\": 1,\n        \"kv_cache_type\": \"f16\",\n        \"kv_cache_type_v\": \"f16\",\n        \"flash_attn\": \"on\",\n   ",
+    "     \"estimate\": {\n          \"weights_bytes\": 128,\n          \"kv_bytes\": 8388608,\n          \"compute_bytes\": 419430400,\n",
+    "          \"mmproj_bytes\": 0,\n          \"mmproj_compute_bytes\": 0,\n          \"adapter_bytes\": 0,\n          \"draft_weights",
+    "_bytes\": 0,\n          \"draft_kv_bytes\": 0,\n          \"cuda_context_bytes\": 314572800\n        },\n        \"per_gpu_bytes\":",
+    " {\n          \"0\": 742391936\n        },\n        \"evict_model_ids\": [],\n        \"notes\": [\n          \"single-GPU placement",
+    " on CUDA0 (no tensor-split overhead)\"\n        ],\n        \"allowed_devices\": null,\n        \"usable_bytes_per_gpu\": {\n    ",
+    "      \"0\": 23192823399\n        },\n        \"max_parallel\": 1,\n        \"parallel_limited_by\": \"explicit\",\n        \"ctx_per",
+    "_slot\": 4096,\n        \"kv_unified\": false,\n        \"kv_bytes_per_token\": 2048,\n        \"speculative\": {\n          \"type\"",
+    ": \"none\",\n          \"draft_n_max\": null,\n          \"draft_model_id\": null,\n          \"reason\": \"engine feature list unav",
+    "ailable\"\n        },\n        \"split_mode_reason\": null,\n        \"placement_tier\": \"optimal\"\n      },\n      \"started_at\": ",
+    "1797958611.7883084,\n      \"last_activity_at\": 1797958611.7883084,\n      \"ttl_s\": 600,\n      \"active_requests\": 0,\n      ",
+    "\"total_requests\": 0,\n      \"loaded_by\": \"api:/api/models/{id}/load (127.0.0.1)\",\n      \"loaded_by_client\": \"127.0.0.1\",\n",
+    "      \"in_flight\": [],\n      \"priority\": 3,\n      \"restarts\": 0,\n      \"last_error\": null,\n      \"log_path\": \"{ROOT}/dat",
+    "a/logs/models/acme_embed-small-GGUF_embed-small-Q4_K_M.log\",\n      \"last_tokens_per_second\": null,\n      \"speculative\": ",
+    "{\n        \"type\": \"none\",\n        \"draft_n_max\": null,\n        \"draft_model_id\": null,\n        \"reason\": \"engine feature",
+    " list unavailable\"\n      },\n      \"ephemeral\": false,\n      \"base_model_id\": null,\n      \"lease_id\": null,\n      \"holder",
+    "\": null,\n      \"requests_deferred\": null,\n      \"requests_processing\": null,\n      \"busy_slots_per_decode\": null,\n      ",
+    "\"metrics_sampled_at\": null,\n      \"monitor\": null,\n      \"prompt_cache\": null,\n      \"max_parallel\": 1,\n      \"ctx_per_s",
+    "lot\": 4096\n    }\n  ],\n  \"model_count\": 7,\n  \"vram_processes\": [],\n  \"engine\": {\n    \"tag\": \"b10200\",\n    \"path\": \"{ROOT}",
+    "/data/engines/b10200\",\n    \"server_binary\": \"{ROOT}/data/engines/b10200/llama-server.exe\",\n    \"variant\": \"cuda\",\n    \"v",
+    "ersion_string\": \"version: 10200 (fake)\",\n    \"smoke_tested\": true,\n    \"smoke_tested_at\": null,\n    \"active\": true,\n    ",
+    "\"installed_at\": 1700000002.0,\n    \"flags\": [],\n    \"build_log\": null,\n    \"backend\": \"cuda\",\n    \"verified\": null,\n    \"",
+    "verified_by\": \"\",\n    \"smoke_result\": \"passed\",\n    \"warnings\": [],\n    \"archive_sha256\": null\n  },\n  \"queue_depth\": 0,\n",
+    "  \"active_downloads\": 0,\n  \"draining\": false,\n  \"leases\": [],\n  \"tenants\": [],\n  \"benchmark\": null,\n  \"clients\": [\n    {",
+    "\n      \"client\": \"127.0.0.1\",\n      \"requests\": 4,\n      \"last_seen\": 1797958611.8044212,\n      \"models\": {\n        \"acm",
+    "e/chat-7b-GGUF/chat-7b-Q4_K_M\": 3,\n        \"acme/embed-small-GGUF/embed-small-Q4_K_M\": 1\n      }\n    }\n  ],\n  \"build\": \"",
+    "c8f62ba\",\n  \"tls\": {\n    \"mode\": \"off\",\n    \"fingerprint_sha256\": null,\n    \"not_after\": null\n  },\n  \"desktop_processes_",
+    "count\": 0,\n  \"desktop_processes_bytes\": 0,\n  \"vram_orphan_count\": 0\n}\n"
+   ]
+  },
+  "status": {
+   "body": {
+    "$long": [
+     "{\"version\":\"2.4.0\",\"uptime_s\":3.7594008445739746,\"gpus\":[{\"index\":0,\"name\":\"Fake GPU\",\"total_bytes\":25769803776,\"free_by",
+     "tes\":25769803776,\"used_bytes\":0,\"utilization_pct\":null,\"temperature_c\":null,\"compute_capability\":[8,6],\"backend\":null,\"v",
+     "endor\":null,\"gfx_target\":null,\"unified_memory\":false,\"uuid\":\"GPU-00000000-0000-0000-0000-000000000000\",\"pci_bus_id\":\"000",
+     "00000:01:00.0\",\"memory_bandwidth_gbps\":null,\"driver_version\":null,\"product\":\"Fake GPU\",\"memory_mib\":24576,\"memory_free_m",
+     "ib\":24576,\"compute_major\":8,\"compute_minor\":6,\"arch\":\"sm_86\",\"family\":\"ampere\",\"class_key\":\"sm_86-24g\",\"class_label\":\"Fa",
+     "ke GPU\",\"studioforge\":{\"class_key\":\"sm_86-24g\",\"memory_bandwidth_gbps\":null,\"class_label\":\"Fake GPU\"}},{\"index\":1,\"name\"",
+     ":\"Fake GPU\",\"total_bytes\":25769803776,\"free_bytes\":25769803776,\"used_bytes\":0,\"utilization_pct\":null,\"temperature_c\":nul",
+     "l,\"compute_capability\":[8,6],\"backend\":null,\"vendor\":null,\"gfx_target\":null,\"unified_memory\":false,\"uuid\":\"GPU-00000000-",
+     "0000-0000-0000-000000000001\",\"pci_bus_id\":\"00000000:02:00.0\",\"memory_bandwidth_gbps\":null,\"driver_version\":null,\"product",
+     "\":\"Fake GPU\",\"memory_mib\":24576,\"memory_free_mib\":24576,\"compute_major\":8,\"compute_minor\":6,\"arch\":\"sm_86\",\"family\":\"amp",
+     "ere\",\"class_key\":\"sm_86-24g\",\"class_label\":\"Fake GPU\",\"studioforge\":{\"class_key\":\"sm_86-24g\",\"memory_bandwidth_gbps\":nul",
+     "l,\"class_label\":\"Fake GPU\"}}],\"system_ram_total_bytes\":136749690880,\"system_ram_used_bytes\":78583635968,\"loaded\":[],\"mod",
+     "el_count\":7,\"vram_processes\":[],\"engine\":{\"tag\":\"b10200\",\"path\":\"{ROOT}/data/engines/b10200\",\"server_binary\":\"{ROOT}/dat",
+     "a/engines/b10200/llama-server.exe\",\"variant\":\"cuda\",\"version_string\":\"version: 10200 (fake)\",\"smoke_tested\":true,\"smoke_",
+     "tested_at\":null,\"active\":true,\"installed_at\":1700000002.0,\"flags\":[],\"build_log\":null,\"backend\":\"cuda\",\"verified\":null,\"",
+     "verified_by\":\"\",\"smoke_result\":\"passed\",\"warnings\":[],\"archive_sha256\":null},\"queue_depth\":0,\"active_downloads\":0,\"drain",
+     "ing\":false,\"leases\":[],\"tenants\":[],\"benchmark\":null,\"clients\":[],\"build\":\"c8f62ba\",\"tls\":{\"mode\":\"off\",\"fingerprint_sha",
+     "256\":null,\"not_after\":null},\"desktop_processes_count\":0,\"desktop_processes_bytes\":0,\"vram_orphan_count\":0}"
+    ]
+   },
+   "headers": {
+    "content-type": "application/json"
+   },
+   "status": 200
+  },
+  "status_loaded": {
+   "body": {
+    "$long": [
+     "{\"version\":\"2.4.0\",\"uptime_s\":10.211671113967896,\"gpus\":[{\"index\":0,\"name\":\"Fake GPU\",\"total_bytes\":25769803776,\"free_by",
+     "tes\":25769803776,\"used_bytes\":0,\"utilization_pct\":null,\"temperature_c\":null,\"compute_capability\":[8,6],\"backend\":null,\"v",
+     "endor\":null,\"gfx_target\":null,\"unified_memory\":false,\"uuid\":\"GPU-00000000-0000-0000-0000-000000000000\",\"pci_bus_id\":\"000",
+     "00000:01:00.0\",\"memory_bandwidth_gbps\":null,\"driver_version\":null,\"product\":\"Fake GPU\",\"memory_mib\":24576,\"memory_free_m",
+     "ib\":24576,\"compute_major\":8,\"compute_minor\":6,\"arch\":\"sm_86\",\"family\":\"ampere\",\"class_key\":\"sm_86-24g\",\"class_label\":\"Fa",
+     "ke GPU\",\"studioforge\":{\"class_key\":\"sm_86-24g\",\"memory_bandwidth_gbps\":null,\"class_label\":\"Fake GPU\"}},{\"index\":1,\"name\"",
+     ":\"Fake GPU\",\"total_bytes\":25769803776,\"free_bytes\":25769803776,\"used_bytes\":0,\"utilization_pct\":null,\"temperature_c\":nul",
+     "l,\"compute_capability\":[8,6],\"backend\":null,\"vendor\":null,\"gfx_target\":null,\"unified_memory\":false,\"uuid\":\"GPU-00000000-",
+     "0000-0000-0000-000000000001\",\"pci_bus_id\":\"00000000:02:00.0\",\"memory_bandwidth_gbps\":null,\"driver_version\":null,\"product",
+     "\":\"Fake GPU\",\"memory_mib\":24576,\"memory_free_mib\":24576,\"compute_major\":8,\"compute_minor\":6,\"arch\":\"sm_86\",\"family\":\"amp",
+     "ere\",\"class_key\":\"sm_86-24g\",\"class_label\":\"Fake GPU\",\"studioforge\":{\"class_key\":\"sm_86-24g\",\"memory_bandwidth_gbps\":nul",
+     "l,\"class_label\":\"Fake GPU\"}}],\"system_ram_total_bytes\":136749690880,\"system_ram_used_bytes\":78880690176,\"loaded\":[{\"mode",
+     "l_id\":\"acme/chat-7b-GGUF/chat-7b-Q4_K_M\",\"state\":\"ready\",\"port\":39100,\"pid\":51972,\"engine_tag\":null,\"resolved_engine_tag",
+     "\":\"b10200\",\"spawn_seq\":1,\"cache_ram_mib\":null,\"effective\":{\"cache_prompt\":true,\"cache_reuse\":256,\"cache_ram_mib\":8192,\"c",
+     "ache_idle_slots\":true,\"cont_batching\":true,\"kv_unified\":false,\"slot_prompt_similarity\":0.3,\"parallel\":2,\"ctx_per_slot\":2",
+     "048,\"ctx_total\":4096,\"batch_size\":2048,\"ubatch_size\":512,\"ctx_checkpoints\":32,\"checkpoint_min_step\":8192,\"checkpoint_sou",
+     "rces\":{\"ctx_checkpoints\":\"engine_default\",\"checkpoint_min_step\":\"engine_default\"},\"slots_debug\":false,\"spec_type\":\"none\"",
+     ",\"flash_attn\":\"on\",\"n_gpu_layers\":\"999\",\"fit\":\"off\",\"device\":\"CUDA0\",\"split_mode\":\"none\",\"load_mode\":null,\"kv_offload\":t",
+     "rue,\"policy_violations\":[],\"sources\":{\"parallel\":\"argv\",\"ctx_total\":\"argv\",\"cache_prompt\":\"engine_default\",\"cache_reuse\"",
+     ":\"argv\",\"cache_ram_mib\":\"engine_default\",\"cache_idle_slots\":\"engine_default\",\"cont_batching\":\"engine_default\",\"kv_unifie",
+     "d\":\"engine_default\",\"slot_prompt_similarity\":\"argv\",\"batch_size\":\"engine_default\",\"ubatch_size\":\"engine_default\",\"ctx_ch",
+     "eckpoints\":\"engine_default\",\"checkpoint_min_step\":\"engine_default\",\"spec_type\":\"engine_default\",\"flash_attn\":\"argv\",\"n_g",
+     "pu_layers\":\"argv\",\"fit\":\"argv\",\"device\":\"argv\",\"split_mode\":\"argv\",\"load_mode\":\"engine_default\",\"kv_offload\":\"engine_def",
+     "ault\"},\"inert\":[],\"summary\":\"prefix cache on (reuse 256, host 8192 MiB, routing 0.3), continuous batching on, 2 slots x ",
+     "2048, partitioned KV, spec none, GPU-only\",\"gpu_only\":true},\"launch_args\":[\"llama-server.exe\",\"--model\",\"chat-7b-Q4_K_M.",
+     "gguf\",\"--alias\",\"acme/chat-7b-GGUF/chat-7b-Q4_K_M\",\"--host\",\"127.0.0.1\",\"--port\",\"39100\",\"--ctx-size\",\"4096\",\"--parallel",
+     "\",\"2\",\"--device\",\"CUDA0\",\"--main-gpu\",\"0\",\"--split-mode\",\"none\",\"--cache-type-k\",\"q8_0\",\"--cache-type-v\",\"q8_0\",\"--flash",
+     "-attn\",\"on\",\"--no-webui\",\"--props\",\"--slots\",\"--metrics\",\"--cache-reuse\",\"256\",\"--reasoning-format\",\"none\",\"--slot-promp",
+     "t-similarity\",\"0.3\",\"--n-gpu-layers\",\"999\",\"--fit\",\"off\"],\"plan\":{\"model_id\":\"acme/chat-7b-GGUF/chat-7b-Q4_K_M\",\"devices",
+     "\":[0],\"tensor_split\":null,\"tensor_split_space\":\"layers\",\"split_mode\":\"none\",\"main_gpu\":0,\"ctx_size\":2048,\"parallel\":2,\"k",
+     "v_cache_type\":\"q8_0\",\"kv_cache_type_v\":\"q8_0\",\"flash_attn\":\"on\",\"estimate\":{\"weights_bytes\":128,\"kv_bytes\":4456448,\"comp",
+     "ute_bytes\":419430400,\"mmproj_bytes\":0,\"mmproj_compute_bytes\":0,\"adapter_bytes\":0,\"draft_weights_bytes\":0,\"draft_kv_bytes",
+     "\":0,\"cuda_context_bytes\":314572800},\"per_gpu_bytes\":{\"0\":738459776},\"evict_model_ids\":[],\"notes\":[\"single-GPU placement ",
+     "on CUDA0 (no tensor-split overhead)\"],\"allowed_devices\":null,\"usable_bytes_per_gpu\":{\"0\":23192823399},\"max_parallel\":2,\"",
+     "parallel_limited_by\":\"explicit\",\"ctx_per_slot\":2048,\"kv_unified\":false,\"kv_bytes_per_token\":1088,\"speculative\":{\"type\":\"",
+     "none\",\"draft_n_max\":null,\"draft_model_id\":null,\"reason\":\"engine feature list unavailable\"},\"split_mode_reason\":null,\"pla",
+     "cement_tier\":\"optimal\"},\"started_at\":1797958609.4657302,\"last_activity_at\":1797958611.8091352,\"ttl_s\":900,\"active_reques",
+     "ts\":0,\"total_requests\":1,\"loaded_by\":\"api:/api/models/{id}/load (127.0.0.1)\",\"loaded_by_client\":\"127.0.0.1\",\"in_flight\":",
+     "[],\"priority\":3,\"restarts\":0,\"last_error\":null,\"log_path\":\"{ROOT}/data/logs/models/acme_chat-7b-GGUF_chat-7b-Q4_K_M.log\"",
+     ",\"last_tokens_per_second\":5119.24,\"speculative\":{\"type\":\"none\",\"draft_n_max\":null,\"draft_model_id\":null,\"reason\":\"engine",
+     " feature list unavailable\"},\"ephemeral\":false,\"base_model_id\":null,\"lease_id\":null,\"holder\":null,\"requests_deferred\":nul",
+     "l,\"requests_processing\":null,\"busy_slots_per_decode\":null,\"metrics_sampled_at\":null,\"monitor\":null,\"prompt_cache\":null,\"",
+     "max_parallel\":2,\"ctx_per_slot\":2048},{\"model_id\":\"acme/judge-8b-GGUF/judge-8b-Q4_K_M\",\"state\":\"ready\",\"port\":39101,\"pid\"",
+     ":56064,\"engine_tag\":null,\"resolved_engine_tag\":\"b10200\",\"spawn_seq\":2,\"cache_ram_mib\":null,\"effective\":{\"cache_prompt\":t",
+     "rue,\"cache_reuse\":256,\"cache_ram_mib\":8192,\"cache_idle_slots\":true,\"cont_batching\":true,\"kv_unified\":false,\"slot_prompt_",
+     "similarity\":0.1,\"parallel\":1,\"ctx_per_slot\":4096,\"ctx_total\":4096,\"batch_size\":2048,\"ubatch_size\":512,\"ctx_checkpoints\":",
+     "32,\"checkpoint_min_step\":8192,\"checkpoint_sources\":{\"ctx_checkpoints\":\"engine_default\",\"checkpoint_min_step\":\"engine_def",
+     "ault\"},\"slots_debug\":false,\"spec_type\":\"none\",\"flash_attn\":\"on\",\"n_gpu_layers\":\"999\",\"fit\":\"off\",\"device\":\"CUDA0\",\"split",
+     "_mode\":\"none\",\"load_mode\":null,\"kv_offload\":true,\"policy_violations\":[],\"sources\":{\"parallel\":\"argv\",\"ctx_total\":\"argv\",",
+     "\"cache_prompt\":\"engine_default\",\"cache_reuse\":\"argv\",\"cache_ram_mib\":\"engine_default\",\"cache_idle_slots\":\"engine_default",
+     "\",\"cont_batching\":\"engine_default\",\"kv_unified\":\"engine_default\",\"slot_prompt_similarity\":\"engine_default\",\"batch_size\":",
+     "\"engine_default\",\"ubatch_size\":\"engine_default\",\"ctx_checkpoints\":\"engine_default\",\"checkpoint_min_step\":\"engine_default",
+     "\",\"spec_type\":\"engine_default\",\"flash_attn\":\"argv\",\"n_gpu_layers\":\"argv\",\"fit\":\"argv\",\"device\":\"argv\",\"split_mode\":\"argv",
+     "\",\"load_mode\":\"engine_default\",\"kv_offload\":\"engine_default\"},\"inert\":[],\"summary\":\"prefix cache on (reuse 256, host 819",
+     "2 MiB, routing 0.1), continuous batching on, 1 slot x 4096, partitioned KV, spec none, GPU-only\",\"gpu_only\":true},\"launc",
+     "h_args\":[\"llama-server.exe\",\"--model\",\"judge-8b-Q4_K_M.gguf\",\"--alias\",\"acme/judge-8b-GGUF/judge-8b-Q4_K_M\",\"--host\",\"12",
+     "7.0.0.1\",\"--port\",\"39101\",\"--ctx-size\",\"4096\",\"--parallel\",\"1\",\"--device\",\"CUDA0\",\"--main-gpu\",\"0\",\"--split-mode\",\"none\"",
+     ",\"--cache-type-k\",\"f16\",\"--cache-type-v\",\"f16\",\"--flash-attn\",\"on\",\"--no-webui\",\"--props\",\"--slots\",\"--metrics\",\"--cache",
+     "-reuse\",\"256\",\"--reasoning-format\",\"none\",\"--n-gpu-layers\",\"999\",\"--fit\",\"off\"],\"plan\":{\"model_id\":\"acme/judge-8b-GGUF/j",
+     "udge-8b-Q4_K_M\",\"devices\":[0],\"tensor_split\":null,\"tensor_split_space\":\"layers\",\"split_mode\":\"none\",\"main_gpu\":0,\"ctx_si",
+     "ze\":4096,\"parallel\":1,\"kv_cache_type\":\"f16\",\"kv_cache_type_v\":\"f16\",\"flash_attn\":\"on\",\"estimate\":{\"weights_bytes\":128,\"k",
+     "v_bytes\":8388608,\"compute_bytes\":419430400,\"mmproj_bytes\":0,\"mmproj_compute_bytes\":0,\"adapter_bytes\":0,\"draft_weights_by",
+     "tes\":0,\"draft_kv_bytes\":0,\"cuda_context_bytes\":314572800},\"per_gpu_bytes\":{\"0\":742391936},\"evict_model_ids\":[],\"notes\":[",
+     "\"single-GPU placement on CUDA0 (no tensor-split overhead)\"],\"allowed_devices\":null,\"usable_bytes_per_gpu\":{\"0\":231928233",
+     "99},\"max_parallel\":1,\"parallel_limited_by\":\"knee\",\"ctx_per_slot\":4096,\"kv_unified\":false,\"kv_bytes_per_token\":2048,\"spec",
+     "ulative\":{\"type\":\"none\",\"draft_n_max\":null,\"draft_model_id\":null,\"reason\":\"engine feature list unavailable\"},\"split_mode",
+     "_reason\":null,\"placement_tier\":\"optimal\"},\"started_at\":1797958610.222558,\"last_activity_at\":1797958610.222558,\"ttl_s\":60",
+     "0,\"active_requests\":0,\"total_requests\":0,\"loaded_by\":\"api:/api/models/{id}/load (127.0.0.1)\",\"loaded_by_client\":\"127.0.0",
+     ".1\",\"in_flight\":[],\"priority\":3,\"restarts\":0,\"last_error\":null,\"log_path\":\"{ROOT}/data/logs/models/acme_judge-8b-GGUF_ju",
+     "dge-8b-Q4_K_M.log\",\"last_tokens_per_second\":null,\"speculative\":{\"type\":\"none\",\"draft_n_max\":null,\"draft_model_id\":null,\"",
+     "reason\":\"engine feature list unavailable\"},\"ephemeral\":false,\"base_model_id\":null,\"lease_id\":null,\"holder\":null,\"request",
+     "s_deferred\":null,\"requests_processing\":null,\"busy_slots_per_decode\":null,\"metrics_sampled_at\":null,\"monitor\":null,\"promp",
+     "t_cache\":null,\"max_parallel\":1,\"ctx_per_slot\":4096},{\"model_id\":\"acme/translate-2b-GGUF/translate-2b-Q4_K_M\",\"state\":\"re",
+     "ady\",\"port\":39102,\"pid\":42752,\"engine_tag\":\"b10100\",\"resolved_engine_tag\":\"b10100\",\"spawn_seq\":3,\"cache_ram_mib\":null,\"e",
+     "ffective\":{\"cache_prompt\":true,\"cache_reuse\":256,\"cache_ram_mib\":8192,\"cache_idle_slots\":true,\"cont_batching\":true,\"kv_u",
+     "nified\":false,\"slot_prompt_similarity\":0.1,\"parallel\":1,\"ctx_per_slot\":1024,\"ctx_total\":1024,\"batch_size\":2048,\"ubatch_s",
+     "ize\":512,\"ctx_checkpoints\":32,\"checkpoint_min_step\":8192,\"checkpoint_sources\":{\"ctx_checkpoints\":\"engine_default\",\"check",
+     "point_min_step\":\"engine_default\"},\"slots_debug\":false,\"spec_type\":\"none\",\"flash_attn\":\"on\",\"n_gpu_layers\":\"999\",\"fit\":\"o",
+     "ff\",\"device\":\"CUDA1\",\"split_mode\":\"none\",\"load_mode\":null,\"kv_offload\":true,\"policy_violations\":[],\"sources\":{\"parallel\"",
+     ":\"argv\",\"ctx_total\":\"argv\",\"cache_prompt\":\"engine_default\",\"cache_reuse\":\"argv\",\"cache_ram_mib\":\"engine_default\",\"cache_",
+     "idle_slots\":\"engine_default\",\"cont_batching\":\"engine_default\",\"kv_unified\":\"engine_default\",\"slot_prompt_similarity\":\"en",
+     "gine_default\",\"batch_size\":\"engine_default\",\"ubatch_size\":\"engine_default\",\"ctx_checkpoints\":\"engine_default\",\"checkpoin",
+     "t_min_step\":\"engine_default\",\"spec_type\":\"engine_default\",\"flash_attn\":\"argv\",\"n_gpu_layers\":\"argv\",\"fit\":\"argv\",\"device",
+     "\":\"argv\",\"split_mode\":\"argv\",\"load_mode\":\"engine_default\",\"kv_offload\":\"engine_default\"},\"inert\":[],\"summary\":\"prefix ca",
+     "che on (reuse 256, host 8192 MiB, routing 0.1), continuous batching on, 1 slot x 1024, partitioned KV, spec none, GPU-on",
+     "ly\",\"gpu_only\":true},\"launch_args\":[\"llama-server.exe\",\"--model\",\"translate-2b-Q4_K_M.gguf\",\"--alias\",\"acme/translate-2b",
+     "-GGUF/translate-2b-Q4_K_M\",\"--host\",\"127.0.0.1\",\"--port\",\"39102\",\"--ctx-size\",\"1024\",\"--parallel\",\"1\",\"--device\",\"CUDA1\"",
+     ",\"--main-gpu\",\"0\",\"--split-mode\",\"none\",\"--cache-type-k\",\"f16\",\"--cache-type-v\",\"f16\",\"--flash-attn\",\"on\",\"--no-webui\",\"",
+     "--props\",\"--slots\",\"--metrics\",\"--cache-reuse\",\"256\",\"--reasoning-format\",\"none\",\"--n-gpu-layers\",\"999\",\"--fit\",\"off\"],\"",
+     "plan\":{\"model_id\":\"acme/translate-2b-GGUF/translate-2b-Q4_K_M\",\"devices\":[1],\"tensor_split\":null,\"tensor_split_space\":\"l",
+     "ayers\",\"split_mode\":\"none\",\"main_gpu\":1,\"ctx_size\":1024,\"parallel\":1,\"kv_cache_type\":\"f16\",\"kv_cache_type_v\":\"f16\",\"flas",
+     "h_attn\":\"on\",\"estimate\":{\"weights_bytes\":128,\"kv_bytes\":2097152,\"compute_bytes\":419430400,\"mmproj_bytes\":0,\"mmproj_compu",
+     "te_bytes\":0,\"adapter_bytes\":0,\"draft_weights_bytes\":0,\"draft_kv_bytes\":0,\"cuda_context_bytes\":314572800},\"per_gpu_bytes\"",
+     ":{\"1\":736100480},\"evict_model_ids\":[],\"notes\":[\"single-GPU placement on CUDA1 (no tensor-split overhead)\",\"placement res",
+     "tricted to CUDA [1] by allowed_devices\"],\"allowed_devices\":[1],\"usable_bytes_per_gpu\":{\"1\":23192823399},\"max_parallel\":1",
+     ",\"parallel_limited_by\":\"knee\",\"ctx_per_slot\":1024,\"kv_unified\":false,\"kv_bytes_per_token\":2048,\"speculative\":{\"type\":\"no",
+     "ne\",\"draft_n_max\":null,\"draft_model_id\":null,\"reason\":\"engine feature list unavailable\"},\"split_mode_reason\":null,\"place",
+     "ment_tier\":\"optimal\"},\"started_at\":1797958611.1489694,\"last_activity_at\":1797958611.1489694,\"ttl_s\":600,\"active_requests",
+     "\":0,\"total_requests\":0,\"loaded_by\":\"api:/api/models/{id}/load (127.0.0.1)\",\"loaded_by_client\":\"127.0.0.1\",\"in_flight\":[]",
+     ",\"priority\":3,\"restarts\":0,\"last_error\":null,\"log_path\":\"{ROOT}/data/logs/models/acme_translate-2b-GGUF_translate-2b-Q4_",
+     "K_M.log\",\"last_tokens_per_second\":null,\"speculative\":{\"type\":\"none\",\"draft_n_max\":null,\"draft_model_id\":null,\"reason\":\"e",
+     "ngine feature list unavailable\"},\"ephemeral\":false,\"base_model_id\":null,\"lease_id\":null,\"holder\":null,\"requests_deferred",
+     "\":null,\"requests_processing\":null,\"busy_slots_per_decode\":null,\"metrics_sampled_at\":null,\"monitor\":null,\"prompt_cache\":n",
+     "ull,\"max_parallel\":1,\"ctx_per_slot\":1024},{\"model_id\":\"acme/embed-small-GGUF/embed-small-Q4_K_M\",\"state\":\"ready\",\"port\":",
+     "39103,\"pid\":52116,\"engine_tag\":null,\"resolved_engine_tag\":\"b10200\",\"spawn_seq\":4,\"cache_ram_mib\":null,\"effective\":{\"cach",
+     "e_prompt\":true,\"cache_reuse\":256,\"cache_ram_mib\":8192,\"cache_idle_slots\":true,\"cont_batching\":true,\"kv_unified\":false,\"s",
+     "lot_prompt_similarity\":0.1,\"parallel\":1,\"ctx_per_slot\":4096,\"ctx_total\":4096,\"batch_size\":2048,\"ubatch_size\":512,\"ctx_ch",
+     "eckpoints\":32,\"checkpoint_min_step\":8192,\"checkpoint_sources\":{\"ctx_checkpoints\":\"engine_default\",\"checkpoint_min_step\":",
+     "\"engine_default\"},\"slots_debug\":false,\"spec_type\":\"none\",\"flash_attn\":\"on\",\"n_gpu_layers\":\"999\",\"fit\":\"off\",\"device\":\"CU",
+     "DA0\",\"split_mode\":\"none\",\"load_mode\":null,\"kv_offload\":true,\"policy_violations\":[],\"sources\":{\"parallel\":\"argv\",\"ctx_tot",
+     "al\":\"argv\",\"cache_prompt\":\"engine_default\",\"cache_reuse\":\"argv\",\"cache_ram_mib\":\"engine_default\",\"cache_idle_slots\":\"eng",
+     "ine_default\",\"cont_batching\":\"engine_default\",\"kv_unified\":\"engine_default\",\"slot_prompt_similarity\":\"engine_default\",\"b",
+     "atch_size\":\"engine_default\",\"ubatch_size\":\"engine_default\",\"ctx_checkpoints\":\"engine_default\",\"checkpoint_min_step\":\"eng",
+     "ine_default\",\"spec_type\":\"engine_default\",\"flash_attn\":\"argv\",\"n_gpu_layers\":\"argv\",\"fit\":\"argv\",\"device\":\"argv\",\"split_",
+     "mode\":\"argv\",\"load_mode\":\"engine_default\",\"kv_offload\":\"engine_default\"},\"inert\":[],\"summary\":\"prefix cache on (reuse 25",
+     "6, host 8192 MiB, routing 0.1), continuous batching on, 1 slot x 4096, partitioned KV, spec none, GPU-only\",\"gpu_only\":t",
+     "rue},\"launch_args\":[\"llama-server.exe\",\"--model\",\"embed-small-Q4_K_M.gguf\",\"--alias\",\"acme/embed-small-GGUF/embed-small-",
+     "Q4_K_M\",\"--host\",\"127.0.0.1\",\"--port\",\"39103\",\"--ctx-size\",\"4096\",\"--parallel\",\"1\",\"--device\",\"CUDA0\",\"--main-gpu\",\"0\",\"",
+     "--split-mode\",\"none\",\"--cache-type-k\",\"f16\",\"--cache-type-v\",\"f16\",\"--flash-attn\",\"on\",\"--no-webui\",\"--props\",\"--slots\",",
+     "\"--metrics\",\"--cache-reuse\",\"256\",\"--reasoning-format\",\"none\",\"--embedding\",\"--n-gpu-layers\",\"999\",\"--fit\",\"off\"],\"plan\"",
+     ":{\"model_id\":\"acme/embed-small-GGUF/embed-small-Q4_K_M\",\"devices\":[0],\"tensor_split\":null,\"tensor_split_space\":\"layers\",",
+     "\"split_mode\":\"none\",\"main_gpu\":0,\"ctx_size\":4096,\"parallel\":1,\"kv_cache_type\":\"f16\",\"kv_cache_type_v\":\"f16\",\"flash_attn\"",
+     ":\"on\",\"estimate\":{\"weights_bytes\":128,\"kv_bytes\":8388608,\"compute_bytes\":419430400,\"mmproj_bytes\":0,\"mmproj_compute_byte",
+     "s\":0,\"adapter_bytes\":0,\"draft_weights_bytes\":0,\"draft_kv_bytes\":0,\"cuda_context_bytes\":314572800},\"per_gpu_bytes\":{\"0\":7",
+     "42391936},\"evict_model_ids\":[],\"notes\":[\"single-GPU placement on CUDA0 (no tensor-split overhead)\"],\"allowed_devices\":nu",
+     "ll,\"usable_bytes_per_gpu\":{\"0\":23192823399},\"max_parallel\":1,\"parallel_limited_by\":\"explicit\",\"ctx_per_slot\":4096,\"kv_un",
+     "ified\":false,\"kv_bytes_per_token\":2048,\"speculative\":{\"type\":\"none\",\"draft_n_max\":null,\"draft_model_id\":null,\"reason\":\"e",
+     "ngine feature list unavailable\"},\"split_mode_reason\":null,\"placement_tier\":\"optimal\"},\"started_at\":1797958611.7883084,\"l",
+     "ast_activity_at\":1797958611.7883084,\"ttl_s\":600,\"active_requests\":0,\"total_requests\":0,\"loaded_by\":\"api:/api/models/{id}",
+     "/load (127.0.0.1)\",\"loaded_by_client\":\"127.0.0.1\",\"in_flight\":[],\"priority\":3,\"restarts\":0,\"last_error\":null,\"log_path\":",
+     "\"{ROOT}/data/logs/models/acme_embed-small-GGUF_embed-small-Q4_K_M.log\",\"last_tokens_per_second\":null,\"speculative\":{\"typ",
+     "e\":\"none\",\"draft_n_max\":null,\"draft_model_id\":null,\"reason\":\"engine feature list unavailable\"},\"ephemeral\":false,\"base_m",
+     "odel_id\":null,\"lease_id\":null,\"holder\":null,\"requests_deferred\":null,\"requests_processing\":null,\"busy_slots_per_decode\":",
+     "null,\"metrics_sampled_at\":null,\"monitor\":null,\"prompt_cache\":null,\"max_parallel\":1,\"ctx_per_slot\":4096}],\"model_count\":7",
+     ",\"vram_processes\":[],\"engine\":{\"tag\":\"b10200\",\"path\":\"{ROOT}/data/engines/b10200\",\"server_binary\":\"{ROOT}/data/engines/b",
+     "10200/llama-server.exe\",\"variant\":\"cuda\",\"version_string\":\"version: 10200 (fake)\",\"smoke_tested\":true,\"smoke_tested_at\":",
+     "null,\"active\":true,\"installed_at\":1700000002.0,\"flags\":[],\"build_log\":null,\"backend\":\"cuda\",\"verified\":null,\"verified_by",
+     "\":\"\",\"smoke_result\":\"passed\",\"warnings\":[],\"archive_sha256\":null},\"queue_depth\":0,\"active_downloads\":0,\"draining\":false,",
+     "\"leases\":[],\"tenants\":[],\"benchmark\":null,\"clients\":[{\"client\":\"127.0.0.1\",\"requests\":4,\"last_seen\":1797958611.8044212,\"",
+     "models\":{\"acme/chat-7b-GGUF/chat-7b-Q4_K_M\":3,\"acme/embed-small-GGUF/embed-small-Q4_K_M\":1}}],\"build\":\"c8f62ba\",\"tls\":{\"",
+     "mode\":\"off\",\"fingerprint_sha256\":null,\"not_after\":null},\"desktop_processes_count\":0,\"desktop_processes_bytes\":0,\"vram_or",
+     "phan_count\":0}"
+    ]
+   },
+   "headers": {
+    "content-type": "application/json"
+   },
+   "status": 200
+  }
+ },
+ "schema_version": 16
+}
