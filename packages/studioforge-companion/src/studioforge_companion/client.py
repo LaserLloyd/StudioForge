@@ -42,6 +42,10 @@ import httpx
 
 from studioforge_companion.config import ServerProfile
 
+#: An engine install downloads several hundred MB and answers when it is done:
+#: never give up on it before the profile's own timeout, and not before an hour.
+ENGINE_INSTALL_TIMEOUT_S = 3600.0
+
 EXIT_OK = 0
 EXIT_API_ERROR = 1
 EXIT_USAGE = 2
@@ -294,7 +298,9 @@ class StudioForgeClient:
             message = f"{message} (the server asked for {wait}s before retrying)"
             suggestions = [*suggestions, f"wait {wait}s and run the same command again"]
 
-        if response.status_code in (401, 403):
+        # A refusal about where the request came from, not about the key: advice on
+        # setting one would only mislead (D98).
+        if response.status_code in (401, 403) and code != "engine_source_not_allowed":
             return AuthFailed(
                 f"{message}\n  (server: {response.request.url.host}; "
                 f"set the key locally with 'sfctl servers add <name> <url> --api-key <key>' "
@@ -325,19 +331,24 @@ class StudioForgeClient:
         *,
         json_body: Any = None,
         params: Mapping[str, Any] | None = None,
+        timeout_s: float | None = None,
     ) -> Any:
+        """One request. ``timeout_s`` lengthens the profile's timeout, never shortens it."""
+        wait_s = max(self.profile.timeout_s, timeout_s or 0.0)
+        longer = {"timeout": httpx.Timeout(wait_s, connect=6.0)} if timeout_s else {}
         try:
             response = await self.http.request(
                 method,
                 self.url_for(path),
                 json=json_body,
                 params=_clean_params(params or {}),
+                **longer,
             )
         except (httpx.ConnectError, httpx.ConnectTimeout) as exc:
             raise self._unreachable(exc) from None
         except httpx.TimeoutException as exc:
             raise ServerUnreachable(
-                f"Timed out after {self.profile.timeout_s:.0f}s talking to "
+                f"Timed out after {wait_s:.0f}s talking to "
                 f"{self.profile.url} ({exc.__class__.__name__}). The server may be "
                 f"loading a model, or wedged -- try: sfctl recover"
             ) from None
@@ -425,7 +436,55 @@ class StudioForgeClient:
         return await self.get("engine/releases", limit=limit)
 
     async def engine_install(self, tag: str, *, force: bool = False) -> Any:
-        return await self.post("engine/install", {"tag": tag, "force": force})
+        return await self.request(
+            "POST",
+            "engine/install",
+            json_body={"tag": tag, "force": force},
+            timeout_s=ENGINE_INSTALL_TIMEOUT_S,
+        )
+
+    # -- several engines side by side (D98) ---------------------------------
+
+    async def engines(self) -> Any:
+        return await self.get("engines")
+
+    async def engine_detail(self, tag: str) -> Any:
+        return await self.get(f"engines/{_path_segment(tag)}")
+
+    async def engine_add(self, body: dict[str, Any]) -> Any:
+        return await self.request(
+            "POST", "engines/add", json_body=body, timeout_s=ENGINE_INSTALL_TIMEOUT_S
+        )
+
+    async def engine_describe(self, tag: str, changes: dict[str, Any]) -> Any:
+        return await self.patch(f"engines/{_path_segment(tag)}", changes)
+
+    async def engine_default(self, tag: str) -> Any:
+        return await self.post(f"engines/{_path_segment(tag)}/default")
+
+    async def engine_rollback(self) -> Any:
+        return await self.post("engines/rollback")
+
+    async def engine_check(self, tag: str, *, load_test: bool = False) -> Any:
+        return await self.post(f"engines/{_path_segment(tag)}/check", {"load_test": load_test})
+
+    async def engine_remove(self, tag: str) -> Any:
+        return await self.delete(f"engines/{_path_segment(tag)}")
+
+    async def engine_rules(self) -> Any:
+        return await self.get("engines/rules")
+
+    async def engine_rule_add(self, body: dict[str, Any]) -> Any:
+        return await self.post("engines/rules", body)
+
+    async def engine_rule_remove(self, rule_id: str) -> Any:
+        return await self.delete(f"engines/rules/{_path_segment(rule_id)}")
+
+    async def model_engine(self, model: str) -> Any:
+        return await self.get(f"models/{_path_segment(model)}/engine")
+
+    async def pin_model_engine(self, model: str, tag: str | None) -> Any:
+        return await self.put(f"models/{_path_segment(model)}/engine", {"engine_tag": tag})
 
     async def version(self) -> Any:
         return await self.get("version")

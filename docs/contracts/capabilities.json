@@ -458,7 +458,7 @@
       },
       "notes": "",
       "panel": "Advanced > Engines: Install",
-      "sfctl": "update --engine"
+      "sfctl": "engine install"
     },
     {
       "api": {
@@ -484,7 +484,7 @@
       "mcp": null,
       "notes": "",
       "panel": null,
-      "sfctl": null
+      "sfctl": "engine releases"
     },
     {
       "api": {
@@ -1159,7 +1159,7 @@
       "id": "models.engine_get",
       "mcp": null,
       "notes": "",
-      "panel": "Models page: Engine",
+      "panel": "Models tab: details drawer, Engine",
       "sfctl": "engine for"
     },
     {
@@ -1168,12 +1168,22 @@
         "path": "/api/models/{model_id}/engine"
       },
       "cli": null,
-      "description": "Pin a model to an engine, or let it use the default again.",
+      "description": "Pin a model to an engine.",
       "id": "models.engine_set",
       "mcp": null,
       "notes": "",
-      "panel": "Models page: Engine",
+      "panel": "Models tab: details drawer, Engine",
       "sfctl": "engine pin"
+    },
+    {
+      "api": null,
+      "cli": null,
+      "description": "Let a pinned model use the default engine, or a rule's, again.",
+      "id": "models.engine_unset",
+      "mcp": null,
+      "notes": "REST: the route of models.engine_set, with {\"engine_tag\": null}.",
+      "panel": "Models tab: details drawer, Engine",
+      "sfctl": "engine unpin"
     },
     {
       "api": {

@@ -341,7 +341,7 @@ CAPABILITIES: tuple[Capability, ...] = (
         "Download, verify and smoke-test a llama.cpp build.",
         api=("POST", "/api/engine/install"),
         mcp=_g("update_engine"),
-        sfctl="update --engine",
+        sfctl="engine install",
         panel="Advanced > Engines: Install",
         cli="engine install",
     ),
@@ -435,14 +435,21 @@ CAPABILITIES: tuple[Capability, ...] = (
         "Which engine a model uses, why, and which others could load it.",
         api=("GET", "/api/models/{model_id}/engine"),
         sfctl="engine for",
-        panel="Models page: Engine",
+        panel="Models tab: details drawer, Engine",
     ),
     Capability(
         "models.engine_set",
-        "Pin a model to an engine, or let it use the default again.",
+        "Pin a model to an engine.",
         api=("PUT", "/api/models/{model_id}/engine"),
         sfctl="engine pin",
-        panel="Models page: Engine",
+        panel="Models tab: details drawer, Engine",
+    ),
+    Capability(
+        "models.engine_unset",
+        "Let a pinned model use the default engine, or a rule's, again.",
+        sfctl="engine unpin",
+        panel="Models tab: details drawer, Engine",
+        notes='REST: the route of models.engine_set, with {"engine_tag": null}.',
     ),
     # --- configuration -----------------------------------------------------
     Capability(
@@ -972,6 +979,7 @@ CAPABILITIES: tuple[Capability, ...] = (
         "engine.releases",
         "Engine releases available to install.",
         api=("GET", "/api/engine/releases"),
+        sfctl="engine releases",
     ),
     Capability(
         "engine.smoke_test",
