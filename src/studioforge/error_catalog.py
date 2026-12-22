@@ -149,16 +149,25 @@ _ENTRIES: tuple[ErrorEntry, ...] = (
         401,
         _INVALID,
         "The API key '{name}' expired.",
-        "Create a replacement with `studioforge keys create` (optionally with --expires-in-days) "
-        "and update the client.",
+        "Renew it with `studioforge keys update <key> --expires-in-days <n>` (the client keeps "
+        "its key), or create a replacement with `studioforge keys create`.",
+    ),
+    _e(
+        "key_rotation_pending",
+        409,
+        _INVALID,
+        "'{name}' was rotated already and its old secret still works. Rotating again now would "
+        "cut off any client that has not moved.",
+        "Move the remaining clients and wait for the overlap to end, end it with `studioforge "
+        "keys update <key> --end-overlap`, or rotate with --replace-previous.",
     ),
     _e(
         "key_rate_limited",
         429,
         _INVALID,
         "The API key '{name}' is limited to {limit_rpm} requests per minute. Retry in {seconds}s.",
-        "Wait for the Retry-After interval, or raise the key's limit (`studioforge keys create "
-        "--rate-limit-rpm`, or recreate it without one).",
+        "Wait for the Retry-After interval, or raise the key's limit (`studioforge keys update "
+        "<key> --rate-limit-rpm <n>`, or --no-rate-limit).",
     ),
     _e(
         "origin_not_allowed",
@@ -167,7 +176,8 @@ _ENTRIES: tuple[ErrorEntry, ...] = (
         "Refused: the request's Origin '{origin}' is not allowed to reach the MCP endpoint.",
         "Call MCP from a non-browser client (no Origin header) or from a loopback page, or add "
         "the page's origin to server.cors_origins. This check exists to stop DNS-rebinding and "
-        "cross-site pages from driving the management tools.",
+        "cross-site pages from driving the management tools, and, on a server with no "
+        "credentials yet, from running models.",
         "mcp",
     ),
     _e(

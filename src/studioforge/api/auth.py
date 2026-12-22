@@ -48,6 +48,7 @@ from studioforge.config import (
     redact_config_dict,
     remote_services,
 )
+from studioforge.core.attribution import client_label
 from studioforge.credential_guard import CredentialGuard, client_key
 
 # Re-exported: these live in ``studioforge.config`` (a leaf the watchdog may import)
@@ -112,6 +113,19 @@ GUARD = CredentialGuard()
 def _client_of(request: Any) -> str | None:
     client = getattr(request, "client", None)
     return client_key(getattr(client, "host", None) if client else None)
+
+
+def _used_from(request: Any) -> str | None:
+    """``address`` or ``address (label)``: where a key was used from, for the keys list.
+
+    The ``X-SF-Client`` label is the only thing that tells the programs of one
+    machine apart: every one of them is 127.0.0.1.
+    """
+    peer = _client_of(request)
+    label = client_label(request.headers.get("x-sf-client"))
+    if peer and label:
+        return f"{peer} ({label})"
+    return peer or label
 
 
 def _throttled(client: str | None) -> AuthError | None:
@@ -658,6 +672,8 @@ _ADMIN_READ_PREFIXES: tuple[str, ...] = (
     "/api/keys",
     "/api/users",
     "/api/audit",
+    # Which addresses are locked out, and the button that clears one (D101).
+    "/api/auth/lockouts",
     "/api/doctor",
     "/api/support-bundle",
     # Absolute paths into the model directories (the username, the drive
@@ -896,6 +912,7 @@ def resolve_principal(
     *,
     on_mcp: bool = False,
     count: bool = True,
+    used_from: str | None = None,
 ) -> Principal | None:
     """Who a presented credential belongs to, or ``None`` if it is nobody's.
 
@@ -910,7 +927,7 @@ def resolve_principal(
             return accounts.authenticate_legacy(expected)
         return Principal("legacy", "", "legacy", "admin")
     if provided and accounts is not None and looks_like_key(provided):
-        found = accounts.authenticate(provided, count=count)
+        found = accounts.authenticate(provided, count=count, used_from=used_from)
         if found is not None:
             return found
     if on_mcp:
@@ -1062,6 +1079,7 @@ def check_request(request: Request, config: Config, accounts: Any = None) -> Non
             accounts,
             on_mcp=on_mcp,
             count=True,
+            used_from=_used_from(request),
         )
     except AuthError as exc:
         # A revoked or expired key is a wrong credential for lockout purposes;

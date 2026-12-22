@@ -219,6 +219,15 @@ def _key_fingerprint(record: Any) -> str:
     return str(record.key_hash)[:16]
 
 
+def _key_fingerprints(record: Any) -> list[str]:
+    """The fingerprints a session for this key may carry: a rotated key's old secret
+    keeps its sessions for as long as it keeps working (D101)."""
+    known = [_key_fingerprint(record)]
+    if record.previous_active():
+        known.append(str(record.prev_hash)[:16])
+    return known
+
+
 def _session_actor(
     value: str, secret: str, accounts: Any, *, now: float | None = None
 ) -> str | None:
@@ -240,19 +249,21 @@ def _session_actor(
             account = accounts.get_account(ident)
             if account is None or account.disabled:
                 return None
-            fingerprint = accounts.password_fingerprint(account.username)
+            fingerprints = [accounts.password_fingerprint(account.username)]
             ident = account.username
             actor = f"owner:{account.username}"
         else:
             record = _key_record(accounts, ident)
             if record is None or not record.active() or record.scope != "admin":
                 return None
-            fingerprint = _key_fingerprint(record)
+            fingerprints = _key_fingerprints(record)
             actor = f"key:{record.id}"
     except Exception:  # noqa: BLE001 - a broken store means "not signed in", not a 500
         return None
-    expected = _session_signature(secret, kind, ident, expiry, fingerprint)
-    return actor if _safe_eq(signature, expected) else None
+    for fingerprint in fingerprints:
+        if _safe_eq(signature, _session_signature(secret, kind, ident, expiry, fingerprint)):
+            return actor
+    return None
 
 
 def _legacy_still_valid(accounts: Any, api_key: str) -> bool:

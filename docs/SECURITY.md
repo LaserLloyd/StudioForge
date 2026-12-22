@@ -127,8 +127,28 @@ routes still need a caller on this machine or the MCP PIN.
 studioforge keys create --name openclaw --scope inference --rate-limit-rpm 120
 studioforge keys create --name my-agent --scope read --expires-in-days 30
 studioforge keys list            # name, scope, prefix, last used, expiry, state - never the token
+studioforge keys rotate openclaw --overlap-hours 48
+studioforge keys update openclaw --name openclaw-laptop --expires-in-days 90
 studioforge keys revoke openclaw
 ```
+
+**Rotating (D101).** `keys rotate` gives a key a new secret, shown once. It stays the same key: id, name,
+scope, limits, and the GPU leases and tenant registrations bound to it. The old secret keeps working for
+the overlap (24 hours by default, at most 90 days, never past the key's own expiry), so each client can
+be moved without downtime; `--overlap-hours 0` stops it at once, for a leaked key. Only one old secret is
+remembered, so rotating again inside the overlap is refused (`409 key_rotation_pending`) unless
+`--replace-previous` says you mean it. `keys update` renames a key, renews or removes its expiry, changes
+its rate limit, or ends the overlap early (`--end-overlap`); a key's scope never changes. The same is
+`POST /api/keys/{id}/rotate` and `PATCH /api/keys/{id}`, and **New secret** and **Edit** in the panel.
+
+**Before a key lapses.** A key within 14 days of its expiry, an old secret still in use, a key nobody has
+used for 90 days and an admin key with no expiry are pointed out in `keys list`, the panel's keys table,
+`GET /api/keys` (`warnings`) and `studioforge doctor`; the first two also in the log at start. The program
+that holds the key is told as well: responses carry `X-SF-Key-Notice` (`sfctl` prints it once), and
+`GET /api/auth/status` has a `you` block with the caller's own scope and `valid_until`. *Last used*
+includes the address and the `X-SF-Client` label it came from.
+
+The names `legacy` and `local-cli` belong to keys the server manages itself and cannot be given to others.
 
 Creating the first key turns authentication on (clients on this machine too). The CLI, the tray and
 the panel on the same machine keep working: they use a local admin key kept in `<data-dir>/cli.key`
@@ -141,7 +161,10 @@ Two rules answer 429, and they are easy to confuse from the client side:
   revoked or expired key, or a wrong PIN) are free, then each further one locks the address out for
   1 s, 2 s, 4 s ... up to 300 s; the record is forgotten after 15 minutes without a failure, and
   only a successful `admin` credential clears it early. Every client behind one address shares it:
-  one machine with a stale key in one config locks out every other client on that machine.
+  one machine with a stale key in one config locks out every other client on that machine, those with a
+  good key included. The panel lists locked-out addresses with a **Let it try again** button
+  (`GET /api/auth/lockouts`, `DELETE /api/auth/lockouts/{address}`; an admin key from another address
+  works while this one is locked). An IPv6 client counts by its /64.
 - `key_rate_limited` is **per key**, a sliding 60-second window of `--rate-limit-rpm` requests. It
   never counts toward the lockout.
 
@@ -232,6 +255,15 @@ character of the key, and sending such a placeholder back is refused rather than
 secret. An edit that would put a service on the network while no owner account or admin key exists
 is refused the same way the next start would refuse it.
 
+On such an install everything a scoped key would need `admin` or `models` for is refused to any other
+caller, whether or not anybody remembered to list the route (D101); that includes reading the accounts,
+the keys, the audit log and the doctor. The exceptions are written down in `api/auth.py`
+(`_OPEN_INSTALL_ADMIN_ROUTES`: rescans, unload-all, benchmarks, restarting one model), and
+`tests/unit/test_route_scopes.py` holds the scope of every route and fails when one is added without.
+Running models stays open, as LM Studio's is, but not to a web page: a write whose `Origin` is another
+site is `403 origin_not_allowed`, because a browser sends a `text/plain` POST to `127.0.0.1` for any page
+that asks. Loopback pages, `server.cors_origins` (`*` included) and browser extensions are unaffected.
+
 ## MCP
 
 - **Annotations.** Every tool is published with `readOnlyHint`, `destructiveHint` and
@@ -276,11 +308,28 @@ never edited):
 {"ts":"2026-10-18T09:30:00.123Z","actor":"key:3f9a1c2b4d5e","action":"api.PATCH /api/config","target":"models.default_ctx","result":"ok","surface":"api","peer":"192.168.1.20"}
 ```
 
-`actor` is `key:<id>`, `legacy`, `pin`, `owner:<name>`, `panel`, `local` (this machine, no credential)
-or `anonymous`. `target` never holds a secret: a configuration change lists the **keys** it touched,
-not their values. It records every admin mutation over HTTP, every non-read MCP call (and the denials)
-and the watchdog's restart. `logging.audit_file_max_mb` and `audit_file_backups` control rotation;
-`GET /api/audit` and the panel read it back.
+`actor` is `key:<id>`, `legacy`, `pin`, `owner:<name>`, `panel`, `cli`, `server` (its own doing: this
+machine's admin key, a `RESET_LOGIN`), `local` (this machine, no credential) or `anonymous`. `target`
+never holds a secret: a configuration change lists the **keys** it touched, not their values. `result` is
+`ok`, `error`, `denied`, or `started` for a panel action recorded as it begins.
+
+It records every admin mutation over HTTP (one that crashed included), every non-read MCP call, every
+box-changing panel action, the panel's sign-ins, the `keys` and `users` commands, the watchdog's restart,
+and what was refused: a wrong, revoked or expired credential on any route, a key asking for more than its
+scope, a locked-out address. A request that simply carried no credential is not recorded. One address may
+write 30 refusals at once and then one every 10 seconds; the rest are counted as `suppressed` on its next
+line, so refusals cannot push the older entries out.
+
+`logging.audit_file_max_mb` and `audit_file_backups` bound its size. Read it with `studioforge audit`
+(works with the server stopped), `GET /api/audit` or the panel, each with filters:
+
+```
+studioforge audit --since 24h --result denied
+studioforge audit --actor key:3f9a --action /api/config -n 200
+```
+
+Nothing in StudioForge edits or deletes a line, but the file is not tamper-evident: whoever can write to
+the data directory can change it. Copy it elsewhere if you need proof.
 
 ## Rate limiting
 
@@ -292,12 +341,15 @@ limit. Inference traffic itself has no global limit; the model queue is the limi
 
 The recovery sidecar is a separate process that never opens the database. It verifies scoped keys
 against `keys.snapshot.json`, which the gateway rewrites on every key change. Its tools follow the same
-scopes; `POST /restart` needs `admin`; with no credential configured it accepts this machine only.
+scopes; `POST /restart` needs `admin`; with no credential configured it accepts this machine only, and a
+request that a proxy forwarded, or whose `Host` is not this server's, is not this machine (D101).
+A key below `admin` reads the logs (`tail_logs`) with absolute paths cut to file names, as on the gateway.
 
 ## Hardening checklist for a LAN or tailnet
 
 1. `studioforge setup` (owner account), choose network exposure with TLS.
-2. One key per client, the weakest scope that works, an expiry for anything temporary.
+2. One key per client, the weakest scope that works, an expiry for anything temporary. Rotate with
+   `keys rotate`; `studioforge doctor` names the keys that need attention.
 3. Remove `server.api_key` and `mcp.pin` from `config.yaml` once clients use scoped keys
    (`studioforge doctor` keeps flagging both while they are set).
 4. Keep `server.cors_origins` empty unless a browser app needs the API.

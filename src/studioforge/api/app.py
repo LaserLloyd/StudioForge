@@ -48,6 +48,7 @@ from studioforge.api.auth import (
 from studioforge.api.identity import IdentityMiddleware
 from studioforge.api.problem import error_response
 from studioforge.auditlog import AuditLog
+from studioforge.authkeys import key_warnings, lapse_notice
 from studioforge.build import build_id
 from studioforge.config import Config, load_config
 from studioforge.core.accounts import AccountStore
@@ -372,6 +373,13 @@ class AuthMiddleware(BaseHTTPMiddleware):
                 response.status_code,
                 time.monotonic() - started,
             )
+        principal = principal_of(request)
+        if principal is not None and self.config.server.identity_headers:
+            # The program that holds a key is the one that has to act before it lapses,
+            # and the owner's keys page is not somewhere it looks (D101).
+            notice = lapse_notice(principal)
+            if notice:
+                response.headers["X-SF-Key-Notice"] = notice
         if audited:
             self._audit(
                 request,
@@ -887,6 +895,7 @@ def build_state(config: Config, *, version: str = __version__) -> Any:
         max_mb=config.logging.audit_file_max_mb,
         backups=config.logging.audit_file_backups,
     )
+    state.accounts.audit = state.audit  # type: ignore[attr-defined]
     state.probe = probe  # type: ignore[attr-defined]
     state.engine_manager = engine_manager  # type: ignore[attr-defined]
     state.registry = registry  # type: ignore[attr-defined]
@@ -1077,6 +1086,15 @@ def create_app(
                 # tray, the watchdog hand-off) need their own admin key; make sure
                 # <data-dir>/cli.key exists rather than waiting for the first 401.
                 accounts.local_cli_key()
+            for key in accounts.list_keys():
+                for warning in key_warnings(key):
+                    if warning["kind"] in {"expired", "expires_soon", "previous_in_use"}:
+                        log.warning(
+                            "api key needs attention",
+                            key_name=key.name,
+                            key_id=key.id,
+                            problem=warning["message"],
+                        )
         except Exception as exc:  # noqa: BLE001 - key bookkeeping must not stop the server booting
             log.warning("could not mirror server.api_key into the key table", error=str(exc))
     if "*" in [o.strip() for o in config.server.cors_origins]:

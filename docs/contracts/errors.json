@@ -48,7 +48,7 @@
       "code": "api_key_expired",
       "docs": "errors/api_key_expired",
       "error_type": "invalid_request_error",
-      "fix": "Create a replacement with `studioforge keys create` (optionally with --expires-in-days) and update the client.",
+      "fix": "Renew it with `studioforge keys update <key> --expires-in-days <n>` (the client keeps its key), or create a replacement with `studioforge keys create`.",
       "http_status": 401,
       "message": "The API key '{name}' expired.",
       "surface": "api"
@@ -489,9 +489,18 @@
       "code": "key_rate_limited",
       "docs": "errors/key_rate_limited",
       "error_type": "invalid_request_error",
-      "fix": "Wait for the Retry-After interval, or raise the key's limit (`studioforge keys create --rate-limit-rpm`, or recreate it without one).",
+      "fix": "Wait for the Retry-After interval, or raise the key's limit (`studioforge keys update <key> --rate-limit-rpm <n>`, or --no-rate-limit).",
       "http_status": 429,
       "message": "The API key '{name}' is limited to {limit_rpm} requests per minute. Retry in {seconds}s.",
+      "surface": "api"
+    },
+    {
+      "code": "key_rotation_pending",
+      "docs": "errors/key_rotation_pending",
+      "error_type": "invalid_request_error",
+      "fix": "Move the remaining clients and wait for the overlap to end, end it with `studioforge keys update <key> --end-overlap`, or rotate with --replace-previous.",
+      "http_status": 409,
+      "message": "'{name}' was rotated already and its old secret still works. Rotating again now would cut off any client that has not moved.",
       "surface": "api"
     },
     {
@@ -732,7 +741,7 @@
       "code": "origin_not_allowed",
       "docs": "errors/origin_not_allowed",
       "error_type": "invalid_request_error",
-      "fix": "Call MCP from a non-browser client (no Origin header) or from a loopback page, or add the page's origin to server.cors_origins. This check exists to stop DNS-rebinding and cross-site pages from driving the management tools.",
+      "fix": "Call MCP from a non-browser client (no Origin header) or from a loopback page, or add the page's origin to server.cors_origins. This check exists to stop DNS-rebinding and cross-site pages from driving the management tools, and, on a server with no credentials yet, from running models.",
       "http_status": 403,
       "message": "Refused: the request's Origin '{origin}' is not allowed to reach the MCP endpoint.",
       "surface": "mcp"

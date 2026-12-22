@@ -164,6 +164,8 @@ ROUTES: dict[tuple[str, str], str] = {
     ("admin", "local"): """
         DELETE /api/adapters/{adapter_id:path}
         GET /api/audit
+        GET /api/auth/lockouts
+        DELETE /api/auth/lockouts/{address:path}
         PATCH /api/config
         GET /api/doctor
         POST /api/engine/activate
@@ -172,6 +174,8 @@ ROUTES: dict[tuple[str, str], str] = {
         GET /api/keys
         POST /api/keys
         DELETE /api/keys/{key_id}
+        PATCH /api/keys/{key_id}
+        POST /api/keys/{key_id}/rotate
         DELETE /api/models/{model_id:path}
         POST /api/models/{model_id:path}/pin
         PATCH /api/models/{model_id:path}/settings

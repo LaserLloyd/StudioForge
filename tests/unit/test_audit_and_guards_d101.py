@@ -152,6 +152,18 @@ def test_a_change_that_crashes_half_way_is_recorded(tmp_path: Path) -> None:
     assert entry["result"] == "error" and entry["detail"] == "HTTP 500 RuntimeError"
 
 
+def test_the_audit_route_filters_and_explains_a_bad_time(tmp_path: Path) -> None:
+    app = make_app(tmp_path)
+    client = TestClient(app, client=LOOPBACK)
+    client.patch("/api/config", json={"gui.refresh_interval_s": 3})
+    client.patch("/api/config", json={"no.such": 1})
+    assert len(client.get("/api/audit").json()["entries"]) == 2
+    failed = client.get("/api/audit", params={"result": "error", "since": "1h"}).json()["entries"]
+    assert len(failed) == 1
+    reply = client.get("/api/audit", params={"since": "whenever"})
+    assert reply.status_code == 400 and "24h" in reply.json()["error"]["message"]
+
+
 def test_a_password_is_not_quoted_back_in_a_validation_error(tmp_path: Path) -> None:
     client = TestClient(make_app(tmp_path), client=LOOPBACK)
     reply = client.post("/api/users", json={"password": "hunter2-hunter2"})
@@ -272,6 +284,24 @@ def test_slots_hide_what_was_said_from_everyone_but_an_admin(tmp_path: Path) -> 
 # ---------------------------------------------------------------------------
 # Lockouts
 # ---------------------------------------------------------------------------
+
+
+def test_an_admin_sees_who_is_locked_out_and_can_let_them_back(tmp_path: Path) -> None:
+    app = make_app(tmp_path)
+    admin = app.state.accounts.create_key("root", "admin")[1]
+    reader = app.state.accounts.create_key("viewer", "read")[1]
+    stale = TestClient(app, client=LAN, headers=bearer("sf-i-" + "z" * 43))  # scrub-ok: synthetic
+    for _ in range(FREE_ATTEMPTS + 1):
+        stale.get("/v1/models")
+    # Everything on that machine is shut out, a good key included.
+    assert TestClient(app, client=LAN, headers=bearer(reader)).get("/v1/models").status_code == 429
+
+    owner = TestClient(app, client=LOOPBACK, headers=bearer(admin))
+    [row] = owner.get("/api/auth/lockouts").json()["lockouts"]
+    assert row["address"] == LAN[0] and row["failures"] == FREE_ATTEMPTS + 1
+    assert owner.delete(f"/api/auth/lockouts/{LAN[0]}").json()["cleared"] is True
+    assert TestClient(app, client=LAN, headers=bearer(reader)).get("/v1/models").status_code == 200
+    assert owner.get("/api/auth/lockouts").json() == {"lockouts": []}
 
 
 def test_one_ipv6_subscriber_is_one_address() -> None:

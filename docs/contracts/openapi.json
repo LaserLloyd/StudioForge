@@ -1179,6 +1179,87 @@
         "title": "MonitorSpec",
         "type": "object"
       },
+      "RotateKeyBody": {
+        "properties": {
+          "expires_in_days": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "maximum": 3650.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires In Days"
+          },
+          "overlap_hours": {
+            "default": 24.0,
+            "maximum": 2160.0,
+            "minimum": 0.0,
+            "title": "Overlap Hours",
+            "type": "number"
+          },
+          "replace_previous": {
+            "default": false,
+            "title": "Replace Previous",
+            "type": "boolean"
+          }
+        },
+        "title": "RotateKeyBody",
+        "type": "object"
+      },
+      "UpdateKeyBody": {
+        "description": "Only the fields that are sent change; ``null`` clears an expiry or a limit.",
+        "properties": {
+          "end_overlap": {
+            "default": false,
+            "title": "End Overlap",
+            "type": "boolean"
+          },
+          "expires_in_days": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "maximum": 3650.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires In Days"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "maxLength": 80,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "rate_limit_rpm": {
+            "anyOf": [
+              {
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rate Limit Rpm"
+          }
+        },
+        "title": "UpdateKeyBody",
+        "type": "object"
+      },
       "ValidationError": {
         "properties": {
           "ctx": {
@@ -1340,7 +1421,7 @@
     },
     "/api/audit": {
       "get": {
-        "description": "The last ``n`` audit entries, oldest first.",
+        "description": "The last ``n`` audit entries that match every filter given, oldest first.",
         "operationId": "audit_tail_api_audit_get",
         "parameters": [
           {
@@ -1353,6 +1434,150 @@
               "minimum": 1,
               "title": "N",
               "type": "integer"
+            }
+          },
+          {
+            "description": "Part of who: key:3f9a, owner:, legacy, cli.",
+            "in": "query",
+            "name": "actor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Part of who: key:3f9a, owner:, legacy, cli.",
+              "title": "Actor"
+            }
+          },
+          {
+            "description": "Part of what: /api/keys, mcp., panel.login.",
+            "in": "query",
+            "name": "action",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Part of what: /api/keys, mcp., panel.login.",
+              "title": "Action"
+            }
+          },
+          {
+            "description": "ok, denied, error or started.",
+            "in": "query",
+            "name": "result",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "ok, denied, error or started.",
+              "title": "Result"
+            }
+          },
+          {
+            "description": "api, panel, cli, watchdog, mcp:gateway, ...",
+            "in": "query",
+            "name": "surface",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "api, panel, cli, watchdog, mcp:gateway, ...",
+              "title": "Surface"
+            }
+          },
+          {
+            "description": "The caller's address, whole.",
+            "in": "query",
+            "name": "peer",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The caller's address, whole.",
+              "title": "Peer"
+            }
+          },
+          {
+            "description": "Text anywhere in the entry.",
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Text anywhere in the entry.",
+              "title": "Q"
+            }
+          },
+          {
+            "description": "An age (24h, 7d) or an ISO date-time in UTC.",
+            "in": "query",
+            "name": "since",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "An age (24h, 7d) or an ISO date-time in UTC.",
+              "title": "Since"
+            }
+          },
+          {
+            "description": "The same forms as since.",
+            "in": "query",
+            "name": "until",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The same forms as since.",
+              "title": "Until"
             }
           }
         ],
@@ -1381,6 +1606,75 @@
           }
         },
         "summary": "Audit Tail",
+        "tags": [
+          "security"
+        ]
+      }
+    },
+    "/api/auth/lockouts": {
+      "get": {
+        "description": "The addresses refused for repeated wrong credentials, and for how much longer.\n\nA lockout is per address, so one program with a stale key shuts out everything\nelse on its machine; this says which machine. The API and the panel's sign-in\nshare it; the watchdog keeps its own.",
+        "operationId": "list_lockouts_api_auth_lockouts_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response List Lockouts Api Auth Lockouts Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "List Lockouts",
+        "tags": [
+          "security"
+        ]
+      }
+    },
+    "/api/auth/lockouts/{address}": {
+      "delete": {
+        "description": "Forget one address's failed attempts, so it may try again now.",
+        "operationId": "clear_lockout_api_auth_lockouts__address__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "address",
+            "required": true,
+            "schema": {
+              "title": "Address",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Clear Lockout Api Auth Lockouts  Address  Delete",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Clear Lockout",
         "tags": [
           "security"
         ]
@@ -2659,6 +2953,121 @@
           }
         },
         "summary": "Revoke Key",
+        "tags": [
+          "security"
+        ]
+      },
+      "patch": {
+        "description": "Rename a key, change its expiry or rate limit, or end a rotation's overlap.",
+        "operationId": "update_key_api_keys__key_id__patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "key_id",
+            "required": true,
+            "schema": {
+              "title": "Key Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateKeyBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Update Key Api Keys  Key Id  Patch",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Update Key",
+        "tags": [
+          "security"
+        ]
+      }
+    },
+    "/api/keys/{key_id}/rotate": {
+      "post": {
+        "description": "Give a key a new secret; the old one works for ``overlap_hours`` more.\n\nThe key keeps its id, name, scope and limits, and the GPU leases and tenant\nregistrations it owns. The ``token`` in the answer is shown only now.",
+        "operationId": "rotate_key_api_keys__key_id__rotate_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "key_id",
+            "required": true,
+            "schema": {
+              "title": "Key Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/RotateKeyBody"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Rotate Key Api Keys  Key Id  Rotate Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Rotate Key",
         "tags": [
           "security"
         ]
@@ -6587,7 +6996,7 @@
     },
     "/slots": {
       "get": {
-        "description": "llama-server ``GET /slots`` for the selected model, the child's answer unchanged.",
+        "description": "llama-server ``GET /slots`` for the selected model, the child's answer unchanged.\n\nExcept that a caller who is not an admin never gets the text: an engine started with\n``LLAMA_SERVER_SLOTS_DEBUG`` puts each slot's prompt and output in its row, and a\n``read`` key is for looking at the server, not at what its other clients say (D101).",
         "operationId": "native_slots_slots_get",
         "responses": {
           "200": {

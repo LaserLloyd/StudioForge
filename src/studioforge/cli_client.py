@@ -120,13 +120,16 @@ class LocalClient:
         return token or None
 
     def _mint_key(self) -> str:
+        from studioforge.auditlog import AuditLog
         from studioforge.core.accounts import AccountStore
         from studioforge.db import Database
 
         db = Database(self.config.db_path)
         try:
             db.migrate_with_recovery()
-            return AccountStore(db, self.config.data_dir).local_cli_key()
+            store = AccountStore(db, self.config.data_dir)
+            store.audit = AuditLog(self.config.logs_dir)
+            return store.local_cli_key()
         finally:
             db.close()
 

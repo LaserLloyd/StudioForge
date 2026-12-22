@@ -22,6 +22,10 @@ sfctl servers add rig http://<studioforge-host>:1234 --api-key <key> --use
 sfctl status
 ```
 
+`--api-key-stdin` instead of `--api-key` reads the key from standard input, so it stays out of the shell
+history. The key is kept in `companion.toml` in your user profile (mode `0600` on Linux and macOS); when
+the server says it is about to lapse, `sfctl` prints that once on stderr.
+
 `sfctl status` shows VRAM per GPU, loaded models, standing leases and the engine. `sfctl models` loads, unloads, pins and plans; `sfctl models load-recommended <model> --ctx N` loads at exactly that context or refuses. `sfctl search` and `sfctl models repo` find a GGUF and give a fit verdict before you download. `sfctl leases` and `sfctl tenants` show the lease book and the other GPU programs. `sfctl recover` talks to the watchdog when the server is wedged. Exit code 4 means the server is unreachable and 5 means the key was refused.
 
 ## MCP tools

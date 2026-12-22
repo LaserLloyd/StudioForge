@@ -36,6 +36,18 @@ else `admin` may do (D93). The old single `server.api_key` still works as an `ad
 credential and the MCP pairing PIN as an MCP-only one, but both are deprecated. The scope table and the
 rules are in [`SECURITY.md`](SECURITY.md).
 
+A key that lapses within 14 days, or whose secret was replaced and stops at the end of the overlap, is
+answered with an `X-SF-Key-Notice` header that says so (off with `server.identity_headers: false`).
+`GET /api/auth/status` has the caller's own standing under `you`: `kind`, `id`, `name`, `scope`,
+`valid_until`, `previous_secret`.
+
+Managing keys (`admin`, D101): `POST /api/keys/{id}/rotate` with `{"overlap_hours": 24, "expires_in_days":
+null, "replace_previous": false}` answers the new `token` once and `previous_valid_until`;
+`PATCH /api/keys/{id}` takes any of `name`, `expires_in_days` (`null`: never), `rate_limit_rpm` (`null`: no
+limit) and `end_overlap`. `GET /api/audit` takes `n`, `actor`, `action`, `result`, `surface`, `peer`, `q`,
+`since` and `until` (an age such as `24h`, or an ISO time in UTC). `GET /api/auth/lockouts` lists the
+addresses shut out for wrong credentials; `DELETE /api/auth/lockouts/{address}` lets one back in.
+
 The `anthropic` SDK sends `x-api-key`, the `openai` SDK sends `Authorization: Bearer`; both work against
 every endpoint below.
 

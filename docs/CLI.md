@@ -8,6 +8,7 @@ Every command accepts `--help`. Commands that read configuration take `--config 
 
 | Command | What it does |
 | --- | --- |
+| [`studioforge audit`](#studioforge-audit) | Show the audit log: who changed what, from where, and what was refused. |
 | [`studioforge autostart`](#studioforge-autostart) | Start StudioForge automatically when you log in. |
 | [`studioforge capabilities`](#studioforge-capabilities) | Show the backend, what it can run, and what your hardware allows. |
 | [`studioforge config`](#studioforge-config) | Print the effective configuration (secrets redacted), or check config.yaml. |
@@ -25,6 +26,8 @@ Every command accepts `--help`. Commands that read configuration take `--config 
 | [`studioforge keys create`](#studioforge-keys-create) | Create an API key. The token is printed once and cannot be shown again. |
 | [`studioforge keys list`](#studioforge-keys-list) | List keys (never the tokens). |
 | [`studioforge keys revoke`](#studioforge-keys-revoke) | Revoke a key. It stops working immediately. |
+| [`studioforge keys rotate`](#studioforge-keys-rotate) | Give a key a new secret, without downtime. The new token is printed once. |
+| [`studioforge keys update`](#studioforge-keys-update) | Rename a key, change its expiry or rate limit. Its secret stays the same. |
 | [`studioforge load`](#studioforge-load) | Load a model. Without options the server picks the context and the cards. |
 | [`studioforge log`](#studioforge-log) | Server logs. |
 | [`studioforge log stream`](#studioforge-log-stream) | Print the server log and keep following it. Ctrl-C exits. |
@@ -54,6 +57,30 @@ Every command accepts `--help`. Commands that read configuration take `--config 
 | [`studioforge users list`](#studioforge-users-list) | List accounts. |
 | [`studioforge users passwd`](#studioforge-users-passwd) | Change an account's password. |
 | [`studioforge version`](#studioforge-version) | Print the version. |
+
+## studioforge audit
+
+Show the audit log: who changed what, from where, and what was refused.
+
+Reads the files directly, so it works while the server is stopped.
+
+```
+studioforge audit
+```
+
+| Option | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `-n`, `--lines` | int range | `50` | How many entries. |
+| `--since` | str |  | An age (30m, 24h, 7d) or an ISO date-time in UTC. |
+| `--until` | str |  | The same forms as --since. |
+| `--actor` | str |  | Part of who: key:3f9a, owner:, cli. |
+| `--action` | str |  | Part of what: /api/keys, mcp. |
+| `--result` | str |  | ok, denied, error or started. |
+| `--surface` | str |  | api, panel, cli, watchdog, ... |
+| `--peer` | str |  | The caller's address. |
+| `--text` | str |  | Text anywhere in the entry. |
+| `--json` | flag |  | Print machine-readable JSON. |
+| `--config`, `-c` | path |  | Path to config.yaml |
 
 ## studioforge autostart
 
@@ -306,6 +333,45 @@ studioforge keys revoke
 | Option | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `key` | str |  | Key id (or its name). |
+| `--config`, `-c` | path |  | Path to config.yaml |
+
+## studioforge keys rotate
+
+Give a key a new secret, without downtime. The new token is printed once.
+
+The key keeps its id, name, scope and leases. Its old secret works until the overlap ends, so give the new one to each client in that time.
+
+```
+studioforge keys rotate
+```
+
+| Option | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `key` | str |  | Key id (or its name). |
+| `--overlap-hours` | float range | `24.0` | How long the old secret keeps working. 0 stops it now (a leaked key). |
+| `--expires-in-days` | float range |  | Also give the key a new expiry. |
+| `--replace-previous` | flag |  | Rotate again inside an overlap, cutting off clients still on the older secret. |
+| `--json` | flag |  | Print machine-readable JSON. |
+| `--config`, `-c` | path |  | Path to config.yaml |
+
+## studioforge keys update
+
+Rename a key, change its expiry or rate limit. Its secret stays the same.
+
+```
+studioforge keys update
+```
+
+| Option | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `key` | str |  | Key id (or its name). |
+| `--name`, `-n` | str |  | A new name. |
+| `--expires-in-days` | float range |  | Expire this long from now (also renews). |
+| `--never-expires` | flag |  | Remove the expiry. |
+| `--rate-limit-rpm` | int range |  |  |
+| `--no-rate-limit` | flag |  | Remove the rate limit. |
+| `--end-overlap` | flag |  | After a rotation: stop the old secret now. |
+| `--json` | flag |  | Print machine-readable JSON. |
 | `--config`, `-c` | path |  | Path to config.yaml |
 
 ## studioforge load

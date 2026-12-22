@@ -220,7 +220,8 @@ def test_old_legacy_key_prefixes_are_scrubbed_at_start(tmp_path: Path) -> None:
     )
     accounts._insert(old, created_by="migration")
     # A key the operator happened to name "legacy" keeps its own (non-secret) prefix.
-    mine, _token = accounts.create_key("legacy", "read")
+    # (Such a name is refused since D101; an older database may still hold one.)
+    mine, _token = accounts._create("legacy", "read")
     create_app(config, state=state, start_background=False)
     prefixes = {k.id: k.prefix for k in accounts.list_keys()}
     assert prefixes["oldlegacy001"] == "legacy"
