@@ -116,7 +116,7 @@ async def restore_on(state: Any, plan: backups.Plan) -> dict[str, Any]:
             f"{benchmarking} is being benchmarked and the restore changes its settings; "
             "wait for the run to finish",
             code="model_benchmarking",
-            status_code=409,
+            status_code=400,
         )
     result = await asyncio.to_thread(backups.apply_restore, plan, state.config, state.db)
     if not result["applied"]:

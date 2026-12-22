@@ -426,7 +426,7 @@ def test_a_restore_waits_for_a_benchmark_and_warns_about_refused_flags(
         app.state.benchmarker = SimpleNamespace(benchmarking=CHAT)
         url = "/api/backup/restore?confirm=true"
         blocked = client.post(url, content=payload, headers=ZIP)
-        assert blocked.status_code == 409
+        assert blocked.status_code == 400
         assert blocked.json()["error"]["code"] == "model_benchmarking"
         app.state.benchmarker = None
         done = client.post(url, content=payload, headers=ZIP).json()

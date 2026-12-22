@@ -475,6 +475,29 @@ _ENTRIES: tuple[ErrorEntry, ...] = (
         "docs/reference/settings.md lists every key, its range and default.",
     ),
     _e(
+        "invalid_backup",
+        400,
+        _INVALID,
+        "The backup cannot be restored: {reason}.",
+        "Use a zip made by `studioforge backup create` or POST /api/backup, unchanged. "
+        "`studioforge backup inspect <file>` says what is wrong without writing anything.",
+    ),
+    _e(
+        "backup_too_new",
+        400,
+        _INVALID,
+        "This backup was made by a newer StudioForge than this one reads.",
+        "Update this install, then restore.",
+    ),
+    _e(
+        "secondary_instance",
+        503,
+        _SERVER,
+        "Another StudioForge instance owns this data directory; restore there.",
+        "Send the restore to the instance that owns the data directory (/health says which "
+        "process that is), or stop it and restart this one.",
+    ),
+    _e(
         "last_account",
         400,
         _INVALID,

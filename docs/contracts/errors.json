@@ -81,6 +81,15 @@
       "surface": "api"
     },
     {
+      "code": "backup_too_new",
+      "docs": "errors/backup_too_new",
+      "error_type": "invalid_request_error",
+      "fix": "Update this install, then restore.",
+      "http_status": 400,
+      "message": "This backup was made by a newer StudioForge than this one reads.",
+      "surface": "api"
+    },
+    {
       "code": "benchmark_busy",
       "docs": "errors/benchmark_busy",
       "error_type": "server_error",
@@ -411,6 +420,15 @@
       "fix": "Send a scoped key (`studioforge keys create --name <client> --scope inference`, or the panel's Users & Keys page) as a bearer token; the deprecated server.api_key still works. A revoked or expired key says so with its own code.",
       "http_status": 401,
       "message": "This server requires its API key. Send it as 'Authorization: Bearer <key>' or 'X-API-Key'.",
+      "surface": "api"
+    },
+    {
+      "code": "invalid_backup",
+      "docs": "errors/invalid_backup",
+      "error_type": "invalid_request_error",
+      "fix": "Use a zip made by `studioforge backup create` or POST /api/backup, unchanged. `studioforge backup inspect <file>` says what is wrong without writing anything.",
+      "http_status": 400,
+      "message": "The backup cannot be restored: {reason}.",
       "surface": "api"
     },
     {
@@ -835,6 +853,15 @@
       "http_status": null,
       "message": "The server was restarted but did not become healthy.",
       "surface": "watchdog"
+    },
+    {
+      "code": "secondary_instance",
+      "docs": "errors/secondary_instance",
+      "error_type": "server_error",
+      "fix": "Send the restore to the instance that owns the data directory (/health says which process that is), or stop it and restart this one.",
+      "http_status": 503,
+      "message": "Another StudioForge instance owns this data directory; restore there.",
+      "surface": "api"
     },
     {
       "code": "spawn_failed",
