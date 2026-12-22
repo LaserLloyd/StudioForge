@@ -1276,7 +1276,7 @@ class ModelDrawer:
                     notify_error(exc, what="sampler defaults")
                     return
                 try:
-                    require_local_admin(ctx, "save settings")
+                    require_local_admin(ctx, "save settings", fresh.id)
                     await run_blocking(ctx.registry.save_settings, fresh.id, settings)
                 except Exception as exc:  # noqa: BLE001
                     notify_error(exc, what="save settings")

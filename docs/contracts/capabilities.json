@@ -44,12 +44,38 @@
         "method": "GET",
         "path": "/api/audit"
       },
-      "cli": null,
+      "cli": "audit",
       "description": "Read the append-only audit log of admin mutations.",
       "id": "audit.read",
       "mcp": null,
-      "notes": "The file itself is logs/audit.jsonl.",
+      "notes": "Filters: actor, action, result, surface, peer, text, since, until. The file itself is logs/audit.jsonl.",
       "panel": "Advanced > Accounts & keys: audit log",
+      "sfctl": null
+    },
+    {
+      "api": {
+        "method": "DELETE",
+        "path": "/api/auth/lockouts/{address}"
+      },
+      "cli": null,
+      "description": "Let a locked-out address try again now.",
+      "id": "auth.lockout_clear",
+      "mcp": null,
+      "notes": "",
+      "panel": "Advanced > Accounts & keys: Let it try again",
+      "sfctl": null
+    },
+    {
+      "api": {
+        "method": "GET",
+        "path": "/api/auth/lockouts"
+      },
+      "cli": null,
+      "description": "Which addresses are locked out for wrong credentials, and for how long.",
+      "id": "auth.lockouts",
+      "mcp": null,
+      "notes": "Shown only while an address is locked out. The watchdog keeps its own.",
+      "panel": "Advanced > Accounts & keys: Locked out",
       "sfctl": null
     },
     {
@@ -691,6 +717,32 @@
       "mcp": null,
       "notes": "",
       "panel": "Advanced > Accounts & keys: Revoke",
+      "sfctl": null
+    },
+    {
+      "api": {
+        "method": "POST",
+        "path": "/api/keys/{key_id}/rotate"
+      },
+      "cli": "keys rotate",
+      "description": "Give a key a new secret; the old one keeps working for an overlap (24 h by default).",
+      "id": "keys.rotate",
+      "mcp": null,
+      "notes": "The key keeps its id, scope and leases (D101).",
+      "panel": "Advanced > Accounts & keys: New secret",
+      "sfctl": null
+    },
+    {
+      "api": {
+        "method": "PATCH",
+        "path": "/api/keys/{key_id}"
+      },
+      "cli": "keys update",
+      "description": "Rename a key, change its expiry or rate limit, or end a rotation's overlap.",
+      "id": "keys.update",
+      "mcp": null,
+      "notes": "",
+      "panel": "Advanced > Accounts & keys: Edit",
       "sfctl": null
     },
     {

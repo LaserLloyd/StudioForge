@@ -602,7 +602,7 @@ async def _toggle_pin(ctx: GuiContext, record: Any, table: Any) -> None:
     # resident instance immediately (refresh_ttl) and re-arm the reconciler.
     try:
         # A pin outlives the instance, so it is a box change under D32/D41.
-        require_local_admin(ctx, "pin")
+        require_local_admin(ctx, "pin", record.id)
         updated, _ttl = await run_blocking(
             ctx.manager.set_pinned, record.id, not record.settings.pinned
         )
@@ -717,7 +717,7 @@ def _delete_dialog(ctx: GuiContext, record: Any, table: Any) -> None:
             try:
                 # Same rule as DELETE /api/models/ (D32): a deletion, files or
                 # registration, is a box change.
-                require_local_admin(ctx, "delete")
+                require_local_admin(ctx, "delete", record.id)
                 from studioforge.api.mgmt_routes import delete_model_everywhere
 
                 # The same path as DELETE /api/models/ and the MCP tool: it
@@ -1062,7 +1062,7 @@ def _settings_dialog(ctx: GuiContext, record: Any, table: Any) -> None:  # noqa:
             try:
                 # Saved settings shape every future load (PUT /settings is
                 # under the D32 gate since D41), unlike a one-off load.
-                require_local_admin(ctx, "save settings")
+                require_local_admin(ctx, "save settings", record.id)
                 await run_blocking(ctx.registry.save_settings, record.id, settings)
             except Exception as exc:  # noqa: BLE001
                 notify_error(exc, what="save settings")

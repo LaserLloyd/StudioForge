@@ -751,7 +751,7 @@ async def install_engine(
     # while" notification and closing it half a second later with a refusal
     # reads as a failed install rather than a refused one.
     try:
-        require_local_admin(ctx, "engine install")
+        require_local_admin(ctx, "engine install", tag)
     except Exception as exc:  # noqa: BLE001
         notify_error(exc, what="engine install")
         return
@@ -809,7 +809,7 @@ async def smoke_engine(ctx: GuiContext, tag: str) -> None:
     two of them at once take it twice while models are trying to load.
     """
     try:
-        require_local_admin(ctx, "engine smoke test")
+        require_local_admin(ctx, "engine smoke test", tag)
     except Exception as exc:  # noqa: BLE001
         notify_error(exc, what="smoke test")
         return
@@ -866,7 +866,7 @@ async def activate_engine(ctx: GuiContext, tag: str, refresh: Any) -> None:
     # failed activation. The route is D32-gated by the API middleware, which
     # this in-process call does not pass through, so the panel applies it.
     try:
-        require_local_admin(ctx, "activate engine")
+        require_local_admin(ctx, "activate engine", tag)
     except Exception as exc:  # noqa: BLE001
         notify_error(exc, what="activate engine")
         return

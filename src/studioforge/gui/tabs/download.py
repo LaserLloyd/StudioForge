@@ -751,7 +751,7 @@ async def _enqueue(ctx: GuiContext, option: Any, on_picked: Any = None) -> None:
     try:
         # Same rule as POST /api/downloads (D32): writing to the library is a
         # box change.
-        require_local_admin(ctx, "enqueue download")
+        require_local_admin(ctx, "enqueue download", str(option.label))
         group_id = await downloader.enqueue(option)
     except Exception as exc:  # noqa: BLE001
         notify_error(exc, what="enqueue download")
@@ -895,7 +895,7 @@ async def _control(ctx: GuiContext, action: str, group_id: str) -> None:
     if downloader is None:
         return
     try:
-        require_local_admin(ctx, action)
+        require_local_admin(ctx, f"download {action}", group_id)
         await getattr(downloader, action)(group_id)
     except Exception as exc:  # noqa: BLE001
         notify_error(exc, what=action)

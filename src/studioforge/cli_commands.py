@@ -1,13 +1,13 @@
 """The ``studioforge`` command line, ``lms``-style: the commands people reach for.
 
 ``setup``, ``ls``, ``ps``, ``load``, ``unload``, ``get``, ``server``, ``log``,
-``keys``, ``users``, ``update``, ``doctor``, ``support-bundle``, ``migrate``.
+``keys``, ``users``, ``update``, ``doctor``, ``audit``, ``support-bundle``, ``migrate``.
 
 Commands that act on the running service (``ls``, ``ps``, ``load``, ``unload``,
 ``get``, ``update``, ``log stream``, ``server stop``) are thin clients of the
 local HTTP API (:class:`studioforge.cli_client.LocalClient`), so they work against
 the live process. Commands that are about *who may log in* (``keys``, ``users``)
-and the offline ones (``doctor``, ``support-bundle``, ``migrate``) work straight on
+and the offline ones (``doctor``, ``audit``, ``support-bundle``, ``migrate``) work straight on
 the data directory, so they work with the server stopped -- which is exactly when
 you need ``keys create`` to fix a ``refusing to start`` message.
 
@@ -29,6 +29,7 @@ from typing import Any
 
 import typer
 
+from studioforge.authkeys import key_warnings
 from studioforge.cli_client import CliError, LocalClient
 
 CONFIG_OPTION = typer.Option(None, "--config", "-c", help="Path to config.yaml")
@@ -543,9 +544,25 @@ def _store(config: Any) -> tuple[Any, Any]:
 
     db = Database(config.db_path)
     db.migrate_with_recovery()
-    return db, AccountStore(
-        db, config.data_dir, min_password_length=config.server.min_password_length
+    store = AccountStore(db, config.data_dir, min_password_length=config.server.min_password_length)
+    store.audit = _audit_log(config)
+    return db, store
+
+
+def _audit_log(config: Any) -> Any:
+    from studioforge.auditlog import AuditLog
+
+    return AuditLog(
+        config.logs_dir,
+        max_mb=config.logging.audit_file_max_mb,
+        backups=config.logging.audit_file_backups,
     )
+
+
+def _audit_cli(store: Any, action: str, target: str, *, result: str = "ok") -> None:
+    """One audit line for a change made here. These commands write the database
+    themselves, so the server never sees them and cannot record them (D101)."""
+    store.audit.record(actor="cli", action=action, target=target, result=result, surface="cli")
 
 
 @keys_app.command("create")
@@ -579,6 +596,7 @@ def keys_create_cmd(
             rate_limit_rpm=rate_limit_rpm,
             created_by="cli",
         )
+        _audit_cli(store, "cli.key.create", f"{record.name} ({record.scope}) id={record.id}")
         store.local_cli_key()
     except Exception as exc:  # noqa: BLE001 - one readable line, not a traceback
         message = getattr(exc, "message", str(exc))
@@ -640,6 +658,124 @@ def keys_list_cmd(
     typer.echo(
         _table(rows, ["ID", "NAME", "SCOPE", "PREFIX", "LAST USED", "EXPIRES", "RPM", "STATE"])
     )
+    notes = [(k, warning) for k in keys for warning in key_warnings(k)]
+    if notes:
+        typer.echo("")
+    for key, warning in notes:
+        typer.echo(f"! {key.name} ({key.id}): {warning['message']}")
+
+
+@keys_app.command("rotate")
+def keys_rotate_cmd(
+    key: str = typer.Argument(..., help="Key id (or its name)."),
+    overlap_hours: float = typer.Option(
+        24.0,
+        "--overlap-hours",
+        min=0,
+        help="How long the old secret keeps working. 0 stops it now (a leaked key).",
+    ),
+    expires_in_days: float | None = typer.Option(
+        None, "--expires-in-days", min=0.01, help="Also give the key a new expiry."
+    ),
+    replace_previous: bool = typer.Option(
+        False,
+        "--replace-previous",
+        help="Rotate again inside an overlap, cutting off clients still on the older secret.",
+    ),
+    json_out: bool = JSON_OPTION,
+    config_path: Path | None = CONFIG_OPTION,
+) -> None:
+    """Give a key a new secret, without downtime. The new token is printed once.
+
+    The key keeps its id, name, scope and leases. Its old secret works until the
+    overlap ends, so give the new one to each client in that time.
+    """
+    config = _config(config_path, announce=True)
+    db, store = _store(config)
+    try:
+        record, token = store.rotate_key(
+            key,
+            overlap_hours=overlap_hours,
+            expires_in_days=expires_in_days,
+            replace_previous=replace_previous,
+        )
+        _audit_cli(
+            store,
+            "cli.key.rotate",
+            f"{record.name} id={record.id} overlap_hours={overlap_hours:g}",
+        )
+    except Exception as exc:  # noqa: BLE001 - one readable line, not a traceback
+        typer.echo(f"error: {getattr(exc, 'message', exc)}", err=True)
+        raise typer.Exit(1) from exc
+    finally:
+        db.close()
+    if json_out:
+        _emit({"key": record.public(), "token": token})
+        return
+    typer.echo(f"Rotated '{record.name}' (id {record.id}, scope {record.scope}). New secret:")
+    typer.echo("")
+    typer.echo(f"  {token}")
+    typer.echo("")
+    typer.echo("Copy it now: it is not stored and cannot be shown again.")
+    if record.previous_active() and record.prev_expires_at is not None:
+        until = time.strftime("%Y-%m-%d %H:%M", time.localtime(record.prev_expires_at))
+        typer.echo(f"The old secret keeps working until {until}.")
+    else:
+        typer.echo("The old secret no longer works.")
+
+
+@keys_app.command("update")
+def keys_update_cmd(
+    key: str = typer.Argument(..., help="Key id (or its name)."),
+    name: str | None = typer.Option(None, "--name", "-n", help="A new name."),
+    expires_in_days: float | None = typer.Option(
+        None, "--expires-in-days", min=0.01, help="Expire this long from now (also renews)."
+    ),
+    never_expires: bool = typer.Option(False, "--never-expires", help="Remove the expiry."),
+    rate_limit_rpm: int | None = typer.Option(None, "--rate-limit-rpm", min=1),
+    no_rate_limit: bool = typer.Option(False, "--no-rate-limit", help="Remove the rate limit."),
+    end_overlap: bool = typer.Option(
+        False, "--end-overlap", help="After a rotation: stop the old secret now."
+    ),
+    json_out: bool = JSON_OPTION,
+    config_path: Path | None = CONFIG_OPTION,
+) -> None:
+    """Rename a key, change its expiry or rate limit. Its secret stays the same."""
+    if expires_in_days is not None and never_expires:
+        raise typer.BadParameter("use --expires-in-days or --never-expires, not both")
+    if rate_limit_rpm is not None and no_rate_limit:
+        raise typer.BadParameter("use --rate-limit-rpm or --no-rate-limit, not both")
+    changes: dict[str, Any] = {}
+    if name is not None:
+        changes["name"] = name
+    if expires_in_days is not None or never_expires:
+        changes["expires_in_days"] = expires_in_days
+    if rate_limit_rpm is not None or no_rate_limit:
+        changes["rate_limit_rpm"] = rate_limit_rpm
+    if end_overlap:
+        changes["end_overlap"] = True
+    if not changes:
+        raise typer.BadParameter("nothing to change; see `studioforge keys update --help`")
+    config = _config(config_path, announce=True)
+    db, store = _store(config)
+    try:
+        before = store.find_key(key)
+        record = store.update_key(key, **changes)
+        renamed = f" (was {before.name})" if before and before.name != record.name else ""
+        _audit_cli(
+            store,
+            "cli.key.update",
+            f"{record.name}{renamed} id={record.id}: {', '.join(sorted(changes))}",
+        )
+    except Exception as exc:  # noqa: BLE001 - one readable line, not a traceback
+        typer.echo(f"error: {getattr(exc, 'message', exc)}", err=True)
+        raise typer.Exit(1) from exc
+    finally:
+        db.close()
+    if json_out:
+        _emit(record.public())
+        return
+    typer.echo(f"Updated '{record.name}' ({record.id}).")
 
 
 @keys_app.command("revoke")
@@ -652,11 +788,15 @@ def keys_revoke_cmd(
     db, store = _store(config)
     try:
         record = store.revoke_key(key)
+        if record is not None:
+            _audit_cli(store, "cli.key.revoke", f"{record.name} id={record.id}")
     finally:
         db.close()
     if record is None:
         typer.echo(
-            f"error: no key '{key}'. List them with `studioforge keys list --all`.", err=True
+            f"error: no key '{key}', or several share that name (then use the id). "
+            "List them with `studioforge keys list --all`.",
+            err=True,
         )
         raise typer.Exit(1)
     typer.echo(f"Revoked '{record.name}' ({record.id}).")
@@ -686,6 +826,7 @@ def users_create_cmd(
             prompt=f"Password ({store.min_password_length}+ characters)",
         )
         account = store.create_account(username, password)
+        _audit_cli(store, "cli.account.create", f"{account.username} ({account.role})")
     except CliError as exc:
         raise _fail(exc) from exc
     except Exception as exc:  # noqa: BLE001
@@ -713,6 +854,7 @@ def users_passwd_cmd(
             prompt=f"New password ({store.min_password_length}+ characters)",
         )
         account = store.set_password(username, password)
+        _audit_cli(store, "cli.account.password", account.username)
     except CliError as exc:
         raise _fail(exc) from exc
     except Exception as exc:  # noqa: BLE001
@@ -770,6 +912,7 @@ def users_delete_cmd(
             typer.echo("Nothing deleted.")
             return
         store.delete_account(account.username, force=force)
+        _audit_cli(store, "cli.account.delete", account.username)
         remaining = len(store.list_accounts())
     except typer.Exit:
         raise
@@ -786,6 +929,66 @@ def users_delete_cmd(
 # ---------------------------------------------------------------------------
 # doctor / support-bundle / migrate
 # ---------------------------------------------------------------------------
+
+
+def audit_cmd(
+    n: int = typer.Option(50, "-n", "--lines", min=1, max=2000, help="How many entries."),
+    since: str | None = typer.Option(
+        None, "--since", help="An age (30m, 24h, 7d) or an ISO date-time in UTC."
+    ),
+    until: str | None = typer.Option(None, "--until", help="The same forms as --since."),
+    actor: str | None = typer.Option(None, "--actor", help="Part of who: key:3f9a, owner:, cli."),
+    action: str | None = typer.Option(None, "--action", help="Part of what: /api/keys, mcp."),
+    result: str | None = typer.Option(None, "--result", help="ok, denied, error or started."),
+    surface: str | None = typer.Option(None, "--surface", help="api, panel, cli, watchdog, ..."),
+    peer: str | None = typer.Option(None, "--peer", help="The caller's address."),
+    text: str | None = typer.Option(None, "--text", help="Text anywhere in the entry."),
+    json_out: bool = JSON_OPTION,
+    config_path: Path | None = CONFIG_OPTION,
+) -> None:
+    """Show the audit log: who changed what, from where, and what was refused.
+
+    Reads the files directly, so it works while the server is stopped.
+    """
+    from studioforge.auditlog import AuditFilter, parse_when
+
+    try:
+        where = AuditFilter(
+            actor=actor,
+            action=action,
+            result=result,
+            surface=surface,
+            peer=peer,
+            text=text,
+            since=parse_when(since),
+            until=parse_when(until),
+        )
+    except ValueError as exc:
+        raise typer.BadParameter(str(exc)) from exc
+    entries = _audit_log(_config(config_path, announce=True)).search(where, n)
+    if json_out:
+        _emit(entries)
+        return
+    if not entries:
+        typer.echo("No audit entries match.")
+        return
+    typer.echo(
+        _table(
+            [
+                [
+                    str(e.get("ts", ""))[:19].replace("T", " "),
+                    str(e.get("actor", "")),
+                    str(e.get("result", "")),
+                    str(e.get("action", "")),
+                    str(e.get("target", "") or "-"),
+                    str(e.get("peer", "") or e.get("surface", "")),
+                ]
+                for e in entries
+            ],
+            ["WHEN (UTC)", "WHO", "RESULT", "WHAT", "ON", "FROM"],
+        )
+    )
+
 
 _MARK = {"ok": "ok  ", "info": "info", "warn": "WARN", "fail": "FAIL"}
 
@@ -1105,6 +1308,7 @@ def register(app: typer.Typer) -> None:
     app.command("unload")(unload_cmd)
     app.command("get")(get_cmd)
     app.command("doctor")(doctor_cmd)
+    app.command("audit")(audit_cmd)
     app.command("support-bundle")(support_bundle_cmd)
     app.command("migrate")(migrate_cmd)
     app.add_typer(server_app, name="server")

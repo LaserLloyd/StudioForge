@@ -474,6 +474,51 @@ def _check_migrations(report: DoctorReport, config: Config) -> None:
         )
 
 
+#: ``key_warnings`` kind -> (finding severity, what to do about it). ``unused`` and
+#: ``admin_never_expires`` are advice; the others are clients about to stop.
+_KEY_FINDINGS: dict[str, tuple[str, str]] = {
+    "expired": (
+        "warn",
+        "Renew it with `studioforge keys update <key> --expires-in-days <n>`, or revoke it.",
+    ),
+    "expires_soon": (
+        "warn",
+        "Renew it with `studioforge keys update <key> --expires-in-days <n>`, or give its client "
+        "a new secret with `studioforge keys rotate <key> --expires-in-days <n>`.",
+    ),
+    "previous_in_use": (
+        "warn",
+        "Give the client the new secret before then; `last used from` in the panel's keys table "
+        "says where it runs.",
+    ),
+    "unused": ("info", "Revoke it with `studioforge keys revoke <key>` if nothing needs it."),
+    "admin_never_expires": (
+        "info",
+        "Set an expiry with `studioforge keys update <key> --expires-in-days <n>`, or replace it "
+        "with a key of a smaller scope.",
+    ),
+}
+
+
+def _check_keys(report: DoctorReport, accounts: Any) -> None:
+    """One finding per kind of key problem, naming the keys (never a secret)."""
+    from studioforge.authkeys import key_warnings
+
+    found: dict[str, list[str]] = {}
+    for key in accounts.list_keys():
+        for warning in key_warnings(key):
+            found.setdefault(warning["kind"], []).append(f"{key.name}: {warning['message']}")
+    for kind, (severity, fix) in _KEY_FINDINGS.items():
+        if found.get(kind):
+            report.add(
+                f"auth.key_{kind}",
+                severity,
+                "API keys",
+                " ".join(found[kind]),
+                fix,
+            )
+
+
 def _check_auth(report: DoctorReport, config: Config, accounts: Any) -> None:
     from studioforge.api.auth import has_admin_credential, remote_services
 
@@ -563,6 +608,8 @@ def _check_auth(report: DoctorReport, config: Config, accounts: Any) -> None:
             "Give agents a scoped key instead (`studioforge keys create --scope admin`), then "
             "clear mcp.pin.",
         )
+    if accounts is not None:
+        _check_keys(report, accounts)
     minimum = config.server.min_password_length
     if minimum < MIN_PASSWORD_LENGTH_DEFAULT:
         report.add(

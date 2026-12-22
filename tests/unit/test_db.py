@@ -10,7 +10,7 @@ from typing import Any
 
 import pytest
 
-from studioforge.db import SCHEMA_VERSION, Database
+from studioforge.db import SCHEMA_VERSION, Database, _migration_sources
 
 
 @pytest.fixture()
@@ -52,7 +52,7 @@ def test_migrate_fresh_then_idempotent(tmp_path: Path) -> None:
         .execute("SELECT version, name FROM schema_migrations ORDER BY version")
         .fetchall()
     )
-    assert len(rows) == SCHEMA_VERSION
+    assert rows[-1]["version"] == SCHEMA_VERSION and len(rows) == len(_migration_sources())
     assert rows[0]["version"] == 1
     assert rows[0]["name"] == "001_initial.sql"
     database.close()

@@ -457,6 +457,34 @@ CAPABILITIES: tuple[Capability, ...] = (
         panel="Advanced > Accounts & keys: Revoke",
     ),
     Capability(
+        "keys.rotate",
+        "Give a key a new secret; the old one keeps working for an overlap (24 h by default).",
+        api=("POST", "/api/keys/{key_id}/rotate"),
+        cli="keys rotate",
+        panel="Advanced > Accounts & keys: New secret",
+        notes="The key keeps its id, scope and leases (D101).",
+    ),
+    Capability(
+        "keys.update",
+        "Rename a key, change its expiry or rate limit, or end a rotation's overlap.",
+        api=("PATCH", "/api/keys/{key_id}"),
+        cli="keys update",
+        panel="Advanced > Accounts & keys: Edit",
+    ),
+    Capability(
+        "auth.lockouts",
+        "Which addresses are locked out for wrong credentials, and for how long.",
+        api=("GET", "/api/auth/lockouts"),
+        panel="Advanced > Accounts & keys: Locked out",
+        notes="Shown only while an address is locked out. The watchdog keeps its own.",
+    ),
+    Capability(
+        "auth.lockout_clear",
+        "Let a locked-out address try again now.",
+        api=("DELETE", "/api/auth/lockouts/{address}"),
+        panel="Advanced > Accounts & keys: Let it try again",
+    ),
+    Capability(
         "users.list",
         "List the accounts that can sign in to the panel.",
         api=("GET", "/api/users"),
@@ -481,8 +509,10 @@ CAPABILITIES: tuple[Capability, ...] = (
         "audit.read",
         "Read the append-only audit log of admin mutations.",
         api=("GET", "/api/audit"),
+        cli="audit",
         panel="Advanced > Accounts & keys: audit log",
-        notes="The file itself is logs/audit.jsonl.",
+        notes="Filters: actor, action, result, surface, peer, text, since, until. The file "
+        "itself is logs/audit.jsonl.",
     ),
     # --- diagnostics and operations (W3) -----------------------------------
     Capability(

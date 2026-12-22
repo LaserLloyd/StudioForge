@@ -348,7 +348,7 @@ def _release_lease(ctx: GuiContext, lease_id: str, refresh: Any) -> None:
     # Plain def: the lease book is in-memory and ``release_lease`` is
     # synchronous, so there is nothing to await.
     try:
-        require_local_admin(ctx, "release lease")
+        require_local_admin(ctx, "release lease", lease_id)
         ctx.manager.release_lease(lease_id)
     except Exception as exc:  # noqa: BLE001
         notify_error(exc, what="release lease")
@@ -437,7 +437,7 @@ def _warm_tenant_dialog(ctx: GuiContext, row: dict[str, Any], refresh: Any) -> N
                     return
                 with busy(message=f"Asking {name} to warm…"):
                     try:
-                        require_local_admin(ctx, "warm a module")
+                        require_local_admin(ctx, "warm a module", name)
                         registry = ctx.tenants
                         if registry is None:
                             raise RuntimeError("no tenant registry in this process")
@@ -677,7 +677,7 @@ async def _toggle_pin(ctx: GuiContext, model_id: str, pinned: bool, refresh: Any
         try:
             # A pin outlives the instance (boot autoload, reconciler), so it is a
             # box change under D32/D41, not residency.
-            require_local_admin(ctx, "pin")
+            require_local_admin(ctx, "pin", model_id)
             updated, _ttl = await run_blocking(ctx.manager.set_pinned, model_id, not pinned)
         except Exception as exc:  # noqa: BLE001
             page.error(exc, what="pin")

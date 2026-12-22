@@ -23,6 +23,7 @@ Layout::
 
 from __future__ import annotations
 
+import hashlib
 import os
 import sys
 import tempfile
@@ -64,15 +65,16 @@ class CompanionConfigError(ValueError):
 def redact(value: str | None) -> str | None:
     """Render a secret safe for a terminal, a log line or a bug report.
 
-    Matches the server's ``studioforge.api.auth.redact`` so the same key looks
-    the same on both sides, which is what makes "do these match?" answerable
-    without ever showing the key.
+    ``redacted:`` and a fixed eight-character fingerprint, the same as the server's
+    ``studioforge.config.redact``, so the same key looks the same on both sides,
+    which is what makes "do these match?" answerable without showing any of it. A
+    short value (the eight-digit PIN) gets no fingerprint: one could be reversed.
     """
     if not value:
         return None
-    if len(value) > 8:
-        return f"{value[:4]}...{value[-2:]}"
-    return "***"
+    if len(value) < 16:
+        return "***"
+    return "redacted:" + hashlib.sha256(value.encode("utf-8", "replace")).hexdigest()[:8]
 
 
 def normalize_url(raw: str, *, field: str = "url") -> str:

@@ -63,6 +63,7 @@ import json
 import logging
 import math
 import os
+import re
 import shlex
 import subprocess
 import sys
@@ -100,7 +101,7 @@ from studioforge.config import (
 from studioforge.credential_guard import CredentialGuard, client_key
 from studioforge.error_catalog import with_error_extras
 from studioforge.logfiles import backups_of
-from studioforge.mcp_policy import PolicyExtension, annotations_for
+from studioforge.mcp_policy import PolicyExtension, annotations_for, current_principal
 from studioforge.secure_files import write_private
 from studioforge.tlsutil import TlsError, load_listeners, resolve_tls, scheme_for
 
@@ -2345,7 +2346,13 @@ def build_watchdog_mcp(watchdog: Watchdog, access: _Access | None = None) -> MCP
         Returns:
             Line lists plus the resolved paths and whether each file exists.
         """
-        return watchdog.tail_logs(n=n, model_id=model_id)
+        payload = watchdog.tail_logs(n=n, model_id=model_id)
+        caller = current_principal()
+        if caller is not None and not caller.allows("admin"):
+            # The gateway's GET /api/logs rule (D55): a log answers "why did it fail"
+            # for any key, but the username and disk layout in it are an admin's.
+            payload = _without_paths(payload)
+        return payload
 
     @_guard
     async def gpu_status() -> dict[str, Any]:
@@ -2473,6 +2480,59 @@ async def _send_json(
         }
     )
     await send({"type": "http.response.body", "body": body})
+
+
+#: An absolute path in log prose. **Deliberate duplication** of the gateway's
+#: ``api/mgmt_routes.py`` rule, for the same reason as :func:`safe_log_name`.
+_ABS_PATH_RE = re.compile(
+    r"(?:[A-Za-z]:[\\/]|\\\\[^\\/\s]+[\\/])[^\s\"'<>|]*"
+    r"|/(?:home|root|Users|usr|opt|var|etc|mnt|media|srv|tmp)/[^\s\"'<>|]*"
+)
+
+
+def _without_paths(value: Any) -> Any:
+    """Every absolute path in every string of ``value`` reduced to its last part."""
+    if isinstance(value, str):
+        return _ABS_PATH_RE.sub(
+            lambda m: re.split(r"[\\/]", m.group(0).rstrip("\\/"))[-1] or m.group(0), value
+        )
+    if isinstance(value, dict):
+        return {key: _without_paths(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_without_paths(item) for item in value]
+    return value
+
+
+#: Headers a reverse proxy adds. None of them is on a call this machine makes itself.
+_PROXY_HEADERS = (
+    b"forwarded",
+    b"x-forwarded-for",
+    b"x-forwarded-host",
+    b"x-real-ip",
+    b"via",
+    b"tailscale-user-login",
+)
+
+
+def _came_through_a_proxy(scope: dict[str, Any], server: Any) -> bool:
+    """Whether a loopback peer is standing for somebody else.
+
+    True for a request a proxy marked, and for one whose ``Host`` is not this
+    server's. With no credential configured the watchdog trusts loopback, and behind
+    ``server.behind_proxy`` every remote client IS a loopback peer (D101). The
+    gateway's own hand-off comes straight from this machine and is neither.
+    """
+    if not _peer_host(scope):
+        return False
+    if any(_scope_header(scope, name) for name in _PROXY_HEADERS):
+        return True
+    # Behind a proxy the operator's own names are the proxy's, so only loopback counts.
+    behind = bool(getattr(server, "behind_proxy", False))
+    return not host_names_this_server(
+        _scope_header(scope, b"host"),
+        allowed_hosts=[] if behind else list(getattr(server, "allowed_hosts", None) or []),
+        cors_origins=[] if behind else list(getattr(server, "cors_origins", None) or []),
+    )
 
 
 def _scope_header(scope: dict[str, Any], name: bytes) -> str | None:
@@ -2622,6 +2682,13 @@ def wrap_asgi(
             wait = _CREDENTIAL_GUARD.retry_after(peer)
             if wait > 0:
                 seconds = max(1, math.ceil(wait))
+                _audit(
+                    f"watchdog.{method} {path}",
+                    actor="anonymous",
+                    result="denied",
+                    scope=scope,
+                    detail="too_many_credential_attempts",
+                )
                 await _send_json(
                     send,
                     429,
@@ -2665,6 +2732,13 @@ def wrap_asgi(
             else:
                 if provided or pin_carrier:
                     _CREDENTIAL_GUARD.record_failure(peer)
+                    _audit(
+                        f"watchdog.{method} {path}",
+                        actor="anonymous",
+                        result="denied",
+                        scope=scope,
+                        detail="invalid_api_key",
+                    )
                 query_note = (
                     " The PIN is no longer accepted as '?pin=': a URL is written to access "
                     "logs and shell history, which is no place for a credential."
@@ -2695,7 +2769,7 @@ def wrap_asgi(
                     },
                 )
                 return
-        elif not local_peer:
+        elif not local_peer or _came_through_a_proxy(scope, _server_settings()):
             # D55: the gate used to be `if expected_key or expected_pin:` --
             # i.e. with NEITHER credential configured it fell through with no
             # check at all, and every destructive tool on this surface
@@ -2711,6 +2785,13 @@ def wrap_asgi(
                 "watchdog request refused: no credential is configured and the caller "
                 "is not on this machine (path=%s)",
                 path,
+            )
+            _audit(
+                f"watchdog.{method} {path}",
+                actor="anonymous",
+                result="denied",
+                scope=scope,
+                detail="remote_admin_requires_credential",
             )
             await _send_json(
                 send,

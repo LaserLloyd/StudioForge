@@ -219,6 +219,15 @@ def _key_fingerprint(record: Any) -> str:
     return str(record.key_hash)[:16]
 
 
+def _key_fingerprints(record: Any) -> list[str]:
+    """The fingerprints a session for this key may carry: a rotated key's old secret
+    keeps its sessions for as long as it keeps working (D101)."""
+    known = [_key_fingerprint(record)]
+    if record.previous_active():
+        known.append(str(record.prev_hash)[:16])
+    return known
+
+
 def _session_actor(
     value: str, secret: str, accounts: Any, *, now: float | None = None
 ) -> str | None:
@@ -240,19 +249,21 @@ def _session_actor(
             account = accounts.get_account(ident)
             if account is None or account.disabled:
                 return None
-            fingerprint = accounts.password_fingerprint(account.username)
+            fingerprints = [accounts.password_fingerprint(account.username)]
             ident = account.username
             actor = f"owner:{account.username}"
         else:
             record = _key_record(accounts, ident)
             if record is None or not record.active() or record.scope != "admin":
                 return None
-            fingerprint = _key_fingerprint(record)
+            fingerprints = _key_fingerprints(record)
             actor = f"key:{record.id}"
     except Exception:  # noqa: BLE001 - a broken store means "not signed in", not a 500
         return None
-    expected = _session_signature(secret, kind, ident, expiry, fingerprint)
-    return actor if _safe_eq(signature, expected) else None
+    for fingerprint in fingerprints:
+        if _safe_eq(signature, _session_signature(secret, kind, ident, expiry, fingerprint)):
+            return actor
+    return None
 
 
 def _legacy_still_valid(accounts: Any, api_key: str) -> bool:
@@ -809,7 +820,7 @@ def _install_auth_routes(app: FastAPI, config: Config, api_state: Any = None) ->
         )
         return response
 
-    def audit(actor: str, result: str, client: str | None) -> None:
+    def audit(actor: str, result: str, client: str | None, detail: str = "") -> None:
         trail = getattr(api_state, "audit", None)
         if trail is None:
             return
@@ -821,6 +832,7 @@ def _install_auth_routes(app: FastAPI, config: Config, api_state: Any = None) ->
                 result=result,
                 surface="panel",
                 peer=client,
+                detail=detail or None,
             )
         except Exception:  # noqa: BLE001 - never fail a sign-in over bookkeeping
             return
@@ -845,10 +857,12 @@ def _install_auth_routes(app: FastAPI, config: Config, api_state: Any = None) ->
         store = accounts()
         if not panel_sign_in_required(config, store):
             return RedirectResponse("/", status_code=303)
-        client = client_key(request.client.host if request.client else None)
+        peer = request.client.host if request.client else None
+        client = client_key(peer)
         wait = GUARD.retry_after(client)
         if wait > 0:
             seconds = max(1, math.ceil(wait))
+            audit("anonymous", "denied", peer, "too_many_credential_attempts")
             return HTMLResponse(
                 _login_html(f"Too many incorrect attempts. Wait {seconds} seconds and try again."),
                 status_code=429,
@@ -863,7 +877,7 @@ def _install_auth_routes(app: FastAPI, config: Config, api_state: Any = None) ->
             account = await run_in_threadpool(store.verify_password, who, secret_text)
             if account is not None:
                 GUARD.record_success(client)
-                audit(f"owner:{account.username}", "ok", client)
+                audit(f"owner:{account.username}", "ok", peer)
                 log.info("gui login accepted", kind="owner")
                 value = make_session_cookie(
                     _storage_secret(config),
@@ -877,14 +891,14 @@ def _install_auth_routes(app: FastAPI, config: Config, api_state: Any = None) ->
             legacy = config.server.api_key
             if legacy and _safe_eq(presented, legacy) and _legacy_still_valid(store, legacy):
                 GUARD.record_success(client)
-                audit("legacy", "ok", client)
+                audit("legacy", "ok", peer)
                 log.info("gui login accepted", kind="legacy")
                 return session_cookie(RedirectResponse("/", status_code=303), session_token(legacy))
             actor, why = _admin_key_actor(store, presented)
             record = _key_record(store, actor.split(":", 1)[1]) if actor else None
             if actor and record is not None:
                 GUARD.record_success(client)
-                audit(actor, "ok", client)
+                audit(actor, "ok", peer)
                 log.info("gui login accepted", kind="key")
                 value = make_session_cookie(
                     _storage_secret(config), "key", record.id, _key_fingerprint(record)
@@ -892,12 +906,17 @@ def _install_auth_routes(app: FastAPI, config: Config, api_state: Any = None) ->
                 return session_cookie(RedirectResponse("/", status_code=303), value)
             if why == "scope":
                 # The key is genuine, not a guess, so it does not feed the lockout.
+                audit("anonymous", "denied", peer, "needs an admin key")
                 return HTMLResponse(_login_html(_NEEDS_ADMIN), status_code=403)
             if why:
                 problem = why
         # Never log the submitted value, correct or not.
         GUARD.record_failure(client)
-        audit(f"owner:{who}" if who else "anonymous", "denied", client)
+        # Only an account that exists is named: people type a password into the name
+        # field, and the audit log is no place for one (D101).
+        known = store.get_account(who) if who and store is not None else None
+        actor_name = f"owner:{known.username}" if known is not None else "anonymous"
+        audit(actor_name, "denied", peer, "unknown account" if who and known is None else "")
         log.info("gui login rejected")
         return HTMLResponse(_login_html(problem), status_code=401)
 

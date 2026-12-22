@@ -227,6 +227,12 @@ def _is_http_call(ctx: Any) -> bool:
     return _headers_of(ctx) is not None
 
 
+def _peer_of(ctx: Any) -> str | None:
+    """The address an HTTP tool call came from, for the audit line; ``None`` off HTTP."""
+    host = getattr(getattr(getattr(ctx, "request", None), "client", None), "host", None)
+    return str(host) if host else None
+
+
 def _target(tool: str, arguments: Mapping[str, Any]) -> str:
     """A short, secret-free description of what a call is aimed at."""
     if tool in {"set_config"}:
@@ -322,20 +328,24 @@ class PolicyExtension(Extension):
                     target=_target(tool, arguments),
                     result="denied",
                     surface=f"mcp:{self._server}",
+                    peer=_peer_of(ctx),
                     detail=f"needs {needed}",
                 )
             return _denial(tool, principal, needed)
         caller = _CALLER.set(principal)
+        outcome = "error"  # what a call that raises, or is cancelled, leaves behind
         try:
             result = await call_next(ctx)
+            outcome = _outcome(result)
         finally:
             _CALLER.reset(caller)
-        if audit is not None and mutating:
-            audit.record(
-                actor=actor,
-                action=f"mcp.{tool}",
-                target=_target(tool, arguments),
-                result=_outcome(result),
-                surface=f"mcp:{self._server}",
-            )
+            if audit is not None and mutating:
+                audit.record(
+                    actor=actor,
+                    action=f"mcp.{tool}",
+                    target=_target(tool, arguments),
+                    result=outcome,
+                    surface=f"mcp:{self._server}",
+                    peer=_peer_of(ctx),
+                )
         return result

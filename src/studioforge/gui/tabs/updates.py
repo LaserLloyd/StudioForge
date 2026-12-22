@@ -61,7 +61,7 @@ async def check_for_updates(ctx: GuiContext) -> dict[str, Any]:
 
 
 async def install_update(ctx: GuiContext, tag: str | None) -> dict[str, Any]:
-    require_local_admin(ctx, "install an update")
+    require_local_admin(ctx, "install an update", audit=False)
     from studioforge.api.mgmt_routes import update_install
 
     audit_panel(ctx, "panel.update.install", tag or "latest", result="started")
@@ -71,7 +71,7 @@ async def install_update(ctx: GuiContext, tag: str | None) -> dict[str, Any]:
 
 
 async def roll_back(ctx: GuiContext) -> dict[str, Any]:
-    require_local_admin(ctx, "roll back")
+    require_local_admin(ctx, "roll back", audit=False)
     from studioforge.api.mgmt_routes import update_rollback
 
     audit_panel(ctx, "panel.update.rollback", "", result="started")

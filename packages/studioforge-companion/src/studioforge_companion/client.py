@@ -32,6 +32,7 @@ rather than flattened into the message.
 from __future__ import annotations
 
 import json
+import sys
 from collections.abc import AsyncIterator, Mapping
 from types import TracebackType
 from typing import Any
@@ -167,6 +168,7 @@ class StudioForgeClient:
         self._client: httpx.AsyncClient | None = None
         #: Usage block from the last streamed completion, when the server sent one.
         self.last_usage: dict[str, Any] = {}
+        self._key_notice_shown = False
 
     # -- lifecycle ---------------------------------------------------------
 
@@ -308,6 +310,14 @@ class StudioForgeClient:
             details=details,
         )
 
+    def _show_key_notice(self, response: httpx.Response) -> None:
+        """Pass on, once and on stderr, the server's word that this key is about to lapse."""
+        notice = response.headers.get("x-sf-key-notice")
+        if notice and not self._key_notice_shown:
+            self._key_notice_shown = True
+            clean = "".join(ch for ch in notice if ch.isprintable())[:200]
+            print(f"warning: server '{self.profile.name}': {clean}", file=sys.stderr)
+
     async def request(
         self,
         method: str,
@@ -334,6 +344,7 @@ class StudioForgeClient:
         except httpx.HTTPError as exc:
             raise self._unreachable(exc) from None
 
+        self._show_key_notice(response)
         if response.status_code >= 400:
             raise self._error_from(response)
         if not response.content:

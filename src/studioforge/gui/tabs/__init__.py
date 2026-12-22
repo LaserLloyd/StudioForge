@@ -246,8 +246,10 @@ REMOTE_VIEWER_NOTE = (
 )
 
 
-def require_local_admin(ctx: GuiContext, what: str) -> None:
-    """Refuse a box-changing action from a remote viewer on an open install.
+def require_local_admin(
+    ctx: GuiContext, what: str, target: str = "", *, audit: bool = True
+) -> None:
+    """Refuse a box-changing action from a remote viewer on an open install, and record it.
 
     The API closed this in D32: with no ``server.api_key``, editing config,
     deleting files, restarting, installing engines, queueing downloads and
@@ -256,9 +258,19 @@ def require_local_admin(ctx: GuiContext, what: str) -> None:
     has to apply the rule itself, from the viewer's peer, or every one of those
     actions is one click away for anyone on the LAN at ``:8080``. Reads, chat,
     load and unload stay open, as D32 keeps them on the API.
+
+    These in-process calls also pass by the middleware that writes the audit log, so
+    the line is written here (D101): ``panel.<what>`` on ``target`` (never a secret),
+    ``started`` because this runs before the action, or ``denied``. ``audit=False`` is
+    for a caller that records the change itself or only reads; a refusal is recorded
+    either way.
     """
+    action = "panel." + what.lower().replace(" ", "_")
     if viewer_may_change_box(ctx):
+        if audit:
+            audit_panel(ctx, action, target, result="started")
         return
+    audit_panel(ctx, action, target, result="denied", detail="remote_admin_requires_credential")
     log.warning("gui action refused: remote viewer on an open install", what=what)
     raise StudioForgeError(
         REMOTE_VIEWER_NOTE, code="remote_admin_requires_credential", status_code=403
@@ -317,7 +329,7 @@ async def apply_config_updates(ctx: GuiContext, updates: dict[str, Any]) -> dict
     # Checked here, not only in the tabs: this is the single path every
     # setting goes through, so a remote viewer on an open install cannot set
     # server.api_key and lock the owner out whichever button they found.
-    require_local_admin(ctx, "change a setting")
+    require_local_admin(ctx, "change a setting", audit=False)
     # The route trusts an in-process call, so the panel applies the local-only
     # rule (server.min_password_length) to its viewer here.
     from studioforge.config import LOCAL_ONLY_NOTE, local_only_keys_in
