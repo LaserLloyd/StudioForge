@@ -24,7 +24,7 @@ from studioforge.api.auth import GUARD
 from studioforge.auditlog import AuditFilter, AuditLog, parse_when
 from studioforge.credential_guard import FREE_ATTEMPTS, CredentialGuard, client_key
 from studioforge.logfiles import rotate
-from tests.unit.test_auth_scopes import LAN, LOOPBACK, bearer, make_app
+from tests.unit.test_auth_scopes import LAN, LEGACY, LOOPBACK, PIN, bearer, make_app
 
 EVIL = "https://evil.test"
 
@@ -293,8 +293,7 @@ def test_an_admin_sees_who_is_locked_out_and_can_let_them_back(tmp_path: Path) -
     stale = TestClient(app, client=LAN, headers=bearer("sf-i-" + "z" * 43))  # scrub-ok: synthetic
     for _ in range(FREE_ATTEMPTS + 1):
         stale.get("/v1/models")
-    # Everything on that machine is shut out, a good key included.
-    assert TestClient(app, client=LAN, headers=bearer(reader)).get("/v1/models").status_code == 429
+    assert stale.get("/v1/models").status_code == 429
 
     owner = TestClient(app, client=LOOPBACK, headers=bearer(admin))
     [row] = owner.get("/api/auth/lockouts").json()["lockouts"]
@@ -302,6 +301,136 @@ def test_an_admin_sees_who_is_locked_out_and_can_let_them_back(tmp_path: Path) -
     assert owner.delete(f"/api/auth/lockouts/{LAN[0]}").json()["cleared"] is True
     assert TestClient(app, client=LAN, headers=bearer(reader)).get("/v1/models").status_code == 200
     assert owner.get("/api/auth/lockouts").json() == {"lockouts": []}
+
+
+def _lock(address: str) -> None:
+    for _ in range(FREE_ATTEMPTS + 5):  # 16 s: longer than the test
+        GUARD.record_failure(address)
+
+
+def test_a_valid_key_works_from_a_locked_out_address_and_nothing_guessable_does(
+    tmp_path: Path,
+) -> None:
+    """On 2026-11-15 one stale key on 127.0.0.1 stopped every other program of the machine."""
+    app = make_app(tmp_path, server={"api_key": LEGACY})
+    accounts = app.state.accounts
+    good = accounts.create_key("bench", "inference")[1]
+    revoked = accounts.create_key("gone", "admin")[1]
+    accounts.revoke_key("gone")
+    expired_record, expired = accounts.create_key("old", "admin", expires_in_days=1)
+    app.state.db.execute_write(
+        "UPDATE api_keys SET expires_at = 1 WHERE id = ?", (expired_record.id,)
+    )
+
+    def status(path: str = "/v1/models", **headers: str) -> int:
+        return TestClient(app, client=LAN, headers=headers).get(path).status_code
+
+    def auth(token: str) -> dict[str, str]:
+        return {"Authorization": f"Bearer {token}"}
+
+    assert status(**auth(good)) == status(**auth(LEGACY)) == 200
+    _lock(LAN[0])
+    assert status(**auth(good)) == 200
+    assert status("/api/keys", **auth(good)) == 403, "let in, with no more than its scope"
+    for token in (LEGACY, revoked, expired, PIN, "sf-i-" + "z" * 43):  # scrub-ok: synthetic
+        assert status(**auth(token)) == 429, token[:5]
+    assert status("/mcp", **{"X-MCP-Pin": PIN}) == 429
+    assert GUARD.retry_after(LAN[0]) > 0
+
+
+def test_a_config_key_that_looks_like_an_issued_one_stays_locked(tmp_path: Path) -> None:
+    """``server.api_key`` is mirrored into the key table; its row must not open the door."""
+    chosen = "sf-a-" + "a" * 43  # scrub-ok: synthetic
+    app = make_app(tmp_path, server={"api_key": chosen})
+    client = TestClient(app, client=LAN, headers=bearer(chosen))
+    assert client.get("/v1/models").status_code == 200
+    _lock(LAN[0])
+    assert client.get("/v1/models").status_code == 429
+
+
+def test_a_valid_key_neither_ends_a_lockout_nor_forgives_what_led_to_it(tmp_path: Path) -> None:
+    """A PIN guesser sharing the address with an admin tool that polls must keep waiting."""
+    app = make_app(tmp_path)
+    admin = app.state.accounts.create_key("tray", "admin")[1]
+    wrong = {"X-MCP-Pin": "00000000"}
+
+    def mcp(headers: dict[str, str]) -> int:
+        return TestClient(app, client=LAN, headers=headers).post("/mcp", json={}).status_code
+
+    for _ in range(FREE_ATTEMPTS + 1):
+        assert mcp(wrong) == 401  # failures count as they always did
+    assert GUARD.retry_after(LAN[0]) > 0
+    _lock(LAN[0])
+    before = GUARD.locked()[0]["failures"]
+    tray = TestClient(app, client=LAN, headers=bearer(admin))
+    assert tray.get("/api/keys").status_code == 200
+    assert mcp(wrong) == 429
+    assert GUARD.locked()[0]["failures"] == before
+    # Carrying a good key beside a guess does not get the guess compared.
+    both = {**bearer(admin), "X-MCP-Pin": "00000000"}
+    assert TestClient(app, client=LAN, headers=both).get("/api/keys").status_code == 200
+    assert GUARD.locked()[0]["failures"] == before
+
+
+def test_a_key_over_its_rate_limit_is_told_so_during_a_lockout(tmp_path: Path) -> None:
+    app = make_app(tmp_path)
+    token = app.state.accounts.create_key("slow", "read", rate_limit_rpm=1)[1]
+    client = TestClient(app, client=LAN, headers=bearer(token))
+    _lock(LAN[0])
+    assert client.get("/v1/models").status_code == 200
+    assert client.get("/v1/models").json()["error"]["code"] == "key_rate_limited"
+
+
+def test_the_panel_takes_an_admin_key_from_a_locked_out_address_but_no_password(
+    tmp_path: Path,
+) -> None:
+    from studioforge.gui.app import create_gui_app
+
+    app = make_app(tmp_path)
+    accounts = app.state.accounts
+    admin = accounts.create_key("root", "admin")[1]
+    accounts.create_account("pat", "correct horse battery")
+    panel = TestClient(
+        create_gui_app(app.state.config, api_state=app.state), client=LAN, follow_redirects=False
+    )
+    _lock(LAN[0])
+    password = {"username": "pat", "credential": "correct horse battery"}
+    assert panel.post("/login", data=password).status_code == 429
+    assert panel.post("/login", data={"credential": "sf-a-nope"}).status_code == 429
+    assert panel.post("/login", data={"credential": admin}).status_code == 303
+    assert GUARD.retry_after(LAN[0]) > 0
+
+
+async def test_the_watchdog_applies_the_same_rule(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from studioforge.watchdog import server as watchdog_server
+
+    main = make_app(tmp_path, server={"api_key": LEGACY})
+    config = main.state.config
+    monkeypatch.setenv("SF_DATA_DIR", str(config.data_dir))
+    config.save()
+    reader = main.state.accounts.create_key("viewer", "read")[1]
+    app, _server = watchdog_server.create_asgi_app(
+        watchdog_server.Watchdog(config.data_dir / "config.yaml")
+    )
+    guard = watchdog_server._CREDENTIAL_GUARD
+    guard.reset()
+    transport = httpx.ASGITransport(app=app, client=LAN)
+    try:
+        async with httpx.AsyncClient(transport=transport, base_url="http://x") as client:
+
+            async def restart(headers: dict[str, str]) -> int:
+                return (await client.post("/restart", headers=headers)).status_code
+
+            for _ in range(FREE_ATTEMPTS + 5):
+                guard.record_failure(LAN[0])
+            assert await restart(bearer(reader)) == 403  # let in, and not enough scope
+            assert await restart(bearer(LEGACY)) == 429
+            assert await restart({"X-MCP-Pin": PIN}) == 429
+            assert guard.retry_after(LAN[0]) > 0
+    finally:
+        guard.reset()
 
 
 def test_one_ipv6_subscriber_is_one_address() -> None:

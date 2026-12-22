@@ -621,6 +621,15 @@
       "surface": "api"
     },
     {
+      "code": "missing_api_key",
+      "docs": "errors/missing_api_key",
+      "error_type": "invalid_request_error",
+      "fix": "Send the key as 'Authorization: Bearer <key>' (or 'X-API-Key'). Create one with `studioforge keys create`, or in the panel under Accounts & keys. Only GET /api/whoami tells a missing key from a wrong one; other routes answer invalid_api_key for both.",
+      "http_status": 401,
+      "message": "No API key was sent.",
+      "surface": "api"
+    },
+    {
       "code": "model_benchmarking",
       "docs": "errors/model_benchmarking",
       "error_type": "invalid_request_error",

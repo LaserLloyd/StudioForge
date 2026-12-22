@@ -639,6 +639,7 @@ class AccountStore:
             key.scope,
             valid_until=min(ends) if ends else None,
             previous_secret=previous,
+            last_used_at=key.last_used_at,
         )
 
     def _rate_check(self, key: KeyRecord, now: float) -> float:

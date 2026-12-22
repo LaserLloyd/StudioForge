@@ -84,6 +84,7 @@ ROUTES: dict[tuple[str, str], str] = {
         GET /api/verify/jobs
         GET /api/verify/jobs/{job_id}
         GET /api/version
+        GET /api/whoami
         GET /api/vram/holders
         GET /docs
         GET /docs/oauth2-redirect

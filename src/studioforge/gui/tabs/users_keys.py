@@ -723,8 +723,8 @@ def _lockouts_card(ctx: GuiContext, refresh: Any) -> None:
     with ui.card().classes("w-full"):
         ui.label("Locked out").classes("text-lg font-medium")
         ui.label(
-            "These addresses sent a wrong key or password too often. Everything on that computer "
-            "is refused until the wait ends, so look for the one program with an old key."
+            "These addresses sent a wrong key or password too often. Until the wait ends, only "
+            "programs there with a valid key get in; look for the one with an old key."
         ).classes("text-xs opacity-70")
         for item in locked:
             address = str(item["address"])

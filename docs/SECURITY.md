@@ -161,10 +161,10 @@ Two rules answer 429, and they are easy to confuse from the client side:
   revoked or expired key, or a wrong PIN) are free, then each further one locks the address out for
   1 s, 2 s, 4 s ... up to 300 s; the record is forgotten after 15 minutes without a failure, and
   only a successful `admin` credential clears it early. Every client behind one address shares it:
-  one machine with a stale key in one config locks out every other client on that machine, those with a
-  good key included. The panel lists locked-out addresses with a **Let it try again** button
-  (`GET /api/auth/lockouts`, `DELETE /api/auth/lockouts/{address}`; an admin key from another address
-  works while this one is locked). An IPv6 client counts by its /64.
+  one machine with a stale key in one config locks out the machine, except for clients with a valid scoped
+  key: those are 256 random bits, nobody is guessing them, and they are let through (D101) without ending
+  the lockout. `server.api_key`, the PIN and passwords wait, right or wrong. The panel lists locked-out addresses with a **Let it try again** button
+  (`GET /api/auth/lockouts`, `DELETE /api/auth/lockouts/{address}`). An IPv6 client counts by its /64.
 - `key_rate_limited` is **per key**, a sliding 60-second window of `--rate-limit-rpm` requests. It
   never counts toward the lockout.
 

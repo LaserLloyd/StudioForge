@@ -20,6 +20,9 @@ barely inconvenienced while a script is stopped dead:
   refused *before* the comparison runs, so a correct guess arriving during a
   lockout wins nothing.
 * Any success clears the client's record.
+* A valid scoped API key (256 random bits, so nothing to guess) is let through a
+  lockout without clearing it: one program with a stale key must not shut out the
+  others on its machine (D101, ``authkeys.passes_lockout``).
 
 At the cap that is 300 s per attempt, i.e. under 300 guesses a day from one
 address -- roughly a million years for a 10^8 keyspace, against hours before.

@@ -20,16 +20,27 @@ from fastapi import APIRouter, Query, Request, Response
 from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field
 
+from studioforge import __version__
 from studioforge.api.auth import (
     GUARD,
     auth_enforced,
+    extract_key,
+    extract_pin,
     has_admin_credential,
     principal_of,
     remote_services,
 )
 from studioforge.auditlog import AuditFilter, parse_when
+from studioforge.authkeys import (
+    LOCAL_ADMIN,
+    SCOPE_ADDS,
+    Principal,
+    abilities,
+    lapse_notice,
+    scopes_of,
+)
 from studioforge.credential_guard import client_key
-from studioforge.errors import BadRequestError, StudioForgeError
+from studioforge.errors import AuthError, BadRequestError, StudioForgeError
 from studioforge.logging import get_logger
 from studioforge.tlsutil import describe_tls
 
@@ -135,6 +146,85 @@ async def auth_status(request: Request) -> dict[str, Any]:
         else None,
         **summary,
     }
+
+
+#: ``Principal.kind`` -> the caller kinds of the broker contract. ``server.api_key`` is a
+#: key like any other to the program that holds it.
+_WHOAMI_KINDS = {"key": "key", "legacy": "key", "owner": "owner", "local": "local"}
+
+
+@router.get("/whoami")
+async def whoami(request: Request) -> dict[str, Any]:
+    """Which key this is and what it may do: what a program's "Test key" button needs.
+
+    Any valid key may ask, about itself only, and no part of the key is in the answer.
+    ``401 missing_api_key``: none arrived. ``401 invalid_api_key``, ``api_key_revoked``
+    or ``api_key_expired``: one did, and that is what is wrong with it. On a server that
+    needs no key, a call without one is answered with ``authenticated: false``.
+    """
+    state = _state(request)
+    who = principal_of(request)
+    presented = extract_key(request) or extract_pin(request)
+    if who is None:  # an in-process call that never met the middleware
+        who = LOCAL_ADMIN
+    authenticated = who.kind in {"key", "legacy", "owner"}
+    if presented and not authenticated:
+        # An open server lets the call through whatever it carried; the question asked
+        # here is about the key, and this one is nobody's.
+        raise AuthError(
+            "Incorrect API key provided. This server needs no key at the moment, but the one "
+            "sent is not one of its keys.",
+        )
+    now = time.time()
+    accounts = getattr(state, "accounts", None)
+    record = None
+    if who.id and who.kind in {"key", "legacy"} and accounts is not None:
+        record = next((k for k in accounts.list_keys() if k.id == who.id), None)
+    rotation = None
+    if record is not None and record.rotated_at is not None:
+        rotation = {
+            "rotated_at": record.rotated_at,
+            "this_secret": "previous" if who.previous_secret else "current",
+            "previous_valid_until": record.public()["previous_valid_until"],
+        }
+    may = [text for scope in scopes_of(who.scope) for text in SCOPE_ADDS[scope]]
+    answer: dict[str, Any] = {
+        "schema": "studioforge.whoami/v1",
+        "authenticated": authenticated,
+        "principal": {
+            "kind": _WHOAMI_KINDS.get(who.kind, "anonymous"),
+            "key_id": who.id or None,
+            "key_name": who.name if who.kind in {"key", "legacy"} else None,
+            "expires_in_s": None
+            if who.valid_until is None
+            else max(0.0, round(who.valid_until - now, 1)),
+            "replaced_by_rotation": who.previous_secret,
+        },
+        "scope": who.scope,
+        "scopes": scopes_of(who.scope),
+        "expires_at": who.valid_until,
+        "last_used_at": who.last_used_at,
+        "rate_limit_rpm": record.rate_limit_rpm if record is not None else None,
+        "rotation": rotation,
+        "may": abilities(who.scope),
+        "may_text": may,
+        "summary": _whoami_summary(who, authenticated, may),
+        "server": {"product": "StudioForge", "version": __version__},
+    }
+    return answer
+
+
+def _whoami_summary(who: Principal, authenticated: bool, may: list[str]) -> str:
+    """The answer in one or two sentences, for a person."""
+    if who.kind == "owner":
+        subject = f"You are signed in as {who.name}"
+    elif authenticated:
+        subject = f"This is the key '{who.name}' and it works"
+    else:
+        subject = "This server needs no key at the moment, and none was sent"
+    text = f"{subject}. It may {'; '.join(may)}." if authenticated else f"{subject}."
+    notice = lapse_notice(who)
+    return f"{text} Note: {notice}." if notice else text
 
 
 @router.get("/auth/lockouts")
