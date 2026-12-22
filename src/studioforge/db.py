@@ -319,6 +319,16 @@ class _Connection(sqlite3.Connection):
         with self.busy:
             super().rollback()
 
+    # ``with conn:`` commits or rolls back in C, past the two methods above.
+
+    def __enter__(self) -> Any:
+        with self.busy:
+            return super().__enter__()
+
+    def __exit__(self, *exc: Any) -> Any:
+        with self.busy:
+            return super().__exit__(*exc)
+
     def close(self) -> None:
         with self.busy:
             super().close()

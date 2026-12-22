@@ -103,6 +103,43 @@ def test_a_close_waits_for_the_rows_too(tmp_path: Path) -> None:
     assert len(rows) == 200, "the read was cut off by the close"
 
 
+@pytest.mark.parametrize("fails", [False, True])
+def test_a_with_block_ends_under_the_lock(tmp_path: Path, fails: bool) -> None:
+    """``with conn:`` commits or rolls back in C and calls no overridden method."""
+    db = Database(tmp_path / "r.db")
+    db.migrate()
+    conn = db.connect()
+    conn.execute("CREATE TABLE t (n INTEGER)")
+    conn.isolation_level = "DEFERRED"
+    held, leave, done = threading.Event(), threading.Event(), threading.Event()
+
+    def hold() -> None:
+        assert done.wait(5)
+        with conn.busy:
+            held.set()
+            leave.wait(5)
+
+    thread = threading.Thread(target=hold)
+    thread.start()
+    timer = threading.Timer(0.3, leave.set)
+    started = 0.0
+    try:
+        with conn:
+            conn.execute("INSERT INTO t VALUES (1)")
+            done.set()
+            assert held.wait(5)
+            timer.start()
+            started = time.monotonic()
+            if fails:
+                raise KeyError("x")
+    except KeyError:
+        pass
+    assert time.monotonic() - started > 0.2, "it did not wait for the lock"
+    thread.join(5)
+    assert conn.execute("SELECT count(*) FROM t").fetchone()[0] == (0 if fails else 1)
+    db.close()
+
+
 def test_a_stopped_scan_keeps_what_the_last_one_found(tmp_path: Path) -> None:
     library = tmp_path / "models"
     for index in range(20):
