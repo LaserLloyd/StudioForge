@@ -16,6 +16,7 @@ from typing import Any
 import pytest
 
 from studioforge.config import Config
+from studioforge.core import diskspace
 from studioforge.core.downloader import _part_path
 from studioforge.core.hf_search import LogicalDownload
 from studioforge.db import Database
@@ -24,6 +25,15 @@ from tests.unit.test_downloader import REPO, blob, finfo, make_downloader, one
 
 #: Nothing listens here; these tests never let a transfer start.
 NO_SERVER = "http://127.0.0.1:9"
+
+
+@pytest.fixture(autouse=True)
+def _roomy_disk(monkeypatch: pytest.MonkeyPatch) -> Any:
+    """1 TiB free, whatever this machine has: the queue refuses to go under 10 GiB."""
+    diskspace.clear_cache()
+    monkeypatch.setattr(diskspace, "_usage", lambda path: (2**41, 2**40, 2**40))
+    yield
+    diskspace.clear_cache()
 
 
 @pytest.fixture
@@ -99,8 +109,6 @@ async def test_cancelling_one_quant_keeps_the_partial_the_other_wants(downloader
 async def test_resume_asks_about_the_disk_again(
     downloader: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from studioforge.core import diskspace
-
     group_id = await downloader.enqueue(one("model-Q4_K_M.gguf", blob(1000)))
     await downloader.pause(group_id)
     monkeypatch.setattr(diskspace, "_usage", lambda path: (2**40, 2**40 - 5, 5))
