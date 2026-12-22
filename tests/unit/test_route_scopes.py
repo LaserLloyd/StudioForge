@@ -48,6 +48,8 @@ ROUTES: dict[tuple[str, str], str] = {
         GET /api/hf/repo/{repo_id:path}
         GET /api/hf/search
         GET /api/leases
+        GET /api/library/disk
+        GET /api/library/tags
         GET /api/logs
         GET /api/logs/models/{model_id:path}
         GET /api/mcp/info
@@ -57,12 +59,14 @@ ROUTES: dict[tuple[str, str], str] = {
         GET /api/models/{model_id:path}/benchmarks
         GET /api/models/{model_id:path}/introspect
         GET /api/models/{model_id:path}/monitor
+        GET /api/models/{model_id:path}/notes
         GET /api/models/{model_id:path}/options
         GET /api/models/{model_id:path}/parallel-observations
         GET /api/models/{model_id:path}/plan
         GET /api/models/{model_id:path}/plan-recommended
         GET /api/models/{model_id:path}/profiles
         GET /api/models/{model_id:path}/settings
+        GET /api/models/{model_id:path}/verify
         GET /api/monitor
         GET /api/openclaw-setup
         GET /api/restart/status
@@ -77,6 +81,8 @@ ROUTES: dict[tuple[str, str], str] = {
         GET /api/v1/models
         GET /api/v1/models/download/status
         GET /api/v1/models/download/status/{job_id}
+        GET /api/verify/jobs
+        GET /api/verify/jobs/{job_id}
         GET /api/version
         GET /api/vram/holders
         GET /docs
@@ -166,6 +172,9 @@ ROUTES: dict[tuple[str, str], str] = {
         GET /api/audit
         GET /api/auth/lockouts
         DELETE /api/auth/lockouts/{address:path}
+        POST /api/backup
+        POST /api/backup/inspect
+        POST /api/backup/restore
         PATCH /api/config
         GET /api/doctor
         POST /api/engine/activate
@@ -178,8 +187,11 @@ ROUTES: dict[tuple[str, str], str] = {
         POST /api/keys/{key_id}/rotate
         DELETE /api/models/{model_id:path}
         POST /api/models/{model_id:path}/pin
+        PATCH /api/models/{model_id:path}/notes
+        PUT /api/models/{model_id:path}/notes
         PATCH /api/models/{model_id:path}/settings
         PUT /api/models/{model_id:path}/settings
+        POST /api/models/{model_id:path}/verify
         POST /api/restart/backend
         POST /api/restart/server
         POST /api/server/stop
@@ -187,6 +199,8 @@ ROUTES: dict[tuple[str, str], str] = {
         POST /api/tenants/{name}/warm
         POST /api/update/install
         POST /api/update/rollback
+        GET /api/usage
+        DELETE /api/verify/jobs/{job_id}
         GET /api/users
         POST /api/users
         POST /api/users/password

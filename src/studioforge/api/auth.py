@@ -223,6 +223,8 @@ def is_mcp_path(path: str, config: Config) -> bool:
 #: mutating methods.
 _ADMIN_MUTATION_PREFIXES: tuple[str, ...] = (
     "/api/config",
+    # D102: a restore rewrites the config and the saved settings; a backup reads them all.
+    "/api/backup",
     "/api/restart/",
     "/api/engine/",
     "/api/update/",
@@ -672,6 +674,8 @@ _ADMIN_READ_PREFIXES: tuple[str, ...] = (
     "/api/keys",
     "/api/users",
     "/api/audit",
+    # Who used which model how much (D102).
+    "/api/usage",
     # Which addresses are locked out, and the button that clears one (D101).
     "/api/auth/lockouts",
     "/api/doctor",
