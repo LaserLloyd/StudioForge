@@ -41,6 +41,7 @@ log = get_logger(__name__)
 __all__ = [
     "VerifyJob",
     "VerifyJobs",
+    "carry_hashes",
     "disk_use",
     "RecordedHashes",
     "forget_files",
@@ -136,13 +137,16 @@ class RecordedHashes(dict[str, dict[str, Any]]):
                 self._moved.setdefault(relative, []).append(row)
 
     def find(self, path: Path | str) -> dict[str, Any]:
-        """The row for ``path`` (``{}`` for none); ``moved`` is set on one found elsewhere."""
+        """The row for ``path`` (``{}`` for none); ``moved`` is set on one from another place."""
         key = path_key(path)
         own = self.get(key)
-        if own is not None:
+        if own is not None and path_key(_recorded_path(own)) == key:
             return own
-        relative = _relative_key(key, self._roots)
-        candidates = self._moved.get(relative, []) if relative is not None else []
+        if own is not None:
+            candidates = [own]  # carried over from a copy that was deleted
+        else:
+            relative = _relative_key(key, self._roots)
+            candidates = self._moved.get(relative, []) if relative is not None else []
         if not candidates:
             return {}
         try:
@@ -152,7 +156,18 @@ class RecordedHashes(dict[str, dict[str, Any]]):
         same = [row for row in candidates if int(row.get("total_bytes") or 0) == size]
         if len({str(row.get("sha256") or "").lower() for row in same}) != 1:
             return {}  # none, or two that disagree: neither may call the file damaged
-        return {**same[0], "moved": True}
+        return {**same[0], "moved": True, "moved_from": self._folder_name(same[0])}
+
+    def _folder_name(self, row: Mapping[str, Any]) -> str:
+        """The library folder a row's file was downloaded to: its name, never its path."""
+        path = Path(_recorded_path(row))
+        relative = _relative_key(path_key(path), self._roots)
+        folder = path.parents[len(Path(relative).parts) - 1] if relative else path.parent
+        return folder.name or folder.drive or "another folder"
+
+
+def _recorded_path(row: Mapping[str, Any]) -> str:
+    return str(row.get("dest_path") or row.get("path") or "")
 
 
 def _root_keys(roots: Iterable[Path | str]) -> list[str]:
@@ -198,6 +213,40 @@ def former_places(paths: Iterable[Path], roots: Iterable[Path]) -> list[Path]:
         places = (folder / relative for folder in folders)
         out += [p for p in places if path_key(p) != path_key(path) and not os.path.lexists(p)]
     return out
+
+
+def carry_hashes(db: Database, copies: Mapping[Path, Path], roots: Iterable[Path]) -> None:
+    """Before deleted files are forgotten: file their hashes under the copy that stays.
+
+    ``copies`` is ``{deleted file: its copy}``. The row keeps the path the file was
+    downloaded to, so the copy is still judged as one that was moved.
+    """
+    folders = list(roots)
+    index = recorded_hashes(db, folders)
+    for old, new in copies.items():
+        if path_key(new) in index:
+            continue
+        places = [old, *former_places([old], folders)]
+        row = next((index[k] for k in map(path_key, places) if k in index), None)
+        if row is None:
+            continue
+        with contextlib.suppress(OSError):  # its drive is away: compared when it is back
+            if new.stat().st_size != int(row.get("total_bytes") or 0):
+                continue
+        db.execute_write(
+            "INSERT OR REPLACE INTO file_hashes (path_key, path, repo_id, revision, sha256, "
+            "verified, size_bytes, recorded_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                path_key(new),
+                _recorded_path(row),
+                row.get("repo_id"),
+                row.get("revision"),
+                row.get("sha256"),
+                row.get("verified"),
+                row.get("total_bytes"),
+                float(row.get("updated_at") or row.get("recorded_at") or time.time()),
+            ),
+        )
 
 
 def forget_files(db: Database, paths: Iterable[Path | str]) -> None:
@@ -505,7 +554,7 @@ class VerifyJobs:
                 job,
                 check,
                 int(recorded.get("total_bytes") or 0),
-                moved=bool(recorded.get("moved")),
+                moved_from=str(recorded.get("moved_from") or ""),
             )
         except FileNotFoundError:
             check.status, check.detail = FILE_MISSING, "the file is not there"
@@ -540,7 +589,7 @@ class VerifyJobs:
             )
 
     def _judge(
-        self, job: VerifyJob, check: FileCheck, recorded_size: int, *, moved: bool = False
+        self, job: VerifyJob, check: FileCheck, recorded_size: int, *, moved_from: str = ""
     ) -> None:
         """Set ``check.status``; left at ``not_checked`` only when canceled half-way."""
         if check.expected_sha256 is None:
@@ -577,11 +626,16 @@ class VerifyJobs:
             return
         check.status = FILE_MISMATCH
         problem = structural_problem(check.path)
+        if moved_from:
+            # Found by relative path and size, which another version can share.
+            check.detail = (
+                f"differs from what was downloaded to {moved_from}: damaged in the move, or "
+                "another version"
+            ) + (f"; {problem}" if problem else "")
+            return
         check.detail = "the sha256 is not the one the repository published" + (
             f"; {problem}" if problem else "; the GGUF structure is still readable"
         )
-        if moved:
-            check.detail += " (the file was downloaded to another library folder and moved here)"
 
 
 def last_check(db: Database, record: Any, roots: Iterable[Path] = ()) -> dict[str, Any]:
@@ -634,11 +688,18 @@ def last_check(db: Database, record: Any, roots: Iterable[Path] = ()) -> dict[st
 # ---------------------------------------------------------------------------
 
 
-def disk_use(config: Config, records: Iterable[Any], adapters: Iterable[Any]) -> dict[str, Any]:
+def disk_use(
+    config: Config,
+    records: Iterable[Any],
+    adapters: Iterable[Any],
+    wanted_by: Callable[[Any], str | None] = lambda record: None,
+) -> dict[str, Any]:
     """Bytes per model, per library folder and per drive. Blocking: it walks the folders.
 
     ``total_bytes`` is everything a model reads (weights and projector);
-    ``freed_by_delete_bytes`` leaves out a projector another model also uses.
+    ``freed_by_delete_bytes`` leaves out a projector that a delete keeps; then
+    ``mmproj_kept`` is its file name and ``mmproj_wanted_by`` what needs it
+    (``wanted_by`` is :meth:`Registry.projector_wanted_by`).
     A folder's ``other_bytes`` is what is in it and belongs to no listed model,
     adapter or unfinished download: files the scan could not use, and anything
     else kept there. Sizes of a folder that is away are the last known ones.
@@ -662,11 +723,12 @@ def disk_use(config: Config, records: Iterable[Any], adapters: Iterable[Any]) ->
             size = _size(path, fallback=int(record.size_bytes or 0) // len(files))
             owned[path_key(path)] = ("models", size)
             weights += size
-        projector, shared = 0, False
+        projector, shared, wanted = 0, False, None
         if record.mmproj_path is not None:
             key = path_key(record.mmproj_path)
             projector = _size(record.mmproj_path, fallback=int(record.mmproj_bytes or 0))
             shared = projector_users[key] > 1
+            wanted = wanted_by(record)
             owned[key] = ("models", projector)
         folder = _folder_of(record.path, folders)
         models.append(
@@ -677,7 +739,9 @@ def disk_use(config: Config, records: Iterable[Any], adapters: Iterable[Any]) ->
                 "mmproj_bytes": projector,
                 "mmproj_shared": shared,
                 "total_bytes": weights + projector,
-                "freed_by_delete_bytes": weights + (0 if shared else projector),
+                "mmproj_kept": record.mmproj_path.name if shared or wanted else None,
+                "mmproj_wanted_by": wanted,
+                "freed_by_delete_bytes": weights + (0 if shared or wanted else projector),
                 "files": len(record.all_files),
                 "available": folder is not None and dir_available(folder),
             }

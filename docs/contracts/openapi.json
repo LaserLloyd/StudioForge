@@ -4263,7 +4263,7 @@
     },
     "/api/library/disk": {
       "get": {
-        "description": "Disk use per model (largest first), per library folder and per drive.\n\n``freed_by_delete_bytes`` is what deleting the model with its files gives\nback: a projector another model also uses stays. A folder's\n``leftovers_bytes`` is unfinished and moved-aside downloads (live ones\nincluded; ``GET /api/downloads/leftovers`` lists the stale ones) and\n``other_bytes`` everything that belongs to no listed model.",
+        "description": "Disk use per model (largest first), per library folder and per drive.\n\n``freed_by_delete_bytes`` is what deleting the model with its files gives\nback: a projector something else needs stays (``mmproj_kept`` is its file\nname, ``mmproj_wanted_by`` the model or file that needs it). A folder's\n``leftovers_bytes`` is unfinished and moved-aside downloads (live ones\nincluded; ``GET /api/downloads/leftovers`` lists the stale ones) and\n``other_bytes`` everything that belongs to no listed model.",
         "operationId": "library_disk_api_library_disk_get",
         "responses": {
           "200": {

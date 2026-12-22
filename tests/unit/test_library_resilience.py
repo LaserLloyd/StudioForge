@@ -19,6 +19,7 @@ import pytest
 
 from studioforge.config import Config, ModelsConfig
 from studioforge.core.diskspace import clear_cache, disk_report
+from studioforge.core.model_files import disk_use
 from studioforge.core.model_notes import ModelNotes
 from studioforge.core.registry import Registry
 from studioforge.db import Database
@@ -54,6 +55,8 @@ class Reader:
         )
         if "mmproj" in path.name:
             return meta.model_copy(update={"is_mmproj": True, "has_vision_tensors": True})
+        if "mtp" in path.name:
+            return meta.model_copy(update={"extra": {"mtp_only": True}})
         if "lora" in path.name:
             return meta.model_copy(update={"is_adapter": True, "architecture": "llama"})
         return meta
@@ -467,6 +470,65 @@ def test_a_projector_an_incomplete_sibling_needs_is_kept(
     assert reg.get("pub/away-GGUF/away-Q8_0") is None
     assert reg.delete_model_detailed(AWAY, delete_files=True).ok
     assert (folder / "mmproj-away-F16.gguf").is_file() and shard.is_file()
+
+
+@pytest.mark.parametrize("scanned", [True, False])
+def test_files_that_need_no_projector_do_not_keep_it(
+    reg: Registry, roots: tuple[Path, Path], scanned: bool
+) -> None:
+    """It stayed for a LoRA or an MTP head, with nothing left that lists it."""
+    folder = "pub/away-GGUF"
+    put(roots[1], f"{folder}/style-lora.gguf")
+    put(roots[1], f"{folder}/away-mtp-head.gguf")
+    put(roots[1], f"{folder}/other-thing-Q4_K_M.gguf")
+    put(roots[1], f"{folder}/mmproj-other-thing-F16.gguf", 555)
+    if scanned:
+        reg.scan()
+        other = reg.get(f"{folder}/other-thing-Q4_K_M")
+        assert other.mmproj_path.name == "mmproj-other-thing-F16.gguf"
+    else:
+        (roots[1] / folder / "other-thing-Q4_K_M.gguf").unlink()
+    mine = reg.get(AWAY)
+    assert mine.mmproj_path.name == "mmproj-away-F16.gguf"
+    assert reg.projector_wanted_by(mine) is None
+    assert reg.delete_model_detailed(AWAY, delete_files=True).ok
+    assert not mine.mmproj_path.exists()
+    assert (roots[1] / folder / "mmproj-other-thing-F16.gguf").is_file()
+
+
+@pytest.mark.parametrize("name", ["away-Q8_0-00002-of-00002.gguf", "away-Q8_0.gguf.part"])
+def test_a_kept_projector_is_named_in_the_disk_figures(
+    reg: Registry, config: Config, roots: tuple[Path, Path], name: str
+) -> None:
+    put(roots[1], f"pub/away-GGUF/{name}")
+    rows = disk_use(config, reg.all(), reg.adapters(), reg.projector_wanted_by)["models"]
+    (row,) = (r for r in rows if r["model_id"] == AWAY)
+    assert (row["mmproj_kept"], row["mmproj_wanted_by"]) == ("mmproj-away-F16.gguf", name)
+    assert row["freed_by_delete_bytes"] == row["weights_bytes"] == 4096
+    reg.delete_model_detailed(AWAY, delete_files=True)
+    assert (roots[1] / "pub/away-GGUF/mmproj-away-F16.gguf").is_file()
+
+
+def test_what_is_left_of_a_split_model_can_be_deleted(
+    reg: Registry, roots: tuple[Path, Path]
+) -> None:
+    """The advice was to rescan, which drops the model and strands its other shards."""
+    first, second = (roots[1] / f"{SPLIT}-0000{n}-of-00002.gguf" for n in (1, 2))
+    second.unlink()
+    outcome = reg.delete_model_detailed(SPLIT, delete_files=True)
+    assert outcome.ok and outcome.targets == [first.resolve()] and not first.exists()
+    assert reg.get(SPLIT) is None
+
+
+def test_a_lost_shard_may_be_on_the_drive_that_is_away(
+    reg: Registry, roots: tuple[Path, Path], tmp_path: Path
+) -> None:
+    (roots[1] / f"{SPLIT}-00002-of-00002.gguf").unlink()
+    roots[0].rename(tmp_path / "unplugged")
+    with pytest.raises(BadRequestError) as caught:
+        reg.delete_model_detailed(SPLIT, delete_files=True)
+    assert caught.value.code == "model_files_moved"
+    assert (roots[1] / f"{SPLIT}-00001-of-00002.gguf").is_file()
 
 
 def test_the_last_quant_takes_its_projector_along(reg: Registry, roots: tuple[Path, Path]) -> None:
