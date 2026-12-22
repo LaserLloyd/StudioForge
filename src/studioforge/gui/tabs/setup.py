@@ -102,6 +102,7 @@ COVERED_KEYS: tuple[str, ...] = (
     "hf.max_concurrent_downloads",
     "hf.chunk_bytes",
     "logging.level",
+    "notices.webhook_url",
 )
 
 
@@ -114,6 +115,7 @@ def render(ctx: GuiContext) -> None:
         _network_card(ctx)
         _downloads_card(ctx)
         _startup_card(ctx)
+        _webhook_card(ctx)
         _advanced_card(ctx)
 
 
@@ -149,6 +151,7 @@ def serving_cards(ctx: GuiContext) -> None:
 def advanced_cards(ctx: GuiContext) -> None:
     """Start with Windows, and every remaining setting (Advanced)."""
     _startup_card(ctx)
+    _webhook_card(ctx)
     _advanced_card(ctx)
 
 
@@ -1302,6 +1305,43 @@ def _downloads_body(ctx: GuiContext, refresh: Any) -> None:
 # ---------------------------------------------------------------------------
 # 7. Startup and service
 # ---------------------------------------------------------------------------
+
+
+def _webhook_card(ctx: GuiContext) -> None:
+    card = ui.card().classes("w-full")
+
+    def refresh() -> None:
+        card.clear()
+        with card, panel_guard("Send notices"):
+            _webhook_body(ctx, refresh)
+
+    refresh()
+
+
+def _webhook_body(ctx: GuiContext, refresh: Any) -> None:
+    """Where notices go besides the inbox (D104). A secret: its path may be the password."""
+    _section(
+        "Send notices",
+        "Also post what appears under Notices on the Status page to one address, as JSON. "
+        "Optional: without one, nothing is sent.",
+    )
+    fields = _Fields(ctx, _payload(ctx))
+    fields.row("notices.webhook_url", label="Webhook address")
+    state = st.secret_state_text(
+        ctx.config.notices.webhook_url, unset_note="not set: notices stay on the Status page"
+    )
+    ui.label(f"currently {state}").classes("text-xs font-mono opacity-70")
+    ui.label(
+        "This machine, a tailnet address, or a host listed in tenants.allowed_hosts. Once it is "
+        "saved, Notices on the Status page has a button that sends a test."
+    ).classes("text-xs opacity-70")
+    with ui.row().classes("items-center gap-2 flex-wrap"):
+        _save_button(ctx, fields, refresh)
+        ui.button(
+            "Clear address",
+            icon="notifications_off",
+            on_click=lambda: _clear_secret(ctx, "notices.webhook_url", refresh),
+        ).props("outline dense")
 
 
 def _startup_card(ctx: GuiContext) -> None:
