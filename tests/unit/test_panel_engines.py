@@ -89,6 +89,18 @@ def test_used_by_names_a_few_and_counts_the_rest() -> None:
     assert engines.used_by_text({}) == "nothing"
 
 
+def test_used_by_names_the_models_that_chose_it_by_themselves() -> None:
+    row = {"tag": "x", "used_by": {"automatic": ["m"]}}
+    assert engines.used_by_text(row) == "chosen automatically for: m"
+    assert engines.remove_blocker(row, None) is None, "the library knows if another can load it"
+
+
+def test_a_removal_names_the_folder_that_stayed() -> None:
+    assert engines.removed_text("x", {"freed_bytes": 0}).endswith("freed")
+    text = engines.removed_text("x", {"freed_bytes": 0, "leftovers": "_x.removed-1"})
+    assert "_x.removed-1" in text and "delete that folder later" in text
+
+
 def test_the_picker_says_which_engines_cannot_load_the_model() -> None:
     payload = {
         "default": "b1",
@@ -348,9 +360,31 @@ async def test_a_rule_previews_its_models_and_can_be_removed(ctx: tabs.GuiContex
         user.find("Add rule").click()
         await user.should_see(f"Models named 'pub/Tiny-*' → {NEW}", retries=100)
         assert ctx.engine_library.choose(ctx.registry.get(MODEL)).source == "rule"
+        await user.should_not_see("does not include the architecture")
+        user.find("Remove rule").click()
+        await user.should_see("No rules.", retries=100)
+        only(user, content="Model name").set_value("pub/Tiny-*")
+        only(user, content="Use engine").set_value(OLD)
+        user.find("Add rule").click()
+        await user.should_see(f"{OLD} cannot load {MODEL}", retries=100)
         user.find("Remove rule").click()
         await user.should_see("No rules.", retries=100)
     assert ctx.engine_library.rules() == []
+
+
+async def test_removing_an_engine_a_model_chose_by_itself_says_so(
+    ctx: tabs.GuiContext, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    real = ctx.engine_library.users
+
+    def users(tag: str, **kwargs: Any) -> dict[str, list[str]]:
+        return {**real(tag, **kwargs), "automatic": [MODEL]}
+
+    monkeypatch.setattr(ctx.engine_library, "users", users)
+    async with panel(ctx, engines_page) as user:
+        await user.should_see(f"chosen automatically for: {MODEL}", retries=100)
+        _press(user, [b for b in buttons(user, "Remove") if b.enabled][-1])
+        await user.should_see("Another installed engine takes over", retries=50)
 
 
 # ---------------------------------------------------------------------------

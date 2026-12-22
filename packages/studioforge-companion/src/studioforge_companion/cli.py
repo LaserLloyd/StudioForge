@@ -3422,12 +3422,13 @@ _ENGINE_POLL_S = 1.0
 
 
 def _engine_uses(used_by: Any) -> str:
-    """``{"running": [...], "pinned": [...], "rules": [...]}`` as ``2 pinned, 1 rule``."""
+    """``{"pinned": [...], "rules": [...], ...}`` as ``2 pinned, 1 rule``."""
     used = used_by if isinstance(used_by, dict) else {}
     counts = [
         (len(used.get("running") or []), "running"),
         (len(used.get("pinned") or []), "pinned"),
         (len(used.get("rules") or []), "rule" if len(used.get("rules") or []) == 1 else "rules"),
+        (len(used.get("automatic") or []), "automatic"),
     ]
     return ", ".join(f"{count} {word}" for count, word in counts if count)
 
@@ -3587,7 +3588,12 @@ def engine_show(tag: str, json_out: bool = JSON_OPTION) -> None:
         if value:
             facts.add_row(label, str(value))
     used = row.get("used_by") or {}
-    for key, label in (("running", "running now"), ("pinned", "pinned by"), ("rules", "rules")):
+    for key, label in (
+        ("running", "running now"),
+        ("pinned", "pinned by"),
+        ("rules", "rules"),
+        ("automatic", "chosen automatically by"),
+    ):
         if used.get(key):
             facts.add_row(label, "\n".join(str(item) for item in used[key]))
     STATE.console.print(facts)
@@ -3842,6 +3848,11 @@ def engine_remove(
         emit(result)
         return
     STATE.console.print(f"removed {tag}, {fmt_bytes(result.get('freed_bytes'))} freed")
+    if result.get("leftovers"):
+        STATE.err.print(
+            f"some of its files are in use and stayed in the folder {result['leftovers']} "
+            "beside the other engines; delete that folder later"
+        )
 
 
 @engine_app.command("prune")
@@ -3954,6 +3965,12 @@ def engine_rules_add(
         STATE.console.print(f"  {model_id}")
     if affects:
         STATE.console.print("They use it from their next load.")
+    cannot_load = rule.get("cannot_load") or []
+    if cannot_load:
+        STATE.err.print(
+            f"warning: {tag} does not include the architecture of {', '.join(cannot_load)}: with "
+            f"this rule they will not load. Undo: sfctl engine rules remove {rule.get('id')}"
+        )
 
 
 @engine_rules_app.command("remove")
