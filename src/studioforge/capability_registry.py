@@ -500,6 +500,14 @@ CAPABILITIES: tuple[Capability, ...] = (
         panel="Advanced > Diagnostics: Download support bundle",
     ),
     Capability(
+        "usage.get",
+        "Requests, tokens and errors per API key, model and day (counts only, never text).",
+        api=("GET", "/api/usage"),
+        sfctl="usage",
+        panel="Advanced > Accounts & keys: Usage by key",
+        notes="Deliberately not an MCP tool: who used what is the operator's to read.",
+    ),
+    Capability(
         "metrics.get",
         "Prometheus text: gateway counters, GPU memory and every loaded model's metrics.",
         api=("GET", "/metrics"),

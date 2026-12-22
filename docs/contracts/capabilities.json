@@ -1803,6 +1803,19 @@
     },
     {
       "api": {
+        "method": "GET",
+        "path": "/api/usage"
+      },
+      "cli": null,
+      "description": "Requests, tokens and errors per API key, model and day (counts only, never text).",
+      "id": "usage.get",
+      "mcp": null,
+      "notes": "Deliberately not an MCP tool: who used what is the operator's to read.",
+      "panel": "Advanced > Accounts & keys: Usage by key",
+      "sfctl": "usage"
+    },
+    {
+      "api": {
         "method": "POST",
         "path": "/api/users"
       },

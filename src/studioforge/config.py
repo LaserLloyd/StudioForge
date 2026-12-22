@@ -1208,6 +1208,16 @@ class BenchmarkConfig(BaseModel):
         return v
 
 
+class UsageConfig(BaseModel):
+    """Per-key usage metering (``core/usage.py``, D102). Counts only, never text."""
+
+    #: Count requests and tokens per API key, model and UTC day. Off records
+    #: nothing new; what is already stored stays readable.
+    enabled: bool = True
+    #: Days of daily totals kept, today included; older rows are deleted.
+    retention_days: int = Field(default=400, ge=1, le=3650)
+
+
 class HfConfig(BaseModel):
     token: str | None = None
     #: Where parsed remote GGUF headers are cached between runs. Unset = the
@@ -1316,6 +1326,7 @@ class Config(BaseSettings):
     hf: HfConfig = Field(default_factory=HfConfig)
     logging: LoggingConfig = Field(default_factory=LoggingConfig)
     update: UpdateConfig = Field(default_factory=UpdateConfig)
+    usage: UsageConfig = Field(default_factory=UsageConfig)
 
     # Set when loaded from disk so save() knows where to write back.
     source_path: Path | None = Field(default=None, exclude=True)
@@ -1914,6 +1925,7 @@ LIVE_SECTIONS: tuple[str, ...] = (
     "update",
     "engine",
     "mcp",
+    "usage",
 )
 
 #: ``server.*`` keys read per request. ``behind_proxy`` and ``allowed_hosts``

@@ -34,6 +34,7 @@ from studioforge.gui.tabs import (
     panel_guard,
     remote_viewer_banner,
     require_local_admin,
+    usage_panel,
     viewer_actor,
     viewer_may_change_box,
 )
@@ -600,6 +601,8 @@ def render(ctx: GuiContext) -> None:
                 _accounts_card(ctx, draw)
             with panel_guard("API keys"):
                 _keys_card(ctx, draw)
+            with panel_guard("Usage"):
+                usage_panel.usage_card(ctx)
             with panel_guard("The audit log"):
                 _audit_card(ctx)
 

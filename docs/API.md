@@ -338,6 +338,55 @@ memory, is the cause, and `restart` is the fix that helps. `GET /api/models/{id}
 `set_monitor`. `/health` carries `monitor_issues`, and every check is appended to
 `<data_dir>/logs/monitor.jsonl`.
 
+## Usage by key (D102)
+
+Requests, prompt tokens, completion tokens and errors per API key, model and UTC day. Counts only:
+no prompt or reply text and no key secret is stored. Admin scope (on an install with no keys: from
+the server's own machine).
+
+```http
+GET /api/usage?from=2026-12-01&to=2026-12-31&key=laptop&model=org/model-Q4_K_M&group_by=key,model
+```
+
+| parameter | meaning |
+|---|---|
+| `from`, `to` | UTC days, `YYYY-MM-DD`, both included |
+| `key` | a key id (`key:ab12...` or `ab12...`) or a key name |
+| `model` | an exact model id |
+| `group_by` | comma list of `day`, `key`, `model` (default all three; empty for totals only) |
+| `limit` | most rows returned (default 1000, up to 10000); `truncated` says if more exist |
+
+```json
+{"from": null, "to": null, "group_by": ["key"],
+ "rows": [{"key_id": "key:ab12cd34", "key_name": "laptop", "requests": 41, "errors": 1,
+           "prompt_tokens": 90211, "completion_tokens": 18444, "total_tokens": 108655,
+           "unknown_usage_requests": 2}],
+ "totals": {"requests": 41, "errors": 1, "prompt_tokens": 90211, "completion_tokens": 18444,
+            "total_tokens": 108655, "unknown_usage_requests": 2},
+ "truncated": false, "enabled": true, "retention_days": 400}
+```
+
+- **Metered:** the inference POSTs of `/v1` (chat, completions, embeddings, rerank, messages,
+  responses), `/api/v0` and the llama-server natives (`/completion`, `/infill`, `/embedding`,
+  `/reranking`, `/rerank`). Tokenize, detokenize, apply-template and token counting are not.
+- **Tokens are the engine's own.** A stream is read from its closing usage frame, or from the final
+  `timings` when the client did not ask for usage. When the engine reports nothing (the client hung
+  up mid-stream, a native embedding reply, a failed load), the request is counted in
+  `unknown_usage_requests` and adds no tokens. Nothing is estimated.
+- **Errors** are requests answered 4xx or 5xx, or ending in an error frame inside a 200 stream.
+  Requests refused at authentication (401, a key over its rate limit) have no key and are not
+  counted. A request that names no known model is counted under `model: ""`.
+- `key_id` is `key:<id>`, `owner:<name>`, `legacy` (`server.api_key`), `local` or `anonymous`.
+- Totals are written every few seconds off the request path (reading flushes first) and kept for
+  `usage.retention_days`; `usage.enabled: false` stops counting.
+- `GET /metrics` carries the same counters since start, per key:
+  `studioforge_key_requests_total`, `_errors_total`, `_prompt_tokens_total`,
+  `_completion_tokens_total`, `_unknown_usage_total` (`key` and `name` labels; past 100 keys the rest
+  share `key="other"`). `/metrics` is `read` scope.
+
+`sfctl usage [--from] [--to] [--key] [--model] [--group-by]` prints it; in the panel:
+Advanced, Accounts & keys, Usage by key.
+
 ## The OpenClaw-style flow
 
 OpenClaw preloads through the native load endpoint, then chats. The same three calls work for any

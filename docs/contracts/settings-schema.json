@@ -1,5 +1,5 @@
 {
-  "count": 137,
+  "count": 139,
   "env_nested_delimiter": "__",
   "env_prefix": "SF_",
   "levels": [
@@ -2164,6 +2164,37 @@
       "secret": false,
       "section": "update",
       "type": "float"
+    },
+    {
+      "choices": null,
+      "constraints": {},
+      "default": true,
+      "description": "Count requests and tokens. Off records nothing new.",
+      "env": "SF_USAGE__ENABLED",
+      "key": "usage.enabled",
+      "label": "Enabled",
+      "level": "advanced",
+      "restart_required": false,
+      "secret": false,
+      "section": "usage",
+      "type": "bool"
+    },
+    {
+      "choices": null,
+      "constraints": {
+        "ge": 1,
+        "le": 3650
+      },
+      "default": 400,
+      "description": "Days of daily totals kept, today included; older rows are deleted.",
+      "env": "SF_USAGE__RETENTION_DAYS",
+      "key": "usage.retention_days",
+      "label": "Retention days",
+      "level": "advanced",
+      "restart_required": false,
+      "secret": false,
+      "section": "usage",
+      "type": "int"
     }
   ]
 }

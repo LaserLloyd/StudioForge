@@ -57,6 +57,7 @@ from studioforge.api.openai_routes import (
     architecture_modalities,
 )
 from studioforge.core.attribution import attributed_source, client_of
+from studioforge.core.usage import begin_upstream, note_failure
 from studioforge.errors import BadRequestError, ModelNotFoundError, UpstreamError
 from studioforge.logging import get_logger
 from studioforge.types import ModelRecord
@@ -245,6 +246,7 @@ async def _forward_post(
     if payload.get("stream"):
         return await _forward_stream(state, serving, url, payload, client=client)
     request_id = state.supervisor.mark_request_start(serving.id, client=client)
+    usage_call = begin_upstream(serving.id)
     try:
         try:
             response = await state.client.post(
@@ -256,6 +258,8 @@ async def _forward_post(
             raise _upstream_failure(state, serving, exc) from exc
     finally:
         state.supervisor.mark_request_end(serving.id, request_id=request_id)
+    if usage_call is not None and response.status_code < 400:
+        usage_call.reply_bytes(response.content)
     return _passthrough(response)
 
 
@@ -295,11 +299,15 @@ async def _forward_stream(
 
     async def relay() -> Any:
         request_id = state.supervisor.mark_request_start(serving.id, client=client)
+        usage_call = begin_upstream(serving.id)
         try:
             async for chunk in upstream.aiter_raw():
                 if chunk:
+                    if usage_call is not None:
+                        usage_call.chunk(chunk)
                     yield chunk
         except httpx.HTTPError as exc:
+            note_failure()
             # Nothing can be added to a stream that has started; the truncated
             # body is the signal, the log has the reason.
             log.warning("native stream failed", model_id=serving.id, error=_exc_text(exc))

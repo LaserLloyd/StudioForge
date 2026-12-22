@@ -34,6 +34,7 @@ from studioforge.api import (
     openai_routes,
     responses_routes,
     security_routes,
+    usage_routes,
 )
 from studioforge.api.auth import (
     check_request,
@@ -59,6 +60,7 @@ from studioforge.core.planner import Planner
 from studioforge.core.registry import Registry
 from studioforge.core.supervisor import Supervisor
 from studioforge.core.updater import Updater
+from studioforge.core.usage import UsageMiddleware, UsageRecorder
 from studioforge.db import Database
 from studioforge.error_catalog import HTTP_STATUS_CODES, envelope_extras
 from studioforge.errors import AuthError, StudioForgeError
@@ -834,6 +836,8 @@ def build_state(config: Config, *, version: str = __version__) -> Any:
         db, config.data_dir, min_password_length=lambda: config.server.min_password_length
     )
     state.metrics = GatewayMetrics()  # type: ignore[attr-defined]
+    # Per-key usage totals (D102), written off the request path.
+    state.usage = UsageRecorder(db, config)  # type: ignore[attr-defined]
     state.audit = AuditLog(  # type: ignore[attr-defined]
         config.logs_dir,
         max_mb=config.logging.audit_file_max_mb,
@@ -949,6 +953,7 @@ def create_app(
         # routes that need the registry or the engine wait for the phase they
         # need (bounded), so an early caller sees a slow answer instead of a
         # wrong one.
+        app.state.usage.start()
         app.state.boot = BootStatus()
         app.state.manager.boot_gate = app.state.boot.done
         app.state.boot_task = asyncio.create_task(
@@ -986,6 +991,9 @@ def create_app(
                 await app.state.engine_manager.aclose()
             with contextlib.suppress(Exception):
                 await app.state.updater.aclose()
+            # The last usage totals, before the database closes (D102).
+            with contextlib.suppress(Exception):
+                await app.state.usage.stop()
             with contextlib.suppress(Exception):
                 app.state.db.close()
             # Last, and after the DB: the lock is the statement "this process is
@@ -1051,6 +1059,9 @@ def create_app(
             app.state.instance_holder = lock.holder()
 
     app.add_middleware(AuthMiddleware, config=config)
+    # Outside auth, so it sees how every request ended; it reads the principal
+    # auth stored and changes no byte (D102).
+    app.add_middleware(UsageMiddleware)
     app.add_middleware(
         CORSMiddleware,
         allow_origins=config.server.cors_origins,
@@ -1073,6 +1084,7 @@ def create_app(
     app.include_router(health_routes.router, prefix="/api", tags=["health"])
     app.include_router(security_routes.router, prefix="/api", tags=["security"])
     app.include_router(security_routes.metrics_router)
+    app.include_router(usage_routes.router, prefix="/api", tags=["management"])
 
     # Management-plane MCP over streamable HTTP, behind the same API key.
     # Failure here must not stop the server from serving inference.
