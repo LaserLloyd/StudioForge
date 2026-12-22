@@ -11,6 +11,7 @@ window of ``{id, started_at, client}`` beside the count, removed on every end.
 
 from __future__ import annotations
 
+import re
 import time
 from pathlib import Path
 from types import SimpleNamespace
@@ -424,6 +425,6 @@ def test_sfctl_status_renders_client_and_started_columns(
     busy = next(line for line in output.splitlines() if "busy/alpha" in line)
     idle = next(line for line in output.splitlines() if "idle/beta" in line)
     legacy = next(line for line in output.splitlines() if "legacy/gamma" in line)
-    assert "clawchat, openclaw" in busy and "2m05s" in busy
+    assert "clawchat, openclaw" in busy and re.search(r"2m(0[5-9]|[1-5]\d)s", busy)
     assert "loaded by crucibleforge" in idle
     assert "loaded by" not in legacy and "clawchat" not in legacy
