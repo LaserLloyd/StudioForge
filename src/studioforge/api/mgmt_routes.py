@@ -61,7 +61,7 @@ from studioforge.core.leases import (
     lease_view,
 )
 from studioforge.core.manager import validate_load_args
-from studioforge.core.model_files import forget_files
+from studioforge.core.model_files import forget_files, former_places
 from studioforge.core.model_gate import (
     GateRequirement,
     gate_answer,
@@ -1149,7 +1149,9 @@ async def list_models(
     db = getattr(state, "db", None)
     if db is not None:
         try:
-            integrity_index = await asyncio.to_thread(completed_download_index, db)
+            integrity_index = await asyncio.to_thread(
+                completed_download_index, db, state.config.model_dirs()
+            )
         except Exception as exc:  # noqa: BLE001 - a listing never fails on integrity
             log.debug("models.integrity_unavailable", error=str(exc))
     notes: dict[str, ModelNote] = {}
@@ -2322,11 +2324,10 @@ async def delete_model(
     holder = _instance_holding(state, record.id)
     if holder is not None:
         raise _model_loaded_error(record.id, holder, "deleting")
-    body = delete_model_everywhere(state, record, delete_files=delete_files, force=force)
+    body = await delete_model_everywhere(state, record, delete_files=delete_files, force=force)
     if body["failed"]:
         raise BadRequestError(
-            f"model '{record.id}' was removed from the registry but "
-            f"{len(body['failed'])} path(s) could not be deleted; see error.studioforge.failed",
+            delete_failure_text(record.id, body),
             code="delete_incomplete",
             status_code=500,
             details=body,
@@ -2417,7 +2418,25 @@ def refuse_delete_of_a_draft(state: Any, record: Any) -> None:
         )
 
 
-def delete_model_everywhere(
+def delete_failure_text(model_id: str, body: dict[str, Any]) -> str:
+    """What a delete with ``failed`` paths left behind, in one sentence."""
+    failed = len(body["failed"])
+    if not body["removed"]:
+        return (
+            f"model '{model_id}' was not deleted and is unchanged: {failed} path(s) could not "
+            "be deleted; see error.studioforge.failed"
+        )
+    return (
+        f"model '{model_id}' was removed from the registry but "
+        f"{failed} path(s) could not be deleted; see error.studioforge.failed"
+    )
+
+
+def _not_there(paths: list[Any]) -> list[Any]:
+    return [path for path in paths if not os.path.lexists(path)]
+
+
+async def delete_model_everywhere(
     state: Any, record: Any, *, delete_files: bool, force: bool = False
 ) -> dict[str, Any]:
     """Registry entry, files, download debris and download rows, reported honestly.
@@ -2433,30 +2452,41 @@ def delete_model_everywhere(
     ``removed`` keeps its old meaning for a dry run (the model's files, which a
     rescan will find again) and lists only what is really gone when files were
     deleted; ``failed`` lists every path that could not be removed and why.
+    ``other_copy``, only when there is one, is the same model under another
+    library folder: its settings, note and copies were kept for it.
+
+    Our own hashing of these files is stopped first, in a thread: it lets go
+    within one read, which on a slow drive is not something to wait for on the
+    event loop. Everything is asked again afterwards, as a load may have started
+    in between.
     """
-    refuse_delete_while_leased(state, record)
-    if delete_files:
-        refuse_delete_while_downloading(state, record)
-        if not force and not getattr(record, "is_virtual", False):
-            refuse_delete_of_a_draft(state, record)
-    copies = [
-        str(other.id)
-        for other in state.registry.all()
-        if getattr(other, "is_virtual", False) and other.base_model_id == record.id
-    ]
+
+    def refuse() -> None:
+        refuse_delete_while_leased(state, record)
+        if delete_files:
+            refuse_delete_while_downloading(state, record)
+            if not force and not getattr(record, "is_virtual", False):
+                refuse_delete_of_a_draft(state, record)
+
+    refuse()
     jobs = getattr(state, "verify_jobs", None)
-    if delete_files and jobs is not None:
-        jobs.release(record.all_files)  # our own hashing must not hold the file open
+    if delete_files and jobs is not None and not getattr(record, "is_virtual", False):
+        await asyncio.to_thread(jobs.release, record.all_files)
+        holder = _instance_holding(state, record.id)
+        if holder is not None:
+            raise _model_loaded_error(record.id, holder, "deleting")
+        refuse()
     downloader = getattr(state, "downloader", None)
     keep = downloader.owns_part if delete_files and downloader is not None else None
     outcome = state.registry.delete_model_detailed(record.id, delete_files=delete_files, keep=keep)
     forgotten: list[str] = []
     if delete_files and downloader is not None and outcome.targets:
         gone = [p for p in outcome.targets if p in set(outcome.removed)]
+        if gone:
+            gone += former_places(gone, state.config.model_dirs())
         forgotten = downloader.forget_finished_rows(gone)
-        forget_files(
-            downloader.db, [*gone, *(p for p in record.all_files if not os.path.lexists(p))]
-        )
+        if gone:
+            forget_files(downloader.db, [*gone, *_not_there(record.all_files)])
     removed = outcome.removed if delete_files else outcome.targets
     return {
         "model_id": record.id,
@@ -2466,7 +2496,8 @@ def delete_model_everywhere(
         "download_rows_removed": forgotten,
         # Only when there were any: the answer to an ordinary delete is relied on
         # byte for byte (tests/unit/test_upgrade_from_2_4_0.py).
-        **({"virtual_models_removed": copies} if copies else {}),
+        **({"virtual_models_removed": outcome.copies_removed} if outcome.copies_removed else {}),
+        **({"other_copy": str(outcome.other_copy)} if outcome.other_copy is not None else {}),
     }
 
 

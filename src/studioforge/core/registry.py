@@ -61,6 +61,7 @@ from pydantic import ValidationError
 from studioforge.config import Config
 from studioforge.core import gguf
 from studioforge.core.diskspace import dir_available
+from studioforge.core.model_files import structural_problem
 from studioforge.core.model_notes import ModelNotes
 from studioforge.db import Database
 from studioforge.errors import BadRequestError, ModelNotFoundError
@@ -165,6 +166,11 @@ class ModelDeletion:
     removed: list[Path] = field(default_factory=list)
     failed: list[tuple[Path, str]] = field(default_factory=list)
     files_deleted: bool = False
+    #: The virtual copies that went with their base.
+    copies_removed: list[str] = field(default_factory=list)
+    #: The same model under another library folder: it stays, and so do the
+    #: settings, notes and virtual copies (D100).
+    other_copy: Path | None = None
 
     @property
     def ok(self) -> bool:
@@ -278,6 +284,22 @@ def _is_under(path: Path, root: Path) -> bool:
         return path.resolve(strict=False).is_relative_to(root.resolve(strict=False))
     except (OSError, ValueError):
         return False
+
+
+def _better_copy(first: _Entry, second: _Entry) -> tuple[_Entry, _Entry]:
+    """``(the copy to use, the other)`` of one model found under two library folders.
+
+    The first folder's, as always, unless that one is cut short and the second is
+    not: while a model is being copied between drives, the unfinished file has a
+    readable header and used to hide the good one (D100). Read only for duplicates.
+    """
+
+    def whole(entry: _Entry) -> bool:
+        return all(structural_problem(path) is None for path in entry.shards)
+
+    if not whole(first) and whole(second):
+        return second, first
+    return first, second
 
 
 def _root_over(path: Path, roots: Sequence[Path]) -> Path | None:
@@ -633,7 +655,10 @@ class Registry:
             )
             if meta.is_adapter or gguf.is_mtp_draft(meta):
                 continue
-            (mmprojs if self._is_mmproj(entry) else bases).setdefault(entry.model_id, entry)
+            if self._is_mmproj(entry):
+                mmprojs[str(path)] = entry
+            else:
+                bases.setdefault(entry.model_id, entry)
         pairs = self._pair_mmproj(bases, mmprojs)
         sizes = {entry.path: entry.size_bytes for entry in mmprojs.values()}
         records: dict[str, ModelRecord] = {}
@@ -825,7 +850,10 @@ class Registry:
                 adapters.append(self._build_adapter(entry))
                 continue
             if self._is_mmproj(entry):
-                mmprojs[model_id] = entry
+                # By path, not id: with a model copied to two drives the second
+                # projector took the first one's place, and the model beside the
+                # first lost its vision (D100).
+                mmprojs[str(path)] = entry
                 continue
             if gguf.is_mtp_draft(meta):
                 # An MTP-only draft head (D74) cannot serve on its own: it is
@@ -834,8 +862,21 @@ class Registry:
                 log.debug("registry.mtp_head_skipped", model_id=model_id, path=str(path))
                 continue
             if model_id in bases:
-                result.errors.append((model_id, "duplicate model id across model directories"))
-                log.warning("registry.duplicate_id", model_id=model_id, path=str(path))
+                chosen, unused = _better_copy(bases[model_id], entry)
+                result.errors.append(
+                    (
+                        model_id,
+                        f"duplicate model id across model directories: using {chosen.path}, "
+                        f"not {unused.path}",
+                    )
+                )
+                log.warning(
+                    "registry.duplicate_id",
+                    model_id=model_id,
+                    path=str(unused.path),
+                    using=str(chosen.path),
+                )
+                bases[model_id] = chosen
                 continue
             bases[model_id] = entry
 
@@ -1729,8 +1770,9 @@ class Registry:
         that is itself a **symlink** comes back as the link, not its target:
         unlinking the target took the weights of whichever model really owns
         them and left this link dangling. And a path under a library folder that
-        is not reachable is refused up front (409 ``library_unavailable``): every
-        unlink would have "succeeded" on a file that is merely away.
+        is not reachable is refused up front (409 ``library_unavailable``), as is
+        a file that is not where the last scan saw it (409 ``model_files_moved``):
+        every unlink would have "succeeded" on a file that is merely elsewhere.
         """
         checked: list[Path] = []
         for path in map(Path, paths):
@@ -1743,6 +1785,16 @@ class Registry:
                     code="library_unavailable",
                     status_code=409,
                     details={"root": str(root), "path": str(path)},
+                )
+            if not os.path.lexists(path):
+                raise BadRequestError(
+                    f"{path.name} is not where the last scan found it ({path.parent}); it was "
+                    "moved or deleted meanwhile. Nothing was changed. Rescan the library "
+                    "(POST /api/models/scan), then delete again",
+                    param="model_id",
+                    code="model_files_moved",
+                    status_code=409,
+                    details={"path": str(path)},
                 )
             if path.is_symlink():
                 folder = self._assert_inside_model_dirs([path.parent])[0]
@@ -1782,13 +1834,14 @@ class Registry:
         reason instead of being logged and counted as removed, which is how a
         file Windows held open used to be reported as deleted.
 
-        The registry entry is dropped either way: the files that remain are
-        found again by the next scan. The caller is responsible for checking
-        that the model is not loaded and not leased.
+        The caller is responsible for checking that the model is not loaded and
+        not leased.
 
-        Saved settings and virtual copies go with the model, except when none of
-        its files could be removed: the model is then still whole, the next scan
-        brings it back, and it must come back as it was (D100).
+        When none of the model's own files could be removed, nothing else is
+        dropped either: it is still whole, and stays listed as it was. When the
+        same model is also under another library folder (copied there, or being
+        moved), its settings, note and virtual copies stay for that copy, which
+        the next scan lists (D100).
         """
         record = self.get(model_id)
         if record is None:
@@ -1799,7 +1852,10 @@ class Registry:
             return ModelDeletion(model_id=model_id, files_deleted=delete_files)
 
         targets = list(record.shards) if record.shards else [record.path]
-        if record.mmproj_path is not None and not self._mmproj_shared(model_id, record.mmproj_path):
+        if record.mmproj_path is not None and not (
+            self._mmproj_shared(model_id, record.mmproj_path)
+            or (delete_files and self._mmproj_wanted_on_disk(record.mmproj_path, targets))
+        ):
             targets.append(record.mmproj_path)
         if delete_files:
             resolved = self._deletable(targets)
@@ -1812,18 +1868,23 @@ class Registry:
         outcome = ModelDeletion(model_id=model_id, targets=resolved, files_deleted=delete_files)
 
         if delete_files:
-            for path in resolved:
-                self._unlink_into(outcome, path)
+            weights = len(record.shards) or 1  # they come first in ``targets``
+            for path in resolved[:weights]:
+                self._unlink_into(outcome, path, required=True)
+            if not outcome.removed:
+                # Nor do the projector and the debris: what is here is a whole model.
+                log.warning("registry.model_not_deleted", model_id=model_id, files=len(resolved))
+                return outcome
+            for path in resolved[weights:]:
+                self._unlink_into(outcome, path, required=True)
             for path in self._debris_for(resolved):
                 if keep is not None and keep(path):
                     continue
                 self._unlink_into(outcome, path)
             self._prune_empty_parents(outcome, resolved)
-        own = set(resolved)
-        still_whole = any(path in own for path, _reason in outcome.failed) and not any(
-            path in own for path in outcome.removed
-        )
+            outcome.other_copy = self._copy_elsewhere(record)
 
+        keep_rows = outcome.other_copy is not None
         with self._lock:
             self._deleted_in_scan.add(model_id)
             self._models.pop(model_id, None)
@@ -1836,15 +1897,16 @@ class Registry:
                     continue
                 if virtual.is_virtual and virtual.base_model_id == model_id:
                     self._models.pop(virtual_id, None)
-                    if still_whole:
+                    if keep_rows:
                         continue
+                    outcome.copies_removed.append(virtual_id)
                     self._db.delete_virtual_model(virtual_id)
                     # The copy's settings row goes with it: a later copy with
                     # the same id must not inherit a stale device_override.
                     self._db.delete_model_settings(virtual_id)
                     ModelNotes(self._db).forget([virtual_id])
             self._rebuild_aliases()
-        if not still_whole:
+        if not keep_rows:
             self._db.delete_model_settings(model_id)
             if delete_files:
                 # Only with the files: without them the next scan lists the model
@@ -1860,18 +1922,52 @@ class Registry:
         )
         return outcome
 
-    def _unlink_into(self, outcome: ModelDeletion, path: Path) -> None:
-        """Unlink one file, recording it as removed or failed -- never both, never neither."""
+    def _copy_elsewhere(self, record: ModelRecord) -> Path | None:
+        """The same model file under another library folder, or ``None``.
+
+        A folder that is away cannot be looked into; there the metadata cache
+        answers, which remembers what the last scan of it found.
+        """
+        path = Path(record.path)
+        folders = [Path(folder) for folder in self._config.model_dirs()]
+        home = _root_over(path, folders)
+        if home is None or not path.is_relative_to(home):
+            return None
+        relative = path.relative_to(home)
+        cached: set[str] | None = None
+        for folder in folders:
+            twin = folder / relative
+            if folder == home or twin == path:
+                continue
+            if dir_available(folder):
+                if os.path.lexists(twin):
+                    return twin
+                continue
+            if cached is None:
+                cached = {str(row["path"]) for row in self._db.cached_meta_rows()}
+            if _cache_key(twin) in cached:
+                return twin
+        return None
+
+    def _unlink_into(self, outcome: ModelDeletion, path: Path, *, required: bool = False) -> None:
+        """Unlink one file, recording it as removed or failed -- never both.
+
+        ``required``: a file that is not there is a failure too. It was there a
+        moment ago, so its drive went away or something is moving it.
+        """
         try:
-            existed = path.is_file() or path.is_symlink()
-            path.unlink(missing_ok=True)
+            path.unlink()
+        except FileNotFoundError:
+            if required:
+                log.warning("registry.delete_vanished", path=str(path))
+                outcome.failed.append((path, "it is not there any more: moved, or its drive left"))
+            return
         except OSError as exc:
             reason = f"{type(exc).__name__}: {exc.strerror or exc}"
             log.warning("registry.delete_failed", path=str(path), error=reason)
             outcome.failed.append((path, reason))
             return
-        if existed:
-            outcome.removed.append(path)
+        outcome.removed.append(path)
 
     def _debris_for(self, files: Sequence[Path]) -> list[Path]:
         """``<file>.part`` and ``<file>.corrupt-*`` beside each of ``files``, contained."""
@@ -1932,3 +2028,23 @@ class Registry:
                 other.mmproj_path == mmproj and other.id != model_id and not other.is_virtual
                 for other in self._models.values()
             )
+
+    def _mmproj_wanted_on_disk(self, mmproj: Path, own: Sequence[Path]) -> bool:
+        """Whether another model's file is beside the projector, listed or not.
+
+        :meth:`_mmproj_shared` knows only the models in the index. A quant with a
+        shard missing (half moved, or still downloading) is not in it, and would
+        come back without its vision.
+        """
+        mine = {os.path.normcase(path.name) for path in (*own, mmproj)}
+        try:
+            names = [entry.name for entry in mmproj.parent.iterdir()]
+        except OSError:
+            return True  # cannot tell: keeping a file is the mistake that can be undone
+        for name in names:
+            model = name[: -len(PART_SUFFIX)] if name.lower().endswith(PART_SUFFIX) else name
+            if not model.lower().endswith(".gguf") or os.path.normcase(model) in mine:
+                continue
+            if not gguf.looks_like_mmproj(Path(model)):
+                return True
+        return False

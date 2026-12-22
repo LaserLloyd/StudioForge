@@ -58,6 +58,7 @@ import hashlib
 import os
 import random
 import re
+import stat
 import sys
 import time
 from collections import deque
@@ -82,7 +83,12 @@ from studioforge.core.hf_search import (
     safe_filename,
     validate_revision,
 )
-from studioforge.core.model_files import path_key, recorded_hashes, remember_hashes
+from studioforge.core.model_files import (
+    RecordedHashes,
+    path_key,
+    recorded_hashes,
+    remember_hashes,
+)
 from studioforge.core.planner import Planner, kv_alloc_bytes
 from studioforge.core.registry import PART_SUFFIX, model_id_for
 from studioforge.db import Database
@@ -125,6 +131,9 @@ _PENDING: Final[tuple[DownloadStatus, ...]] = ("queued", "running", "paused")
 #: nothing is running after a restart, so a ``running`` row means "we died
 #: mid-transfer, continue from whatever the .part file holds".
 _RESUMABLE: Final[tuple[DownloadStatus, ...]] = ("queued", "running")
+
+#: What Resume starts again.
+_STOPPED: Final[tuple[DownloadStatus, ...]] = ("paused", "failed", "canceled")
 
 #: GUI/WebSocket emit rate. 4 Hz is fast enough that a progress bar looks live
 #: and slow enough that a 40 GB download over an 8 MiB chunk size does not push
@@ -381,6 +390,55 @@ class _FileState:
             "verified": self.verified,
             "revision": self.revision,
         }
+
+
+def _resumable_bytes(state: _FileState) -> int:
+    """What an earlier attempt already fetched; 0 for a partial that is too long."""
+    have = _stat_size(_part_path(state.dest))
+    return have if have <= state.total_bytes else 0
+
+
+def _freed_by_deleting(path: Path) -> int:
+    """The bytes an unlink gives back: none for a link, or a file with another name."""
+    try:
+        info = path.lstat()
+    except OSError:
+        return 0
+    return info.st_size if stat.S_ISREG(info.st_mode) and info.st_nlink <= 1 else 0
+
+
+@dataclass(frozen=True, slots=True)
+class _Shortfall:
+    """By how much a download does not fit, and what that was measured against."""
+
+    drive: str | None
+    free: int
+    queued: int
+    floor: int
+    short: int
+
+    def row_text(self) -> str:
+        return (
+            f"not enough disk space on {self.drive}: {self.free / GB:.1f} GiB free, "
+            f"{self.queued / GB:.1f} GiB queued (this download included), keeping "
+            f"{self.floor / GB:.0f} GiB free -- {self.short / GB:.1f} GiB short"
+        )
+
+    def error(self, note: str = "") -> BadRequestError:
+        return BadRequestError(
+            f"not enough disk space on {self.drive} for this download: "
+            f"{self.free / GB:.1f} GiB free, {self.queued / GB:.1f} GiB queued including it, "
+            f"keeping {self.floor / GB:.0f} GiB free ({self.short / GB:.1f} GiB short).{note} "
+            "Free space or point models.dir at a bigger drive, then Resume.",
+            code="insufficient_disk",
+            details={
+                "drive": self.drive,
+                "free_bytes": self.free,
+                "queued_bytes": self.queued,
+                "min_free_bytes": self.floor,
+                "short_bytes": self.short,
+            },
+        )
 
 
 #: Terminal download rows (completed/failed/canceled) older than this are
@@ -1224,8 +1282,11 @@ class Downloader:
         self._refuse_foreign_group(item, group_id)
 
         if force:
+            # Asks about the space itself, before it deletes anything.
             self._clear_for_force(group_id, files, dests)
+        paused = {i: s for i, s in self._files.items() if s.status == "paused"}
         ids: list[str] = []
+        fresh: list[str] = []
         base_time = time.time()
         for index, (info, dest) in enumerate(zip(files, dests, strict=True)):
             file_id = f"{group_id}:{info.filename}"
@@ -1264,18 +1325,19 @@ class Downloader:
             if state.status == "queued":
                 # What an earlier attempt already fetched: a Range request picks
                 # it up, so it is neither missing progress nor space still needed.
-                have = _stat_size(_part_path(dest))
-                state.downloaded_bytes = have if have <= state.total_bytes else 0
+                state.downloaded_bytes = _resumable_bytes(state)
             self._files[file_id] = state
             self.db.upsert_download(state.row())
             ids.append(file_id)
+            fresh.append(file_id)
             self._emit(state)
 
         # Merge, never replace: a group re-queued without its projector keeps
         # the projector row it already has instead of orphaning it.
         previous = self._groups.get(group_id, [])
         self._groups[group_id] = previous + [i for i in ids if i not in previous]
-        self._refuse_if_disk_cannot_hold(ids)
+        if not force:
+            self._refuse_new_rows_without_room(ids, fresh, paused)
         if any(self._files[i].status in _RESUMABLE for i in ids):
             self._launch(group_id)
         log.info(
@@ -1319,14 +1381,22 @@ class Downloader:
         touched -- this used to be asked file by file, so a loaded projector was
         found out after the weights had been deleted, with the rows queued so
         far left in the database without a group (D100).
+
+        400 ``insufficient_disk``, with the files to be replaced counted as free,
+        is asked here too: it used to come after the old file was gone.
         """
         targets: list[Path] = []
+        needed = freed = 0
         for info, dest in zip(files, dests, strict=True):
             existing = self._files.get(f"{group_id}:{info.filename}")
             if existing is not None and existing.status in ("running", "queued"):
+                needed += max(0, existing.total_bytes - existing.downloaded_bytes)
                 continue
+            have = _stat_size(_part_path(dest))
+            needed += info.size_bytes - (have if have <= info.size_bytes else 0)
             if dest.is_file():
                 targets.append(dest)
+                freed += _freed_by_deleting(dest)
         for dest in targets:
             if self._is_in_use is not None and self._is_in_use(dest):
                 raise BadRequestError(
@@ -1334,6 +1404,11 @@ class Downloader:
                     "Unload it first, then download with force again.",
                     code="model_loaded",
                 )
+        short = self._shortfall(
+            [f"{group_id}:{info.filename}" for info in files], needed, freed=freed
+        )
+        if short is not None:
+            raise short.error(" Nothing was deleted.")
         for dest in targets:
             log.warning("downloader.force_overwrite", group_id=group_id, path=str(dest))
             try:
@@ -1495,70 +1570,84 @@ class Downloader:
             details={"dest": str(dest)},
         )
 
-    def _refuse_if_disk_cannot_hold(self, ids: Sequence[str]) -> None:
-        """Refuse a queue that provably overruns the disk it lands on.
+    def _shortfall(self, ids: Sequence[str], needed: int, *, freed: int = 0) -> _Shortfall | None:
+        """What is missing for the ``needed`` bytes the files ``ids`` still fetch, or ``None``.
 
         Display-only until now (the Download tab's badge said "the download
         will still run"), while the API, the MCP tool and the CLI had no
         check at all: a 40 GiB model queued onto a drive with 12 GiB free ran
-        for an hour and failed with ``ENOSPC`` at 30%. The remainder of *this*
-        group is added to everything already queued; a report that cannot be
+        for an hour and failed with ``ENOSPC`` at 30%. A report that cannot be
         produced (an unmounted path, an exotic filesystem) never refuses.
+
+        Counted with it: what the *other* files that are queued or running still
+        fetch. Not the paused ones: nothing writes those bytes until somebody
+        presses Resume, and then this is asked again. Counting them refused a
+        small download because of a large one that was set aside (D100).
 
         D93: the queue must also leave a floor free -- the larger of
         ``LOW_FREE_BYTES`` (10 GiB) and ``models.download_min_free_gb`` -- so a
         download that fits to the last byte cannot leave the volume holding
         the library, the registry and the logs at zero.
+
+        ``freed``: bytes a forced download gives back by deleting what it replaces.
         """
         from studioforge.core.diskspace import disk_report
 
-        remaining = sum(
-            max(0, self._files[i].total_bytes - self._files[i].downloaded_bytes)
-            for i in ids
-            if self._files[i].status in _PENDING
+        if needed <= 0:
+            return None
+        queued = needed + sum(
+            max(0, state.total_bytes - state.downloaded_bytes)
+            for state in self._files.values()
+            if state.id not in ids and state.status in _RESUMABLE
         )
-        if remaining <= 0:
-            return
         try:
-            report = disk_report(self.models_dir(), self.queued_remaining_bytes())
+            report = disk_report(self.models_dir(), queued)
         except Exception as exc:  # noqa: BLE001 - a failed report must never refuse
             log.debug("downloader.disk_preflight_unavailable", error=str(exc))
-            return
+            return None
         if report.get("error") is not None:
-            return
-        after = int(report.get("free_after_queue_bytes") or 0)
+            return None
+        after = int(report.get("free_after_queue_bytes") or 0) + freed
         floor = download_floor_bytes(self.config)
         if after >= floor:
-            return
-        short = floor - after
-        floor_note = f", keeping {floor / GB:.0f} GiB free"
-        for file_id in ids:
-            state = self._files[file_id]
-            if state.status in _PENDING:
-                state.status = "failed"
-                state.error = (
-                    f"not enough disk space on {report.get('drive')}: "
-                    f"{report.get('free_bytes', 0) / GB:.1f} GiB free, "
-                    f"{int(report.get('queued_bytes') or 0) / GB:.1f} GiB queued "
-                    f"(this download included){floor_note} -- {short / GB:.1f} GiB short"
-                )
-                self._persist_status(state)
-                self._emit(state)
-        raise BadRequestError(
-            f"not enough disk space on {report.get('drive')} for this download: "
-            f"{report.get('free_bytes', 0) / GB:.1f} GiB free, "
-            f"{int(report.get('queued_bytes') or 0) / GB:.1f} GiB queued including it"
-            f"{floor_note} ({short / GB:.1f} GiB short). Free space or point models.dir at a "
-            "bigger drive, then Resume.",
-            code="insufficient_disk",
-            details={
-                "drive": report.get("drive"),
-                "free_bytes": int(report.get("free_bytes") or 0),
-                "queued_bytes": int(report.get("queued_bytes") or 0),
-                "min_free_bytes": floor,
-                "short_bytes": short,
-            },
+            return None
+        return _Shortfall(
+            drive=report.get("drive"),
+            free=int(report.get("free_bytes") or 0),
+            queued=queued,
+            floor=floor,
+            short=floor - after,
         )
+
+    def _refuse_new_rows_without_room(
+        self, ids: Sequence[str], fresh: Sequence[str], paused: Mapping[str, _FileState]
+    ) -> None:
+        """Refuse a queue that provably overruns the disk it lands on.
+
+        The rows this call made stay, as ``failed`` with the reason; one that was
+        paused before goes back to that. A file of the group that was already
+        queued or running is not touched.
+        """
+        states = [self._files[i] for i in ids]
+        needed = sum(
+            max(0, s.total_bytes - s.downloaded_bytes) for s in states if s.status in _PENDING
+        )
+        short = self._shortfall(ids, needed)
+        if short is None:
+            return
+        for file_id in fresh:
+            state = self._files[file_id]
+            if state.status not in _PENDING:
+                continue
+            if file_id in paused:
+                state = self._files[file_id] = paused[file_id]
+                self.db.upsert_download(state.row())
+            else:
+                state.status = "failed"
+                state.error = short.row_text()
+                self._persist_status(state)
+            self._emit(state)
+        raise short.error()
 
     async def _adopt_complete(self, state: _FileState, *, quarantine: bool = True) -> bool:
         """Mark an already-present file as completed -- if it really is complete.
@@ -1699,9 +1788,18 @@ class Downloader:
         ids = self._groups.get(group_id)
         if not ids:
             raise ConfigError(f"unknown download group: {group_id}")
+        stopped = [state for state in map(self._files.__getitem__, ids) if state.status in _STOPPED]
+        # The usual reason to be here is a disk that was full: asking again costs
+        # nothing, and running into it again costs the hour it took last time.
+        # Before anything is changed: a refused Resume leaves the group as it was.
+        if group_id not in self._tasks:
+            needed = sum(max(0, s.total_bytes - _resumable_bytes(s)) for s in stopped)
+            short = self._shortfall(ids, needed)
+            if short is not None:
+                raise short.error()
         for file_id in ids:
             state = self._files[file_id]
-            if state.status in ("paused", "failed", "canceled"):
+            if state.status in _STOPPED:
                 state.error = None
                 # A fresh retry budget: the reason this failed may have been
                 # fixed between then and the user pressing Resume, and inheriting
@@ -1709,13 +1807,8 @@ class Downloader:
                 state.attempt = 0
                 state.next_retry_at = None
                 state.part_bytes = 0
-                have = _stat_size(_part_path(state.dest))
-                state.downloaded_bytes = have if have <= state.total_bytes else 0
+                state.downloaded_bytes = _resumable_bytes(state)
                 self._set_status(state, "queued")
-        # The usual reason to be here is a disk that was full: asking again costs
-        # nothing, and running into it again costs the hour it took last time.
-        if group_id not in self._tasks:
-            self._refuse_if_disk_cannot_hold(ids)
         self._launch(group_id)
 
     async def pause(self, group_id: str) -> None:
@@ -2397,12 +2490,14 @@ def _as_revision(value: Any) -> str | None:
     return value if isinstance(value, str) and (value == "main" or is_commit_sha(value)) else None
 
 
-def completed_download_index(db: Database) -> dict[str, dict[str, Any]]:
+def completed_download_index(
+    db: Database, roots: Iterable[Path | str] = ()
+) -> dict[str, dict[str, Any]]:
     """What the finished downloads recorded, keyed by normalised destination path (D93).
 
     Past the 30 days a download row is kept, from ``file_hashes`` (D100).
     """
-    return recorded_hashes(db)
+    return recorded_hashes(db, roots)
 
 
 def file_integrity(record: Any, index: Mapping[str, Mapping[str, Any]]) -> list[dict[str, Any]]:
@@ -2412,19 +2507,25 @@ def file_integrity(record: Any, index: Mapping[str, Mapping[str, Any]]) -> list[
     ``sha256`` is the checksum the hub published, ``verified`` how the download
     checked it (``"sha256"`` or ``"length-only"``) and ``revision`` the commit
     it came from -- all three from the completed download row of that exact
-    path, and ``null`` for a file this server did not download. Only the file name is
+    path, and ``null`` for a file this server did not download. A file moved to
+    another library folder keeps them (D100), but is at most ``"length-only"``:
+    nobody has hashed it since the move. Only the file name is
     given: the listing is open to anyone who can reach the port (D55).
     """
     out: list[dict[str, Any]] = []
     mmproj = getattr(record, "mmproj_path", None)
     for path in list(getattr(record, "all_files", None) or []):
-        row = index.get(path_key(path)) or {}
+        if isinstance(index, RecordedHashes):
+            row: Mapping[str, Any] = index.find(path)
+        else:
+            row = index.get(path_key(path)) or {}
+        verified = _as_verified(row.get("verified"))
         out.append(
             {
                 "file": Path(path).name,
                 "role": "mmproj" if mmproj is not None and path == mmproj else "model",
                 "sha256": row.get("sha256") or None,
-                "verified": _as_verified(row.get("verified")),
+                "verified": "length-only" if verified and row.get("moved") else verified,
                 "revision": _as_revision(row.get("revision")),
             }
         )

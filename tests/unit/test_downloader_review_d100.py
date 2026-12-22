@@ -25,6 +25,7 @@ from tests.unit.test_downloader import REPO, blob, finfo, make_downloader, one
 
 #: Nothing listens here; these tests never let a transfer start.
 NO_SERVER = "http://127.0.0.1:9"
+GB = 1024**3
 
 
 @pytest.fixture(autouse=True)
@@ -62,6 +63,17 @@ def with_projector(quant: str) -> LogicalDownload:
     return LogicalDownload(
         repo_id=REPO, quant=quant, files=[weights], mmproj=projector, total_bytes=1100
     )
+
+
+def sized(name: str, size: int) -> LogicalDownload:
+    info = finfo(name, size)
+    return LogicalDownload(
+        repo_id=REPO, quant=info.quant, files=[info], mmproj=None, total_bytes=size
+    )
+
+
+def disk_with(monkeypatch: pytest.MonkeyPatch, free: int) -> None:
+    monkeypatch.setattr(diskspace, "_usage", lambda path: (2**41, 2**41 - free, free))
 
 
 def write(path: Path, data: bytes) -> Path:
@@ -107,7 +119,7 @@ async def test_cancelling_one_quant_keeps_the_partial_the_other_wants(downloader
 
 
 async def test_resume_asks_about_the_disk_again(
-    downloader: Any, monkeypatch: pytest.MonkeyPatch
+    downloader: Any, db: Database, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     group_id = await downloader.enqueue(one("model-Q4_K_M.gguf", blob(1000)))
     await downloader.pause(group_id)
@@ -115,7 +127,75 @@ async def test_resume_asks_about_the_disk_again(
     with pytest.raises(BadRequestError) as caught:
         await downloader.resume(group_id)
     assert caught.value.code == "insufficient_disk"
-    assert downloader.group_status(group_id) == "failed"
+    assert downloader.group_status(group_id) == "paused", "as it was, not failed"
+    assert db.list_downloads()[0]["status"] == "paused"
+
+
+async def test_a_refused_resume_keeps_the_reason_of_the_failure(
+    downloader: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    group_id = await downloader.enqueue(one("model-Q4_K_M.gguf", blob(1000)))
+    downloader._fail(downloader._files[f"{group_id}:model-Q4_K_M.gguf"], "network")
+    disk_with(monkeypatch, 5)
+    with pytest.raises(BadRequestError):
+        await downloader.resume(group_id)
+    row = downloader.group(group_id)[0]
+    assert (row.status, row.error) == ("failed", "network")
+
+
+async def test_resuming_a_small_download_ignores_the_paused_ones(
+    downloader: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Paused ones write nothing; what is queued or running does."""
+    big = await downloader.enqueue(sized("big-Q4_K_M.gguf", 40 * GB))
+    small = await downloader.enqueue(sized("small-Q8_0.gguf", GB))
+    await downloader.pause(big)
+    await downloader.pause(small)
+    disk_with(monkeypatch, 20 * GB)
+    await downloader.resume(small)
+    assert downloader.group_status(small) == "queued"
+    with pytest.raises(BadRequestError) as caught:
+        await downloader.resume(big)
+    assert caught.value.details["queued_bytes"] == 41 * GB
+    assert downloader.group_status(big) == "paused"
+
+
+async def test_a_refused_enqueue_of_a_paused_download_leaves_it_paused(
+    downloader: Any, db: Database, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    item = sized("big-Q4_K_M.gguf", 40 * GB)
+    group_id = await downloader.enqueue(item)
+    await downloader.pause(group_id)
+    disk_with(monkeypatch, 20 * GB)
+    with pytest.raises(BadRequestError):
+        await downloader.enqueue(item)
+    assert downloader.group_status(group_id) == "paused"
+    assert db.list_downloads()[0]["status"] == "paused"
+
+
+async def test_force_without_room_keeps_the_old_file(
+    downloader: Any, db: Database, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The old file was deleted first, and then the download was refused."""
+    old = write(downloader.dest_for(REPO, "model-Q4_K_M.gguf"), b"w" * 1000)
+    disk_with(monkeypatch, 20 * GB)
+    with pytest.raises(BadRequestError) as caught:
+        await downloader.enqueue(sized("model-Q4_K_M.gguf", 40 * GB), force=True)
+    assert caught.value.code == "insufficient_disk"
+    assert "Nothing was deleted" in caught.value.message
+    assert old.read_bytes() == b"w" * 1000 and db.list_downloads() == []
+
+
+async def test_force_counts_the_file_it_replaces_as_free(
+    downloader: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    old = write(downloader.dest_for(REPO, "model-Q4_K_M.gguf"), b"w" * 1000)
+    disk_with(monkeypatch, 10 * GB)  # exactly the floor
+    with pytest.raises(BadRequestError):
+        await downloader.enqueue(sized("model-Q4_K_M.gguf", 1001), force=True)
+    assert old.exists()
+    group_id = await downloader.enqueue(sized("model-Q4_K_M.gguf", 1000), force=True)
+    assert not old.exists() and downloader.group_status(group_id) == "queued"
 
 
 async def test_a_partial_counts_as_progress_when_queued_again(downloader: Any) -> None:

@@ -192,6 +192,39 @@ def test_remove_asks_and_a_failed_check_exits_1(sfctl: Run, state: Any) -> None:
     assert state.engine_manager.get(FORK) is None
 
 
+def test_a_rule_to_an_engine_that_cannot_load_the_model_warns(sfctl: Run) -> None:
+    added = sfctl("rules", "add", OLD, "--model", "pub/*")
+    assert added.exit_code == 0
+    text = " ".join(added.output.split())
+    assert "does not include the architecture" in text and "sfctl engine rules remove" in text
+    fine = sfctl("rules", "add", NEW, "--model", "pub/Tiny-*")
+    assert "does not include" not in fine.output
+
+
+def test_models_that_chose_an_engine_by_themselves_are_shown(
+    sfctl: Run, state: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    real = state.engine_library.users
+
+    def users(tag: str, **kwargs: Any) -> dict[str, list[str]]:
+        found = real(tag, **kwargs)
+        return {**found, "automatic": [MODEL]} if tag == NEW else found
+
+    monkeypatch.setattr(state.engine_library, "users", users)
+    assert "1 automatic" in sfctl("list").stdout
+    shown = sfctl("show", NEW).stdout
+    assert "chosen automatically by" in shown and MODEL in shown
+
+
+def test_remove_names_the_files_that_stayed(sfctl: Run, monkeypatch: pytest.MonkeyPatch) -> None:
+    from studioforge.core import engine_library
+
+    monkeypatch.setattr(engine_library, "_delete_tree", lambda directory: False)
+    done = sfctl("remove", FORK, "--yes")
+    assert done.exit_code == 0 and f"_{FORK}.removed-" in "".join(done.output.split())
+    assert "delete that folder later" in " ".join(done.output.split())
+
+
 def test_prune_shows_asks_and_removes(sfctl: Run, state: Any) -> None:
     for number in range(6):
         make_engine(state.config.engines_dir, f"b10{number:03d}")

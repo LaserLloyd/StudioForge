@@ -280,6 +280,82 @@ def test_notes_change_only_what_is_named(db: Database) -> None:
 # ---------------------------------------------------------------------------
 
 
+# ---------------------------------------------------------------------------
+# A file that was moved to another library folder
+# ---------------------------------------------------------------------------
+
+TINY = Path("pub") / "Tiny-GGUF" / "Tiny-Q8_0.gguf"
+
+
+@pytest.mark.parametrize("pruned", [False, True])
+def test_a_copy_damaged_by_a_move_is_found(tmp_path: Path, db: Database, pruned: bool) -> None:
+    """The hash was filed under the old drive, so the damage passed as "no recorded hash"."""
+    from studioforge.core.downloader import completed_download_index, file_integrity
+
+    roots = [tmp_path / "a", tmp_path / "b"]
+    old = make_gguf(roots[0] / TINY)
+    downloaded(db, old)
+    expected = sha(old)
+    if pruned:
+        mf.remember_hashes(db)
+        db.execute_write("DELETE FROM downloads")
+    new = roots[1] / TINY
+    new.parent.mkdir(parents=True)
+    old.rename(new)
+    jobs = mf.VerifyJobs(db, roots=lambda: roots)
+    try:
+        assert wait_job(jobs.start(record_for(new))).to_dict()["verdict"] == "verified"
+        listed = file_integrity(record_for(new), completed_download_index(db, roots))[0]
+        assert listed["sha256"] == expected
+        assert listed["verified"] == "length-only", "nobody hashed it since the move"
+
+        damaged = bytearray(new.read_bytes())
+        damaged[-1] ^= 0xFF
+        new.write_bytes(damaged)
+        job = wait_job(jobs.start(record_for(new)))
+    finally:
+        jobs.close()
+    assert job.to_dict()["verdict"] == "damaged" and "moved here" in str(job.files[0].detail)
+    last = mf.last_check(db, record_for(new), roots)
+    assert last["verdict"] == "damaged" and last["files"][0]["has_recorded_hash"] is True
+
+
+def test_a_hash_is_not_borrowed_from_a_different_file(tmp_path: Path, db: Database) -> None:
+    roots = [tmp_path / "a", tmp_path / "b", tmp_path / "c"]
+    first = make_gguf(roots[0] / TINY)
+    downloaded(db, first)
+    new = make_gguf(roots[2] / TINY)
+    assert mf.recorded_hashes(db, roots).find(new)["sha256"] == sha(first)
+    assert mf.recorded_hashes(db).find(new) == {}, "not in a library folder"
+    other_name = make_gguf(roots[2] / "pub" / "Other-GGUF" / "Tiny-Q8_0.gguf")
+    assert mf.recorded_hashes(db, roots).find(other_name) == {}
+
+    # Two old places that disagree: neither may call this file damaged.
+    downloaded(db, make_gguf(roots[1] / TINY), id="other", sha256="0" * 64)
+    assert mf.recorded_hashes(db, roots).find(new) == {}
+
+    db.execute_write("DELETE FROM downloads WHERE id = 'other'")
+    new.write_bytes(new.read_bytes() + b"x")
+    assert mf.recorded_hashes(db, roots).find(new) == {}, "another size is another file"
+
+
+def test_deleting_a_moved_model_forgets_its_old_place_too(client: Any, tmp_path: Path) -> None:
+    """Otherwise the next file of that name is held to the hash of the deleted one."""
+    state = client.app.state
+    old = tmp_path / "models" / TINY
+    downloaded(state.db, old)
+    mf.remember_hashes(state.db)
+    new = tmp_path / "unplugged" / TINY
+    new.parent.mkdir(parents=True)
+    old.rename(new)
+    client.post("/api/models/scan")
+    job = finish(client, client.post(f"/api/models/{BASE}/verify").json())
+    assert job["verdict"] == "verified"
+    gone = client.delete(f"/api/models/{BASE}", params={"delete_files": "true", "confirm": "true"})
+    assert gone.status_code == 200, gone.text
+    assert state.db.query("SELECT * FROM file_hashes") == []
+
+
 @pytest.fixture()
 def client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Any]:
     import os

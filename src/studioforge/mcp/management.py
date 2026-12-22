@@ -2790,21 +2790,16 @@ def build_management_mcp(state: Any) -> MCPServer:
                 "unload_model first",
                 code="model_loaded",
             )
-        virtual_children = [
-            r.id
-            for r in state.registry.all()
-            if getattr(r, "is_virtual", False) and getattr(r, "base_model_id", None) == record.id
-        ]
-        body = delete_model_everywhere(state, record, delete_files=delete_files)
+        body = await delete_model_everywhere(state, record, delete_files=delete_files)
         return {
-            # False when any path could not be removed: the registry entry is
-            # gone, but the files in ``failed`` are still on disk.
+            # False when any path could not be removed: the files in ``failed``
+            # are still on disk (all of them: the model is unchanged).
             "ok": not body["failed"],
             **body,
             # Personas built on this base go with it and a rescan will not
             # bring them back; the docstring's "the next scan finds the files
             # again" is true of the files, not of these.
-            "virtual_models_removed": virtual_children,
+            "virtual_models_removed": body.get("virtual_models_removed", []),
         }
 
     # -- status ----------------------------------------------------------
