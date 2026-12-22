@@ -28,7 +28,7 @@ from pathlib import Path
 from typing import Any
 
 from studioforge.core.backend_select import BackendBenchResult
-from studioforge.core.engine import EngineError, child_environment
+from studioforge.core.engine import EngineError, child_environment, end_with_this_process
 
 BENCH_NAME = "llama-bench.exe" if os.name == "nt" else "llama-bench"
 
@@ -116,6 +116,7 @@ async def _spawn(argv: Sequence[str], timeout_s: float) -> tuple[int, str]:
         stderr=asyncio.subprocess.DEVNULL,
         env=env,
     )
+    end_with_this_process(proc.pid)
     try:
         out, _ = await asyncio.wait_for(proc.communicate(), timeout=timeout_s)
     except TimeoutError:
@@ -123,6 +124,10 @@ async def _spawn(argv: Sequence[str], timeout_s: float) -> tuple[int, str]:
             proc.kill()
         await proc.wait()
         return 124, ""
+    except BaseException:  # given up on: it must not go on holding the card
+        with contextlib.suppress(ProcessLookupError):
+            proc.kill()
+        raise
     return proc.returncode or 0, out.decode("utf-8", errors="replace")
 
 
