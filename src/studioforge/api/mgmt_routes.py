@@ -1163,6 +1163,10 @@ async def list_models(
             log.warning("models.notes_unavailable", error=str(exc))
     if wanted_tags:
         records = [r for r in records if has_tags(notes.get(r.id), wanted_tags)]
+    # Off the loop: for a file that moved since its download this asks the disk.
+    integrity = await asyncio.to_thread(
+        lambda: {record.id: file_integrity(record, integrity_index) for record in records}
+    )
     models = []
     for record in records:
         # Preset-only virtual models serve from their base's instance; report
@@ -1196,7 +1200,7 @@ async def list_models(
                     if instance is not None and instance.effective is not None
                     else None
                 ),
-                "file_integrity": file_integrity(record, integrity_index),
+                "file_integrity": integrity[record.id],
                 # D100: the owner's own words, not the model gate's derived tags.
                 "tags": list(notes[record.id].tags) if record.id in notes else [],
                 "note": notes[record.id].note if record.id in notes else "",

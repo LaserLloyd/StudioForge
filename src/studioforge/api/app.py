@@ -935,6 +935,11 @@ def build_state(config: Config, *, version: str = __version__) -> Any:
     # model use", and prune() keeps every build something depends on.
     engine_library = EngineLibrary(engine_manager)
     engine_library.models = lambda: registry.all()
+    engine_library.saved_pins = lambda: {
+        model_id: str(saved["engine_tag"])
+        for model_id, saved in db.all_model_settings().items()
+        if saved.get("engine_tag")
+    }
     engine_library.loading = lambda: set(manager._loading)
     engine_manager.protected = lambda: protected_tags(
         engine_library, [info.tag for info in engine_manager.installed()]

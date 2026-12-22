@@ -40,7 +40,7 @@ import stat
 import threading
 import time
 import uuid
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Final, Literal
@@ -478,6 +478,9 @@ class EngineLibrary:
         #: Every known model, to tell which of them depend on a build -- wired to the
         #: registry by ``api.app.build_state``; an unwired library (the CLI) cannot tell.
         self.models: Callable[[], Iterable[ModelRecord]] | None = None
+        #: ``{model id: engine tag}`` of every saved pin, the ones of models that are
+        #: not listed at the moment included (files being moved, a drive away).
+        self.saved_pins: Callable[[], Mapping[str, str]] | None = None
         #: Ids of models being loaded right now. Between a crash and its one retry a
         #: load has no process, so the list of running ones does not show it.
         self.loading: Callable[[], Iterable[str]] | None = None
@@ -595,11 +598,19 @@ class EngineLibrary:
             return out
         try:
             memo: dict[Any, Any] = {}
+            listed: set[str] = set()
             for record in self.models():
+                listed.add(record.id)
                 choice = self.choose(record, memo=memo)
                 if choice.source in ("pin", "automatic"):
                     row = out.setdefault(tag_key(choice.tag), {})
                     row.setdefault(choice.source, []).append(record.id)
+            saved = self.saved_pins() if self.saved_pins is not None else {}
+            for model_id, tag in saved.items():
+                if model_id not in listed:
+                    info = self._get(tag)
+                    row = out.setdefault(tag_key(info.tag if info is not None else tag), {})
+                    row.setdefault("pin", []).append(f"{model_id} (not listed right now)")
         except Exception as exc:  # noqa: BLE001 - never read "cannot tell" as "nobody"
             log.warning("engine.model_choices.failed", error=str(exc))
             out["?"] = {"pin": ["(could not check which models use it)"]}

@@ -137,6 +137,18 @@ class GpuProbe(Protocol):
 # ---------------------------------------------------------------------------
 
 
+def _as_lost(last: GpuInfo) -> GpuInfo:
+    """The row of a card that does not answer: named and sized, with nothing free."""
+    return last.model_copy(
+        update={
+            "free_bytes": 0,
+            "used_bytes": last.total_bytes,
+            "utilization_pct": None,
+            "temperature_c": None,
+        }
+    )
+
+
 #: How long a query waits for another one that the driver keeps busy.
 NVML_WAIT_S = 2.0
 
@@ -329,7 +341,10 @@ class NvmlGpuProbe:
         self.failure_reason = None
 
     def shutdown(self) -> None:
-        with self._lock:
+        with self._session() as mine:
+            if not mine:  # closing NVML under a call that hangs in it helps nobody
+                log.warning("nvml_shutdown_skipped", reason="the driver is not answering")
+                return
             self._close()
             self._lost = {}
             self._last_good = {}
@@ -345,7 +360,8 @@ class NvmlGpuProbe:
     def list_gpus(self) -> list[GpuInfo]:
         with self._session() as mine:
             if not mine:
-                return [row for _index, row in sorted(dict(self._last_good).items())]
+                rows = [self._last_reading(index) for index in sorted(dict(self._last_good))]
+                return [row for row in rows if row is not None]
             if not self._ensure_init():
                 return []
             rows = [self._read_or_last(i, h) for i, h in enumerate(self._handles)]
@@ -354,7 +370,7 @@ class NvmlGpuProbe:
     def get_gpu(self, index: int) -> GpuInfo | None:
         with self._session() as mine:
             if not mine:
-                return self._last_good.get(index)
+                return self._last_reading(index)
             if not self._ensure_init():
                 return None
             if 0 <= index < len(self._handles):
@@ -377,16 +393,13 @@ class NvmlGpuProbe:
                     log.info("gpu_answers_again", index=index, name=row.name)
                 return row
         last = self._last_good.get(index)
-        if last is None:
-            return row
-        return last.model_copy(
-            update={
-                "free_bytes": 0,
-                "used_bytes": last.total_bytes,
-                "utilization_pct": None,
-                "temperature_c": None,
-            }
-        )
+        return row if last is None else _as_lost(last)
+
+    def _last_reading(self, index: int) -> GpuInfo | None:
+        """What to show while the driver is stuck: the last figures, but still no free
+        memory on a card known to be dead -- the likeliest cause of the hang."""
+        last = self._last_good.get(index)
+        return _as_lost(last) if last is not None and index in self._lost else last
 
     def driver_version(self) -> str | None:
         with self._session() as mine:

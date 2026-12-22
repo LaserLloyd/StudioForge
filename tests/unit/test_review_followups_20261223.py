@@ -41,20 +41,27 @@ def test_a_hung_driver_call_does_not_hold_up_the_other_queries(
     probe._nvml, probe._initialized, probe._handles = nvml, True, [object()]
     probe._most_seen = 1
     last = GpuInfo(index=0, name="card", total_bytes=24 * GB, free_bytes=20 * GB)
-    probe._last_good = {0: last}
+    dead = GpuInfo(index=1, name="dead", total_bytes=24 * GB, free_bytes=20 * GB)
+    probe._last_good, probe._lost = {0: last, 1: dead}, {1: "GPU is lost"}
     stuck = threading.Thread(target=probe.driver_version, daemon=True)
     stuck.start()
     assert nvml.entered.wait(5)
     started = time.monotonic()
     for _ in range(5):
-        assert probe.list_gpus() == [last]
+        rows = probe.list_gpus()
+        assert rows[0] == last
+        assert rows[1].free_bytes == 0, "a dead card was offered as free"
     assert probe.get_gpu(0) == last and probe.available()
+    lost = probe.get_gpu(1)
+    assert lost is not None and lost.free_bytes == 0
+    probe.shutdown()  # "Look again" in the panel: gives up instead of waiting
+    assert probe._last_good, "nothing may be cleared under the stuck call"
     assert time.monotonic() - started < 2.0, "every query waited in full"
     assert "has not answered" in " ".join(probe.problems)
     nvml.release.set()
     stuck.join(5)
     assert probe.driver_version() == "1.0"
-    assert not probe.problems
+    assert "has not answered" not in " ".join(probe.problems)
 
 
 def test_the_webhook_ignores_a_system_proxy(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -98,3 +105,11 @@ def test_one_stale_credential_is_one_event_not_one_a_request() -> None:
     assert not guard.guessed_before("10.0.0.9", "other")
     assert not guard.guessed_before("10.0.0.8", "old")
     assert not guard.guessed_before(None, "old")
+
+
+def test_every_secret_of_the_configuration_is_masked_in_the_panel() -> None:
+    from studioforge.config import SECRET_CONFIG_PATHS
+    from studioforge.gui.state import SECRET_KEYS
+
+    assert {f"{section}.{key}" for section, key in SECRET_CONFIG_PATHS} == SECRET_KEYS
+    assert "notices.webhook_url" in SECRET_KEYS

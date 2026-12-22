@@ -5131,7 +5131,7 @@
         ]
       },
       "put": {
-        "description": "Pin this model to an installed build, or unpin it with ``null``.\n\nThe same field as ``engine_tag`` in the model's settings, but a build that is\nnot installed is refused here. A loaded model keeps running on its build\nuntil it is reloaded: ``reload_needed`` says so.",
+        "description": "Pin this model to an installed build, or unpin it with ``null``.\n\nThe same field as ``engine_tag`` in the model's settings, but a build that is\nnot installed is refused here. A loaded model keeps running on its build\nuntil it is reloaded: ``reload_needed`` says so.\n\n``null`` also clears the saved pin of a model that is not listed any more, which\nwould otherwise keep its engine from being removed for good.",
         "operationId": "pin_model_engine_api_models__model_id__engine_put",
         "parameters": [
           {

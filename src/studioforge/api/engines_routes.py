@@ -297,11 +297,22 @@ async def pin_model_engine(model_id: str, request: Request, body: PinEngine) -> 
     The same field as ``engine_tag`` in the model's settings, but a build that is
     not installed is refused here. A loaded model keeps running on its build
     until it is reloaded: ``reload_needed`` says so.
+
+    ``null`` also clears the saved pin of a model that is not listed any more, which
+    would otherwise keep its engine from being removed for good.
     """
     state = request.app.state
-    record = _record(state, model_id)
     library = _library(request)
     engine_tag = (body.engine_tag or "").strip() or None
+    if engine_tag is None and state.registry.resolve(model_id) is None:
+        saved = await asyncio.to_thread(state.db.get_model_settings, model_id)
+        if saved and saved.get("engine_tag"):
+            await asyncio.to_thread(
+                state.db.save_model_settings, model_id, {**saved, "engine_tag": None}
+            )
+            _audit(request, f"{model_id} (not listed) -> the default engine")
+            return {"model_id": model_id, "pinned": None, "listed": False}
+    record = _record(state, model_id)
     if engine_tag is not None:
         engine_tag = library._require(engine_tag).tag
     settings = record.settings.model_copy(update={"engine_tag": engine_tag})

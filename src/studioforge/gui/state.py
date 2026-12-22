@@ -36,7 +36,7 @@ from typing import Any, Final
 from pydantic import BaseModel
 
 from studioforge.api.auth import redact
-from studioforge.config import RESTART_REQUIRED_KEYS
+from studioforge.config import RESTART_REQUIRED_KEYS, SECRET_CONFIG_PATHS
 from studioforge.core.harmony import effective_reasoning_format
 from studioforge.core.model_gate import modalities_from
 from studioforge.types import GpuInfo, InstanceInfo, ModelRecord, ModelSettings, VirtualPreset
@@ -6202,8 +6202,8 @@ def where_things_live(config: Any, *, source: str = "") -> list[tuple[str, str]]
 
 #: Every key holding a credential, wherever it is rendered. Displayed masked,
 #: only sent when :func:`masked_secret_changed` says it really changed, and
-#: never logged -- ``config._register_secrets`` puts all three in the redactor.
-SECRET_KEYS: Final = frozenset({"server.api_key", "hf.token", "mcp.pin"})
+#: never logged -- ``config._register_secrets`` puts them all in the redactor.
+SECRET_KEYS: Final = frozenset(f"{section}.{key}" for section, key in SECRET_CONFIG_PATHS)
 
 #: Keys whose *type* rules out a generated widget: two CUDA-index mappings, the
 #: per-family quant-affinity table and the per-tier TTL map. Each has a
