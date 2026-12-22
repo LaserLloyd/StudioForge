@@ -868,7 +868,7 @@
 
 **Message.** Failed to load '{model}': {reason}.
 
-**Fix.** Read the model's log (GET /api/logs/models/{id}) for the llama-server error. Quote the ref= value if one is shown. Reduce the context or free VRAM, then retry.
+**Fix.** The message ends with the usual cause and the next step (also error.studioforge.next_step). The engine's whole output is in the model's log: the panel's Logs page, `sfctl logs <model>` or GET /api/logs/models/{id}. Quote the ref= value if one is shown.
 
 ## model_loaded
 
@@ -1297,7 +1297,7 @@
 
 **Message.** llama-server for '{model}' failed: {reason}.
 
-**Fix.** Read the model's log (GET /api/logs/models/{id}). Reload the model; if it repeats, try another engine build.
+**Fix.** Send the request again: a crashed model is restarted by itself, and one that was given up on is loaded fresh. If it repeats, read the model's log (GET /api/logs/models/{id}) and try another engine build.
 
 ## upstream_timeout
 

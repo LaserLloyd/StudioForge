@@ -1206,9 +1206,11 @@ async def _forward(
             released = _released_error(state, record.id)
             if released is not None:
                 raise released from exc
+            gone = await _interruption(state, record.id)
             raise UpstreamError(
                 f"llama-server for '{record.id}' failed: {_exc_text(exc)}. "
-                f"{_stderr_hint(state, record.id)}"
+                f"{gone or ''}{_stderr_hint(state, record.id)}",
+                details={"retry_after_s": CRASH_RETRY_AFTER_S} if gone else None,
             ) from exc
 
         elapsed = time.perf_counter() - started
@@ -1369,10 +1371,12 @@ async def _stream_upstream(
             yield _sse_error_frame(released, default_code="instance_released")
         else:
             log.warning("stream failed", model_id=record.id, error=_exc_text(exc))
+            gone = await _interruption(state, record.id)
             yield _sse_error(
                 f"llama-server for '{record.id}' failed mid-stream: {_exc_text(exc)}. "
-                f"{_stderr_hint(state, record.id)}",
+                f"{gone or ''}{_stderr_hint(state, record.id)}",
                 code="upstream_error",
+                details={"retry_after_s": CRASH_RETRY_AFTER_S} if gone else None,
             )
     finally:
         # Cancel a first-chunk read still pending when the client vanished
@@ -1555,6 +1559,30 @@ def _upstream_message(response: httpx.Response, model_id: str, state: Any) -> st
     if detail:
         base += f": {detail}"
     return base
+
+
+#: What a client cut off by a crash is told to wait: the first relaunch starts
+#: after ``gateway.restart_backoff_s`` (2 s), and a request that arrives while it
+#: loads simply waits for it.
+CRASH_RETRY_AFTER_S = 5
+
+
+async def _interruption(state: Any, model_id: str) -> str | None:
+    """Why the child went away under a request, as a sentence with the way out (D99).
+
+    ``None`` when the process is still there: then the failure is the engine's
+    answer or the socket's, and nothing here can say more.
+    """
+    asker = getattr(state.supervisor, "interruption", None)
+    why = await asker(model_id) if asker is not None else None
+    if why == "unloaded":
+        return "The model was unloaded while this request was running; send it again to load it. "
+    if why == "crashed":
+        return (
+            "The model's process crashed and this answer is lost; StudioForge starts it again by "
+            "itself, so send the request again in a moment. "
+        )
+    return None
 
 
 def _stderr_hint(state: Any, model_id: str) -> str:

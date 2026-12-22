@@ -3117,6 +3117,26 @@ class Supervisor:
         """
         return self._failures.get(model_id)
 
+    async def interruption(self, model_id: str, *, within_s: float = 1.0) -> str | None:
+        """``"crashed"`` or ``"unloaded"`` when a request just lost its child, else ``None``.
+
+        For a caller holding a broken connection: the socket closes a moment
+        before the operating system reports the exit, so this waits briefly
+        for the child's own state to say which it was (D99).
+        """
+        deadline = time.monotonic() + within_s
+        while True:
+            inst = self._instances.get(model_id)
+            if inst is None or inst.stopping:
+                return "unloaded"
+            if inst.info.state != "ready" or (
+                inst.proc is not None and inst.proc.returncode is not None
+            ):
+                return "crashed"
+            if time.monotonic() >= deadline:
+                return None
+            await asyncio.sleep(0.05)
+
     def failures(self) -> builtins.list[LoadFailure]:
         """Every remembered failure, newest first."""
         return sorted(self._failures.values(), key=lambda f: -f.at)

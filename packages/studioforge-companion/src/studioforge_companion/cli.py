@@ -1986,6 +1986,22 @@ def _format_log_line(line: Any) -> str:
     return str(line)
 
 
+def _failure_line(failure: dict[str, Any]) -> str:
+    """``last_failure`` of a model's log as one paragraph for a person."""
+    at = failure.get("at")
+    when = (
+        datetime.fromtimestamp(at).strftime("%Y-%m-%d %H:%M:%S ")
+        if isinstance(at, (int, float))
+        else ""
+    )
+    text = f"\nlast failure: {when}{failure.get('summary')}"
+    if failure.get("recovered_at"):
+        text += " A later start worked."
+    for line in failure.get("output") or []:
+        text += f"\n  {line}"
+    return text
+
+
 @app.command()
 def logs(
     model: str | None = typer.Argument(None, help="Model id for per-model llama-server logs."),
@@ -1994,7 +2010,12 @@ def logs(
     level: str | None = typer.Option(None, "--level", help="Minimum level (server logs only)."),
     json_out: bool = JSON_OPTION,
 ) -> None:
-    """Show server logs, or one model's llama-server output. Ctrl-C exits 0."""
+    """Show server logs, or one model's llama-server output. Ctrl-C exits 0.
+
+    For a model, the last line says why it last failed to load or crashed, and
+    what to do about it (on stderr, so the log itself still pipes cleanly).
+    """
+    last_failure: dict[str, Any] = {}
 
     async def fetch(client: StudioForgeClient) -> list[str]:
         if model:
@@ -2008,14 +2029,23 @@ def logs(
             # a typo'd id looked like a quiet success. `models info` on the same
             # id exits 1; match that.
             raise CompanionError(f"no logs for {model!r} -- the server does not know that model id")
+        failure = payload.get("last_failure")
+        last_failure.clear()
+        if isinstance(failure, dict):
+            last_failure.update(failure)
         return [_format_log_line(line) for line in lines]
 
     async def work(client: StudioForgeClient) -> Any:
         lines = await fetch(client)
         if want_json(json_out):
-            return {"model_id": model, "lines": lines}
+            shown: dict[str, Any] = {"model_id": model, "lines": lines}
+            if last_failure:
+                shown["last_failure"] = dict(last_failure)
+            return shown
         for line in lines:
             typer.echo(line)
+        if last_failure.get("summary"):
+            typer.echo(_failure_line(last_failure), err=True)
         if not follow:
             return None
         previous = lines
