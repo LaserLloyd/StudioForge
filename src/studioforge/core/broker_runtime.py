@@ -204,9 +204,8 @@ class BrokerRuntime:
             if self._thread.is_alive():
                 log.warning("broker observe: a measurement hangs; left behind")
                 return  # it may still use the database, which ends with the process
-        # A worker of the API may still be saving. Closing under it would end the process (D99),
-        # and ``with connection:`` commits past the lock of ``_Connection``; but every use of the
-        # database happens under the service's lock.
+        # A worker of the API may still be saving. ``_Connection`` is never closed under a call
+        # (D99); the service's lock, which every use of the database holds, keeps whole saves whole.
         if not self.service.changed.acquire(timeout=CLOSE_WAIT_S):
             log.warning("broker observe: its database is in use; left open")
             return
