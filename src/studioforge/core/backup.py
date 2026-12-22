@@ -530,6 +530,29 @@ def _restorable(backup: Backup, db: Any, warnings: list[str]) -> Backup:
     return dataclasses.replace(backup, settings=settings, virtual=virtual)
 
 
+def _config_warnings(changes: list[dict[str, Any]], warnings: list[str]) -> None:
+    """Changes worth a second look before saying yes."""
+    for change in changes:
+        key, value = change["key"], change["to"]
+        if key in (
+            "models.dir",
+            "models.extra_dirs",
+            "server.tls.cert_file",
+            "server.tls.key_file",
+        ):
+            for path in value if isinstance(value, list) else [value]:
+                if path and not Path(path).exists():
+                    note = "; the server will not start with it" if "tls" in key else ""
+                    warnings.append(f"{key}: {path} does not exist on this machine{note}")
+        elif key in ("engine.repo", "update.repo"):
+            warnings.append(f"{key} changes where programs are downloaded from: {value}")
+        elif key == "engine.pinned_tag":
+            warnings.append(
+                "engine.pinned_tag changes the setting only: install and activate that build "
+                "to run it"
+            )
+
+
 def _plan_config(
     backup: Backup,
     config: Config,
@@ -582,17 +605,7 @@ def _plan_config(
     changes = _config_changes(before, after)
     if not changes:
         return [], None, []
-    for change in changes:
-        if change["key"] in ("models.dir", "models.extra_dirs"):
-            paths = change["to"] if isinstance(change["to"], list) else [change["to"]]
-            for path in paths:
-                if path and not Path(path).is_dir():
-                    warnings.append(f"{change['key']}: {path} does not exist on this machine")
-        if change["key"] == "engine.pinned_tag":
-            warnings.append(
-                "engine.pinned_tag changes the setting only: install and activate that build "
-                "to run it"
-            )
+    _config_warnings(changes, warnings)
     return changes, updated, restart_required_for(before, after)
 
 

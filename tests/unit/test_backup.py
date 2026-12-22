@@ -349,6 +349,21 @@ def test_secrets_and_unknown_keys_in_a_file_are_ignored_with_a_note(
     assert "server.api_key" in notes and "server.from_the_future" in notes and "tenants" in notes
 
 
+def test_the_dry_run_flags_a_download_source_change_and_a_missing_certificate(
+    install: tuple[Config, Database],
+) -> None:
+    config, db = install
+    files = entries(backups.create_backup(config, db))
+    saved = yaml.safe_load(files["config.yaml"])
+    saved["engine"]["repo"] = "someone/else"
+    saved["server"]["tls"] = {"mode": "cert", "cert_file": "/no/c.pem", "key_file": "/no/k.pem"}
+    files["config.yaml"] = yaml.safe_dump(saved).encode()
+    plan = backups.plan_restore(backups.read_backup(rezip(files)), config, db)
+    notes = " ".join(plan.warnings)
+    assert "engine.repo changes where programs are downloaded from: someone/else" in notes
+    assert "server.tls.cert_file" in notes and "will not start" in notes
+
+
 def test_a_restore_cannot_expose_an_open_install_to_the_network(tmp_path: Path) -> None:
     config = make_config(tmp_path / "data")
     db = make_db(config)
