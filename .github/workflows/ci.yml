@@ -102,11 +102,11 @@ jobs:
         # gui/theme/ is the ForgeUI (ThemeForge) bundle, vendored whole. This fails on a
         # different version, a stale or hand-edited bundle file, a missing or changed
         # overlay, or settings naming a theme the bundle lacks. Fix: `python -m forgeui
-        # vendor` (docs/DEVELOPMENT.md, "GUI theming"). forgeui comes from the release tag,
-        # not PyPI (that name belongs to another project).
+        # vendor` (docs/DEVELOPMENT.md, "GUI theming"). The package (distribution `themeforge`,
+        # which provides `python -m forgeui`) comes from the ThemeForge repository, not PyPI.
         run: |
-          # ForgeUI 1.2.0 pinned to the ThemeForge commit; switch to @v1.2.0 once that tag exists (OWNER_ACTIONS #22)
-          uv pip install --python .venv "forgeui @ git+https://github.com/LaserLloyd/ThemeForge@d70f6608bdf386fc095d43fc1caec61e88664795"
+          # ThemeForge 2.1.0 pinned to the full commit; switch to @v2.1.0 once that tag exists (OWNER_ACTIONS #22)
+          uv pip install --python .venv "themeforge @ git+https://github.com/LaserLloyd/ThemeForge@730fa730dfb3ec5b6926a3355b006cfc807b3e77"
           uv run --python .venv --no-sync python -m forgeui vendor --check
 
       - name: Lint (ruff check)

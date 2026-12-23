@@ -1,0 +1,20 @@
+/* ui-layered.css: the ThemeForge stylesheets in cascade layers (ThemeForge 2.1.0).
+   Load this one file in place of ui-theme-base.css, ui-components.css and ui-theme.css:
+
+     <script src="ui-theme/ui-theme.js"></script>
+     <link rel="stylesheet" href="ui-theme/ui-layered.css">
+     <link rel="stylesheet" href="app.css">
+
+   The layers are declared in this order, so a later one wins whatever the specificity:
+
+     tf.base < tf.components < tf.themes
+
+   and every rule the app writes outside a layer beats all three. That is the difference from
+   the classic files: with them an app rule wins only when it loads later and is at least as
+   specific; here any app rule wins. An app that puts its own CSS in layers declares them
+   after these (@layer tf.base, tf.components, tf.themes, app;). Token values still come from
+   tf.themes, so a theme's colours apply wherever a component reads them. */
+@layer tf.base, tf.components, tf.themes;
+@import url("ui-theme-base.css") layer(tf.base);
+@import url("ui-components.css") layer(tf.components);
+@import url("ui-theme.css") layer(tf.themes);
