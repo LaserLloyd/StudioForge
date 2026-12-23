@@ -288,7 +288,8 @@ class _Connection(sqlite3.Connection):
     another thread while one is under way frees what that call is using, and the
     process dies with an access violation (2026-12-23: a stop during the start-up
     scan). So every call holds ``busy``, and so does ``close``. A call that comes
-    after it gets ``sqlite3.ProgrammingError``, like any use of a closed database.
+    after it gets ``sqlite3.ProgrammingError``, like any use of a closed database;
+    so does a fetch when the close came between it and its ``execute``.
     """
 
     def __init__(self, *args: Any, **kwargs: Any) -> None:
