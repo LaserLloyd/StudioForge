@@ -1,48 +1,119 @@
 # StudioForge
 
-A local model server for a PC with one or more NVIDIA GPUs. It runs GGUF models behind an OpenAI-compatible API, works out where each model fits before it loads, and lets several programs share the GPUs without pushing each other out.
+A local LLM server for a PC with one or more NVIDIA GPUs: it runs GGUF models behind an OpenAI-compatible API, works out where each model fits before it loads, and lets several programs share the GPUs.
 
 [![CI](https://github.com/LaserLloyd/StudioForge/actions/workflows/ci.yml/badge.svg)](https://github.com/LaserLloyd/StudioForge/actions/workflows/ci.yml)
 [![License: MIT-0](https://img.shields.io/badge/License-MIT--0-green.svg)](LICENSE)
 
-**Status:** v2.4.0. Windows is the reference platform and runs it daily. Linux is supported and tested in CI, but less used. NVIDIA (CUDA) is verified on real hardware; ROCm and Vulkan builds boot but have not been run on AMD or Intel cards ([`docs/ENGINES.md`](docs/ENGINES.md)). Changes in `2.4.0` are listed in [`docs/WHATS-NEW.md`](docs/WHATS-NEW.md) and [`CHANGELOG.md`](CHANGELOG.md); release tags look like `v2.4.0`. To check what a server runs, `curl -s <host>/api/version`.
+![The StudioForge Status tab: a healthy server, its version and base URL, the notices bar, and GPU cards showing memory used, temperature and which model is loaded on each](docs/images/status.png)
 
-<table>
-  <tr>
-    <td width="50%"><img src="docs/screenshots/readme/panel-status.png" alt="StudioForge Status tab: health, four GPU cards with VRAM bars, and two loaded models with busy or idle state and tokens per second"><br><sub><b>Status.</b> Health, every GPU and what is on it, and the loaded models.</sub></td>
-    <td width="50%"><img src="docs/screenshots/readme/panel-model-drawer.png" alt="StudioForge Models tab with a model's details drawer open: recommended GPUs, context and KV type are pre-filled and a VRAM bar per GPU is drawn before the Load button"><br><sub><b>Models.</b> The planner's recommended load is pre-filled and the fit is drawn per GPU before you press Load.</sub></td>
-  </tr>
-</table>
+The screenshots on this page come from the real program with demo data. The GPUs, the models and the llama.cpp engine behind them are stand-ins, so sizes, speeds and temperatures in the pictures are not measurements.
 
-## Why StudioForge
+**Status:** v2.4.0. Windows is the reference platform and runs it daily. Linux is supported and tested in CI, but less used. Some of what is described here is newer than the last release: see "Unreleased" in [`CHANGELOG.md`](CHANGELOG.md). Changes in `2.4.0` are listed in [`docs/WHATS-NEW.md`](docs/WHATS-NEW.md); release tags look like `v2.4.0`. To check what a server runs, `curl -s <host>/api/version`.
 
-- You can see whether a model fits, and on which cards, before you press Load. A model that does not fit is refused with the numbers and a fix, never quietly run on the CPU.
-- A chat app, a coding agent, an image server and a speech server can use one machine at the same time. Each program that needs a card takes a lease, and nobody's card is taken away.
-- Your existing clients keep working: it listens on LM Studio's port (`1234`), so switching over is a change of host.
-- It is private. There is no telemetry; the only outbound requests are the ones you ask for (Hugging Face for search and downloads, GitHub for llama.cpp builds).
+## Contents
 
-## Features
+- [What it is and who it is for](#what-it-is-and-who-it-is-for)
+- [Highlights](#highlights)
+- [Quick start](#quick-start)
+- [Requirements](#requirements)
+- [Configuration and keys](#configuration-and-keys)
+- [How it fits with other tools](#how-it-fits-with-other-tools)
+- [API](#api)
+- [Troubleshooting](#troubleshooting)
+- [Security](#security)
+- [Status and limits](#status-and-limits)
+- [How it compares](#how-it-compares)
+- [Documentation](#documentation)
+- [Contributing](#contributing)
+- [License and contact](#license-and-contact)
 
-**Fit planning across GPUs.** Before a load, the planner picks the cards, the context size, the KV cache type and the number of parallel slots, and draws the fit per GPU in the panel (`studioforge load`, `sfctl models plan <model>`, or `POST /models/load?dryRun=true`). Naming a model in a request loads it on demand, and idle models unload on a timer. [How placement works](docs/HOW-IT-WORKS.md#loading-and-placement).
+## What it is and who it is for
 
-**Sharing the GPUs.** Other GPU programs take a lease on whole cards before they allocate, and StudioForge plans around it. Priority tiers (a person chatting, an agent, background work) decide who may evict whom, and only idle models are ever evicted. [Leases](docs/HOW-IT-WORKS.md#gpu-leases), [tiers](docs/HOW-IT-WORKS.md#priority-tiers), [the tenant protocol](docs/TENANTS.md).
+StudioForge is a server, not a chat app. It is for a person with one or more NVIDIA cards who wants a chat app, a coding agent, an image server and a speech server to use the same machine at the same time.
 
-**A panel, a command line and agent tools.** The web panel shows health, every GPU and the loaded models, and has a test chat. `sfctl` is a remote control that installs on any machine without CUDA. 43 MCP tools let an AI agent load, pin, download, lease and recover. [Panel](docs/panel.md), [command line and MCP tools](docs/SFCTL-AND-MCP.md).
+- It runs GGUF models with llama.cpp's `llama-server`, one process per loaded model.
+- It listens on LM Studio's port (`1234`), so an existing client needs only a new host.
+- It is GPU-only. A model that does not fit is refused with the numbers and a suggested fix, not quietly run on the CPU.
+- It has no telemetry.
 
-**Additionally:**
+## Highlights
 
-- Scoped API keys (`read`, `inference`, `admin`), an owner login and an audit log: [Security](docs/SECURITY.md)
+### See whether a model fits before you load it
+
+The planner picks the cards, the context size, the KV cache type and the number of parallel slots. The panel pre-fills that choice and draws the fit on each GPU before you press Load. A request that names a model loads it on demand, and idle models unload on a timer. [How placement works](docs/HOW-IT-WORKS.md#loading-and-placement).
+
+![A model's Load drawer: the recommended placement on four GPUs, context and KV cache type filled in, a memory bar per GPU showing that it fits, and the Load button](docs/images/model-fit.png)
+
+To ask without loading, use `sfctl models plan <model>` or `POST /models/load?dryRun=true`.
+
+### Share the GPUs
+
+Another GPU program takes a lease on whole cards before it allocates memory, and StudioForge plans around it. Priority tiers (a person chatting, an agent, background work) decide who may evict whom, and only idle models are evicted. [Leases](docs/HOW-IT-WORKS.md#gpu-leases), [tiers](docs/HOW-IT-WORKS.md#priority-tiers), [the tenant protocol](docs/TENANTS.md).
+
+![Four GPU cards, one of them leased to a speech server, above two loaded models, one idle in the chat tier and one busy in the agent tier, each with tokens per second](docs/images/gpu-sharing.png)
+
+### One page for the library
+
+Search, filter and sort your models, see the quant, size and family, and where each one fits. Add a model by Hugging Face repo id, link or search; downloads resume and the quant is picked to fit your cards. An existing LM Studio library is indexed in place. [Catalog](docs/CATALOG.md).
+
+![The Models tab: a table of eight demo models with quant, size, family, the GPUs each fits on, and whether it is loaded](docs/images/models.png)
+
+### Keep more than one llama.cpp build
+
+StudioForge installs and checks llama.cpp builds, and keeps several side by side with one default. A model can be pinned to another, a rule can cover a whole architecture, and you can add a fork or your own build for the one model that needs it. [Engines](docs/ENGINES.md).
+
+![Advanced, Engines: a default llama.cpp build, a custom fork chosen automatically for one model, and the previous default, each with Check, Details and Remove](docs/images/engines.png)
+
+### Give each program its own key
+
+Keys have a scope (`read`, `inference`, `models`, `admin`), an optional expiry and a rate limit. You can test, renew, rotate (with an overlap, so a client does not break) and revoke them. Usage is counted per key, model and day. [Security](docs/SECURITY.md), [accounts](docs/ACCOUNTS.md).
+
+![Advanced, Accounts and keys: the API keys table with name, scope in plain words, the first characters of each key, last use, expiry and a warning for a key about to expire](docs/images/keys.png)
+
+### Hear about trouble
+
+An inbox on the Status tab reports things you would otherwise find too late: a model that keeps crashing, a model drive that went away, a nearly full disk, a key about to lapse, a failed download or backup. Each is raised once, with what to do. The same list is at `GET /api/notices` and `sfctl notices`, and can be sent to one webhook.
+
+![The notices inbox open on the Status tab with three notices: a key about to lapse, a model that is down and not being restarted, and a drive low on space](docs/images/notices.png)
+
+### Try a model in the panel
+
+Test Chat streams a reply from a model, shows time to first token and tokens per second, and copies the request as `curl`.
+
+![The Test Chat tab with a short question about growing basil, the reply, and timing figures under it](docs/images/test-chat.png)
+
+The panel also works on a narrow screen. Reaching it from a phone means putting it on your network, so read [Security](#security) first.
+
+<img src="docs/images/phone-status.png" width="300" alt="The Status tab at phone width: server health, version, base URL, notices and the first GPU card">
+
+### Also
+
+- `sfctl`, a remote control that installs on a machine without CUDA, and 43 MCP tools so an AI agent can load, pin, download, lease and recover: [command line and MCP tools](docs/SFCTL-AND-MCP.md)
 - OpenAI, Anthropic Messages, LM Studio native and `llama-server` routes: [API](docs/API.md)
-- Several copies of one model under separate leases: [Multi-instance](docs/MULTI-INSTANCE.md)
-- Resumable downloads that pick the quant that fits your cards, and a model catalog: [Catalog](docs/CATALOG.md)
-- A watchdog that can restart a wedged gateway: [Runbook](docs/RUNBOOK.md)
-- llama.cpp engine builds installed and smoke-tested for you, several side by side, with a fork or your own build for the one model that needs it: [Engines](docs/ENGINES.md)
-- Usage per key, and backup and restore of settings: [API](docs/API.md)
-- A benchmarking harness: [Benchmarking](docs/BENCHMARKING.md)
+- Several copies of one model under separate leases: [multi-instance](docs/MULTI-INSTANCE.md)
+- A watchdog that can restart a wedged server: [runbook](docs/RUNBOOK.md)
+- Verify model files, add your own tags and notes, see disk use
+- Back up and restore settings (`studioforge backup`); secrets are never in the zip
+- A benchmarking harness: [benchmarking](docs/BENCHMARKING.md)
 
 ## Quick start
 
-You need an NVIDIA driver (580 series or newer on Windows), [`uv`](https://docs.astral.sh/uv/) and `git`. On Linux the pinned llama.cpp engine is built from source on the first start, so you also need `cmake`, a compiler and a CUDA toolkit that matches your driver.
+You need an NVIDIA driver (580 series or newer on Windows), [`uv`](https://docs.astral.sh/uv/) and `git`.
+
+Before you start, stop anything that uses port `1234`, `8080` or `1235`: LM Studio, or another StudioForge. On Windows a second server can start next to one that already listens on the network and take over its local traffic, without an error.
+
+Windows (PowerShell):
+
+```powershell
+git clone https://github.com/LaserLloyd/StudioForge.git
+cd StudioForge
+uv venv --python 3.12 .venv
+uv pip install --python .venv\Scripts\python.exe -e .
+.venv\Scripts\studioforge.exe serve --open
+```
+
+Linux:
 
 ```bash
 git clone https://github.com/LaserLloyd/StudioForge.git
@@ -52,27 +123,152 @@ uv pip install --python .venv/bin/python -e .
 .venv/bin/studioforge serve --open
 ```
 
-The panel opens at <http://127.0.0.1:8080>. In a second terminal, get a model and ask it something:
+The first start installs a llama.cpp engine. On Windows it downloads a prebuilt one (several hundred MB). On Linux it builds from source, so you also need `cmake`, a compiler and a CUDA toolkit that matches your driver.
+
+The panel opens at <http://127.0.0.1:8080>.
+
+**Set a model folder.** If StudioForge finds an LM Studio library it uses it. Otherwise no folder is set, and a download is refused until you set one: press **Open the setup guide** on the Status tab and choose the model library folder.
+
+Then, in a second terminal in the same folder, get a model and ask it something. Windows:
+
+```powershell
+.venv\Scripts\studioforge.exe get unsloth/Qwen3-8B-GGUF
+.venv\Scripts\studioforge.exe ls
+
+$body = @{ model = "<id from the ls output>"; messages = @(@{ role = "user"; content = "hello" }) } | ConvertTo-Json
+Invoke-RestMethod http://127.0.0.1:1234/v1/chat/completions -Method Post -ContentType "application/json" -Body $body
+```
+
+Linux:
 
 ```bash
 .venv/bin/studioforge get unsloth/Qwen3-8B-GGUF
 .venv/bin/studioforge ls
+
 curl http://127.0.0.1:1234/v1/chat/completions \
   -H "Content-Type: application/json" \
-  -d '{"model": "<id from studioforge ls>", "messages": [{"role": "user", "content": "hello"}]}'
+  -d '{"model": "<id from the ls output>", "messages": [{"role": "user", "content": "hello"}]}'
 ```
 
-You should see the model load on the first request and a reply come back. Any OpenAI client works the same way with base URL `http://127.0.0.1:1234/v1`.
+The model loads on the first request and then replies. Any OpenAI client works the same way with the base URL `http://127.0.0.1:1234/v1`.
 
-Everything binds `127.0.0.1` until you say otherwise. To use it from another machine, run `studioforge setup` and give each client its own key (`studioforge keys create --name my-agent --scope inference`). Its own secrets (Hugging Face token and the like) are set and tested under Advanced > Accounts & keys or with `studioforge secrets`; they live in `config.yaml` in the data directory (`studioforge config --path`), readable by you only, or in the OS keyring. Locked out? See "Accounts and lockout recovery" in [`docs/ACCOUNTS.md`](docs/ACCOUNTS.md) (the `RESET_LOGIN` file).
-
-Windows, Docker and service installs: [`docs/INSTALL.md`](docs/INSTALL.md). Windows has double-click launchers ([what each does](docs/INSTALL.md#windows-launchers)).
+Docker, service installs and the Windows double-click launchers (tray icon, start at sign-in) are in [`docs/INSTALL.md`](docs/INSTALL.md).
 
 ## Requirements
 
-- One or more NVIDIA GPUs and a folder of GGUF models (an existing LM Studio library can be used in place).
+- One or more NVIDIA GPUs. ROCm and Vulkan builds start but have not been run on AMD or Intel cards ([`docs/ENGINES.md`](docs/ENGINES.md)).
 - Windows or Linux. macOS is not a supported platform.
-- Works with [SpeechForge](https://github.com/LaserLloyd/SpeechForge) (GPU speech server, takes a lease before it uses a card) and [DisPatch](https://github.com/LaserLloyd/DisPatch_Chat) (a self-hosted chat app). The panel theme is [ThemeForge](https://github.com/LaserLloyd/ThemeForge).
+- Python 3.12 or newer (`uv` can fetch it).
+- Disk space for GGUF models.
+
+## Configuration and keys
+
+Everything StudioForge writes is in one data directory: `SF_DATA_DIR` if set, else `data` inside a checkout, else your platform's application-data folder. `studioforge config --path` prints the location of `config.yaml`. Settings are also in the panel under **Advanced**. See [`docs/CONFIGURATION.md`](docs/CONFIGURATION.md), [`config.example.yaml`](config.example.yaml) and [`docs/CLI.md`](docs/CLI.md).
+
+**API keys** (what your programs use to reach the server):
+
+- Manage them under **Advanced > Accounts & keys**, with `studioforge keys` on the server, or with `sfctl keys` from another machine.
+- A new key is shown once. Only its hash is stored.
+- Creating the first key turns sign-in on. From then on every client needs a key, and the panel asks you to sign in with an owner account or an admin key. So make the account first.
+
+```powershell
+.venv\Scripts\studioforge.exe users add owner
+.venv\Scripts\studioforge.exe keys create --name my-agent --scope inference
+```
+
+**Secrets the server holds** (the Hugging Face token and the like):
+
+- They are listed on the same page under **Secrets this server holds**, with where each one is kept and buttons to set, replace, test and remove. Values are never shown.
+- On the command line: `studioforge secrets list`, `set`, `test`, `remove`. A value is typed at a prompt or read from standard input, never passed as an argument.
+- The Hugging Face token is in `config.yaml`, readable by your account only, or in the OS keyring if you install the `keyring` extra. The machine's own admin key is the file `cli.key` in the data directory. A GitHub token is read from the `GITHUB_TOKEN` environment variable.
+
+## How it fits with other tools
+
+- Any client that speaks the OpenAI, Anthropic or LM Studio API can use it. [Connecting clients](docs/CONNECT.md), [moving from LM Studio](docs/MIGRATION.md).
+- [SpeechForge](https://github.com/LaserLloyd/SpeechForge), a GPU speech server, takes a lease before it uses a card. An image-generation front end or a video pipeline can do the same through the [tenant protocol](docs/TENANTS.md).
+- [DisPatch](https://github.com/LaserLloyd/DisPatch_Chat) is a self-hosted chat app that works with it.
+- An agent can manage the server through `sfctl mcp`. For OpenClaw: [setup](docs/OPENCLAW-SETUP.md), [reference](docs/OPENCLAW.md), [whole rig](docs/OPENCLAW-RIG.md), [long context](docs/OPENCLAW-LONG-CONTEXT.md).
+- The panel theme is [ThemeForge](https://github.com/LaserLloyd/ThemeForge).
+
+## API
+
+| Base URL | Routes |
+| --- | --- |
+| `http://127.0.0.1:1234/v1` | OpenAI-compatible |
+| `http://127.0.0.1:1234` | Anthropic Messages (`/v1/messages`), `llama-server` routes, `/health`, `/mcp` |
+| `http://127.0.0.1:1234/api/v1` | LM Studio native |
+| `http://127.0.0.1:1234/api` | StudioForge's own management API |
+
+Ask where a model would go, without loading it:
+
+```bash
+curl -X POST "http://127.0.0.1:1234/models/load?dryRun=true" \
+  -H "Content-Type: application/json" \
+  -d '{"model": "<id from the ls output>"}'
+```
+
+Once keys exist, add `-H "Authorization: Bearer <key>"`. The full contract, including what is only partly supported, is in [`docs/API.md`](docs/API.md).
+
+## Troubleshooting
+
+| What you see | What to do |
+| --- | --- |
+| The server does not start because a port is taken | Quit LM Studio (it uses `1234`), or change `server.port`. The panel uses `8080` and the watchdog `1235`. |
+| On Windows, programs reach the wrong server | Two servers share a port, one bound to `127.0.0.1` and one to `0.0.0.0`. Stop one of them. |
+| "no model directory configured" when downloading | Set the model folder in the setup guide, or `models.dir` in `config.yaml`. |
+| A load is refused with `insufficient_vram` | The message gives the numbers and suggestions. Try a smaller quant or context, or unload another model. |
+| The panel suddenly asks you to sign in | A key was created, which turns sign-in on. Sign in with your owner account, or paste an admin key with the username left empty. With neither, run `studioforge users add <name>`. |
+| The server refuses to start after you bind it to the network | It needs a credential first: `studioforge setup`, or `studioforge keys create --name admin --scope admin`. |
+| Forgotten panel password | `studioforge users passwd`, or the `RESET_LOGIN` file: [`docs/ACCOUNTS.md`](docs/ACCOUNTS.md). |
+| A model keeps failing | Read the notice on Status, then the model's log under **Advanced > Logs & metrics**. |
+| Anything else | `studioforge doctor` checks ports, GPU, engine, disk, permissions and auth. `studioforge support-bundle` writes a redacted zip for a bug report. |
+
+More in [`docs/RUNBOOK.md`](docs/RUNBOOK.md).
+
+## Security
+
+- The gateway, the panel and the watchdog bind `127.0.0.1` until you change it. To use the server from another machine, run `studioforge setup` and give each client its own key.
+- It refuses to listen on the network without an owner account or an admin key.
+- Traffic is plain HTTP unless you turn TLS on (`server.tls`). Do that, or use a private network you trust, before sending keys between machines.
+- Keys are scoped and stored as hashes. Changes by an admin are written to an audit log.
+- Outbound requests go to Hugging Face (search and downloads), GitHub (llama.cpp builds and update checks), image URLs that a request names, and any webhook or callback address that you or your programs set.
+- A custom engine is a program the server runs. By default you can add one only from the server's own machine.
+
+Details: [`docs/SECURITY.md`](docs/SECURITY.md). To report a vulnerability: [`SECURITY.md`](SECURITY.md).
+
+## Status and limits
+
+- Windows with NVIDIA cards is the tested path. Linux is tested in CI without a GPU and is less used. AMD and Intel are untested on hardware. A server uses one GPU backend at a time.
+- GPU-only by design. If you want CPU offload, this is the wrong server.
+- The memory estimate before a load is an estimate. It is corrected from what each load really used.
+- Speed figures in the model catalog are calculated, not benchmarked.
+- The panel's language switch (English, Japanese) covers the menus, not yet the page contents.
+
+The full list is in [`docs/LIMITATIONS.md`](docs/LIMITATIONS.md).
+
+## How it compares
+
+As of December 2026, from each product's own documentation.
+
+| | StudioForge | LM Studio | Ollama | llama.cpp `llama-server` | vLLM |
+| --- | --- | --- | --- | --- | --- |
+| How you use it | Web panel, `sfctl` command line, MCP tools | Desktop app with a chat window; `llmster` is a headless version | Command line and REST API | Command-line server with a built-in chat page and REST API | `vllm serve` command, or as a library |
+| OpenAI-compatible API | Yes (also Anthropic Messages and LM Studio native) | Yes | Yes | Yes (also Anthropic Messages) | Yes (also Anthropic Messages and gRPC) |
+| Platforms | Windows, Linux (NVIDIA verified) | macOS, Windows, Linux | macOS, Windows, Linux | Linux, macOS, Windows, Docker images | Listed by hardware: NVIDIA, AMD, Intel, Apple Silicon |
+| Several GPUs | Plans cards, context and KV type, and shows the fit before loading | Switches for which GPUs to use and an allocation order | Loads on one GPU if the model fits, otherwise spreads it across all | Options for which devices to use and how to split the model; `--fit` adjusts unset options to device memory | Tensor, pipeline and other kinds of parallelism, from one GPU to a multi-node cluster |
+| Sharing the GPUs with other programs | Leases and priority tiers | Not documented | Not documented | Not in its server README | Not found in the pages we read |
+| Source | Open, MIT-0 | The app has its own terms; its command line and SDKs are MIT | Open, MIT | Open, MIT | Open, Apache-2.0 |
+
+LM Studio is the better pick if you want a desktop app to browse models and chat, or you run an Apple Silicon Mac (it runs MLX models there). Ollama is the better pick for a simple command-line tool on macOS, Windows or Linux. llama.cpp's own `llama-server` is the better pick when you want the engine with nothing around it. vLLM is the better pick when serving throughput matters most, from one GPU up to a multi-node cluster. StudioForge is for a PC with several GPUs where more than one program needs them at once. Longer notes are in [`docs/COMPARISON.md`](docs/COMPARISON.md).
+
+Four more sit close by, described here from each project's own README.
+
+| | What it is | Pick it when | Licence |
+| --- | --- | --- | --- |
+| [Jan](https://github.com/janhq/jan) | A desktop app that runs models offline, with a local OpenAI-compatible server | You want a desktop chat app whose source is open | Apache-2.0 |
+| [LocalAI](https://github.com/mudler/LocalAI) | Open models for chat, images, speech and video behind one OpenAI-compatible API, with a distributed mode over several machines | You want all of those from one server | MIT |
+| [llama-swap](https://github.com/mostlygeek/llama-swap) | One binary and one configuration file that hot-swaps models on demand in front of any OpenAI-compatible server | You already run a model server and only need the swapping | MIT |
+| [GPUStack](https://github.com/gpustack/gpustack) | A GPU cluster manager that serves models with vLLM or SGLang across on-premises servers, Kubernetes clusters and cloud providers, on Linux worker nodes | You run a cluster | Apache-2.0 |
 
 ## Documentation
 
@@ -92,29 +288,9 @@ Windows, Docker and service installs: [`docs/INSTALL.md`](docs/INSTALL.md). Wind
 
 There is also [a write-up](https://www.laserlloyd.com/projects/studioforge-gpu-only-llm-server/) on LaserLloyd.com.
 
-## How it compares
+## Contributing
 
-As of December 2026, from each product's own documentation.
-
-| | StudioForge | LM Studio | Ollama | llama.cpp `llama-server` | vLLM |
-| --- | --- | --- | --- | --- | --- |
-| How you use it | Web panel, `sfctl` command line, MCP tools | Desktop app with a chat window; `llmster` is a headless version | Command line and REST API | Command-line server with a built-in chat page and REST API | `vllm serve` command, or as a library |
-| OpenAI-compatible API | Yes (also Anthropic Messages and LM Studio native) | Yes | Yes | Yes (also Anthropic Messages) | Yes (also Anthropic Messages and gRPC) |
-| Platforms | Windows, Linux (NVIDIA verified) | macOS, Windows, Linux | macOS, Windows, Linux | Linux, macOS, Windows, Docker images | Listed by hardware: NVIDIA, AMD, Intel, Apple Silicon |
-| Several GPUs | Plans cards, context and KV type, and shows the fit before loading | Switches for which GPUs to use and an allocation order | Loads on one GPU if the model fits, otherwise spreads it across all | Options for which devices to use and how to split the model; `--fit` adjusts unset options to device memory | Tensor, pipeline and other kinds of parallelism, from one GPU to a multi-node cluster |
-| Sharing the GPUs with other programs | Leases and priority tiers | Not documented | Not documented | Not in its server README | Not found in the pages we read |
-| Source | Open, MIT-0 | The app has its own terms; its command line and SDKs are MIT | Open, MIT | Open, MIT | Open, Apache-2.0 |
-
-LM Studio is the better pick if you want a desktop app to browse models and chat, or you run an Apple Silicon Mac (it runs MLX models there). Ollama is the better pick for a simple command-line tool on macOS, Windows or Linux. llama.cpp's own `llama-server` is the better pick when you want the engine with nothing around it: one program with a chat page and the API. vLLM is the better pick when serving throughput matters most, from one GPU up to a multi-node cluster. StudioForge is for a PC with several GPUs where more than one program needs them at once. The longer notes on what was taken from each are in [`docs/COMPARISON.md`](docs/COMPARISON.md).
-
-Four more sit close by, described here from each project's own README.
-
-| | What it is | Pick it when | Licence |
-| --- | --- | --- | --- |
-| [Jan](https://github.com/janhq/jan) | A desktop app that runs models offline, with a local OpenAI-compatible server | You want a desktop chat app whose source is open | Apache-2.0 |
-| [LocalAI](https://github.com/mudler/LocalAI) | Open models for chat, images, speech and video behind one OpenAI-compatible API, with a distributed mode over several machines | You want all of those from one server | MIT |
-| [llama-swap](https://github.com/mostlygeek/llama-swap) | One binary and one configuration file that hot-swaps models on demand in front of any OpenAI-compatible server | You already run a model server and only need the swapping | MIT |
-| [GPUStack](https://github.com/gpustack/gpustack) | A GPU cluster manager that serves models with vLLM or SGLang across on-premises servers, Kubernetes clusters and cloud providers, on Linux worker nodes | You run a cluster | Apache-2.0 |
+[`CONTRIBUTING.md`](CONTRIBUTING.md) has the setup and the checks. Run `pytest tests/unit`, never a bare `pytest`: the contract tests load real models onto real GPUs.
 
 ## License and contact
 
