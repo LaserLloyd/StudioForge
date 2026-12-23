@@ -116,6 +116,11 @@ class AuthFailed(CompanionError):
 
     exit_code = EXIT_AUTH
 
+    #: What the server said, for callers that tell a weak key from a wrong one.
+    http_status: int | None = None
+    api_code: str | None = None
+    api_message: str | None = None
+
     def __init__(self, message: str, *, code: str | None = None) -> None:
         super().__init__(message)
         self.code = code
@@ -248,6 +253,16 @@ class StudioForgeClient:
             error_type = envelope.get("type")
             param = envelope.get("param")
             diagnostics = envelope.get("studioforge")
+        elif (
+            isinstance(body, dict)
+            and isinstance(body.get("code"), str)
+            and isinstance(body.get("detail"), str)
+        ):
+            # RFC 9457 problem details without the OpenAI object beside them.
+            message = body["detail"]
+            code = body["code"]
+            error_type, param = None, body.get("param")
+            diagnostics = body.get("studioforge")
         else:
             text = (response.text or "").strip()
             message = text[:800] if text else f"HTTP {response.status_code}"
@@ -305,12 +320,16 @@ class StudioForgeClient:
         # A refusal about where the request came from, not about the key: advice on
         # setting one would only mislead (D98).
         if response.status_code in (401, 403) and code != "engine_source_not_allowed":
-            return AuthFailed(
+            refused = AuthFailed(
                 f"{message}\n  (server: {response.request.url.host}; "
                 f"set the key with 'sfctl keys set', or SF_API_KEY in the environment; "
                 f"'sfctl keys test' says what it may do)",
                 code=str(code) if code else None,
             )
+            refused.http_status = response.status_code
+            refused.api_code = str(code) if code else None
+            refused.api_message = message
+            return refused
         return ApiError(
             message,
             code=str(code) if code else None,
@@ -337,6 +356,7 @@ class StudioForgeClient:
         json_body: Any = None,
         params: Mapping[str, Any] | None = None,
         timeout_s: float | None = None,
+        headers: Mapping[str, str] | None = None,
     ) -> Any:
         """One request. ``timeout_s`` lengthens the profile's timeout, never shortens it."""
         wait_s = max(self.profile.timeout_s, timeout_s or 0.0)
@@ -347,6 +367,7 @@ class StudioForgeClient:
                 self.url_for(path),
                 json=json_body,
                 params=_clean_params(params or {}),
+                headers=headers,
                 **longer,
             )
         except (httpx.ConnectError, httpx.ConnectTimeout) as exc:

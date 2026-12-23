@@ -470,7 +470,9 @@ def _confirm(question: str, *, yes: bool) -> None:
 def status(json_out: bool = JSON_OPTION) -> None:
     """VRAM per GPU, loaded models, queue depth, engine and uptime."""
 
-    async def work(client: StudioForgeClient) -> tuple[Any, Any]:
+    as_json = want_json(json_out)
+
+    async def work(client: StudioForgeClient) -> tuple[Any, Any, Any]:
         payload = await client.status()
         models: Any = None
         try:
@@ -479,9 +481,12 @@ def status(json_out: bool = JSON_OPTION) -> None:
             models = await client.models()
         except CompanionError:
             models = None
-        return payload, models
+        # The --json document is the server's own /api/status and stays exactly
+        # that; `sfctl queue --json` is the machine-readable form of the queue.
+        broker_state = None if as_json else await broker.optional_state(client)
+        return payload, models, broker_state
 
-    payload, models = with_client(work)
+    payload, models, broker_state = with_client(work)
     # The server has carried the lease book in `/api/status` since D43 and
     # this command threw it away, so `sfctl status` could not tell you the rig
     # was LEASED -- the single most important thing a co-tenant needs to know,
@@ -489,7 +494,7 @@ def status(json_out: bool = JSON_OPTION) -> None:
     # refusal that reads like a broken rig. Rendered from the payload already
     # in hand; no second request.
     standing = payload.get("leases") or []
-    if want_json(json_out):
+    if as_json:
         emit(payload)
         return
 
@@ -612,6 +617,10 @@ def status(json_out: bool = JSON_OPTION) -> None:
     tenants = payload.get("tenants") or []
     if tenants:
         console.print(_tenants_table(tenants))
+
+    # Only on a server with a broker; `None` prints nothing.
+    if broker_state is not None:
+        broker.print_state(broker_state)
 
     engine = payload.get("engine") or {}
     summary = _table("Field", "Value", title="Server")
@@ -4116,6 +4125,10 @@ if __name__ != "__main__":
     from studioforge_companion.keys_cli import keys_app
 
     app.add_typer(keys_app, name="keys")
+
+
+# At the end: the module uses this one's helpers, adds its commands to `app`, and `status` uses it.
+from studioforge_companion import broker  # noqa: E402
 
 
 def main() -> None:

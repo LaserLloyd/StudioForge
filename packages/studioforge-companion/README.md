@@ -92,6 +92,11 @@ entirely — handy in CI.
 | `sfctl engine prune [--keep N] [--dry-run] [--yes]` | Remove old official builds nothing uses; lists them first |
 | `sfctl chat <model> [--system TEXT] [--temp F]` | Streaming terminal chat with a running tok/s |
 | `sfctl leases list\|add\|release\|touch` | The GPU lease book: who holds which card, for what, until when |
+| `sfctl queue [--watch]` | Servers with the GPU broker (`vt.2`): what each card is doing (also "in use by a program outside the queue"), who waits, in what order and why, notices to leave, reservations |
+| `sfctl queue show\|cancel\|bump <ticket>` | One ticket: look, take out, change its class (`-p 1..3`). Your own with an `inference` key. Somebody else's needs an `admin` key, `--other-tenant` and a yes |
+| `sfctl reservations [set <gpus> --for 2h [--to T] \| pause <tenants> [--gpus 0,1] --for 2h \| extend <id> --for 1h \| clear <id>]` | Keep cards for one tenant (admin), or keep tenants off cards (an `inference` key may do that to its own), for a time on the server's clock. `--ref` names it, so repeating the call is safe. `--preempt` asks first (`--yes` for scripts) |
+| `sfctl priorities [set <tenant> --default N --ceiling N]` | Each tenant's default priority and the best it can reach; change them (admin) |
+| `sfctl whoami` / `sfctl audit` | What this key counts as and may do; who was cut, and who changed the queue's rules (below `admin`: your own tenants' lines) |
 | `sfctl tenants list` / `sfctl tenants warm <name>` | The other GPU programs on the box, with live health; ask a module to warm (never start it) |
 | `sfctl recover [--restart] [--kill MODEL] [--nuke]` | Talks to the **watchdog**, so it works when the server is wedged |
 | `sfctl openclaw-setup [--reveal-key]` | The snippets to paste into OpenClaw |
@@ -99,6 +104,10 @@ entirely — handy in CI.
 | `sfctl servers list\|add\|remove\|use` | Local profiles |
 | `sfctl keys test` / `set` / `where` | Whether the key sfctl holds works and what it may do; set or replace it (prompt or `--stdin`); the file it is in |
 | `sfctl keys list\|create\|renew\|rename\|update\|rotate\|revoke` | The server's keys (needs an `admin` key). A new secret is shown once, or goes to `--out FILE`, readable by you only |
+
+On a server without the broker the queue commands say so and exit `1` with the code `broker_unavailable`, and
+`sfctl status` prints exactly what it always did. A key that is too weak exits `5` with the code `needs_scope` and names the
+scope it needs.
 
 Add `--json` to any command for machine-readable output. `--no-color` drops the styling.
 

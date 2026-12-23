@@ -342,5 +342,19 @@ def test_every_mcp_tool_and_sfctl_command_is_in_the_registry_or_exempt(
         "leases release",
         "tenants list",
     }
-    missing = sorted(_sfctl_commands() - declared_cmds - local_only)
+    # The broker's commands (vt.2). This server has no /api/broker routes yet; when it gets them, each
+    # moves to a registry row beside its route and leaves this list.
+    broker_only = {
+        "audit",
+        "whoami",
+        "priorities set",
+        "queue bump",
+        "queue cancel",
+        "queue show",
+        "reservations clear",
+        "reservations extend",
+        "reservations pause",
+        "reservations set",
+    }
+    missing = sorted(_sfctl_commands() - declared_cmds - local_only - broker_only)
     assert not missing, f"sfctl commands no capability names: {missing}"

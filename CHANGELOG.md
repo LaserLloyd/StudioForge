@@ -99,6 +99,10 @@ the build implements, and the `build` field on `/health` names the exact commit.
   under a 50/50 split (llama.cpp splits against the unrolled layer count); the split is now rescaled
   so weights and cache really land where the planner put them. Running the whole loop on one card is
   faster again but opt-in (`planner.loop_contained_split`) until its compute buffer is budgeted.
+- **`sfctl` reads and steers the GPU queue** of a server with the broker (`vt.2`): `queue`,
+  `reservations`, `priorities`, `whoami` and `audit`, and a queue section in `sfctl status`. Against a
+  server without `broker_v1` in `/api/capabilities` the old commands are unchanged and the new ones say
+  that there is no queue.
 - **GPU vs host bytes per model (D94).** `GET /api/models` rows and the plan answer carry
   `gpu_bytes` / `cpu_bytes`, so a client sizes placement from what reaches the GPUs instead of the
   file size (the n-gram lookup table of a Qwen4-35B-A3B is 20 GiB of host memory). Capability
