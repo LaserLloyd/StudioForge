@@ -342,8 +342,8 @@ def test_every_mcp_tool_and_sfctl_command_is_in_the_registry_or_exempt(
         "leases release",
         "tenants list",
     }
-    # The broker's commands (vt.2). This server has no /api/broker routes yet; when it gets them, each
-    # moves to a registry row beside its route and leaves this list.
+    # The broker's commands (vt.2). This server has no /api/broker routes yet; when it gets
+    # them, each moves to a registry row beside its route and leaves this list.
     broker_only = {
         "audit",
         "whoami",
