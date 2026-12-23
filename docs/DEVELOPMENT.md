@@ -197,7 +197,7 @@ gui/theme/adapters/studioforge-extra.css   OURS: copied here from gui/overlays/ 
 StudioForge's own theme choice lives in **one place**, the manifest `forgeui.json` at the
 repository root: `settings.themes` (the picker's themes, in order), `settings.default`
 (`glacier`) and `settings.storage_key` (`studioforge.theme`), plus `adapters` (`["quasar"]`),
-`version` (`"1.2"`: any 1.2.x) and `extra_files` (the overlay). `gui/app.py` reads it as
+`version` (`"2.1"`: any 2.1.x) and `extra_files` (the overlay). `gui/app.py` reads it as
 `THEME_SETTINGS` and writes it as `data-*` attributes on the `ui-theme.js` script tag; the wheel
 carries a copy next to `gui/app.py` (`pyproject.toml` `force-include`; the Dockerfile copies it).
 `app.py` serves `gui/theme/` at `/sf-theme/` (exempted from the auth gate, since it has to be
@@ -219,16 +219,16 @@ keeps proving the bundle. Edit the overlay, then vendor.
 **Updating the bundle** (no registry, no private tooling):
 
 ```bash
-uv pip install "forgeui @ git+https://github.com/LaserLloyd/ThemeForge@v1.2.0"   # the release forgeui.json accepts
+uv pip install "themeforge @ git+https://github.com/LaserLloyd/ThemeForge@730fa730dfb3ec5b6926a3355b006cfc807b3e77"   # 2.1.0, which forgeui.json accepts
 python -m forgeui vendor                 # write the new copy (VERSION last)
 python -m forgeui vendor --check         # exit 1 on any drift: version, stale/edited file, overlay, settings
 # offline: python -m forgeui vendor --source <ThemeForge checkout, ui-theme folder, zip or wheel>
 ```
 
-(`forgeui` is installed from the ThemeForge release tag, not PyPI: that name belongs to another
-project. It is a development tool, not a dependency of StudioForge.) A hand-edited bundle file is
-refused unless you pass `--force`; move the edit to the overlay first. When ForgeUI moves to a new
-minor (1.3), change `version` in `forgeui.json`, vendor, and re-run the GUI tests.
+(`themeforge`, which provides `python -m forgeui`, is installed from a pinned ThemeForge commit,
+not PyPI. It is a development tool, not a dependency of StudioForge.) A hand-edited bundle file is
+refused unless you pass `--force`; move the edit to the overlay first. When ThemeForge moves to a
+new minor (2.2), change `version` in `forgeui.json`, vendor, and re-run the GUI tests.
 
 `tests/unit/test_forgeui_vendor.py` proves, with the standard library alone, that the folder
 matches its `files.json`, the overlay matches its source, the version stamp is one the manifest

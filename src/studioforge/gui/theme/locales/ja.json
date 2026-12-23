@@ -13,5 +13,9 @@
   "resetNamed": "「{name}」を初期値に戻す",
   "basic": "基本",
   "advanced": "詳細設定",
-  "setByEnv": "環境変数で設定済み"
+  "setByEnv": "環境変数で設定済み",
+  "close": "閉じる",
+  "dismiss": "消す",
+  "clear": "クリア",
+  "notifications": "通知"
 }

@@ -13,5 +13,9 @@
   "resetNamed": "Reset {name} to default",
   "basic": "Basic",
   "advanced": "Advanced",
-  "setByEnv": "Set by environment"
+  "setByEnv": "Set by environment",
+  "close": "Close",
+  "dismiss": "Dismiss",
+  "clear": "Clear",
+  "notifications": "Notifications"
 }

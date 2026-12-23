@@ -1,6 +1,6 @@
 {
   "name": "ThemeForge",
-  "version": "1.2.0",
+  "version": "2.1.0",
   "themes": [
     {
       "slug": "purple",
@@ -45,7 +45,7 @@
         "Inter",
         "JetBrains Mono"
       ],
-      "description": "Ice-blue text and signature on true black, with a deep teal accent. Calm, for OLED screens."
+      "description": "Ice-blue text and actions on true black, with deep teal for your own messages. Calm, for OLED screens."
     },
     {
       "slug": "forest",
@@ -70,12 +70,12 @@
       "colorScheme": "light",
       "themeColor": "#e6d2a8",
       "set": "core",
-      "swatch": "#a3241c",
+      "swatch": "#2b3a66",
       "fonts": [
         "Inter",
         "JetBrains Mono"
       ],
-      "description": "Warm parchment light theme with ink-brown text, a serif for prose and a red accent."
+      "description": "Warm parchment light theme with ink-brown text, a serif for prose, blue-black ink for actions and red for rubrics."
     },
     {
       "slug": "daylight",

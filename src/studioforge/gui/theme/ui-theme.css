@@ -1,7 +1,7 @@
-/* GENERATED theme tokens: ThemeForge 1.2.0, drop-in bundle (ui-theme/).
+/* GENERATED theme tokens: ThemeForge 2.1.0, drop-in bundle (ui-theme/).
    https://github.com/LaserLloyd/ThemeForge . Do not edit this copy: update the whole
    folder (python ui-theme/update.py) and keep app styles in the app.
-   body sha256: 059625214785c466 */
+   body sha256: 56b22d70af80b32e */
 /* ============================================================================
    theme-base.css — the token contract, Purple (the base theme), and the
    theme-agnostic element layer.
@@ -295,6 +295,9 @@
   --font-serif:   var(--font-sans);
   --font-mono:    'JetBrains Mono', 'Fira Code', ui-monospace, monospace;  /* no SFMono-Regular/Menlo: ui-monospace covers Apple, and Linux fontconfig maps both names to a proportional sans */
   --font-display: var(--font-sans);
+  /* Typed emoji drawn in the text colour (.ui-emoji). Noto Emoji is monochrome:
+     load it (data-fonts-href) to draw faces, which system fonts only have in colour. */
+  --font-emoji:   'Noto Emoji', 'Segoe UI Symbol', 'Apple Symbols', 'Noto Sans Symbols 2', sans-serif;
 
   /* ---- Elevation ---- */
   --shadow-1: 0 1px 2px rgba(0,0,0,.30);
@@ -316,11 +319,32 @@
      so the slider track / toggle off-track role gets its own token.
      3.06:1 on surface-2, 3.59:1 on surface-0. */
   --control-track: #696981;
+
+  /* ---- Surface roles ----
+     What a surface is for, the same in dark and light themes. In a dark theme
+     a raised surface is lighter than the page; in a light one it is white on
+     a tinted page, so the light themes point these at other steps. Apps that
+     kept their own light-ground ladder can alias these instead. */
+  --surface-raised:  var(--surface-3);
+  --surface-hover:   var(--surface-4);
+  --surface-input:   var(--surface-sunken);
+  --surface-sidebar: var(--surface-void);
+
+  /* ---- Washes and state layers ----
+     Neutral washes mixed from the text colour, so they are white on dark
+     grounds, black on light ones and red in Night Red (no blue added).
+     --state-layer is the colour a hover or press lays over a control, at
+     the strengths in the geometry block (--state-hover, --state-pressed). */
+  --wash-1: color-mix(in srgb, var(--text-primary) 3%, transparent);
+  --wash-2: color-mix(in srgb, var(--text-primary) 6%, transparent);
+  --wash-3: color-mix(in srgb, var(--text-primary) 10%, transparent);
+  --state-layer: var(--text-primary);
 }
 
 /* ==========================================================================
    B. THEME-INVARIANT TOKENS
-   Themes may override radii, control heights and shell metrics. Themes NEVER
+   Themes may override radii, control heights, shell metrics and the icon
+   stroke. Themes NEVER
    override --z-*.
    ========================================================================== */
 
@@ -339,36 +363,85 @@
   --stroke-hairline: 1px;
   --stroke-default:  1px;
 
-  --control-h-sm: 28px;
-  --control-h-md: 36px;
-  --control-h-lg: 44px;
-  --touch-target: 44px;
+  /* Shape roles: radii by role. Controls (buttons, fields, menu items), containers (cards,
+     menus, tables) and sheets (dialogs, drawers). A theme sets these to give
+     itself a shape character. Nesting rule: an element inside a container
+     with padding p takes max(radius-container - p, radius-xs). */
+  --radius-control:   10px;
+  --radius-container: 16px;
+  --radius-sheet:     24px;
+  /* Avatar corner radius by what the avatar stands for, so people and
+     assistants differ by shape as well as colour. */
+  --avatar-shape-person:    50%;
+  --avatar-shape-assistant: 30%;
 
+  /* Control heights: the comfortable density. data-density="compact" on any
+     element restores the 2.0 heights (28/36/44) inside it; a coarse pointer
+     (touch) raises them to 36/44/52 unless the page is compact. --target-min
+     is the smallest hit area a component draws (24px, 44px on touch). */
+  --control-h-sm: 32px;
+  --control-h-md: 40px;
+  --control-h-lg: 48px;
+  --touch-target: 44px;
+  --target-min:   24px;
+
+  /* Shell */
   --sidebar-w:   320px;
   --header-h:    56px;
   --rail-w:      72px;
   --bar-h:       60px;
   --content-max: 1200px;
+  /* Panes of a list-and-detail layout, the composer's resting height, and the
+     strips sticky chrome covers at the top and bottom of the page (the app
+     shell sets the top one), which scroll-padding keeps focus out of. */
+  --pane-list-w:      320px;
+  --pane-side-w:      360px;
+  --composer-h:       64px;
+  --scroll-pad-top:    0px;
+  --scroll-pad-bottom: 0px;
+
+  /* State layers: how much of --state-layer a hover, press or drag lays over
+     a control, as a color-mix() percentage. */
+  --state-hover:   8%;
+  --state-pressed: 12%;
+  --state-dragged: 16%;
+
+  /* Icons: the stroke of ui-theme/icons.svg, in units of its 24px grid (2 = 1/12
+     of the icon's size). A theme may change it; the high-contrast pair draws heavier. */
+  --icon-stroke: 2;
 
   /* Component tokens */
   --slider-track-h: 4px;
   --slider-thumb-d: 16px;
   --slider-color:   var(--accent);
-  --toggle-w:       40px;
-  --toggle-h:       22px;
+  --toggle-w:       44px;
+  --toggle-h:       24px;
   --chip-color:     var(--accent);
 
-  /* Type scale */
-  --fs-micro:   11px;
-  --fs-xs:      12px;
-  --fs-sm:      13px;
-  --fs-base:    15px;
-  --fs-md:      17px;
-  --fs-lg:      20px;
-  --fs-xl:      24px;
-  --fs-2xl:     30px;
-  --fs-3xl:     38px;
-  --fs-display: 52px;
+  /* Type scale. rem, so a reader's own text size setting scales the whole UI
+     (16px at the browser default: 0.9375rem is 15px). */
+  --fs-micro:   0.6875rem;
+  --fs-xs:      0.75rem;
+  --fs-sm:      0.8125rem;
+  --fs-base:    0.9375rem;
+  --fs-md:      1.0625rem;
+  --fs-lg:      1.25rem;
+  --fs-xl:      1.5rem;
+  --fs-2xl:     1.875rem;
+  --fs-3xl:     2.375rem;
+  --fs-display: 3.25rem;
+  /* --fs-control is control text (buttons, fields, menu items); --fs-label
+     is a form label. */
+  --fs-control: 0.875rem;
+  --fs-label:   0.8125rem;
+  /* --step-*: fluid steps for content. They grow a little with the viewport between
+     a phone and a desktop, never below their rem floor, so 200% text still
+     doubles them. step-0 is body text. */
+  --step--1: clamp(0.8125rem, 0.79rem + 0.1vw, 0.875rem);
+  --step-0:  clamp(0.9375rem, 0.9rem + 0.18vw, 1.0625rem);
+  --step-1:  clamp(1.125rem, 1.05rem + 0.35vw, 1.3125rem);
+  --step-2:  clamp(1.375rem, 1.25rem + 0.6vw, 1.75rem);
+  --step-3:  clamp(1.75rem, 1.5rem + 1.2vw, 2.5rem);
 
   --fw-regular:  400;
   --fw-medium:   500;
@@ -383,20 +456,33 @@
   --ls-tight: -0.02em;
   --ls-snug:  -0.01em;
   --ls-base:  0;
-  --ls-label: 0.18em;
+  --ls-label: 0.08em;
   --ls-mono:  0.01em;
+  /* Word spacing for body text: normal; the reading-comfort setting widens it. */
+  --ws-base:  normal;
 
-  /* Motion */
-  --ease-standard: cubic-bezier(.4,0,.2,1);
-  --ease-out:      cubic-bezier(.22,1,.36,1);
-  --ease-in:       cubic-bezier(.4,0,1,1);
-  --ease-spring:   cubic-bezier(.34,1.56,.64,1);
+  /* Motion. Two families: effects (opacity, colour; never overshoot) use
+     --ease-standard and the durations; spatial motion (position, size) may
+     use --ease-spring-spatial, a damped spring with about 1.5% overshoot,
+     written as linear() and best at --dur-slow or longer. Exits are shorter
+     than entrances (--dur-exit) and accelerate out (--ease-exit). Under
+     reduced motion every duration is 0 and --motion-shift (the distance an
+     entrance travels, as a multiplier) is 0, so state still changes, at once. */
+  --ease-standard:   cubic-bezier(.4,0,.2,1);
+  --ease-out:        cubic-bezier(.22,1,.36,1);
+  --ease-in:         cubic-bezier(.4,0,1,1);
+  --ease-spring:     cubic-bezier(.34,1.56,.64,1);
+  --ease-emphasized: cubic-bezier(.2,0,0,1);
+  --ease-exit:       cubic-bezier(.3,0,.8,.15);
+  --ease-spring-spatial: linear(0, 0.047, 0.157, 0.294, 0.435, 0.566, 0.681, 0.775, 0.85, 0.906, 0.947, 0.976, 0.995, 1.006, 1.012, 1.015, 1.015, 1.014, 1.012, 1.01, 1.008, 1.006, 1.004, 1.003, 1);
 
   --dur-instant:    80ms;
   --dur-fast:       120ms;
   --dur-base:       200ms;
   --dur-slow:       320ms;
   --dur-deliberate: 520ms;
+  --dur-exit:       150ms;
+  --motion-shift:   1;
 
   /* Layers: fixed; themes and apps never change these. */
   --z-base:     1;
@@ -406,13 +492,348 @@
   --z-nav:      200;
   --z-tooltip:  200;
   --z-drawer:   500;
+  --z-window:   700;   /* floating tool windows, above drawers, below modals */
   --z-modal:    1000;
   --z-lightbox: 2000;
+  --z-screen:   5000;  /* a full-screen veil (lock screen, boot cover); toasts stay above */
   --z-popover:  9000;
   --z-toast:    9999;
   --z-menu:     100002;
 }
 
+
+/* Theme previews in a container (generated from the first :root block above):
+   derived tokens recomputed on every themed element, and the base theme by name. */
+[data-palette] {
+  --cta-gradient: linear-gradient(135deg, var(--accent-hover), var(--accent));
+  --selected: var(--text-link);
+  --on-selected: var(--text-inverse);
+  --unselected-border: var(--border-strong);
+  --unselected-fg: var(--text-tertiary);
+  --rp-ooc: var(--text-tertiary);
+  --code-header-bg: color-mix(in srgb, var(--syn-fg) 7%, var(--syn-bg));
+  --code-stroke: color-mix(in srgb, var(--syn-fg) 16%, var(--syn-bg));
+  --seq-1: color-mix(in srgb, var(--selected) 20%, var(--surface-2));
+  --seq-2: color-mix(in srgb, var(--selected) 40%, var(--surface-2));
+  --seq-3: color-mix(in srgb, var(--selected) 60%, var(--surface-2));
+  --seq-4: color-mix(in srgb, var(--selected) 80%, var(--surface-2));
+  --seq-5: var(--selected);
+  --div-1: var(--danger-text);
+  --div-2: color-mix(in srgb, var(--danger-text) 50%, var(--surface-3));
+  --div-3: var(--surface-3);
+  --div-4: color-mix(in srgb, var(--success-text) 50%, var(--surface-3));
+  --div-5: var(--success-text);
+  --font-serif: var(--font-sans);
+  --font-display: var(--font-sans);
+  --surface-raised: var(--surface-3);
+  --surface-hover: var(--surface-4);
+  --surface-input: var(--surface-sunken);
+  --surface-sidebar: var(--surface-void);
+  --wash-1: color-mix(in srgb, var(--text-primary) 3%, transparent);
+  --wash-2: color-mix(in srgb, var(--text-primary) 6%, transparent);
+  --wash-3: color-mix(in srgb, var(--text-primary) 10%, transparent);
+  --state-layer: var(--text-primary);
+}
+[data-palette="purple"] {
+  color-scheme: dark;
+
+  /* ---- Surfaces ---- */
+  --surface-void:     #08080f;
+  --surface-0:        #0e0e1b;
+  --surface-1:        #14142a;
+  --surface-2:        #1d1d39;
+  --surface-3:        #232342;
+  --surface-4:        #262648;
+  --surface-sunken:   #0a0a14;
+  --surface-overlay:  #1d1d39;
+  --glass-1:          rgba(29,29,57,.72);
+  --glass-2:          rgba(29,29,57,.84);
+  --glass-3:          rgba(14,14,27,.92);
+  --glass-highlight:  rgba(255,255,255,.055);
+  --code-bg:          #0b0b16;
+
+  /* ---- Text ---- */
+  --text-primary:    #e8e8f0;
+  --text-secondary:  #a0a0bd;
+  --text-tertiary:   #8d8db0;
+  --text-disabled:   #717195;
+  --text-inverse:    #0e0e1b;
+  --text-link:       #a78bfa;
+  --text-link-hover: #c4b5fd;
+  --on-accent:       #ffffff;
+  --on-danger:       #2a0808;
+  --on-success:      #052215;
+  --on-warning:      #251a00;
+  --on-media:        #ffffff;
+  --on-media-muted:  #d9d9e6;
+
+  /* ---- Accent ---- */
+  --accent:          #7c3aed;
+  --accent-hover:    #8250f0;
+  --accent-pressed:  #6d28d9;
+  --accent-subtle:   rgba(124,58,237,.16);
+  --accent-muted:    rgba(124,58,237,.26);
+  --accent-glow:     rgba(124,58,237,.35);
+  --accent-rgb:      124,58,237;
+  --accent-2:        #5eead4;
+  --accent-2-subtle: rgba(94,234,212,.12);
+
+  /* ---- Call to action ---- */
+  --cta:               #7c3aed;
+  --cta-hover:         #8250f0;
+  --cta-pressed:       #6d28d9;
+  --on-cta:            #ffffff;
+  --cta-shadow:        0 6px 20px rgba(124,58,237,.28);
+  --cta-shadow-hover:  0 10px 28px rgba(124,58,237,.38);
+  --highlight:         #fcd34d;
+  --highlight-subtle:  rgba(252,211,77,.12);
+  --on-highlight:      #251a00;
+  /* --cta-gradient: the gradient fill for a primary call to action, from the
+     hover step to the resting step. A background image only; its label still
+     uses --on-cta. Core themes carry the gradient DisPatch shipped with
+     (Purple's from its purple palette); opt-in themes derive theirs from
+     --cta-hover and --cta. */
+  --cta-gradient:      linear-gradient(135deg, var(--accent-hover), var(--accent));
+
+  /* ---- Lines ---- */
+  --border-subtle:      #21213b;
+  --border:             #292945;
+  --border-strong:      #6f6f9c;
+  --divider:            #21213b;
+  --focus-ring:         #a78bfa;
+  --focus-ring-width:   2px;
+  --focus-ring-offset:  2px;
+  --glass-stroke:        rgba(255,255,255,.08);
+  --glass-stroke-strong: rgba(255,255,255,.16);
+
+  /* ---- Control states ----
+     On, checked, pressed and current all use --selected, with --on-selected
+     for the tick, knob or label drawn on it. The off state is an outline
+     (--unselected-border) with an --unselected-fg knob, so on and off differ
+     in shape and fill, not only in hue. Defined once here from tokens every
+     theme sets; a theme overrides them only if its own check fails. */
+  --selected:          var(--text-link);
+  --on-selected:       var(--text-inverse);
+  --unselected-border: var(--border-strong);
+  --unselected-fg:     var(--text-tertiary);
+
+  /* ---- Status ---- */
+  --success:         #34d399;
+  --success-hover:   #5fe0b0;
+  --success-subtle:  rgba(52,211,153,.12);
+  --success-text:    #34d399;
+  --success-border:  rgba(52,211,153,.38);
+
+  --warning:         #fbbf24;
+  --warning-hover:   #fcd34d;
+  --warning-subtle:  rgba(251,191,36,.12);
+  --warning-text:    #fbbf24;
+  --warning-border:  rgba(251,191,36,.38);
+
+  --danger:          #f87171;
+  --danger-hover:    #fca5a5;
+  --danger-subtle:   rgba(248,113,113,.12);
+  --danger-text:     #f87171;
+  --danger-border:   rgba(248,113,113,.38);
+
+  --info:            #60a5fa;
+  --info-hover:      #93c5fd;
+  --info-subtle:     rgba(96,165,250,.12);
+  --info-text:       #60a5fa;
+  --info-border:     rgba(96,165,250,.38);
+
+  --live:            #4ade80;
+  --live-hover:      #86efac;
+  --live-subtle:     rgba(74,222,128,.14);
+  --live-text:       #4ade80;
+  --live-border:     rgba(74,222,128,.40);
+
+  --idle:            #fbbf24;
+  --idle-hover:      #fcd34d;
+  --idle-subtle:     rgba(251,191,36,.12);
+  --idle-text:       #fbbf24;
+  --idle-border:     rgba(251,191,36,.34);
+
+  --offline:         #6b6b8a;
+  --offline-hover:   #8585a6;
+  --offline-subtle:  rgba(107,107,138,0.17);
+  --offline-text:    #9a9ab8;
+  --offline-border:  rgba(107,107,138,.40);
+
+  --heartbeat:        #f472b6;
+  --heartbeat-hover:  #f9a8d4;
+  --heartbeat-subtle: rgba(244,114,182,.12);
+  --heartbeat-text:   #f472b6;
+  --heartbeat-border: rgba(244,114,182,.38);
+
+  /* Fills for the five statuses whose --on-* is not shared with the text
+     block. Every status fill in this palette is light, so its label is
+     near-black; --offline is the one dark fill and takes white. */
+  --on-info:      #041022;
+  --on-live:      #052210;
+  --on-idle:      #251a00;
+  --on-offline:   #ffffff;
+  --on-heartbeat: #2a0c1c;
+
+  /* ---- Notification ----
+     The unread indicator. --notify is the one token whose job is to be
+     noticed; --notify-idle marks the same spot when nothing is waiting.
+     Solved as a pair against the rail and sidebar grounds (--surface-0 and
+     --surface-1), and tools/check_contrast.py checks all three rules:
+       --notify        >= 4.5:1  (impossible to miss)
+       --notify-idle   <= 3:1    (present, unremarkable)
+       --notify vs --notify-idle >= 3:1 (the two states never blur)
+     Pair it with a size change too; colour alone is not enough (WCAG 1.4.1). */
+  --notify:      #a78bfa;
+  --notify-idle: #38385c;
+
+  /* ---- Overlays ---- */
+  --scrim:         rgba(6,6,14,.66);
+  --scrim-strong:  rgba(4,4,10,.88);
+  --scrim-light:   rgba(6,6,14,.44);
+  --scrim-media:   linear-gradient(to top, rgba(8,8,15,.88), rgba(8,8,15,0));
+  --backdrop-blur: 14px;
+  /* Applied to images and video that opt in with .ui-media. A night theme
+     may shift them toward its own hue; every other theme leaves them alone. */
+  --media-filter:  none;
+
+  /* ---- Chat and content ---- */
+  --bubble-user-bg:        #3b2b6e;
+  --bubble-user-text:      #e8e8f0;
+  --bubble-user-border:    #46337f;
+  --bubble-assistant-bg:   #1d1d39;
+  --bubble-assistant-text: #e8e8f0;
+  --quote-bar:             #5eead4;
+  --mark-bg:               rgba(251,191,36,.30);
+  --md-bold:               #ffffff;
+  --md-italic:             #fcd34d;
+  --md-bolditalic:         #fde68a;
+  --md-bolditalic-glow:    rgba(253,230,138,.40);
+  --rp-speech:             #e8e8f0;
+  --rp-action:             #a0a0bd;  /* follows --text-secondary */
+  --rp-thought:            #a5f3ea;
+  --rp-whisper:            #8d8db0;
+  --rp-ooc:                var(--text-tertiary);
+  --rp-shout:              #ff9a6c;
+  --rp-shout-glow:         rgba(255,154,108,.45);
+  --rp-critical:           #ff7a90;
+  --rp-critical-glow:      rgba(255,122,144,.45);
+  --diff-add-bg:           rgba(52,211,153,.14);
+  --diff-add-text:         #7ee7bc;
+  --diff-remove-bg:        rgba(248,113,113,.14);
+  --diff-remove-text:      #ffa0a0;
+
+  /* ---- Syntax ---- */
+  --syn-fg:          #e2e2ef;
+  --syn-bg:          #0b0b16;
+  --syn-comment:     #7b7b9c;
+  --syn-keyword:     #c4a3ff;
+  --syn-string:      #86e8c8;
+  --syn-number:      #ffc46b;
+  --syn-function:    #8ec2ff;
+  --syn-title:       #8ec2ff;
+  --syn-type:        #6fe3d4;
+  --syn-variable:    #f0a8c8;
+  --syn-attr:        #ffd38a;
+  --syn-tag:         #c4a3ff;
+  --syn-builtin:     #6fe3d4;
+  --syn-literal:     #ffc46b;
+  --syn-meta:        #9a9ab8;
+  --syn-operator:    #d0c2f5;
+  --syn-punctuation: #b6b6cf;
+  --syn-deletion:    #ffa0a0;
+  --syn-addition:    #7ee7bc;
+  /* Code block chrome: the bar above the slab and its strokes. Mixed from
+     the syntax pair so they stay dark wherever the slab is (every theme). */
+  --code-header-bg:  color-mix(in srgb, var(--syn-fg) 7%, var(--syn-bg));
+  --code-stroke:     color-mix(in srgb, var(--syn-fg) 16%, var(--syn-bg));
+
+  /* ---- Categorical / data ---- */
+  --cat-1:  #a78bfa;
+  --cat-2:  #5eead4;
+  --cat-3:  #fcd34d;
+  --cat-4:  #f472b6;
+  --cat-5:  #60a5fa;
+  --cat-6:  #fb923c;
+  --cat-7:  #4ade80;
+  --cat-8:  #c4b5fd;
+  --cat-9:  #67e8f9;
+  --cat-10: #facc15;
+  --cat-11: #f0abfc;
+  --cat-12: #93c5fd;
+
+  /* Ramps for heatmaps and scales, mixed from each theme's own colours:
+     sequential (low to high) and diverging (bad, neutral, good). */
+  --seq-1: color-mix(in srgb, var(--selected) 20%, var(--surface-2));
+  --seq-2: color-mix(in srgb, var(--selected) 40%, var(--surface-2));
+  --seq-3: color-mix(in srgb, var(--selected) 60%, var(--surface-2));
+  --seq-4: color-mix(in srgb, var(--selected) 80%, var(--surface-2));
+  --seq-5: var(--selected);
+  --div-1: var(--danger-text);
+  --div-2: color-mix(in srgb, var(--danger-text) 50%, var(--surface-3));
+  --div-3: var(--surface-3);
+  --div-4: color-mix(in srgb, var(--success-text) 50%, var(--surface-3));
+  --div-5: var(--success-text);
+
+  --chart-grid: rgba(255,255,255,.07);
+  --chart-axis: #66668a;
+
+  /* ---- Canvas ---- */
+  --canvas-mask:    rgba(6,6,14,.72);
+  --canvas-handle:  #a78bfa;
+  --canvas-guide:   rgba(167,139,250,.55);
+  --canvas-outline: #e8e8f0;
+
+  /* ---- Type families ---- */
+  --font-sans:    'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  --font-serif:   var(--font-sans);
+  --font-mono:    'JetBrains Mono', 'Fira Code', ui-monospace, monospace;  /* no SFMono-Regular/Menlo: ui-monospace covers Apple, and Linux fontconfig maps both names to a proportional sans */
+  --font-display: var(--font-sans);
+  /* Typed emoji drawn in the text colour (.ui-emoji). Noto Emoji is monochrome:
+     load it (data-fonts-href) to draw faces, which system fonts only have in colour. */
+  --font-emoji:   'Noto Emoji', 'Segoe UI Symbol', 'Apple Symbols', 'Noto Sans Symbols 2', sans-serif;
+
+  /* ---- Elevation ---- */
+  --shadow-1: 0 1px 2px rgba(0,0,0,.30);
+  --shadow-2: 0 6px 20px rgba(0,0,0,.40);
+  --shadow-3: 0 18px 50px rgba(0,0,0,.55);
+  --shadow-4: 0 32px 80px rgba(0,0,0,.66);
+  --shadow-glow:  0 0 0 1px rgba(124,58,237,.30), 0 8px 30px rgba(124,58,237,.28);
+  --shadow-inset: inset 0 1px 0 rgba(255,255,255,.05);
+
+  /* ---- Browser ---- */
+  --selection-bg:      rgba(124,58,237,.40);
+  --selection-text:    #ffffff;
+  --scrollbar-track:   transparent;
+  --scrollbar-thumb:   #33335a;
+  --scrollbar-hover:   #45457a;
+
+  /* Control-boundary fill. --surface-4 is an elevation step and can never be
+     3:1 from its neighbouring surface while still reading as subtle elevation,
+     so the slider track / toggle off-track role gets its own token.
+     3.06:1 on surface-2, 3.59:1 on surface-0. */
+  --control-track: #696981;
+
+  /* ---- Surface roles ----
+     What a surface is for, the same in dark and light themes. In a dark theme
+     a raised surface is lighter than the page; in a light one it is white on
+     a tinted page, so the light themes point these at other steps. Apps that
+     kept their own light-ground ladder can alias these instead. */
+  --surface-raised:  var(--surface-3);
+  --surface-hover:   var(--surface-4);
+  --surface-input:   var(--surface-sunken);
+  --surface-sidebar: var(--surface-void);
+
+  /* ---- Washes and state layers ----
+     Neutral washes mixed from the text colour, so they are white on dark
+     grounds, black on light ones and red in Night Red (no blue added).
+     --state-layer is the colour a hover or press lays over a control, at
+     the strengths in the geometry block (--state-hover, --state-pressed). */
+  --wash-1: color-mix(in srgb, var(--text-primary) 3%, transparent);
+  --wash-2: color-mix(in srgb, var(--text-primary) 6%, transparent);
+  --wash-3: color-mix(in srgb, var(--text-primary) 10%, transparent);
+  --state-layer: var(--text-primary);
+}
 
 /* theme-midnight-gold.css — CORE
    Ground: oled · family: midnight-gold · color-scheme: dark
@@ -421,15 +842,17 @@
 
 [data-palette="midnight-gold"] {
   color-scheme: dark;
+  /* Shape character (radii by role). */
+  --radius-control: 8px; --radius-container: 14px; --radius-sheet: 22px;
 
   --surface-void:    #000000;
   --surface-0:       #000000;
-  --surface-1:       #060504;
-  --surface-2:       #0d0a06;
-  --surface-3:       #120e08;
-  --surface-4:       #171209;
+  --surface-1:       #0a0806;
+  --surface-2:       #120f09;
+  --surface-3:       #19140c;
+  --surface-4:       #1f190f;
   --surface-sunken:  #030201;
-  --surface-overlay: #0d0a06;   /* D — opaque: glass bands on true black */
+  --surface-overlay: #120f09;   /* D — opaque: glass bands on true black */
   --glass-1:         #0d0a06;   /* D */
   --glass-2:         #120e08;   /* D */
   --glass-3:         #060504;   /* D */
@@ -439,33 +862,33 @@
   --text-primary:    #f1e6cf;
   --text-secondary:  #b7a883;
   --text-tertiary:   #96896a;
-  --text-disabled:   #6b6250;  /* D */
+  --text-disabled:   #756b57;  /* D */
   --text-inverse:    #000000;  /* D */
   --text-link:       #e3bf5a;
   --text-link-hover: #f2d585;  /* D */
-  --on-accent:       #ffffff;
+  --on-accent:       #241c05;
   --on-danger:       #2a0808;  /* D */
   --on-success:      #052215;  /* D */
   --on-warning:      #251a00;  /* D */
   --on-media:        #ffffff;  /* D */
   --on-media-muted:  #e2d8c4;  /* D */
 
-  --accent:          #7a5c12;
-  --accent-hover:    #916d15;
-  --accent-pressed:  #5f470d;  /* D */
-  --cta-gradient:    linear-gradient(135deg, #8d721b, var(--accent-hover), var(--accent));  /* D */
+  --accent:          #e3bf5a;
+  --accent-hover:    #ecce7a;
+  --accent-pressed:  #cfa843;  /* D */
+  --cta-gradient:    linear-gradient(135deg, #f3dc9c, var(--accent-hover), var(--accent));  /* D */
   --notify: #ffca28; --notify-idle: #474133;  /* D — unread indicator, solved as a pair */
-  --accent-subtle:   rgba(122,92,18,.20);  /* D */
-  --accent-muted:    rgba(122,92,18,.34);  /* D */
+  --accent-subtle:   rgba(227,191,90,0.16);  /* D */
+  --accent-muted:    rgba(227,191,90,0.28);  /* D */
   --accent-glow:     rgba(227,191,90,.30); /* D */
-  --accent-rgb:      122,92,18;
+  --accent-rgb:      227,191,90;
   --accent-2:        #7fc4b8;
   --accent-2-subtle: rgba(127,196,184,.12); /* D */
 
-  --cta:              #7a5c12;  /* D — aliases accent */
-  --cta-hover:        #916d15;  /* D */
-  --cta-pressed:      #5f470d;  /* D */
-  --on-cta:           #ffffff;  /* D */
+  --cta:              #e3bf5a;  /* D — aliases accent */
+  --cta-hover:        #ecce7a;  /* D */
+  --cta-pressed:      #cfa843;  /* D */
+  --on-cta:           #241c05;  /* D */
   --cta-shadow:       0 6px 20px rgba(0,0,0,.55);           /* D */
   --cta-shadow-hover: 0 10px 28px rgba(227,191,90,.18);     /* D */
   --highlight:        #e3bf5a;
@@ -572,7 +995,7 @@
      3:1 from its neighbouring surface while still reading as subtle elevation,
      so the slider track / toggle off-track role gets its own token.
      3.06:1 on surface-2, 3.25:1 on surface-0. */
-  --control-track: #615e58;
+  --control-track: #69665f;
 
 }
 
@@ -582,15 +1005,17 @@
 
 [data-palette="glacier"] {
   color-scheme: dark;
+  /* Shape character (radii by role). */
+  --radius-control: 14px; --radius-container: 22px; --radius-sheet: 28px;
 
   --surface-void:    #000000;
   --surface-0:       #000000;
-  --surface-1:       #060b0f;
-  --surface-2:       #0d161c;
-  --surface-3:       #121c23;
-  --surface-4:       #172228;
+  --surface-1:       #070d11;
+  --surface-2:       #0f1a21;
+  --surface-3:       #152129;
+  --surface-4:       #1a2830;
   --surface-sunken:  #030608;
-  --surface-overlay: #0d161c;  /* D — opaque: glass bands on true black */
+  --surface-overlay: #0f1a21;  /* D — opaque: glass bands on true black */
   --glass-1:         #0d161c;  /* D */
   --glass-2:         #121c23;  /* D */
   --glass-3:         #060b0f;  /* D */
@@ -604,29 +1029,29 @@
   --text-inverse:    #000000;  /* D */
   --text-link:       #7fe0f2;
   --text-link-hover: #b3eef9;  /* D */
-  --on-accent:       #ffffff;
+  --on-accent:       #021b21;
   --on-danger:       #2a0808;  /* D */
   --on-success:      #052215;  /* D */
   --on-warning:      #251a00;  /* D */
   --on-media:        #ffffff;  /* D */
   --on-media-muted:  #cfe4ed;  /* D */
 
-  --accent:          #185e7a;
-  --accent-hover:    #206b88;
-  --accent-pressed:  #12495f;  /* D */
-  --cta-gradient:    linear-gradient(135deg, #387d94, var(--accent-hover), var(--accent));  /* D */
+  --accent:          #7fe0f2;
+  --accent-hover:    #a3eaf7;
+  --accent-pressed:  #5fcfe4;  /* D */
+  --cta-gradient:    linear-gradient(135deg, #c4f3fb, var(--accent-hover), var(--accent));  /* D */
   --notify: #7fe0f2; --notify-idle: #33424a;  /* D — unread indicator, solved as a pair */
-  --accent-subtle:   rgba(24,94,122,.24);  /* D */
-  --accent-muted:    rgba(24,94,122,.40);  /* D */
+  --accent-subtle:   rgba(127,224,242,0.16);  /* D */
+  --accent-muted:    rgba(127,224,242,0.28);  /* D */
   --accent-glow:     rgba(127,224,242,.28);/* D */
-  --accent-rgb:      24,94,122;
+  --accent-rgb:      127,224,242;
   --accent-2:        #a5b4f5;
   --accent-2-subtle: rgba(165,180,245,.12);/* D */
 
-  --cta:              #185e7a;  /* D — aliases accent */
-  --cta-hover:        #206b88;  /* D */
-  --cta-pressed:      #12495f;  /* D */
-  --on-cta:           #ffffff;  /* D */
+  --cta:              #7fe0f2;  /* D — aliases accent */
+  --cta-hover:        #a3eaf7;  /* D */
+  --cta-pressed:      #5fcfe4;  /* D */
+  --on-cta:           #021b21;  /* D */
   --cta-shadow:       0 6px 20px rgba(0,0,0,.55);        /* D */
   --cta-shadow-hover: 0 10px 28px rgba(127,224,242,.18); /* D */
   --highlight:        #7fe0f2;
@@ -765,15 +1190,17 @@
 
 [data-palette="forest"] {
   color-scheme: dark;
+  /* Shape character (radii by role). */
+  --radius-control: 12px; --radius-container: 18px; --radius-sheet: 26px;
 
   --surface-void:    #000000;
   --surface-0:       #000000;
-  --surface-1:       #000000;
-  --surface-2:       #000000;
+  --surface-1:       #060805;
+  --surface-2:       #0c100b;
   --surface-3:       #161c14;
   --surface-4:       #1b2319;
   --surface-sunken:  #000000;
-  --surface-overlay: #10160f;
+  --surface-overlay: #121810;
   --glass-1:         #000000;
   --glass-2:         #000000;
   --glass-3:         #000000;
@@ -787,29 +1214,29 @@
   --text-inverse:    #000000;
   --text-link:       #b5d59b;
   --text-link-hover: #d3e8c0;
-  --on-accent:       #ffffff;
+  --on-accent:       #161f10;
   --on-danger:       #2a0808;
   --on-success:      #052215;
   --on-warning:      #251a00;
   --on-media:        #ffffff;
   --on-media-muted:  #dae2d4;
 
-  --accent:          #396237;
-  --accent-hover:    #447341;
-  --accent-pressed:  #2e502f;
-  --cta-gradient:    linear-gradient(135deg, #5b9257, var(--accent-hover), var(--accent));  /* D — a lighter step of the green accent */
+  --accent:          #b5d59b;
+  --accent-hover:    #c6e1b0;
+  --accent-pressed:  #9fc483;
+  --cta-gradient:    linear-gradient(135deg, #d6ebc6, var(--accent-hover), var(--accent));  /* D — a lighter step of the green accent */
   --notify: #b5d59b; --notify-idle: #3c4536;  /* D — unread indicator, solved as a pair: notify = the pale lichen of the focus ring; idle a mossy step above --border */
-  --accent-subtle:   rgba(57,98,55,.26);
-  --accent-muted:    rgba(57,98,55,.42);
+  --accent-subtle:   rgba(181,213,155,0.16);
+  --accent-muted:    rgba(181,213,155,0.28);
   --accent-glow:     rgba(181,213,155,.28);
-  --accent-rgb:      57,98,55;
+  --accent-rgb:      181,213,155;
   --accent-2:        #c4a684;
   --accent-2-subtle: rgba(196,166,132,.12);
 
-  --cta:              #396237;
-  --cta-hover:        #447341;
-  --cta-pressed:      #2e502f;
-  --on-cta:           #ffffff;
+  --cta:              #b5d59b;
+  --cta-hover:        #c6e1b0;
+  --cta-pressed:      #9fc483;
+  --on-cta:           #161f10;
   --cta-shadow:       0 6px 20px rgba(0,0,0,.55);
   --cta-shadow-hover: 0 10px 28px rgba(181,213,155,.18);
   --highlight:        #b5d59b;
@@ -929,7 +1356,16 @@
    modest hue wash and is NOT the role signal: Paper's status components carry
    --{status}-border (3:1 or more) as the signal. */
 [data-palette="paper"] {
-  color-scheme: light;
+  /* only: this theme is light by design, so a browser's automatic dark
+     mode (Safari 27.3 adaptive dark mode, Chromium auto dark) leaves it alone. */
+  color-scheme: only light;
+  /* Shape character (radii by role). */
+  --radius-control: 4px; --radius-container: 6px; --radius-sheet: 10px;
+  /* Surface roles on a light ground: raised is the white card, hover a tint. */
+  --surface-raised:  var(--surface-2);
+  --surface-hover:   var(--surface-3);
+  --surface-input:   var(--surface-2);
+  --surface-sidebar: var(--surface-1);
 
   --surface-void:    #c9a968;  /* D */
   --surface-0:       #e6d2a8;
@@ -950,8 +1386,8 @@
   --text-tertiary:   #4f3e26;  /* D */
   --text-disabled:   #69573d;  /* D */
   --text-inverse:    #f4e8c8;  /* D */
-  --text-link:       #781a14;
-  --text-link-hover: #6b1611;  /* D */
+  --text-link:       #2b3a66;
+  --text-link-hover: #1f2b4d;  /* D */
   --on-accent:       #ffffff;
   --on-danger:       #2a0808;  /* D */
   --on-success:      #052215;  /* D */
@@ -959,21 +1395,21 @@
   --on-media:        #ffffff;  /* D */
   --on-media-muted:  #ecddc0;  /* D */
 
-  --accent:          #a3241c;
-  --accent-hover:    #b8362d;
-  --accent-pressed:  #8a1f18;  /* D */
+  --accent:          #2b3a66;
+  --accent-hover:    #36497d;
+  --accent-pressed:  #222e52;  /* D */
   --cta-gradient:    linear-gradient(180deg, var(--accent-hover), var(--accent));  /* D */
   --notify: #8f1d16; --notify-idle: #c7bda0;  /* D — unread indicator, solved as a pair */
-  --accent-subtle:   rgba(163,36,28,.12);  /* D */
-  --accent-muted:    rgba(163,36,28,.24);  /* D */
-  --accent-glow:     rgba(163,36,28,.26);  /* D */
-  --accent-rgb:      163,36,28;
-  --accent-2:        #2b3a66;
-  --accent-2-subtle: rgba(43,58,102,.10);  /* D */
+  --accent-subtle:   rgba(43,58,102,0.12);  /* D */
+  --accent-muted:    rgba(43,58,102,0.24);  /* D */
+  --accent-glow:     rgba(43,58,102,.26);  /* D */
+  --accent-rgb:      43,58,102;
+  --accent-2:        #a3241c;
+  --accent-2-subtle: rgba(163,36,28,.10);  /* D */
 
-  --cta:              #a3241c;  /* D — aliases accent */
-  --cta-hover:        #b8362d;  /* D */
-  --cta-pressed:      #8a1f18;  /* D */
+  --cta:              #2b3a66;  /* D — aliases accent */
+  --cta-hover:        #36497d;  /* D */
+  --cta-pressed:      #222e52;  /* D */
   --on-cta:           #ffffff;  /* D */
   --cta-shadow:       0 6px 20px rgba(20,15,5,.16);  /* D */
   --cta-shadow-hover: 0 10px 28px rgba(20,15,5,.22); /* D */
@@ -985,7 +1421,7 @@
   --border:              #c7bda0;
   --border-strong:       #787466;
   --divider:             #d0c2a0;  /* D */
-  --focus-ring:          #8a1f18;
+  --focus-ring:          #2b3a66;
   --glass-stroke:        rgba(46,32,19,.12);  /* D */
   --glass-stroke-strong: rgba(46,32,19,.24);  /* D */
 
@@ -1062,7 +1498,7 @@
 
   --canvas-mask:    rgba(46,32,19,.58);  /* D */
   --canvas-handle:  #ffffff;             /* light: it sits on the dark mask */
-  --canvas-guide:   rgba(163,36,28,.60); /* D */
+  --canvas-guide:   rgba(43,58,102,.60); /* D */
   --canvas-outline: #2e2013;             /* D */
 
   --font-serif: 'Charter', 'Iowan Old Style', Georgia, 'Times New Roman', serif;
@@ -1071,10 +1507,10 @@
   --shadow-2: 0 6px 20px rgba(20,15,5,.14);
   --shadow-3: 0 18px 50px rgba(20,15,5,.20);
   --shadow-4: 0 30px 72px rgba(20,15,5,.26);  /* D */
-  --shadow-glow:  0 0 0 1px rgba(163,36,28,.26), 0 8px 26px rgba(20,15,5,.18); /* D */
+  --shadow-glow:  0 0 0 1px rgba(43,58,102,.26), 0 8px 26px rgba(20,15,5,.18); /* D */
   --shadow-inset: inset 0 1px 0 rgba(255,255,255,.40);  /* D */
 
-  --selection-bg:    rgba(163,36,28,.22);  /* D */
+  --selection-bg:    rgba(43,58,102,.22);  /* D */
   --selection-text:  #2e2013;              /* D */
   --scrollbar-track: transparent;
   --scrollbar-thumb: #bfa678;              /* D */
@@ -1097,7 +1533,16 @@
    (D) = derived from this theme's own palette. */
 
 [data-palette="daylight"] {
-  color-scheme: light;
+  /* only: this theme is light by design, so a browser's automatic dark
+     mode (Safari 27.3 adaptive dark mode, Chromium auto dark) leaves it alone. */
+  color-scheme: only light;
+  /* Shape character (radii by role). */
+  --radius-control: 10px; --radius-container: 16px; --radius-sheet: 24px;
+  /* Surface roles on a light ground: raised is the white card, hover a tint. */
+  --surface-raised:  var(--surface-2);
+  --surface-hover:   var(--surface-3);
+  --surface-input:   var(--surface-2);
+  --surface-sidebar: var(--surface-1);
 
   --surface-void:    #dfe4ec;  /* D */
   --surface-0:       #ffffff;
@@ -1267,6 +1712,8 @@
 
 [data-palette="slate"] {
   color-scheme: dark;
+  /* Shape character (radii by role). */
+  --radius-control: 6px; --radius-container: 10px; --radius-sheet: 14px;
 
   /* Dense: smaller radii and controls. Controls stay 26px or taller (WCAG 2.5.8 asks 24). */
   --radius-xs: 3px;
@@ -1442,6 +1889,10 @@
 
 [data-palette="high-contrast"] {
   color-scheme: dark;
+  /* Washes are solid here, like every colour in the high profile. */
+  --wash-1: var(--surface-2); --wash-2: var(--surface-3); --wash-3: var(--surface-4);
+  /* Shape character (radii by role). */
+  --radius-control: 6px; --radius-container: 8px; --radius-sheet: 12px;
 
   --surface-void:    #000000;
   --surface-0:       #000000;
@@ -1594,6 +2045,9 @@
   --scrollbar-hover: #e6e6e6;  /* D */
   /* The empty part of a slider: 5.3:1 on surface-2, 6.2:1 on surface-0. */
   --control-track: #8c8c8c;
+
+  /* Heavier icon lines, like the rest of this theme. */
+  --icon-stroke: 2.5;
 }
 
 /* theme-high-contrast-light.css — CORE
@@ -1607,7 +2061,18 @@
    (D) = derived from this theme's own palette. */
 
 [data-palette="high-contrast-light"] {
-  color-scheme: light;
+  /* only: this theme is light by design, so a browser's automatic dark
+     mode (Safari 27.3 adaptive dark mode, Chromium auto dark) leaves it alone. */
+  color-scheme: only light;
+  /* Washes are solid here, like every colour in the high profile. */
+  --wash-1: var(--surface-2); --wash-2: var(--surface-3); --wash-3: var(--surface-4);
+  /* Shape character (radii by role). */
+  --radius-control: 6px; --radius-container: 8px; --radius-sheet: 12px;
+  /* Surface roles on a light ground: raised is the white card, hover a tint. */
+  --surface-raised:  var(--surface-2);
+  --surface-hover:   var(--surface-3);
+  --surface-input:   var(--surface-2);
+  --surface-sidebar: var(--surface-1);
 
   --surface-void:    #d9d9d9;
   --surface-0:       #ffffff;
@@ -1760,6 +2225,9 @@
   --scrollbar-hover: #000000;  /* D */
   /* The empty part of a slider: 5.3:1 on white. */
   --control-track: #6b6b6b;
+
+  /* Heavier icon lines, like the rest of this theme. */
+  --icon-stroke: 2.5;
 }
 
 /* theme-electric-yellow.css — OPT-IN
@@ -1782,6 +2250,8 @@
 
 [data-palette="electric-yellow"] {
   color-scheme: dark;
+  /* Shape character (radii by role). */
+  --radius-control: 2px; --radius-container: 4px; --radius-sheet: 6px;
 
   --surface-void:    #050506;
   --surface-0:       #0a0a0b;
@@ -1985,6 +2455,8 @@
 
 [data-palette="laserlloyd"] {
   color-scheme: dark;
+  /* Shape character (radii by role). */
+  --radius-control: 9px; --radius-container: 14px; --radius-sheet: 22px;
 
   --surface-void:    #040608;  /* D */
   --surface-0:       #080a0d;
@@ -2188,7 +2660,16 @@
    - muted-2 #6d7f8e → #627585 (was 4.14:1 on --surface-2, floor is 4.5:1) */
 
 [data-palette="laserlloyd-light"] {
-  color-scheme: light;
+  /* only: this theme is light by design, so a browser's automatic dark
+     mode (Safari 27.3 adaptive dark mode, Chromium auto dark) leaves it alone. */
+  color-scheme: only light;
+  /* Shape character (radii by role). */
+  --radius-control: 9px; --radius-container: 14px; --radius-sheet: 22px;
+  /* Surface roles on a light ground: raised is the white card, hover a tint. */
+  --surface-raised:  var(--surface-2);
+  --surface-hover:   var(--surface-3);
+  --surface-input:   var(--surface-2);
+  --surface-sidebar: var(--surface-1);
 
   --surface-void:    #cdd7e2;  /* D */
   --surface-0:       #f2f5f9;
@@ -2453,6 +2934,8 @@
 
 [data-palette="night-red"] {
   color-scheme: dark;
+  /* Shape character (radii by role). */
+  --radius-control: 8px; --radius-container: 12px; --radius-sheet: 18px;
 
   --surface-void:    #000000;
   --surface-0:       #000000;
@@ -2627,11 +3110,21 @@
 :lang(zh) h1, :lang(zh) h2, :lang(zh) h3, :lang(zh) h4 {
   letter-spacing: normal;
 }
+/* Arabic is joined script: any tracking pulls the letters of a word apart,
+   so every tracked role sets solid. Inter has no Arabic, so the system face draws it. */
+:lang(ar) {
+  --font-sans: 'Inter', 'Noto Sans Arabic', 'Segoe UI', 'Geeza Pro', Tahoma, sans-serif;
+  --font-display: var(--font-sans);
+  --ls-tight: 0;
+  --ls-snug: 0;
+  --ls-label: 0;
+}
 
 /* ---- More contrast — every theme ----
    When the system asks for more contrast, lines take the control-edge
-   strength and the quietest text tier steps up to the secondary one. Placed
-   after every theme block, so it wins over them. */
+   strength, the quietest text tier steps up to the secondary one, the focus
+   ring is 3px and glass turns opaque. Placed after every theme block, so it
+   wins over them. */
 @media (prefers-contrast: more) {
   :root, [data-palette] {
     --border-subtle: var(--border-strong);
@@ -2639,6 +3132,78 @@
     --divider: var(--border-strong);
     --glass-stroke: var(--border-strong);
     --text-tertiary: var(--text-secondary);
+    --icon-stroke: 2.5;
+    --focus-ring-width: 3px;
+    --glass-1: var(--surface-2);
+    --glass-2: var(--surface-2);
+    --glass-3: var(--surface-1);
+    --backdrop-blur: 0px;
   }
+}
+
+/* ---- Reduced transparency — every theme ----
+   Glass becomes the opaque surface under it: from the system setting where
+   the browser reports one, or from html[data-transparency="reduce"], the
+   app's own switch (most browsers do not report the setting yet). */
+@media (prefers-reduced-transparency: reduce) {
+  :root, [data-palette] {
+    --glass-1: var(--surface-2);
+    --glass-2: var(--surface-2);
+    --glass-3: var(--surface-1);
+    --backdrop-blur: 0px;
+  }
+}
+html[data-transparency="reduce"], html[data-transparency="reduce"] [data-palette] {
+  --glass-1: var(--surface-2);
+  --glass-2: var(--surface-2);
+  --glass-3: var(--surface-1);
+  --backdrop-blur: 0px;
+}
+
+/* ---- Motion tokens under reduced motion ----
+   Every duration 0 and no travel, so a component that animates with the
+   tokens changes state at once and keeps its meaning. */
+@media (prefers-reduced-motion: reduce) {
+  :root, [data-palette] {
+    --dur-instant: 0ms; --dur-fast: 0ms; --dur-base: 0ms; --dur-slow: 0ms;
+    --dur-deliberate: 0ms; --dur-exit: 0ms; --motion-shift: 0;
+  }
+}
+html[data-motion="reduce"], html[data-motion="reduce"] [data-palette] {
+  --dur-instant: 0ms; --dur-fast: 0ms; --dur-base: 0ms; --dur-slow: 0ms;
+  --dur-deliberate: 0ms; --dur-exit: 0ms; --motion-shift: 0;
+}
+
+/* ---- Density ----
+   data-density on <html> or on any element sets the control heights inside
+   it. comfortable is the default; compact is the 2.0 sizing; spacious is for
+   kiosks and large touch screens. On a touch screen (coarse pointer) the
+   controls are at least 44px unless the page itself asks for compact, which
+   still keeps every target at 24px or more (WCAG 2.5.8). */
+[data-density="compact"] {
+  --control-h-sm: 28px; --control-h-md: 36px; --control-h-lg: 44px; --target-min: 24px;
+}
+[data-density="comfortable"] {
+  --control-h-sm: 32px; --control-h-md: 40px; --control-h-lg: 48px; --target-min: 24px;
+}
+[data-density="spacious"] {
+  --control-h-sm: 36px; --control-h-md: 44px; --control-h-lg: 52px; --target-min: 44px;
+}
+@media (pointer: coarse) {
+  html:not([data-density="compact"]), html:not([data-density="compact"]) [data-palette] {
+    --control-h-sm: 36px; --control-h-md: 44px; --control-h-lg: 52px; --target-min: 44px;
+  }
+}
+
+/* ---- Reading comfort ----
+   html[data-reading="comfort"]: larger body text, more line and word
+   spacing, for people who read more easily with room (a comfort setting,
+   not a treatment; no special typeface). */
+html[data-reading="comfort"] {
+  --fs-base: 1.0625rem;
+  --step-0: clamp(1.0625rem, 1rem + 0.2vw, 1.1875rem);
+  --lh-base: 1.75;
+  --lh-relaxed: 1.9;
+  --ws-base: 0.12em;
 }
 

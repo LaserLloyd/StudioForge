@@ -1,7 +1,7 @@
-/* GENERATED component layer: ThemeForge 1.2.0, drop-in bundle (ui-theme/).
+/* GENERATED component layer: ThemeForge 2.1.0, drop-in bundle (ui-theme/).
    https://github.com/LaserLloyd/ThemeForge . Do not edit this copy: update the whole
    folder (python ui-theme/update.py) and keep app styles in the app.
-   body sha256: a0deda9ab3942418 */
+   body sha256: d1dfb9ca4c81e27d */
 /* ============================================================================
    components.css — the component layer. Theme-agnostic.
    ----------------------------------------------------------------------------
@@ -13,22 +13,63 @@
 
      ui-theme.js -> ui-theme-base.css -> ui-components.css -> app CSS -> ui-theme.css
 
+   (Or load ui-layered.css instead of the three stylesheets: it puts them in
+   cascade layers, so every unlayered app rule wins whatever its order or
+   specificity. See docs/THEME_SYSTEM.md, "Cascade layers".)
+
    Naming: .ui-<block>, .ui-<block>--<variant>, .ui-<block>__<part>. State
    comes from native attributes (:disabled, :checked, [aria-pressed],
-   [aria-selected], [aria-current], [aria-invalid], [aria-busy]), never from
-   extra state classes. Most selectors are one class (0-1-0). Logical
+   [aria-selected], [aria-current], [aria-invalid], [aria-busy], [aria-sort]),
+   never from extra state classes. Most selectors are one class (0-1-0). Logical
    properties throughout, so the layer works right-to-left.
 
-   States read the same way in every theme, by shape as well as colour:
+   Point of view: calm, opaque surfaces with one strong action; state reads
+   by shape; motion only confirms.
    - On, checked, pressed, current: filled or marked with --selected, the
      label on it in --on-selected, text in --text-primary and semibold.
    - Off and unselected: an outline (--unselected-border) or no indicator;
      labels in --text-secondary.
    - Disabled: --text-disabled, a DASHED edge, no --selected or accent fill
      even when on or checked, and the not-allowed cursor.
+   - Hover and press lay --state-layer over the control (--state-hover,
+     --state-pressed), so every neutral control reacts the same way.
+   - Sizes come from the density tokens (--control-h-*, --target-min) and
+     radii from the shape roles (--radius-control, -container, -sheet).
 
    This file never names a slug and never holds a colour literal.
    ============================================================================ */
+
+/* ---- Shared ----------------------------------------------------------------
+   [hidden] wins over a component's own display (a .ui-btn is inline-flex, which
+   would otherwise beat the browser's [hidden] rule). A focus ring for every
+   component, at zero specificity, for apps that do not load the base layer. */
+
+:where([class^="ui-"], [class*=" ui-"])[hidden]:not([hidden="until-found"]) { display: none !important; }
+:where([class^="ui-"], [class*=" ui-"]):focus-visible {
+  outline: var(--focus-ring-width) solid var(--focus-ring);
+  outline-offset: var(--focus-ring-offset);
+}
+
+/* The state layer: a component sets --ui-layer on hover and press; the fill is
+   drawn as a background image over its own background colour. */
+:where(.ui-btn, .ui-nav__item, .ui-menu__item, .ui-chip, .ui-item, .ui-tabbar__item,
+       .ui-reaction, .ui-segmented > button, .ui-details > summary, .ui-codeblock__button,
+       .ui-chip__remove, .ui-dialog__close, .ui-toast__close, .ui-search__clear,
+       .ui-attachment__remove, .ui-jump) {
+  background-image: linear-gradient(var(--ui-layer, transparent), var(--ui-layer, transparent));
+}
+:where(.ui-btn, .ui-nav__item, .ui-menu__item, .ui-chip:is(button, a), .ui-item:is(a, button, [tabindex]),
+       .ui-tabbar__item, .ui-reaction, .ui-segmented > button, .ui-details > summary,
+       .ui-codeblock__button, .ui-chip__remove, .ui-dialog__close, .ui-toast__close,
+       .ui-search__clear, .ui-attachment__remove, .ui-jump):hover {
+  --ui-layer: color-mix(in srgb, var(--state-layer) var(--state-hover), transparent);
+}
+:where(.ui-btn, .ui-nav__item, .ui-menu__item, .ui-chip:is(button, a), .ui-item:is(a, button, [tabindex]),
+       .ui-tabbar__item, .ui-reaction, .ui-segmented > button, .ui-details > summary,
+       .ui-codeblock__button, .ui-chip__remove, .ui-dialog__close, .ui-toast__close,
+       .ui-search__clear, .ui-attachment__remove, .ui-jump):active {
+  --ui-layer: color-mix(in srgb, var(--state-layer) var(--state-pressed), transparent);
+}
 
 /* ---- Layout helpers ---------------------------------------------------------
    Flex/grid one-liners. Set --ui-gap on the element to change the gap. */
@@ -55,7 +96,11 @@
      <main class="ui-app__main">…</main>
    </div>
    Leave out the nav for a single-column app. Below 760px the nav is hidden
-   unless the shell carries data-nav-open (toggle it from a menu button). */
+   unless the shell carries data-nav-open (toggle it from a menu button). The
+   sticky header's height becomes the page's scroll padding, so a focused
+   element is never scrolled under it (WCAG 2.4.11). */
+
+html:has(.ui-app > .ui-app__header) { --scroll-pad-top: var(--header-h); }
 
 .ui-app {
   min-height: 100vh;
@@ -79,7 +124,7 @@
   display: flex;
   align-items: center;
   gap: var(--space-3);
-  padding-inline: var(--space-4);
+  padding-inline: max(var(--space-4), env(safe-area-inset-left)) max(var(--space-4), env(safe-area-inset-right));
   background: var(--surface-1);
   border-bottom: 1px solid var(--border);
 }
@@ -89,6 +134,7 @@
   background: var(--surface-1);
   border-inline-end: 1px solid var(--border);
   overflow-y: auto;
+  overscroll-behavior: contain;
 }
 .ui-app__main {
   grid-area: main;
@@ -134,9 +180,8 @@
 .ui-nav__label {
   padding: var(--space-3) var(--space-3) var(--space-1);
   color: var(--text-tertiary);
-  font-family: var(--font-mono);
-  font-size: var(--fs-micro);
-  font-weight: var(--fw-medium);
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-semibold);
   letter-spacing: var(--ls-label);
   text-transform: uppercase;
 }
@@ -144,23 +189,23 @@
   position: relative;
   display: flex;
   align-items: center;
-  gap: var(--space-2);
+  gap: var(--space-3);
   min-height: var(--control-h-md);
   padding-inline: var(--space-3);
   border: 0;
-  border-radius: var(--radius-sm);
-  background: transparent;
+  border-radius: var(--radius-control);
+  background-color: transparent;
   color: var(--text-secondary);
   font: inherit;
-  font-size: var(--fs-sm);
+  font-size: var(--fs-control);
   text-align: start;
   text-decoration: none;
   cursor: pointer;
   transition: background-color var(--dur-fast) var(--ease-standard), color var(--dur-fast) var(--ease-standard);
 }
-.ui-nav__item:hover { background: var(--surface-3); color: var(--text-primary); }
+.ui-nav__item:hover { color: var(--text-primary); }
 .ui-nav__item[aria-current]:not([aria-current="false"]) {
-  background: var(--surface-3);
+  background-color: var(--surface-3);
   color: var(--text-primary);
   font-weight: var(--fw-semibold);
 }
@@ -168,8 +213,8 @@
   content: "";
   position: absolute;
   inset-inline-start: 0;
-  top: 7px;
-  bottom: 7px;
+  top: 8px;
+  bottom: 8px;
   width: 3px;
   border-radius: var(--radius-pill);
   background: var(--selected);
@@ -185,6 +230,7 @@
   font-weight: var(--fw-semibold);
   line-height: var(--lh-tight);
   letter-spacing: var(--ls-tight);
+  text-wrap: balance;
 }
 .ui-heading {
   margin: 0;
@@ -194,6 +240,7 @@
   font-weight: var(--fw-semibold);
   line-height: var(--lh-snug);
   letter-spacing: var(--ls-snug);
+  text-wrap: balance;
 }
 .ui-subheading {
   margin: 0;
@@ -201,16 +248,16 @@
   font-size: var(--fs-md);
   font-weight: var(--fw-semibold);
   line-height: var(--lh-snug);
+  text-wrap: balance;
 }
 .ui-kicker {
   color: var(--text-tertiary);
-  font-family: var(--font-mono);
-  font-size: var(--fs-micro);
-  font-weight: var(--fw-medium);
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-semibold);
   letter-spacing: var(--ls-label);
   text-transform: uppercase;
 }
-.ui-lead { margin: 0; color: var(--text-secondary); font-size: var(--fs-md); }
+.ui-lead { margin: 0; color: var(--text-secondary); font-size: var(--fs-md); text-wrap: pretty; }
 .ui-small { font-size: var(--fs-xs); }
 .ui-mono { font-family: var(--font-mono); letter-spacing: var(--ls-mono); }
 .ui-num { font-variant-numeric: tabular-nums; }
@@ -235,18 +282,65 @@
 .ui-code {
   padding: .05em .4em;
   border: 1px solid var(--glass-stroke);
-  border-radius: var(--radius-sm);
-  background: var(--surface-2);
+  border-radius: var(--radius-xs);
+  background: var(--wash-2);
   color: var(--text-link);
   font-family: var(--font-mono);
   font-size: .86em;
 }
 
+/* ---- Icons and emoji ----------------------------------------------------------
+   <svg class="ui-icon" aria-hidden="true"><use href="/static/ui-theme/icons.svg#settings"/></svg>
+   The outline icons (names in docs/ICONS.md). They draw in currentColor, so they take
+   the colour of their text, and with the theme's --icon-stroke. 1.25em by default;
+   --sm 16px, --md 20px, --lg 24px, or set --ui-icon-size. A button whose only content
+   is an icon needs an aria-label. Icons that point (arrows, chevrons, send, reply)
+   mirror on a right-to-left page by themselves (the rules after the print block,
+   generated from icons.json); .ui-icon--no-mirror keeps one as drawn.
+
+   Emoji, three ways (UIComponents.emojify(element, style) applies one to text):
+     icon    an emoji in app chrome (⚙ 🗑 📁) becomes the outline icon above
+     text    an emoji someone typed, in the text colour:  <span class="ui-emoji">👍</span>
+     colour  an emoji that keeps its colours (reactions): <span class="ui-emoji--color">🎉</span>
+   Faces have no text glyph in system fonts; they turn monochrome once the page loads
+   Noto Emoji (see --font-emoji). */
+
+.ui-icon {
+  display: inline-block;
+  flex: none;
+  inline-size: var(--ui-icon-size, 1.25em);
+  block-size: var(--ui-icon-size, 1.25em);
+  vertical-align: -0.25em;
+  overflow: visible;
+  stroke-width: var(--icon-stroke, 2);  /* inherits into the sprite's <use> */
+}
+.ui-icon--sm { --ui-icon-size: 16px; }
+.ui-icon--md { --ui-icon-size: 20px; }
+.ui-icon--lg { --ui-icon-size: 24px; }
+.ui-icon--muted   { color: var(--text-secondary); }
+.ui-icon--accent  { color: var(--text-link); }
+.ui-icon--success { color: var(--success-text); }
+.ui-icon--warning { color: var(--warning-text); }
+.ui-icon--danger  { color: var(--danger-text); }
+.ui-icon--info    { color: var(--info-text); }
+
+.ui-emoji {
+  font-family: var(--font-emoji);
+  font-style: normal;
+  font-variant-emoji: text;
+}
+.ui-emoji--color {
+  font-style: normal;
+  font-variant-emoji: emoji;
+  filter: var(--media-filter);
+}
+
 /* ---- Buttons ----------------------------------------------------------------
    <button class="ui-btn ui-btn--primary">Save</button>
-   Variants: --primary, (secondary is the default), --ghost, --outline,
-   --danger, --cta. Sizes: --sm, --lg. Shape: --icon (square), --block.
-   Busy: aria-busy="true" adds a spinner. */
+   Variants: --primary, (secondary is the default: a tonal fill), --ghost,
+   --outline, --danger, --cta. Sizes: --sm, --lg. Shape: --icon (square),
+   --block. Busy: aria-busy="true" adds a spinner. A press scales the button
+   down a little (not under reduced motion). */
 
 .ui-btn {
   display: inline-flex;
@@ -254,63 +348,70 @@
   justify-content: center;
   gap: var(--space-2);
   height: var(--control-h-md);
-  padding-inline: 16px;
-  border: 1px solid var(--border-strong);
-  border-radius: var(--radius-sm);
-  background: var(--surface-3);
+  padding-inline: var(--space-4);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  background-color: var(--surface-3);
   color: var(--text-primary);
   font: inherit;
-  font-size: var(--fs-sm);
+  font-size: var(--fs-control);
   font-weight: var(--fw-medium);
   line-height: 1;
   white-space: nowrap;
   text-decoration: none;
   cursor: pointer;
   user-select: none;
+  -webkit-tap-highlight-color: transparent;
   transition: background-color var(--dur-fast) var(--ease-standard),
               border-color var(--dur-fast) var(--ease-standard),
               color var(--dur-fast) var(--ease-standard),
-              box-shadow var(--dur-fast) var(--ease-standard);
+              box-shadow var(--dur-fast) var(--ease-standard),
+              scale var(--dur-fast) var(--ease-standard);
 }
-.ui-btn:hover { background: var(--surface-4); color: var(--text-primary); }
+.ui-btn:hover { color: var(--text-primary); }
+.ui-btn:active:not(:disabled, [aria-disabled="true"]) { scale: calc(1 - .03 * var(--motion-shift, 1)); }
 
 .ui-btn--primary {
   border-color: transparent;
-  background: var(--accent);
+  background-color: var(--accent);
   color: var(--on-accent);
   font-weight: var(--fw-semibold);
+  box-shadow: var(--shadow-1), inset 0 1px 0 var(--glass-highlight);
+  --state-layer: var(--on-accent);
 }
-.ui-btn--primary:hover { background: var(--accent-hover); color: var(--on-accent); }
-.ui-btn--primary:active { background: var(--accent-pressed); }
+.ui-btn--primary:hover { background-color: var(--accent-hover); color: var(--on-accent); --ui-layer: transparent; }
+.ui-btn--primary:active { background-color: var(--accent-pressed); --ui-layer: transparent; }
 
 .ui-btn--ghost {
   border-color: transparent;
-  background: transparent;
+  background-color: transparent;
   color: var(--text-secondary);
 }
-.ui-btn--ghost:hover { background: var(--surface-3); color: var(--text-primary); }
+.ui-btn--ghost:hover { color: var(--text-primary); }
 
 .ui-btn--outline {
   border-color: var(--text-link);
-  background: transparent;
+  background-color: transparent;
   color: var(--text-link);
+  --state-layer: var(--text-link);
 }
-.ui-btn--outline:hover { background: var(--accent-subtle); color: var(--text-link-hover); }
+.ui-btn--outline:hover { color: var(--text-link-hover); }
 
 .ui-btn--danger {
   border-color: var(--danger-border);
-  background: var(--danger-subtle);
+  background-color: var(--danger-subtle);
   color: var(--danger-text);
   font-weight: var(--fw-semibold);
 }
-.ui-btn--danger:hover { border-color: transparent; background: var(--danger); color: var(--on-danger); }
+.ui-btn--danger:hover { border-color: transparent; background-color: var(--danger); color: var(--on-danger); --ui-layer: transparent; }
 
 .ui-btn--cta {
   height: auto;
+  min-height: var(--control-h-lg);
   padding: 12px 22px;
   border-color: transparent;
-  border-radius: var(--radius-lg);
-  background: var(--cta);
+  border-radius: max(var(--radius-control), var(--radius-lg));
+  background-color: var(--cta);
   color: var(--on-cta);
   font-family: var(--font-display);
   font-size: var(--fs-md);
@@ -319,14 +420,15 @@
   box-shadow: var(--cta-shadow), inset 0 1px 0 var(--glass-highlight);
 }
 .ui-btn--cta:hover {
-  background: var(--cta-hover);
+  background-color: var(--cta-hover);
   color: var(--on-cta);
   box-shadow: var(--cta-shadow-hover), inset 0 1px 0 var(--glass-highlight);
+  --ui-layer: transparent;
 }
-.ui-btn--cta:active { background: var(--cta-pressed); }
+.ui-btn--cta:active { background-color: var(--cta-pressed); --ui-layer: transparent; }
 
-.ui-btn--sm { height: var(--control-h-sm); padding-inline: 10px; font-size: var(--fs-xs); }
-.ui-btn--lg { height: var(--control-h-lg); padding-inline: 20px; font-size: var(--fs-base); }
+.ui-btn--sm { height: var(--control-h-sm); padding-inline: var(--space-3); font-size: var(--fs-label); }
+.ui-btn--lg { height: var(--control-h-lg); padding-inline: var(--space-5); font-size: var(--fs-base); }
 .ui-btn--icon { width: var(--control-h-md); padding-inline: 0; }
 .ui-btn--icon.ui-btn--sm { width: var(--control-h-sm); }
 .ui-btn--icon.ui-btn--lg { width: var(--control-h-lg); }
@@ -346,9 +448,10 @@
 /* Pressed toggle button (a button that stays on): aria-pressed="true". */
 .ui-btn[aria-pressed="true"] {
   border-color: transparent;
-  background: var(--selected);
+  background-color: var(--selected);
   color: var(--on-selected);
   font-weight: var(--fw-semibold);
+  --state-layer: var(--on-selected);
 }
 
 /* Disabled last, so it beats every variant and hover at equal specificity:
@@ -357,7 +460,8 @@
 .ui-btn[aria-disabled="true"] {
   border-style: dashed;
   border-color: var(--text-disabled);
-  background: transparent;
+  background-color: transparent;
+  background-image: none;
   color: var(--text-disabled);
   box-shadow: none;
   cursor: not-allowed;
@@ -366,6 +470,21 @@
 .ui-btn-group { display: inline-flex; }
 .ui-btn-group > .ui-btn:not(:first-child) { margin-inline-start: -1px; border-start-start-radius: 0; border-end-start-radius: 0; }
 .ui-btn-group > .ui-btn:not(:last-child) { border-start-end-radius: 0; border-end-end-radius: 0; }
+
+/* ---- Toolbar ------------------------------------------------------------------
+   <div class="ui-toolbar" role="toolbar" aria-label="Format" data-ui-roving>
+     <button class="ui-btn ui-btn--ghost ui-btn--icon" aria-label="Bold">…</button>…
+   </div>
+   A row of controls with room between targets. data-ui-roving (ui-components.js)
+   makes it one tab stop with arrow keys inside, as a toolbar should be. */
+
+.ui-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1);
+}
+.ui-toolbar__sep { align-self: stretch; width: 1px; margin-inline: var(--space-1); border-inline-start: 1px solid var(--divider); }
 
 /* ---- Segmented control ----------------------------------------------------------
    <div class="ui-segmented" role="group" aria-label="Range">
@@ -377,30 +496,35 @@
   gap: 2px;
   padding: 3px;
   border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  background: var(--surface-3);
+  border-radius: var(--radius-control);
+  background: var(--surface-sunken);
 }
 .ui-segmented > button {
   height: var(--control-h-sm);
-  padding-inline: 13px;
+  padding-inline: var(--space-3);
   border: 0;
-  border-radius: var(--radius-xs);
-  background: transparent;
+  border-radius: max(calc(var(--radius-control) - 3px), 2px);
+  background-color: transparent;
   color: var(--text-secondary);
   font: inherit;
-  font-size: var(--fs-xs);
+  font-size: var(--fs-label);
   cursor: pointer;
+  transition: background-color var(--dur-fast) var(--ease-standard), color var(--dur-fast) var(--ease-standard);
 }
 .ui-segmented > button:hover { color: var(--text-primary); }
 .ui-segmented > button[aria-pressed="true"],
 .ui-segmented > button[aria-selected="true"] {
-  background: var(--selected);
+  background-color: var(--selected);
   color: var(--on-selected);
   font-weight: var(--fw-semibold);
+  box-shadow: var(--shadow-1);
+  --state-layer: var(--on-selected);
 }
 .ui-segmented > button:disabled {
-  background: transparent;
+  background-color: transparent;
+  background-image: none;
   color: var(--text-disabled);
+  box-shadow: none;
   cursor: not-allowed;
 }
 .ui-segmented > button:disabled:is([aria-pressed="true"], [aria-selected="true"]) {
@@ -409,31 +533,35 @@
 }
 
 /* ---- Tabs ------------------------------------------------------------------------
-   <div class="ui-tabs" role="tablist">
+   <div class="ui-tabs" role="tablist" data-ui-roving>
      <button class="ui-tab" role="tab" aria-selected="true">Overview</button>…
-   </div>   (links work too, with aria-current="page") */
+   </div>   (links work too, with aria-current="page")
+   data-ui-roving gives the tablist arrow keys, Home and End (ui-components.js). */
 
 .ui-tabs {
   display: flex;
-  gap: var(--space-5);
+  gap: var(--space-4);
   border-bottom: 1px solid var(--border);
   overflow-x: auto;
+  scrollbar-width: none;
 }
 .ui-tab {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  padding: 0 2px 9px;
+  min-height: var(--control-h-md);
+  padding: 0 var(--space-1);
   border: 0;
   background: transparent;
   color: var(--text-secondary);
   font: inherit;
-  font-size: var(--fs-sm);
+  font-size: var(--fs-control);
   white-space: nowrap;
   text-decoration: none;
   cursor: pointer;
+  transition: color var(--dur-fast) var(--ease-standard), box-shadow var(--dur-base) var(--ease-standard);
 }
-.ui-tab:hover { color: var(--text-primary); }
+.ui-tab:hover { color: var(--text-primary); box-shadow: inset 0 -2px 0 var(--border-strong); }
 .ui-tab[aria-selected="true"],
 .ui-tab[aria-current]:not([aria-current="false"]) {
   color: var(--text-primary);
@@ -454,10 +582,11 @@
      <span class="ui-help">Shown on your profile.</span>
    </label>
    An error: aria-invalid="true" on the control and a .ui-error message
-   (point aria-describedby at it). */
+   (point aria-describedby at it). On a touch screen field text is at least
+   16px, so phones do not zoom into the field. */
 
 .ui-field { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
-.ui-label { color: var(--text-secondary); font-size: var(--fs-xs); font-weight: var(--fw-medium); }
+.ui-label { color: var(--text-secondary); font-size: var(--fs-label); font-weight: var(--fw-medium); }
 .ui-help { color: var(--text-tertiary); font-size: var(--fs-xs); }
 .ui-error { color: var(--danger-text); font-size: var(--fs-xs); font-weight: var(--fw-medium); }
 .ui-error:empty { display: none; }
@@ -468,21 +597,31 @@
   width: 100%;
   min-width: 0;
   height: var(--control-h-md);
-  padding-inline: 11px;
+  padding-inline: 12px;
   border: 1px solid var(--border-strong);
-  border-radius: var(--radius-sm);
-  background: var(--surface-sunken);
+  border-radius: var(--radius-control);
+  background: var(--surface-input);
   color: var(--text-primary);
   font: inherit;
-  font-size: var(--fs-sm);
-  transition: border-color var(--dur-fast) var(--ease-standard), background-color var(--dur-fast) var(--ease-standard);
+  font-size: var(--fs-control);
+  transition: border-color var(--dur-fast) var(--ease-standard), background-color var(--dur-fast) var(--ease-standard),
+              box-shadow var(--dur-fast) var(--ease-standard);
 }
 .ui-textarea {
   height: auto;
   min-height: calc(var(--control-h-md) * 2.5);
-  padding-block: 8px;
+  padding-block: 9px;
   line-height: var(--lh-base);
   resize: vertical;
+}
+/* An auto-growing textarea: one line at rest, up to --ui-rows lines (6),
+   then it scrolls. field-sizing does it where supported; elsewhere
+   UIComponents.autosize(textarea) sets the height as the text changes. */
+.ui-textarea--auto {
+  min-height: var(--control-h-md);
+  max-height: calc(var(--ui-rows, 6) * 1lh + 20px);
+  resize: none;
+  field-sizing: content;
 }
 .ui-select { padding-inline-end: 6px; cursor: pointer; }
 .ui-select option { background: var(--surface-overlay); color: var(--text-primary); }
@@ -494,6 +633,9 @@
 .ui-input:focus,
 .ui-select:focus,
 .ui-textarea:focus { border-color: var(--focus-ring); }
+.ui-input:focus-visible,
+.ui-select:focus-visible,
+.ui-textarea:focus-visible { outline-offset: 1px; }
 .ui-input[aria-invalid="true"],
 .ui-select[aria-invalid="true"],
 .ui-textarea[aria-invalid="true"] {
@@ -509,7 +651,10 @@
   color: var(--text-disabled);
   cursor: not-allowed;
 }
-.ui-input--sm { height: var(--control-h-sm); font-size: var(--fs-xs); }
+.ui-input--sm { height: var(--control-h-sm); font-size: var(--fs-label); }
+@media (pointer: coarse) {
+  .ui-input, .ui-select, .ui-textarea { font-size: max(1rem, var(--fs-control)); }
+}
 
 /* An input with a button or a unit glued to its end. */
 .ui-input-group { display: flex; align-items: stretch; }
@@ -520,6 +665,44 @@
   border-start-start-radius: 0;
   border-end-start-radius: 0;
 }
+
+/* ---- Search field ------------------------------------------------------------------
+   <div class="ui-search">
+     <svg class="ui-icon" aria-hidden="true"><use href=".../icons.svg#search"/></svg>
+     <input class="ui-input" type="search" placeholder="Search" aria-label="Search messages">
+     <button class="ui-search__clear" type="button"></button>
+   </div>
+   The clear button shows while there is text (it needs the placeholder attribute
+   to tell); ui-components.js empties the field, fires input and gives it focus,
+   and names the button from the string table. */
+
+.ui-search { position: relative; display: flex; align-items: center; min-width: 0; }
+.ui-search > .ui-icon {
+  position: absolute;
+  inset-inline-start: 12px;
+  color: var(--text-tertiary);
+  pointer-events: none;
+}
+.ui-search > .ui-input {
+  padding-inline-start: calc(12px + 1.25em + var(--space-2));
+  padding-inline-end: calc(var(--control-h-sm) + 4px);
+  border-radius: var(--radius-pill);
+}
+.ui-search > .ui-input::-webkit-search-cancel-button { display: none; }
+.ui-search__clear {
+  position: absolute;
+  inset-inline-end: 4px;
+  display: inline-grid;
+  place-items: center;
+  width: var(--control-h-sm);
+  height: var(--control-h-sm);
+  border: 0;
+  border-radius: var(--radius-pill);
+  background-color: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+.ui-search:has(> .ui-input:placeholder-shown) > .ui-search__clear { display: none; }
 
 /* ---- Checkbox, radio, switch -----------------------------------------------------
    Drawn from tokens, so the tick is never the browser's white:
@@ -533,14 +716,16 @@
    (hollow outline when off, solid --selected when on), knob size and colour,
    knob position, and a mark (a ring when off, a bar when on).
    .ui-switch-state prints "On" or "Off" next to it; data-on / data-off on
-   the span change the words. */
+   the span change the words. The label is the hit area, at least
+   --target-min tall. */
 
 .ui-check {
   display: inline-flex;
   align-items: center;
   gap: var(--space-2);
+  min-height: var(--target-min);
   color: var(--text-primary);
-  font-size: var(--fs-sm);
+  font-size: var(--fs-control);
   cursor: pointer;
 }
 .ui-check:has(:disabled) { color: var(--text-disabled); cursor: not-allowed; }
@@ -553,11 +738,11 @@
   flex: none;
   display: inline-grid;
   place-content: center;
-  width: 18px;
-  height: 18px;
+  width: 20px;
+  height: 20px;
   margin: 0;
   border: 2px solid var(--unselected-border);
-  border-radius: var(--radius-xs);
+  border-radius: max(calc(var(--radius-control) / 2), 3px);
   background: transparent;
   cursor: pointer;
   transition: background-color var(--dur-fast) var(--ease-standard), border-color var(--dur-fast) var(--ease-standard);
@@ -566,11 +751,11 @@
 .ui-checkbox::before,
 .ui-radio::before {
   content: "";
-  width: 10px;
-  height: 10px;
+  width: 11px;
+  height: 11px;
   background: var(--on-selected);
   transform: scale(0);
-  transition: transform var(--dur-fast) var(--ease-out);
+  transition: transform var(--dur-fast) var(--ease-spring-spatial);
 }
 .ui-checkbox::before { clip-path: polygon(14% 44%, 0 65%, 50% 100%, 100% 16%, 80% 0, 43% 62%); }
 .ui-radio::before { width: 8px; height: 8px; border-radius: var(--radius-pill); }
@@ -612,14 +797,14 @@
   border-radius: var(--radius-pill);
   background: var(--unselected-fg);
   transform: scale(.62);
-  transition: transform var(--dur-base) var(--ease-out), background-color var(--dur-base) var(--ease-standard);
+  transition: transform var(--dur-slow) var(--ease-spring-spatial), background-color var(--dur-base) var(--ease-standard);
 }
 /* The mark: a ring at the empty end when off, a bar when on. */
 .ui-switch::after {
   content: "";
   position: absolute;
   top: 50%;
-  inset-inline-end: 6px;
+  inset-inline-end: 7px;
   width: 7px;
   height: 7px;
   margin-top: -3.5px;
@@ -637,10 +822,10 @@
 .ui-switch:checked:dir(rtl)::before { transform: translateX(calc(var(--toggle-h) - var(--toggle-w))); }
 .ui-switch:checked::after {
   inset-inline-end: auto;
-  inset-inline-start: 8px;
+  inset-inline-start: 9px;
   width: 2px;
-  height: 9px;
-  margin-top: -4.5px;
+  height: 10px;
+  margin-top: -5px;
   border: 0;
   border-radius: 1px;
   background: var(--on-selected);
@@ -696,13 +881,13 @@
   display: flex;
   flex-direction: column;
   gap: var(--ui-gap, var(--space-3));
-  padding: var(--space-4);
+  padding: calc(var(--space-4) + var(--space-1));
   border: 1px solid var(--border);
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-container);
   background: var(--surface-2);
   color: var(--text-primary);
 }
-.ui-card--raised { box-shadow: var(--shadow-2); }
+.ui-card--raised { background: var(--surface-raised); box-shadow: var(--shadow-2); }
 .ui-card--interactive {
   cursor: pointer;
   transition: background-color var(--dur-fast) var(--ease-standard), border-color var(--dur-fast) var(--ease-standard);
@@ -714,26 +899,27 @@
   box-shadow: inset 0 0 0 1px var(--selected);
 }
 .ui-card__header { display: flex; align-items: center; gap: var(--space-2); }
-.ui-card__title { margin: 0; color: var(--text-primary); font-size: var(--fs-md); font-weight: var(--fw-semibold); }
+.ui-card__title { margin: 0; color: var(--text-primary); font-size: var(--fs-md); font-weight: var(--fw-semibold); text-wrap: balance; }
 .ui-card__footer { display: flex; justify-content: flex-end; gap: var(--space-2); }
 
 /* A recessed area inside a card: logs, previews, secondary content. */
 .ui-well {
   padding: var(--space-3);
   border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-sm);
+  border-radius: max(calc(var(--radius-container) - var(--space-3)), var(--radius-xs));
   background: var(--surface-sunken);
 }
 
 .ui-stat { display: flex; flex-direction: column; gap: 2px; }
-.ui-stat__label { color: var(--text-secondary); font-size: var(--fs-xs); font-weight: var(--fw-medium); }
+.ui-stat__label { color: var(--text-secondary); font-size: var(--fs-label); font-weight: var(--fw-medium); }
 .ui-stat__value {
   color: var(--text-primary);
   font-family: var(--font-display);
-  font-size: var(--fs-xl);
+  font-size: var(--fs-2xl);
   font-weight: var(--fw-semibold);
   font-variant-numeric: tabular-nums;
   line-height: var(--lh-tight);
+  letter-spacing: var(--ls-tight);
 }
 
 /* ---- Badges, counts and status dots ----------------------------------------------------
@@ -769,9 +955,9 @@
 .ui-count {
   display: inline-grid;
   place-items: center;
-  min-width: 18px;
-  height: 18px;
-  padding-inline: 5px;
+  min-width: 20px;
+  height: 20px;
+  padding-inline: 6px;
   border-radius: var(--radius-pill);
   background: var(--surface-4);
   box-shadow: inset 0 0 0 1px var(--border-strong);
@@ -794,7 +980,7 @@
 }
 /* Dots take the status text colour: it clears 4.5:1 on every surface, where
    a light theme's status fill (meant as a plate behind a dark label) can be
-   too pale to see on its own. */
+   too pale to see on its own. A dot is colour only: put a word beside it. */
 .ui-dot--success { background: var(--success-text); }
 .ui-dot--warning { background: var(--warning-text); }
 .ui-dot--danger  { background: var(--danger-text); }
@@ -808,18 +994,28 @@
 
 /* ---- Callouts ------------------------------------------------------------------------
    <div class="ui-callout ui-callout--warning" role="status">
-     <strong class="ui-callout__title">Heads up</strong> Body text.
-   </div> */
+     <svg class="ui-icon" aria-hidden="true"><use href=".../icons.svg#triangle-alert"/></svg>
+     <div><strong class="ui-callout__title">Heads up</strong> Body text.</div>
+   </div>
+   A leading icon (optional) sits in its own column, so the status reads by
+   shape as well as colour. */
 
 .ui-callout {
-  padding: 10px 14px;
+  padding: 12px 16px;
   border: 1px solid var(--border);
-  border-inline-start: 3px solid var(--text-tertiary);
-  border-radius: var(--radius-sm);
+  border-inline-start: 4px solid var(--text-tertiary);
+  border-radius: var(--radius-control);
   background: var(--surface-2);
   color: var(--text-secondary);
-  font-size: var(--fs-sm);
+  font-size: var(--fs-control);
 }
+.ui-callout:has(> .ui-icon:first-child) {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: var(--space-3);
+  align-items: start;
+}
+.ui-callout > .ui-icon:first-child { margin-top: .1em; }
 .ui-callout__title { display: block; margin-bottom: 2px; color: var(--text-primary); font-weight: var(--fw-semibold); }
 .ui-callout--info    { border-color: var(--info-border);    border-inline-start-color: var(--info);    background: var(--info-subtle); }
 .ui-callout--success { border-color: var(--success-border); border-inline-start-color: var(--success); background: var(--success-subtle); }
@@ -828,27 +1024,61 @@
 /* On a tinted fill the body takes the primary tier (secondary drops below
    4.5:1 on some fills in the dim themes). */
 .ui-callout--info, .ui-callout--success, .ui-callout--warning, .ui-callout--danger { color: var(--text-primary); }
-.ui-callout--info    .ui-callout__title { color: var(--info-text); }
-.ui-callout--success .ui-callout__title { color: var(--success-text); }
-.ui-callout--warning .ui-callout__title { color: var(--warning-text); }
-.ui-callout--danger  .ui-callout__title { color: var(--danger-text); }
+.ui-callout--info    :is(.ui-callout__title, > .ui-icon) { color: var(--info-text); }
+.ui-callout--success :is(.ui-callout__title, > .ui-icon) { color: var(--success-text); }
+.ui-callout--warning :is(.ui-callout__title, > .ui-icon) { color: var(--warning-text); }
+.ui-callout--danger  :is(.ui-callout__title, > .ui-icon) { color: var(--danger-text); }
+
+/* ---- Banner -----------------------------------------------------------------------------
+   A full-width strip for something about the whole app: offline, an update
+   is ready, a read-only mode. It stays until the cause goes away.
+   <div class="ui-banner ui-banner--warning" role="status">
+     <svg class="ui-icon" aria-hidden="true"><use href=".../icons.svg#cloud-off"/></svg>
+     <span class="ui-banner__text">Offline. Messages will send when you reconnect.</span>
+     <button class="ui-btn ui-btn--sm ui-btn--ghost" type="button">Retry</button>
+   </div>
+   Variants: --info, --success, --warning, --danger; default neutral. */
+
+.ui-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+  min-height: var(--control-h-md);
+  padding: var(--space-2) max(var(--space-4), env(safe-area-inset-right)) var(--space-2) max(var(--space-4), env(safe-area-inset-left));
+  border-bottom: 1px solid var(--border);
+  background: var(--surface-1);
+  color: var(--text-primary);
+  font-size: var(--fs-control);
+}
+.ui-banner__text { flex: 1 1 16rem; min-width: 0; }
+.ui-banner > .ui-btn { margin-inline-start: auto; }  /* the action stays at the end, also when it wraps */
+.ui-banner--info    { border-color: var(--info-border);    background: var(--info-subtle); }
+.ui-banner--success { border-color: var(--success-border); background: var(--success-subtle); }
+.ui-banner--warning { border-color: var(--warning-border); background: var(--warning-subtle); }
+.ui-banner--danger  { border-color: var(--danger-border);  background: var(--danger-subtle); }
+.ui-banner--info    > .ui-icon { color: var(--info-text); }
+.ui-banner--success > .ui-icon { color: var(--success-text); }
+.ui-banner--warning > .ui-icon { color: var(--warning-text); }
+.ui-banner--danger  > .ui-icon { color: var(--danger-text); }
 
 /* ---- Tables --------------------------------------------------------------------------
    <div class="ui-table-wrap"><table class="ui-table">…</table></div>
    Numbers: <td class="num">. Variants: --hover, --compact. A selected row:
-   <tr aria-selected="true">. */
+   <tr aria-selected="true">. A sortable header: <th aria-sort="ascending"> holding a
+   <button class="ui-table__sort"> and its arrow icon (see the sort rules below). */
 
 .ui-table-wrap {
   overflow-x: auto;
   border: 1px solid var(--border);
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-container);
   background: var(--surface-2);
 }
-.ui-table { width: 100%; border-collapse: collapse; font-size: var(--fs-sm); }
+.ui-table { width: 100%; border-collapse: collapse; font-size: var(--fs-control); }
 .ui-table th {
-  padding: 10px 14px;
+  padding: 10px 16px;
   color: var(--text-tertiary);
-  font-size: var(--fs-micro);
+  font-size: var(--fs-xs);
   font-weight: var(--fw-semibold);
   letter-spacing: var(--ls-label);
   text-align: start;
@@ -856,7 +1086,7 @@
   white-space: nowrap;
 }
 .ui-table td {
-  padding: 10px 14px;
+  padding: 12px 16px;
   border-top: 1px solid var(--divider);
   color: var(--text-primary);
   vertical-align: top;
@@ -869,6 +1099,35 @@
 .ui-table tr[aria-selected="true"] td:first-child { box-shadow: inset 3px 0 0 var(--selected); }
 .ui-table tr[aria-selected="true"] td:first-child:dir(rtl) { box-shadow: inset -3px 0 0 var(--selected); }
 
+/* Sortable headers. The app sorts its rows and keeps aria-sort and the icon in step; the icon
+   stays quiet until the column is sorted. The button takes the header's type: font: inherit does
+   not reach text-transform or letter-spacing, which the browser's button style resets, so those
+   are inherited by name (Arabic sets the header's tracking to 0, and the button follows). */
+.ui-table__sort {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  /* A 24px target that takes no more room in the row than its text: the negative margin
+     hands back what the minimum adds (1lh is the label's line). */
+  min-block-size: 24px;
+  margin-block: min(0px, (1lh - 24px) / 2);
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  letter-spacing: inherit;
+  padding: 0;
+  cursor: pointer;
+  text-align: inherit;
+  text-transform: inherit;
+}
+.ui-table__sort:hover { color: var(--text-primary); }
+.ui-table__sort-icon { --ui-icon-size: 1em; }
+th[aria-sort="none"] .ui-table__sort-icon { color: var(--text-tertiary); }
+th[aria-sort="ascending"] .ui-table__sort,
+th[aria-sort="descending"] .ui-table__sort { color: var(--text-primary); font-weight: var(--fw-semibold); }
+th.num .ui-table__sort { width: 100%; justify-content: flex-end; }
+
 /* ---- Lists ------------------------------------------------------------------------------- */
 
 .ui-list { margin: 0; padding: 0; list-style: none; }
@@ -880,6 +1139,85 @@
   border-top: 1px solid var(--divider);
 }
 .ui-list > li:first-child { border-top: 0; }
+
+/* ---- List item (thread list, inbox, search results) -------------------------------------
+   <a class="ui-item" href="…" aria-current="page" data-unread>
+     <span class="ui-avatar" aria-hidden="true">SK</span>
+     <span class="ui-item__body">
+       <span class="ui-item__head">
+         <span class="ui-item__title">Sam</span>
+         <span class="ui-item__meta">09:41</span>
+       </span>
+       <span class="ui-item__preview">See you at six</span>
+     </span>
+     <span class="ui-item__trail"><span class="ui-count ui-count--accent">2</span></span>
+   </a>
+   A row that is a link or a button reacts to hover and press. aria-current or
+   aria-selected marks the open one (a bar at the start edge and a fill);
+   data-unread sets the title semibold and draws the unread dot (--notify), so
+   unread reads by weight and a mark, not by colour alone. */
+
+.ui-item {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-height: calc(var(--control-h-md) + var(--space-4));
+  padding: var(--space-2) var(--space-3);
+  border: 0;
+  border-radius: var(--radius-control);
+  background-color: transparent;
+  color: var(--text-primary);
+  font: inherit;
+  font-size: var(--fs-control);
+  text-align: start;
+  text-decoration: none;
+  width: 100%;
+}
+.ui-item:is(a, button, [tabindex]) { cursor: pointer; }
+.ui-item__body { display: flex; flex: 1 1 auto; flex-direction: column; gap: 2px; min-width: 0; }
+.ui-item__head { display: flex; align-items: baseline; gap: var(--space-2); min-width: 0; }
+.ui-item__title {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-primary);
+  font-weight: var(--fw-medium);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ui-item__meta { flex: none; color: var(--text-tertiary); font-size: var(--fs-xs); font-variant-numeric: tabular-nums; }
+.ui-item__preview {
+  overflow: hidden;
+  color: var(--text-secondary);
+  font-size: var(--fs-label);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ui-item__trail { display: flex; flex: none; align-items: center; gap: var(--space-2); }
+.ui-item:is([aria-current]:not([aria-current="false"]), [aria-selected="true"]) { background-color: var(--surface-3); }
+.ui-item:is([aria-current]:not([aria-current="false"]), [aria-selected="true"])::before {
+  content: "";
+  position: absolute;
+  inset-inline-start: 0;
+  top: 10px;
+  bottom: 10px;
+  width: 3px;
+  border-radius: var(--radius-pill);
+  background: var(--selected);
+}
+.ui-item[data-unread] .ui-item__title { font-weight: var(--fw-bold); }
+.ui-item[data-unread] .ui-item__preview { color: var(--text-primary); }
+/* The dot marks an unread row that shows no count; a count says it already. */
+.ui-item[data-unread]:not(:has(.ui-count, .ui-badge)) .ui-item__head::after {
+  content: "";
+  flex: none;
+  align-self: center;
+  width: 8px;
+  height: 8px;
+  border-radius: var(--radius-pill);
+  background: var(--notify);
+}
 
 /* ---- Progress, spinner, skeleton ---------------------------------------------------------- */
 
@@ -896,7 +1234,7 @@
   color: var(--accent);
 }
 .ui-progress::-webkit-progress-bar { background: var(--surface-4); }
-.ui-progress::-webkit-progress-value { border-radius: var(--radius-pill); background: var(--slider-color); }
+.ui-progress::-webkit-progress-value { border-radius: var(--radius-pill); background: var(--slider-color); transition: inline-size var(--dur-slow) var(--ease-standard); }
 .ui-progress::-moz-progress-bar { border-radius: var(--radius-pill); background: var(--slider-color); }
 
 .ui-spinner {
@@ -910,6 +1248,7 @@
   animation: ui-spin .8s linear infinite;
 }
 
+/* The shimmer runs in the reading direction and stops under reduced motion. */
 .ui-skeleton {
   display: block;
   height: 11px;
@@ -918,9 +1257,11 @@
   background-size: 240% 100%;
   animation: ui-shimmer 1.5s linear infinite;
 }
+.ui-skeleton:dir(rtl) { animation-name: ui-shimmer-rtl; }
 @media (prefers-reduced-motion: reduce) {
   .ui-skeleton { background: var(--surface-3); animation: none; }
 }
+html[data-motion="reduce"] .ui-skeleton { background: var(--surface-3); animation: none; }
 
 /* ---- Code block --------------------------------------------------------------------------
    <figure class="ui-codeblock">
@@ -938,7 +1279,7 @@
   margin: 0;
   overflow: hidden;
   border: 1px solid var(--code-stroke);
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-control);
   background: var(--syn-bg);
 }
 .ui-codeblock__bar {
@@ -946,8 +1287,8 @@
   align-items: center;
   justify-content: space-between;
   gap: var(--space-2);
-  min-height: 34px;
-  padding-inline: 13px 6px;
+  min-height: 36px;
+  padding-inline: 14px 6px;
   border-bottom: 1px solid var(--code-stroke);
   background: var(--code-header-bg);
   color: var(--syn-comment);
@@ -957,22 +1298,24 @@
   text-transform: uppercase;
 }
 .ui-codeblock__button {
-  height: 24px;
-  padding-inline: 8px;
+  min-height: var(--target-min);
+  padding-inline: 10px;
   border: 1px solid var(--code-stroke);
   border-radius: var(--radius-xs);
-  background: transparent;
+  background-color: transparent;
   color: var(--syn-fg);
   font: inherit;
   font-family: var(--font-sans);
   letter-spacing: normal;
   text-transform: none;
   cursor: pointer;
+  --state-layer: var(--syn-fg);
 }
-.ui-codeblock__button:hover { background: var(--code-stroke); }
 .ui-codeblock pre {
+  direction: ltr;  /* code reads left to right on a right-to-left page too */
+  text-align: left;
   margin: 0;
-  padding: 14px;
+  padding: 14px 16px;
   overflow-x: auto;
   background: var(--syn-bg);
   color: var(--syn-fg);
@@ -981,9 +1324,9 @@
   line-height: 1.65;
 }
 
-/* ---- Dialog --------------------------------------------------------------------------------
+/* ---- Dialog and sheet ----------------------------------------------------------------------
    A native <dialog class="ui-dialog">, opened with dialog.showModal():
-   <dialog class="ui-dialog" aria-labelledby="del-title"><form method="dialog">
+   <dialog class="ui-dialog" aria-labelledby="del-title" closedby="any"><form method="dialog">
      <h2 class="ui-dialog__title" id="del-title">Delete job?</h2>
      <div class="ui-dialog__body">This cannot be undone.</div>
      <div class="ui-dialog__actions">
@@ -991,26 +1334,149 @@
        <button class="ui-btn ui-btn--danger" value="ok">Delete</button>
      </div>
    </form></dialog>
-   ui-components.js wraps this as UIComponents.confirm() / alert() / prompt(). */
+   ui-components.js wraps this as UIComponents.confirm() / alert() / prompt().
+
+   One dialog, two presentations: centred on a wide screen, a bottom sheet on a
+   narrow one (under 600px). --center keeps it centred everywhere; --sheet makes
+   it a sheet everywhere (centred at the bottom on a wide screen). Optional parts:
+   a header with a title and a close button, and a handle that drags the sheet
+   closed (ui-components.js; a pointer drag only, the close button and Esc stay):
+
+   <dialog class="ui-dialog ui-dialog--sheet" aria-labelledby="t">
+     <button class="ui-dialog__handle" type="button"></button>
+     <div class="ui-dialog__header">
+       <h2 class="ui-dialog__title" id="t">Attach</h2>
+       <button class="ui-dialog__close" type="button"></button>
+     </div>
+     …
+   </dialog>
+   The handle and close button get their words ("Close") from the string table;
+   the close button closes the dialog. Entering and leaving fade and slide
+   (@starting-style); under reduced motion they change at once. The presentation
+   rules apply to a <dialog> only, so a .ui-dialog drawn in place (a div) stays as laid out. */
 
 .ui-dialog {
   width: min(480px, calc(100vw - 32px));
-  max-height: calc(100vh - 64px);
+  max-height: calc(100dvh - 64px);
   padding: var(--space-5);
   border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
-  background: var(--surface-2);
+  border-radius: var(--radius-sheet);
+  background: var(--surface-raised);
   color: var(--text-primary);
   box-shadow: var(--shadow-4);
+  overscroll-behavior: contain;
+  opacity: 1;
+  translate: 0 0;
+  scale: 1;
+  transition: opacity var(--dur-base) var(--ease-standard),
+              translate var(--dur-slow) var(--ease-spring-spatial),
+              scale var(--dur-slow) var(--ease-spring-spatial),
+              overlay var(--dur-base) allow-discrete,
+              display var(--dur-base) allow-discrete;
 }
-.ui-dialog[open] { animation: ui-modal-in var(--dur-slow) var(--ease-out); }
-.ui-dialog::backdrop { background: var(--scrim); }
+.ui-dialog:where(dialog:not([open])) {
+  opacity: 0;
+  translate: 0 calc(8px * var(--motion-shift, 1));
+  scale: calc(1 - .02 * var(--motion-shift, 1));
+  transition-duration: var(--dur-exit);
+  transition-timing-function: var(--ease-exit);
+}
+@starting-style {
+  .ui-dialog:where([open]) { opacity: 0; translate: 0 calc(12px * var(--motion-shift, 1)); scale: calc(1 - .03 * var(--motion-shift, 1)); }
+}
+.ui-dialog::backdrop {
+  background: var(--scrim);
+  opacity: 1;
+  transition: opacity var(--dur-base) var(--ease-standard), overlay var(--dur-base) allow-discrete, display var(--dur-base) allow-discrete;
+}
+dialog.ui-dialog:not([open])::backdrop { opacity: 0; }
+@starting-style { .ui-dialog[open]::backdrop { opacity: 0; } }
 .ui-dialog--wide { width: min(760px, calc(100vw - 32px)); }
-.ui-dialog__title { margin: 0 0 var(--space-2); font-size: var(--fs-lg); font-weight: var(--fw-semibold); }
-.ui-dialog__body { color: var(--text-secondary); font-size: var(--fs-sm); }
+.ui-dialog__header { display: flex; align-items: flex-start; gap: var(--space-3); margin-bottom: var(--space-2); }
+.ui-dialog__header > .ui-dialog__title { flex: 1 1 auto; margin: 0; }
+.ui-dialog__title { margin: 0 0 var(--space-2); font-size: var(--fs-lg); font-weight: var(--fw-semibold); line-height: var(--lh-snug); text-wrap: balance; }
+.ui-dialog__body { color: var(--text-secondary); font-size: var(--fs-control); text-wrap: pretty; }
 .ui-dialog__body > p { margin: 0; }
 .ui-dialog__body .ui-input { margin-top: var(--space-3); }
 .ui-dialog__actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--space-2); margin-top: var(--space-5); }
+.ui-dialog__close {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: var(--control-h-sm);
+  height: var(--control-h-sm);
+  margin: -4px -8px 0 0;
+  margin-inline: 0 -8px;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background-color: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+.ui-dialog__close:empty::before {
+  content: "";
+  width: 14px;
+  height: 14px;
+  background: currentColor;
+  clip-path: polygon(14% 0, 50% 36%, 86% 0, 100% 14%, 64% 50%, 100% 86%, 86% 100%, 50% 64%, 14% 100%, 0 86%, 36% 50%, 0 14%);
+}
+/* The handle: a pill drawn at the top of a sheet, inside a full-width target. */
+.ui-dialog__handle {
+  display: none;
+  width: calc(100% + 2 * var(--space-5));
+  height: var(--space-5);
+  margin: calc(-1 * var(--space-4)) calc(-1 * var(--space-5)) var(--space-1);
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: grab;
+  touch-action: none;
+}
+.ui-dialog__handle::before {
+  content: "";
+  display: block;
+  width: 40px;
+  height: 5px;
+  margin: 0 auto;
+  border-radius: var(--radius-pill);
+  background: var(--border-strong);
+}
+
+/* The sheet presentation. */
+.ui-dialog--sheet {
+  width: min(640px, 100vw);
+  max-width: 100vw;
+  max-height: 92dvh;
+  margin: auto auto 0;
+  padding-bottom: max(var(--space-5), env(safe-area-inset-bottom));
+  border-bottom: 0;
+  border-end-start-radius: 0;
+  border-end-end-radius: 0;
+}
+.ui-dialog--sheet:where(dialog:not([open])) { translate: 0 calc(100% * var(--motion-shift, 1)); scale: 1; }
+@starting-style { .ui-dialog--sheet:where([open]) { translate: 0 calc(100% * var(--motion-shift, 1)); scale: 1; } }
+.ui-dialog--sheet .ui-dialog__handle { display: block; }
+/* Below 600px a dialog is a bottom sheet. The selector weighs one class, like an app's own
+   .ui-dialog rule, so an app stylesheet loaded after this one still decides (its centred
+   dialogs stay centred). .ui-dialog--center keeps one dialog centred;
+   <html data-dialogs="center"> keeps every dialog centred, the helpers' too. */
+@media (max-width: 599px) {
+  .ui-dialog:where(dialog:not(.ui-dialog--center)):where(:root:not([data-dialogs="center"]) *) {
+    width: 100vw;
+    max-width: 100vw;
+    max-height: 92dvh;
+    margin: auto 0 0;
+    padding-bottom: max(var(--space-5), env(safe-area-inset-bottom));
+    border-bottom: 0;
+    border-end-start-radius: 0;
+    border-end-end-radius: 0;
+  }
+  .ui-dialog:where(dialog:not(.ui-dialog--center, [open])):where(:root:not([data-dialogs="center"]) *) { translate: 0 calc(100% * var(--motion-shift, 1)); scale: 1; }
+  @starting-style { .ui-dialog:where([open]:not(.ui-dialog--center)):where(:root:not([data-dialogs="center"]) *) { translate: 0 calc(100% * var(--motion-shift, 1)); scale: 1; } }
+  .ui-dialog:where(dialog:not(.ui-dialog--center)):where(:root:not([data-dialogs="center"]) *) .ui-dialog__handle { display: block; }
+  .ui-dialog:where(dialog:not(.ui-dialog--center)):where(:root:not([data-dialogs="center"]) *) .ui-dialog__actions > .ui-btn { flex: 1 1 auto; }
+}
+.ui-dialog[data-dragging] { transition: none; }
 
 /* ---- Menu and popover ------------------------------------------------------------------------
    With the popover attribute:
@@ -1020,40 +1486,84 @@
      <hr class="ui-menu__separator">
      <button class="ui-menu__item ui-menu__item--danger">Delete</button>
    </div>
-   A checked item: aria-checked="true" (role="menuitemcheckbox") or aria-current. */
+   A checked item: aria-checked="true" (role="menuitemcheckbox") or aria-current.
 
-.ui-menu {
-  min-width: 180px;
+   The menu opens next to its button: below it, aligned to its start edge, and
+   flipped above or to the other side when there is no room (CSS anchor
+   positioning; ui-components.js places it where the browser lacks that). With
+   ui-components.js it also takes the keyboard: focus moves to the first item,
+   arrows, Home, End and a typed letter move between items, Tab and a click on an
+   item close it (data-ui-keep-open on an item keeps it open), Esc closes it and
+   focus goes back to the button. role="menu" with role="menuitem" items is for an
+   application-style menu; a plain list of buttons needs no roles.
+   .ui-popover is the same surface for other content (a picker, a small form);
+   it is placed the same way and does not move focus. */
+
+.ui-menu,
+.ui-popover {
   margin: 0;
   padding: 4px;
   border: 1px solid var(--border);
-  border-radius: var(--radius-md);
+  border-radius: min(var(--radius-container), 16px);
   background: var(--surface-overlay);
   color: var(--text-primary);
   box-shadow: var(--shadow-3);
+  overscroll-behavior: contain;
 }
-.ui-menu:popover-open { animation: ui-menu-in var(--dur-fast) var(--ease-out); }
+.ui-menu { min-width: 200px; }
+.ui-popover { padding: var(--space-4); max-width: min(360px, calc(100vw - 16px)); }
+.ui-menu[popover],
+.ui-popover[popover] {
+  max-height: calc(100dvh - 16px);
+  overflow: auto;
+  opacity: 1;
+  scale: 1;
+  transition: opacity var(--dur-fast) var(--ease-standard),
+              scale var(--dur-fast) var(--ease-out),
+              overlay var(--dur-fast) allow-discrete,
+              display var(--dur-fast) allow-discrete;
+  transform-origin: top;
+}
+.ui-menu[popover]:not(:popover-open),
+.ui-popover[popover]:not(:popover-open) { opacity: 0; scale: calc(1 - .04 * var(--motion-shift, 1)); transition-duration: var(--dur-exit); }
+@starting-style {
+  .ui-menu[popover]:popover-open,
+  .ui-popover[popover]:popover-open { opacity: 0; scale: calc(1 - .04 * var(--motion-shift, 1)); }
+}
+/* Placement next to the button. ui-components.js sets data-ui-anchored when it opens a
+   menu from its button and the app placed nothing itself (no top, left, inset or
+   position-area of its own, in a rule or inline); data-ui-placed when the browser has no
+   anchor positioning and the script placed it. Zero specificity, so any app rule wins, and
+   an inline top or left written after opening switches it off. */
+:where(.ui-menu, .ui-popover):where([popover][data-ui-anchored]:not([style*=" top:"], [style^="top:"], [style*=" left:"], [style^="left:"], [style*="inset"], [style*="position-area"])) {
+  inset: auto;
+  margin: 6px 0;
+  position-area: block-end span-inline-end;
+  position-try-fallbacks: flip-block, flip-inline, flip-block flip-inline;
+}
+:where(.ui-menu, .ui-popover):where([popover][data-ui-placed]) { position-area: none; margin: 0; }
 .ui-menu__item {
   position: relative;
   display: flex;
   align-items: center;
-  gap: var(--space-2);
+  gap: var(--space-3);
   width: 100%;
-  min-height: 32px;
-  padding-inline: 10px;
+  min-height: max(var(--control-h-sm), var(--target-min));
+  padding-inline: 12px;
   border: 0;
-  border-radius: var(--radius-sm);
-  background: transparent;
+  border-radius: max(calc(min(var(--radius-container), 16px) - 4px), var(--radius-xs));
+  background-color: transparent;
   color: var(--text-primary);
   font: inherit;
-  font-size: var(--fs-sm);
+  font-size: var(--fs-control);
   text-align: start;
   text-decoration: none;
   cursor: pointer;
 }
-.ui-menu__item:hover,
-.ui-menu__item:focus-visible { background: var(--surface-3); }
-.ui-menu__item--danger { color: var(--danger-text); }
+.ui-menu__item:focus-visible { outline-offset: -2px; --ui-layer: color-mix(in srgb, var(--state-layer) var(--state-hover), transparent); }
+.ui-menu__item > .ui-icon { color: var(--text-secondary); }
+.ui-menu__item--danger,
+.ui-menu__item--danger > .ui-icon { color: var(--danger-text); }
 .ui-menu__item:is([aria-checked="true"], [aria-current]:not([aria-current="false"])) { font-weight: var(--fw-semibold); }
 .ui-menu__item:is([aria-checked="true"], [aria-current]:not([aria-current="false"]))::before {
   content: "";
@@ -1066,22 +1576,35 @@
   background: var(--selected);
 }
 .ui-menu__item:disabled,
-.ui-menu__item[aria-disabled="true"] { background: transparent; color: var(--text-disabled); cursor: not-allowed; }
-.ui-menu__separator { height: 1px; margin: 4px 0; border: 0; background: var(--divider); }
+.ui-menu__item[aria-disabled="true"] { background-color: transparent; background-image: none; color: var(--text-disabled); cursor: not-allowed; }
+.ui-menu__separator { height: 0; margin: 4px 0; border: 0; border-top: 1px solid var(--divider); }
+.ui-menu__label {
+  padding: 8px 12px 4px;
+  color: var(--text-tertiary);
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-semibold);
+}
 
 /* ---- Tooltip -----------------------------------------------------------------------------------
    <button class="ui-btn ui-btn--icon" data-ui-tooltip="Copy link" aria-label="Copy link">…</button>
-   Shown on hover and keyboard focus. Short text only; the accessible name
-   comes from aria-label, not from the tooltip. */
+   Shown on hover (after a short pause) and on keyboard focus (at once). Short
+   text only; the accessible name comes from aria-label, not from the tooltip.
+   With ui-components.js, Esc hides it until the pointer leaves or focus moves,
+   and the pointer can move onto it without it disappearing (WCAG 1.4.13).
+   data-ui-tooltip-side="bottom" puts it below (near the top of the page);
+   data-ui-tooltip-align="start" or "end" lines it up with that edge instead of
+   centring it (near the side of the page). */
 
 [data-ui-tooltip] { position: relative; }
 [data-ui-tooltip]::after {
   content: attr(data-ui-tooltip);
   position: absolute;
-  bottom: calc(100% + 6px);
-  left: 50%;
+  bottom: calc(100% + 8px);
+  inset-inline-start: 50%;
   z-index: var(--z-tooltip);
-  padding: 4px 8px;
+  width: max-content;
+  max-width: min(32ch, 80vw);
+  padding: 5px 9px;
   border: 1px solid var(--border);
   border-radius: var(--radius-xs);
   background: var(--surface-overlay);
@@ -1090,55 +1613,122 @@
   font-weight: var(--fw-regular);
   line-height: 1.4;
   letter-spacing: normal;
+  text-align: start;
   text-transform: none;
-  white-space: nowrap;
+  white-space: normal;
   box-shadow: var(--shadow-2);
   pointer-events: none;
   opacity: 0;
   transform: translate(-50%, 2px);
   transition: opacity var(--dur-fast) var(--ease-standard), transform var(--dur-fast) var(--ease-standard);
 }
-[data-ui-tooltip]:hover::after,
-[data-ui-tooltip]:focus-visible::after { opacity: 1; transform: translate(-50%, 0); }
+[data-ui-tooltip]:dir(rtl)::after { transform: translate(50%, 2px); }
+[data-ui-tooltip]:hover::after { transition-delay: 300ms; }
+[data-ui-tooltip]:is(:hover, :focus-visible)::after { opacity: 1; pointer-events: auto; transform: translate(-50%, 0); }
+[data-ui-tooltip]:dir(rtl):is(:hover, :focus-visible)::after { transform: translate(50%, 0); }
+[data-ui-tooltip][data-ui-tooltip-hidden]::after { opacity: 0; pointer-events: none; transition-delay: 0s; }
 /* Below instead of above (near the top of the page): data-ui-tooltip-side="bottom". */
-[data-ui-tooltip][data-ui-tooltip-side="bottom"]::after { top: calc(100% + 6px); bottom: auto; transform: translate(-50%, -2px); }
-[data-ui-tooltip][data-ui-tooltip-side="bottom"]:hover::after,
-[data-ui-tooltip][data-ui-tooltip-side="bottom"]:focus-visible::after { transform: translate(-50%, 0); }
+[data-ui-tooltip][data-ui-tooltip-side="bottom"]::after { top: calc(100% + 8px); bottom: auto; }
+/* Aligned with an edge instead of centred. */
+[data-ui-tooltip][data-ui-tooltip-align="start"]::after { inset-inline-start: 0; transform: none; }
+[data-ui-tooltip][data-ui-tooltip-align="end"]::after { inset-inline-start: auto; inset-inline-end: 0; transform: none; }
+[data-ui-tooltip][data-ui-tooltip-align]:is(:hover, :focus-visible)::after { transform: none; }
 
 /* ---- Toasts ------------------------------------------------------------------------------------
-   <div class="ui-toasts" role="status" aria-live="polite">
+   <div class="ui-toasts" role="region" aria-label="Notifications">
      <div class="ui-toast ui-toast--success">Saved</div>
    </div>
-   ui-components.js builds these: UIComponents.toast("Saved", {kind: "success"}). */
+   ui-components.js builds these: UIComponents.toast("Saved", {kind: "success"}),
+   with an icon for the kind, an optional action ({action: {label: 'Undo',
+   onClick}}) and a close button. The region is a manual popover, so it sits in
+   the top layer, above an open modal dialog; while a bottom sheet is open it moves
+   to the top edge (data-ui-at="top"), so it never covers the sheet's buttons. The
+   words are spoken through a separate live region that is always on the page (the
+   visual region is not a live region: it appears and moves). A toast waits while
+   the pointer is on it or focus is in it, and every toast is kept in
+   UIComponents.toastLog(). */
 
 .ui-toasts {
   position: fixed;
-  inset-inline-end: var(--space-4);
-  bottom: var(--space-4);
+  inset: auto;
+  inset-inline-end: max(var(--space-4), env(safe-area-inset-right));
+  bottom: max(var(--space-4), env(safe-area-inset-bottom));
   z-index: var(--z-toast);
   display: flex;
   flex-direction: column;
   align-items: flex-end;
   gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  overflow: visible;
   pointer-events: none;
 }
+.ui-toasts[popover]:not(:popover-open) { display: none; }
+.ui-toasts[data-ui-at="top"] { top: max(var(--space-3), env(safe-area-inset-top)); bottom: auto; flex-direction: column-reverse; }
 .ui-toast {
-  max-width: min(420px, calc(100vw - 32px));
-  padding: 10px 14px;
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  max-width: min(440px, calc(100vw - 32px));
+  min-height: var(--control-h-lg);
+  padding: 8px 8px 8px 14px;
+  padding-inline: 14px 8px;
   border: 1px solid var(--border);
-  border-inline-start: 3px solid var(--selected);
-  border-radius: var(--radius-sm);
+  border-inline-start: 4px solid var(--selected);
+  border-radius: var(--radius-control);
   background: var(--surface-overlay);
   color: var(--text-primary);
-  font-size: var(--fs-sm);
+  font-size: var(--fs-control);
   box-shadow: var(--shadow-3);
   pointer-events: auto;
-  animation: ui-toast-in var(--dur-base) var(--ease-out);
+  opacity: 1;
+  translate: 0 0;
+  transition: opacity var(--dur-exit) var(--ease-exit), translate var(--dur-exit) var(--ease-exit);
+}
+.ui-toast:not(:has(> .ui-toast__close, > .ui-toast__action)) { padding-inline-end: 14px; }
+@starting-style { .ui-toast { opacity: 0; translate: 0 calc(14px * var(--motion-shift, 1)); } }
+.ui-toast[data-leaving] { opacity: 0; translate: 0 calc(8px * var(--motion-shift, 1)); }
+.ui-toast > .ui-icon { color: var(--text-link); }
+.ui-toast__text { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+.ui-toast__action {
+  flex: none;
+  min-height: var(--control-h-sm);
+  padding-inline: var(--space-3);
+  border: 0;
+  border-radius: var(--radius-control);
+  background-color: transparent;
+  color: var(--text-link);
+  font: inherit;
+  font-weight: var(--fw-semibold);
+  cursor: pointer;
+}
+.ui-toast__action:hover { background-color: var(--accent-subtle); }
+.ui-toast__close {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: var(--control-h-sm);
+  height: var(--control-h-sm);
+  border: 0;
+  border-radius: var(--radius-pill);
+  background-color: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
 }
 .ui-toast--success { border-inline-start-color: var(--success); }
 .ui-toast--warning { border-inline-start-color: var(--warning); }
 .ui-toast--danger  { border-inline-start-color: var(--danger); }
 .ui-toast--info    { border-inline-start-color: var(--info); }
+.ui-toast--success > .ui-icon { color: var(--success-text); }
+.ui-toast--warning > .ui-icon { color: var(--warning-text); }
+.ui-toast--danger  > .ui-icon { color: var(--danger-text); }
+.ui-toast--info    > .ui-icon { color: var(--info-text); }
+@media (max-width: 599px) {
+  .ui-toasts { inset-inline: max(var(--space-3), env(safe-area-inset-left)) max(var(--space-3), env(safe-area-inset-right)); width: auto; align-items: stretch; }
+  .ui-toast { max-width: none; }
+}
 
 /* ---- Empty state -------------------------------------------------------------------------------
    <div class="ui-empty">
@@ -1155,13 +1745,13 @@
   gap: var(--space-2);
   padding: var(--space-7) var(--space-4);
   border: 1px dashed var(--border-strong);
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-container);
   color: var(--text-secondary);
   text-align: center;
 }
-.ui-empty__title { margin: 0; color: var(--text-primary); font-size: var(--fs-md); font-weight: var(--fw-semibold); }
+.ui-empty__title { margin: 0; color: var(--text-primary); font-size: var(--fs-md); font-weight: var(--fw-semibold); text-wrap: balance; }
 .ui-empty__icon { color: var(--text-tertiary); font-size: var(--fs-2xl); line-height: 1; }
-.ui-empty__desc { margin: 0; max-width: 46ch; font-size: var(--fs-sm); }
+.ui-empty__desc { margin: 0; max-width: 46ch; font-size: var(--fs-control); text-wrap: balance; }
 /* The action slot: the next step, as one or two buttons. */
 .ui-empty__actions { display: flex; flex-wrap: wrap; justify-content: center; gap: var(--space-2); margin-top: var(--space-3); }
 
@@ -1206,13 +1796,14 @@
    UIComponents.setting) is "differs from the default". data-level-filter="basic" on
    .ui-settings hides the advanced rows. Empty badges and the reset button get their words
    from UIComponents' string table, so they translate. The row wraps: the control drops under
-   the text when there is no room. */
+   the text when there is no room. A switch row: put the .ui-switch (in its .ui-check label,
+   or alone with aria-labelledby) in the control slot; it keeps to the end of the row. */
 
 .ui-settings {
   display: flex;
   flex-direction: column;
   border: 1px solid var(--border);
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-container);
   background: var(--surface-2);
 }
 .ui-settings[data-level-filter="basic"] > .ui-setting[data-level="advanced"] { display: none; }
@@ -1231,7 +1822,7 @@
   align-items: center;
   gap: var(--space-1) var(--space-2);
   color: var(--text-primary);
-  font-size: var(--fs-sm);
+  font-size: var(--fs-control);
   font-weight: var(--fw-medium);
 }
 .ui-setting__desc {
@@ -1240,6 +1831,7 @@
   font-size: var(--fs-xs);
   line-height: var(--lh-snug);
   overflow-wrap: anywhere;
+  text-wrap: pretty;
 }
 .ui-setting__control {
   flex: 0 1 22rem;
@@ -1251,6 +1843,9 @@
 }
 .ui-setting__control > :where(.ui-input, .ui-select, .ui-textarea) { flex: 1 1 10rem; }
 .ui-setting__control > .ui-error { flex-basis: 100%; }
+/* A row whose control is a switch: the switch sits at the end, level with the label. */
+.ui-setting:has(> .ui-setting__control > :is(.ui-switch, .ui-check > .ui-switch)) { align-items: center; flex-wrap: nowrap; }
+.ui-setting__control:has(> :is(.ui-switch, .ui-check > .ui-switch)) { flex: none; min-width: 0; justify-content: flex-end; }
 .ui-setting__level, .ui-setting__env { display: none; }
 .ui-setting[data-level="advanced"] .ui-setting__level,
 .ui-setting[data-source="env"] .ui-setting__env { display: inline-flex; }
@@ -1280,6 +1875,9 @@
    An empty button gets the word for "Copy" from the string table. */
 
 .ui-copy { display: flex; align-items: stretch; min-width: 0; }
+/* A URL, key or path reads left to right on a right-to-left page; the corners follow the
+   field's place in the row, which is still the right-to-left one. */
+.ui-copy:dir(rtl) > .ui-copy__value { direction: ltr; border-radius: 0 var(--radius-control) var(--radius-control) 0; }
 .ui-copy__value {
   flex: 1 1 auto;
   display: flex;
@@ -1288,8 +1886,8 @@
   height: var(--control-h-md);
   padding-inline: 11px;
   border: 1px solid var(--border-strong);
-  border-start-start-radius: var(--radius-sm);
-  border-end-start-radius: var(--radius-sm);
+  border-start-start-radius: var(--radius-control);
+  border-end-start-radius: var(--radius-control);
   border-start-end-radius: 0;
   border-end-end-radius: 0;
   background: var(--surface-sunken);
@@ -1335,7 +1933,7 @@
   gap: var(--space-3);
   padding: var(--space-3) var(--space-4);
   border: 1px solid var(--border);
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-container);
   background: var(--surface-2);
 }
 .ui-progress-row[data-state="done"] { border-inline-start: 3px solid var(--success); }
@@ -1347,7 +1945,7 @@
   align-items: baseline;
   justify-content: space-between;
   gap: var(--space-3);
-  font-size: var(--fs-sm);
+  font-size: var(--fs-control);
 }
 .ui-progress-row__label { min-width: 0; color: var(--text-primary); font-weight: var(--fw-medium); overflow-wrap: anywhere; }
 .ui-progress-row__value { flex: none; color: var(--text-secondary); font-variant-numeric: tabular-nums; }
@@ -1355,18 +1953,68 @@
 .ui-progress-row__cancel { flex: none; }
 
 /* ---- Chat ---------------------------------------------------------------------------------------
+   A conversation is a column of messages. The simplest form is still a stack of bubbles:
+
    <div class="ui-stack"><div class="ui-bubble ui-bubble--user">…</div>
-   <div class="ui-bubble ui-markdown">…</div></div> */
+   <div class="ui-bubble ui-markdown">…</div></div>
+
+   For a real thread use .ui-thread, which spaces runs of messages and holds the
+   reading position when older messages load above (overflow-anchor). It does not
+   follow new or streaming messages by itself: the app scrolls to the end when the
+   reader was already there. Parts:
+
+   <div class="ui-thread" role="log" aria-label="Conversation">
+     <div class="ui-separator" role="separator"><span>Today</span></div>
+     <div class="ui-bubble ui-bubble--user" data-run="first">Are we still on?</div>
+     <div class="ui-bubble ui-bubble--user" data-run="last">Six o'clock</div>
+     <div class="ui-separator ui-separator--unread" role="separator"><span>New</span></div>
+     <div class="ui-message">
+       <span class="ui-avatar ui-avatar--assistant" aria-hidden="true">AI</span>
+       <div class="ui-bubble ui-bubble--prose ui-markdown">…</div>
+     </div>
+     <p class="ui-notice">Sam joined the chat</p>
+   </div>
+
+   data-run="first", "middle" or "last" on consecutive bubbles from one sender
+   tightens the gap and squares the corners on the sender's side, so a run reads
+   as one turn; a lone bubble needs nothing. The user's bubbles sit at the inline
+   end (the right in English, the left in Arabic). --prose is an assistant reply
+   that reads as a page rather than a bubble: no fill or edge, full width. Bubble
+   text takes its direction from its own first strong letter (unicode-bidi:
+   plaintext), so an Arabic message in an English chat lines up right.
+   .ui-notice is a system line (someone joined, a setting changed): centred,
+   quiet, no bubble. */
+
+.ui-thread {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  overflow-anchor: auto;
+}
+.ui-thread > * { overflow-anchor: none; }
+.ui-thread > :last-child { overflow-anchor: auto; }
+
+.ui-message { display: flex; align-items: flex-end; gap: var(--space-2); max-width: 100%; }
+.ui-message > .ui-avatar { margin-bottom: 2px; }
 
 .ui-bubble {
+  --ui-bubble-r: max(var(--radius-container), 14px);
+  --ui-bubble-tight: max(calc(var(--ui-bubble-r) / 3), 4px);
+  align-self: flex-start;
   max-width: min(72ch, 92%);
-  padding: 11px 14px;
+  padding: 9px 14px;
   border: 1px solid var(--border);
-  border-radius: var(--radius-md);
+  border-radius: var(--ui-bubble-r);
   background: var(--bubble-assistant-bg);
   color: var(--bubble-assistant-text);
-  font-size: var(--fs-sm);
+  font-size: var(--fs-control);
+  line-height: var(--lh-base);
+  overflow-wrap: anywhere;
+  unicode-bidi: plaintext;
 }
+.ui-message > .ui-bubble { align-self: auto; min-width: 0; }
 .ui-bubble--user {
   align-self: flex-end;
   border-color: var(--bubble-user-border);
@@ -1377,6 +2025,138 @@
    (underline, weight and style carry them): the link and italic colours are
    tuned for the page, and fall below 4.5:1 on some bubble fills. */
 .ui-bubble--user a, .ui-bubble--user em, .ui-bubble--user strong { color: var(--bubble-user-text); }
+/* A focus ring on a bubble (a message the keyboard can reach) stands off it, so it
+   reads against the page, not against the bubble's own fill. */
+.ui-bubble:focus-visible { outline-offset: 3px; }
+
+/* Runs: the sender's side squares off between bubbles of one turn. */
+.ui-bubble[data-run] { margin-block-start: calc(var(--space-2) - var(--space-3)); }
+.ui-bubble[data-run="first"] { margin-block-start: 0; }
+.ui-bubble:not(.ui-bubble--user)[data-run="first"]  { border-end-start-radius: var(--ui-bubble-tight); }
+.ui-bubble:not(.ui-bubble--user)[data-run="middle"] { border-start-start-radius: var(--ui-bubble-tight); border-end-start-radius: var(--ui-bubble-tight); }
+.ui-bubble:not(.ui-bubble--user)[data-run="last"]   { border-start-start-radius: var(--ui-bubble-tight); }
+.ui-bubble--user[data-run="first"]  { border-end-end-radius: var(--ui-bubble-tight); }
+.ui-bubble--user[data-run="middle"] { border-start-end-radius: var(--ui-bubble-tight); border-end-end-radius: var(--ui-bubble-tight); }
+.ui-bubble--user[data-run="last"]   { border-start-end-radius: var(--ui-bubble-tight); }
+
+.ui-bubble--prose {
+  align-self: stretch;
+  max-width: 72ch;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--text-primary);
+  font-size: var(--fs-base);
+  line-height: var(--lh-relaxed);
+}
+
+.ui-bubble__meta {
+  display: block;
+  margin-top: 2px;
+  color: inherit;
+  font-size: var(--fs-micro);
+  font-variant-numeric: tabular-nums;
+  opacity: 1;
+  text-align: end;
+}
+
+.ui-notice {
+  align-self: center;
+  max-width: 60ch;
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: var(--fs-xs);
+  text-align: center;
+  text-wrap: balance;
+}
+
+/* ---- Separators (date, unread) --------------------------------------------------------------
+   <div class="ui-separator" role="separator"><span>Monday 21 December</span></div>
+   A line with a label in the middle. --unread puts the label at the start in the
+   notify colour: the point where new messages begin. */
+
+.ui-separator {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  margin-block: var(--space-2);
+  color: var(--text-secondary);
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-medium);
+}
+.ui-separator::before,
+.ui-separator::after { content: ""; flex: 1 1 0; height: 1px; background: var(--divider); }
+.ui-separator > span { flex: none; max-width: 80%; text-align: center; }
+.ui-separator--unread { color: var(--text-link); font-weight: var(--fw-semibold); }
+.ui-separator--unread::before { flex: 0 0 var(--space-3); }
+.ui-separator--unread::before,
+.ui-separator--unread::after { background: currentColor; }
+
+/* ---- Jump to latest --------------------------------------------------------------------------
+   <button class="ui-jump" type="button" aria-label="Jump to latest, 3 new">
+     <svg class="ui-icon" aria-hidden="true"><use href=".../icons.svg#arrow-down"/></svg>
+     <span class="ui-count ui-count--accent">3</span>
+   </button>
+   A round button that floats over the end of a thread (place it with
+   position: sticky or absolute) while the reader is scrolled up. The count is
+   optional. */
+
+.ui-jump {
+  position: relative;
+  display: inline-grid;
+  place-items: center;
+  width: var(--control-h-lg);
+  height: var(--control-h-lg);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-pill);
+  background-color: var(--surface-overlay);
+  color: var(--text-primary);
+  box-shadow: var(--shadow-3);
+  cursor: pointer;
+}
+.ui-jump > .ui-count { position: absolute; top: -6px; inset-inline-end: -6px; }
+
+/* ---- Reactions --------------------------------------------------------------------------------
+   <button class="ui-reaction" type="button" aria-pressed="true" aria-label="Thumbs up, 2, you reacted">
+     <span class="ui-emoji--color">👍</span><span class="ui-reaction__count">2</span>
+   </button>
+   A pill under a message. aria-pressed="true" marks the reader's own reaction:
+   an outline in --selected and the count in bold, so it reads without colour. */
+
+.ui-reactions { display: flex; flex-wrap: wrap; gap: var(--space-1); margin-top: var(--space-1); }
+.ui-reaction {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: var(--target-min);
+  padding: 0 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-pill);
+  background-color: var(--surface-2);
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: var(--fs-xs);
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+.ui-reaction[aria-pressed="true"] {
+  border-color: var(--selected);
+  box-shadow: inset 0 0 0 1px var(--selected);
+  background-color: var(--accent-subtle);
+  color: var(--text-primary);
+}
+.ui-reaction[aria-pressed="true"] .ui-reaction__count { font-weight: var(--fw-bold); }
+
+/* ---- Typing indicator ------------------------------------------------------------------------
+   <div class="ui-typing-row" role="status">
+     <span class="ui-typing" aria-hidden="true"><span></span><span></span><span></span></span>
+     <span class="ui-typing__who">Sam is typing</span>
+   </div>
+   The dots alone are decoration; the words say who. Under reduced motion the
+   dots hold still. */
+
+.ui-typing-row { display: inline-flex; align-items: center; gap: var(--space-2); color: var(--text-secondary); font-size: var(--fs-xs); }
 .ui-typing { display: inline-flex; gap: 4px; }
 .ui-typing > span {
   width: 6px;
@@ -1387,6 +2167,182 @@
 }
 .ui-typing > span:nth-child(2) { animation-delay: .15s; }
 .ui-typing > span:nth-child(3) { animation-delay: .3s; }
+.ui-typing__who { color: var(--text-secondary); }
+html[data-motion="reduce"] .ui-typing > span { animation: none; }
+@media (prefers-reduced-motion: reduce) { .ui-typing > span { animation: none; } }
+
+/* ---- Composer ------------------------------------------------------------------------------------
+   The message box at the foot of a chat:
+
+   <form class="ui-composer">
+     <div class="ui-composer__tray"> attachment tiles, a reply preview… </div>
+     <div class="ui-composer__row">
+       <button class="ui-btn ui-btn--ghost ui-btn--icon" type="button" aria-label="Attach">…</button>
+       <textarea class="ui-composer__input" rows="1" aria-label="Message"></textarea>
+       <button class="ui-btn ui-btn--primary ui-btn--icon ui-composer__send" aria-label="Send">…</button>
+     </div>
+   </form>
+
+   The field grows with its text up to --ui-rows lines (6), then scrolls; where
+   the browser cannot size a field to its content, UIComponents.autosize() does.
+   The send button's slot holds one button: swap it for a stop button while a
+   reply streams, and the row does not move. The tray hides when empty. The
+   composer keeps clear of a phone's home indicator (safe-area inset). */
+
+.ui-composer {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-2);
+  padding-bottom: max(var(--space-2), env(safe-area-inset-bottom));
+  border: 1px solid var(--border-strong);
+  border-radius: max(var(--radius-sheet), 16px);
+  background: var(--surface-input);
+}
+.ui-composer:focus-within { border-color: var(--focus-ring); }
+.ui-composer__tray { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+.ui-composer__tray:empty { display: none; }
+.ui-composer__row { display: flex; align-items: flex-end; gap: var(--space-1); }
+.ui-composer__input {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: var(--control-h-md);
+  max-height: calc(var(--ui-rows, 6) * 1lh + 18px);
+  padding: 9px 6px;
+  border: 0;
+  background: transparent;
+  color: var(--text-primary);
+  font: inherit;
+  font-size: max(var(--fs-base), 1rem);
+  line-height: var(--lh-base);
+  resize: none;
+  field-sizing: content;
+  unicode-bidi: plaintext;
+}
+.ui-composer__input::placeholder { color: var(--text-tertiary); opacity: 1; }
+.ui-composer__input:focus,
+.ui-composer__input:focus-visible { outline: none; }
+/* The field draws no ring of its own: the whole composer carries it. */
+.ui-composer:has(.ui-composer__input:focus-visible) {
+  outline: var(--focus-ring-width) solid var(--focus-ring);
+  outline-offset: var(--focus-ring-offset);
+}
+.ui-composer__send { flex: none; border-radius: var(--radius-pill); }
+
+/* ---- Attachment tile -----------------------------------------------------------------------------
+   <div class="ui-attachment">
+     <img class="ui-attachment__thumb" src="…" alt="">   (or an icon)
+     <span class="ui-attachment__name">holiday.jpg</span>
+     <button class="ui-attachment__remove" type="button" aria-label="Remove holiday.jpg"></button>
+   </div>
+   A file waiting to be sent, or one in a message. The remove button is a full
+   touch target (--touch-target) even though it draws small. */
+
+.ui-attachment {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  max-width: 100%;
+  min-height: 48px;
+  padding: 4px;
+  padding-inline-end: calc(var(--touch-target) - 4px);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  background: var(--surface-2);
+  color: var(--text-primary);
+  font-size: var(--fs-xs);
+}
+.ui-attachment__thumb {
+  flex: none;
+  width: 40px;
+  height: 40px;
+  border-radius: max(calc(var(--radius-control) - 4px), 2px);
+  object-fit: cover;
+  background: var(--surface-3);
+  filter: var(--media-filter);
+}
+.ui-attachment__name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ui-attachment__remove {
+  position: absolute;
+  top: 50%;
+  inset-inline-end: 0;
+  display: inline-grid;
+  place-items: center;
+  width: var(--touch-target);
+  height: var(--touch-target);
+  margin-top: calc(var(--touch-target) / -2);
+  border: 0;
+  border-radius: var(--radius-pill);
+  background-color: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+
+/* The drawn cross used by every empty close and remove button. */
+:is(.ui-attachment__remove, .ui-chip__remove, .ui-toast__close, .ui-search__clear):empty::before {
+  content: "";
+  width: 10px;
+  height: 10px;
+  background: currentColor;
+  clip-path: polygon(14% 0, 50% 36%, 86% 0, 100% 14%, 64% 50%, 100% 86%, 86% 100%, 50% 64%, 14% 100%, 0 86%, 36% 50%, 0 14%);
+}
+
+/* ---- Tab bar (bottom navigation) -------------------------------------------------------------------
+   <nav class="ui-tabbar" aria-label="Main">
+     <a class="ui-tabbar__item" href="/chats" aria-current="page">
+       <svg class="ui-icon" aria-hidden="true"><use href=".../icons.svg#messages-square"/></svg>
+       <span class="ui-tabbar__label">Chats</span>
+       <span class="ui-count ui-count--accent">3</span>
+     </a> …
+   </nav>
+   The phone's main navigation, fixed to the bottom and clear of the home
+   indicator. Three to five items. The current one is filled behind its icon
+   and its label is bold. Set --scroll-pad-bottom on the page to its height so
+   focus never lands under it. */
+
+.ui-tabbar {
+  position: sticky;
+  bottom: 0;
+  z-index: var(--z-sticky);  /* above the content, below a sticky header and the drawers */
+  display: flex;
+  justify-content: space-around;
+  gap: var(--space-1);
+  padding: var(--space-1) max(var(--space-2), env(safe-area-inset-right)) max(var(--space-1), env(safe-area-inset-bottom)) max(var(--space-2), env(safe-area-inset-left));
+  border-top: 1px solid var(--border);
+  background: var(--surface-1);
+}
+.ui-tabbar__item {
+  position: relative;
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  min-width: var(--touch-target);
+  min-height: calc(var(--bar-h, 56px) - var(--space-2));
+  padding: 4px;
+  border: 0;
+  border-radius: var(--radius-control);
+  background-color: transparent;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: var(--fs-micro);
+  text-decoration: none;
+  cursor: pointer;
+}
+.ui-tabbar__item > .ui-icon {
+  --ui-icon-size: 24px;
+  box-sizing: content-box;
+  padding: 3px 18px;
+  border-radius: var(--radius-pill);
+  transition: background-color var(--dur-fast) var(--ease-standard);
+}
+/* The count sits at the pill's top corner, ringed in the bar's colour so it reads apart from it. */
+.ui-tabbar__item > .ui-count { position: absolute; top: 0; inset-inline-start: calc(50% + 22px); box-shadow: 0 0 0 2px var(--surface-1); }
+.ui-tabbar__item[aria-current]:not([aria-current="false"]) { color: var(--text-primary); font-weight: var(--fw-semibold); }
+.ui-tabbar__item[aria-current]:not([aria-current="false"]) > .ui-icon { background: var(--selected); color: var(--on-selected); }
 
 /* ---- Breadcrumbs ----------------------------------------------------------------------------
    <nav aria-label="Breadcrumb"><ol class="ui-breadcrumbs">
@@ -1403,7 +2359,7 @@
   padding: 0;
   list-style: none;
   color: var(--text-secondary);
-  font-size: var(--fs-sm);
+  font-size: var(--fs-control);
 }
 .ui-breadcrumbs > li { display: inline-flex; align-items: center; gap: 6px; }
 .ui-breadcrumbs > li + li::before { content: "/"; content: "/" / ""; color: var(--text-tertiary); }
@@ -1422,14 +2378,17 @@
 .ui-pagination > .ui-btn { min-width: var(--control-h-sm); padding-inline: 8px; }
 .ui-pagination > [aria-current]:not([aria-current="false"]) {
   border-color: transparent;
-  background: var(--selected);
+  background-color: var(--selected);
   color: var(--on-selected);
   font-weight: var(--fw-semibold);
+  --state-layer: var(--on-selected);
 }
 
 /* ---- Avatar -----------------------------------------------------------------------------------
    <span class="ui-avatar" aria-hidden="true">JL</span>  or  <img class="ui-avatar" src="…" alt="…">
-   Sizes: --sm, --lg. */
+   Sizes: --sm, --lg. A person is round (--avatar-shape-person); --assistant
+   gives a bot or an AI the rounded-square shape (--avatar-shape-assistant), so
+   who is a person reads by shape. */
 
 .ui-avatar {
   display: inline-grid;
@@ -1437,7 +2396,7 @@
   flex: none;
   width: 32px;
   height: 32px;
-  border-radius: var(--radius-pill);
+  border-radius: var(--avatar-shape-person);
   background: var(--surface-4);
   outline: 1px solid var(--border);
   outline-offset: -1px;
@@ -1448,47 +2407,56 @@
   overflow: hidden;
   user-select: none;
 }
+.ui-avatar--assistant { border-radius: var(--avatar-shape-assistant); }
 .ui-avatar--sm { width: 24px; height: 24px; font-size: var(--fs-micro); }
 .ui-avatar--lg { width: 48px; height: 48px; font-size: var(--fs-md); }
 
 /* ---- Chips ------------------------------------------------------------------------------------
-   <span class="ui-chip">python <button class="ui-chip__remove" aria-label="Remove python">×</button></span>
-   A selectable chip is a button with aria-pressed. */
+   <span class="ui-chip">python <button class="ui-chip__remove" aria-label="Remove python"></button></span>
+   A selectable chip is a button with aria-pressed. The remove button is a 24px
+   target (WCAG 2.5.8) and draws its own cross when empty. */
 
 .ui-chip {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  min-height: 26px;
-  padding: 0 10px;
+  min-height: max(28px, var(--target-min));
+  padding: 0 12px;
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-pill);
-  background: var(--surface-2);
+  background-color: var(--surface-2);
   color: var(--text-secondary);
   font: inherit;
   font-size: var(--fs-xs);
   white-space: nowrap;
 }
+.ui-chip:has(> .ui-chip__remove) { padding-inline-end: 2px; }
 .ui-chip:where(button) { cursor: pointer; }
-.ui-chip:where(button):hover { color: var(--text-primary); background: var(--surface-3); }
-.ui-chip[aria-pressed="true"] { border-color: transparent; background: var(--selected); color: var(--on-selected); font-weight: var(--fw-semibold); }
-.ui-chip:disabled { border-style: dashed; border-color: var(--text-disabled); background: transparent; color: var(--text-disabled); cursor: not-allowed; }
+.ui-chip:where(button):hover { color: var(--text-primary); }
+.ui-chip[aria-pressed="true"] {
+  border-color: transparent;
+  background-color: var(--selected);
+  color: var(--on-selected);
+  font-weight: var(--fw-semibold);
+  --state-layer: var(--on-selected);
+}
+.ui-chip:disabled { border-style: dashed; border-color: var(--text-disabled); background-color: transparent; background-image: none; color: var(--text-disabled); cursor: not-allowed; }
 .ui-chip__remove {
   display: inline-grid;
   place-items: center;
-  width: 18px;
-  height: 18px;
-  margin-inline-end: -6px;
+  flex: none;
+  width: 24px;
+  height: 24px;
   border: 0;
   border-radius: var(--radius-pill);
-  background: transparent;
-  color: var(--text-tertiary);
+  background-color: transparent;
+  color: var(--text-secondary);
   font: inherit;
-  font-size: var(--fs-sm);
+  font-size: var(--fs-control);
   line-height: 1;
   cursor: pointer;
 }
-.ui-chip__remove:hover { background: var(--surface-4); color: var(--text-primary); }
+.ui-chip__remove:hover { color: var(--text-primary); }
 
 /* ---- Disclosure (accordion) ------------------------------------------------------------------
    <details class="ui-details"><summary>Advanced</summary><div class="ui-details__body">…</div></details>
@@ -1496,7 +2464,7 @@
 
 .ui-details {
   border: 1px solid var(--border);
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-container);
   background: var(--surface-2);
 }
 .ui-details + .ui-details { margin-top: var(--space-2); }
@@ -1506,11 +2474,13 @@
   gap: var(--space-2);
   min-height: var(--control-h-md);
   padding: 0 var(--space-4);
+  border-radius: var(--radius-container);
   color: var(--text-primary);
   font-weight: var(--fw-medium);
   list-style: none;
   cursor: pointer;
 }
+.ui-details[open] > summary { border-end-start-radius: 0; border-end-end-radius: 0; }
 .ui-details > summary::-webkit-details-marker { display: none; }
 .ui-details > summary::before {
   content: "";
@@ -1525,13 +2495,12 @@
 .ui-details > summary:dir(rtl)::before { transform: rotate(45deg); }
 .ui-details[open] > summary::before { transform: rotate(45deg); }
 .ui-details[open] > summary:dir(rtl)::before { transform: rotate(-45deg); }
-.ui-details > summary:hover { background: var(--surface-3); border-radius: var(--radius-md); }
-.ui-details[open] > summary:hover { border-radius: var(--radius-md) var(--radius-md) 0 0; }
 .ui-details__body { padding: 0 var(--space-4) var(--space-4); color: var(--text-secondary); }
 
 /* ---- Drawer -------------------------------------------------------------------------------------
    A side sheet: <dialog class="ui-drawer">…</dialog>, opened with showModal(). It sits
-   at the inline end; .ui-drawer--start puts it at the inline start. */
+   at the inline end; .ui-drawer--start puts it at the inline start. It slides in
+   from its edge and out again (not under reduced motion). */
 
 .ui-drawer {
   position: fixed;
@@ -1543,16 +2512,32 @@
   max-height: none;
   margin: 0;
   padding: var(--space-5);
+  padding-bottom: max(var(--space-5), env(safe-area-inset-bottom));
   border: 0;
   border-inline-start: 1px solid var(--border);
   background: var(--surface-1);
   color: var(--text-primary);
   box-shadow: var(--shadow-4);
   overflow-y: auto;
+  overscroll-behavior: contain;
+  --ui-drawer-from: 100%;
+  translate: 0 0;
+  transition: translate var(--dur-slow) var(--ease-emphasized),
+              overlay var(--dur-slow) allow-discrete,
+              display var(--dur-slow) allow-discrete;
 }
-.ui-drawer--start { inset-inline: 0 auto; border-inline-start: 0; border-inline-end: 1px solid var(--border); }
-.ui-drawer[open] { animation: ui-overlay-in var(--dur-base) var(--ease-out); }
-.ui-drawer::backdrop { background: var(--scrim); }
+.ui-drawer:dir(rtl) { --ui-drawer-from: -100%; }
+.ui-drawer--start { inset-inline: 0 auto; border-inline-start: 0; border-inline-end: 1px solid var(--border); --ui-drawer-from: -100%; }
+.ui-drawer--start:dir(rtl) { --ui-drawer-from: 100%; }
+.ui-drawer:not([open]) { translate: calc(var(--ui-drawer-from) * var(--motion-shift, 1)) 0; transition-duration: var(--dur-exit); transition-timing-function: var(--ease-exit); }
+@starting-style { .ui-drawer[open] { translate: calc(var(--ui-drawer-from) * var(--motion-shift, 1)) 0; } }
+.ui-drawer::backdrop {
+  background: var(--scrim);
+  opacity: 1;
+  transition: opacity var(--dur-base) var(--ease-standard), overlay var(--dur-base) allow-discrete, display var(--dur-base) allow-discrete;
+}
+.ui-drawer:not([open])::backdrop { opacity: 0; }
+@starting-style { .ui-drawer[open]::backdrop { opacity: 0; } }
 
 /* ---- Fieldset and file input -------------------------------------------------------------------- */
 
@@ -1564,7 +2549,7 @@
   margin: 0;
   padding: var(--space-4);
   border: 1px solid var(--border);
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-container);
 }
 .ui-fieldset > legend {
   padding: 0 6px;
@@ -1580,7 +2565,7 @@
   margin-inline-end: var(--space-3);
   padding: 0 12px;
   border: 1px solid var(--border-strong);
-  border-radius: var(--radius-xs);
+  border-radius: max(calc(var(--radius-control) - 4px), 2px);
   background: var(--surface-3);
   color: var(--text-primary);
   font: inherit;
@@ -1588,7 +2573,7 @@
 }
 
 /* Sticky table header: <div class="ui-table-wrap ui-table-wrap--scroll"> with a max-height. */
-.ui-table-wrap--scroll { max-height: var(--ui-table-max-h, 420px); overflow: auto; }
+.ui-table-wrap--scroll { max-height: var(--ui-table-max-h, 420px); overflow: auto; overscroll-behavior: contain; }
 .ui-table--sticky thead th {
   position: sticky;
   top: 0;
@@ -1603,6 +2588,22 @@
 
 .ui-media { filter: var(--media-filter); }
 
+/* ---- Focus everywhere (opt in) ------------------------------------------------------------------
+   <html class="ui-focus-all"> gives every focusable element on the page the theme's
+   focus ring, the app's own controls included, at the ring width (2px, 3px in the
+   high profile) and with room around it. For an app whose own CSS removed outlines.
+   On a fill in the accent colour the ring would vanish, so there it is drawn in the
+   text colour with a gap. */
+
+.ui-focus-all :focus-visible {
+  outline: var(--focus-ring-width) solid var(--focus-ring) !important;
+  outline-offset: var(--focus-ring-offset) !important;
+}
+.ui-focus-all :is(.ui-btn--primary, .ui-btn--cta, [aria-pressed="true"]):focus-visible {
+  outline-color: var(--text-primary) !important;
+  outline-offset: 3px !important;
+}
+
 /* ---- Print --------------------------------------------------------------------------------------
    ui-theme.js switches to a light theme while printing (data-print-theme);
    these rules drop the chrome that only makes sense on screen. */
@@ -1611,15 +2612,17 @@
   .ui-app { display: block; min-height: 0; }
   .ui-app__header { position: static; }
   .ui-app__nav, .ui-toasts, .ui-menu, .ui-drawer, [data-ui-tooltip]::after,
-  .ui-setting__reset, .ui-copy__button, .ui-progress-row__cancel { display: none !important; }
-  .ui-card, .ui-table-wrap, .ui-callout, .ui-codeblock { break-inside: avoid; box-shadow: none; }
-  .ui-table-wrap--scroll { max-height: none; overflow: visible; }
+  .ui-setting__reset, .ui-copy__button, .ui-progress-row__cancel,
+  .ui-tabbar, .ui-composer, .ui-jump, .ui-banner .ui-btn { display: none !important; }
+  .ui-card, .ui-table-wrap, .ui-callout, .ui-codeblock, .ui-bubble { break-inside: avoid; box-shadow: none; }
+  .ui-table-wrap--scroll, .ui-thread { max-height: none; overflow: visible; }
 }
 
 /* ---- Forced colours (Windows high contrast) ----------------------------------------------------
    The system palette replaces every colour here. Hand the drawn controls
-   back to the browser so their state stays visible, and keep the selected
-   indicators as system highlight colour. */
+   back to the browser so their state stays visible, keep the selected
+   indicators as the system highlight colour, and give back the edges that
+   were drawn with fills or shadows. */
 
 @media (forced-colors: active) {
   .ui-checkbox, .ui-radio, .ui-switch {
@@ -1633,7 +2636,10 @@
   .ui-tab[aria-selected="true"],
   .ui-tab[aria-current]:not([aria-current="false"]) { box-shadow: none; text-decoration: underline 3px; }
   .ui-nav__item[aria-current]:not([aria-current="false"])::before,
-  .ui-menu__item:is([aria-checked="true"], [aria-current]:not([aria-current="false"]))::before {
+  .ui-menu__item:is([aria-checked="true"], [aria-current]:not([aria-current="false"]))::before,
+  .ui-item:is([aria-current]:not([aria-current="false"]), [aria-selected="true"])::before,
+  .ui-item[data-unread]:not(:has(.ui-count, .ui-badge)) .ui-item__head::after,
+  .ui-separator--unread::before, .ui-separator--unread::after {
     background: Highlight;
     forced-color-adjust: none;
   }
@@ -1641,5 +2647,24 @@
   .ui-segmented > button[aria-selected="true"],
   .ui-btn[aria-pressed="true"],
   .ui-chip[aria-pressed="true"],
+  .ui-reaction[aria-pressed="true"],
   .ui-pagination > [aria-current]:not([aria-current="false"]) { outline: 2px solid Highlight; outline-offset: -2px; }
+  .ui-tabbar__item[aria-current]:not([aria-current="false"]) > .ui-icon { outline: 2px solid Highlight; outline-offset: -2px; }
+  :is(.ui-attachment__remove, .ui-chip__remove, .ui-toast__close, .ui-search__clear, .ui-dialog__close):empty::before,
+  .ui-dialog__handle::before { background: ButtonText; forced-color-adjust: none; }
+  .ui-bubble--prose { border: 0; }
+  .ui-toast, .ui-menu, .ui-popover, .ui-dialog, .ui-drawer, .ui-jump, .ui-composer { border: 1px solid CanvasText; }
+  .ui-progress-row[data-state] { border-inline-start-color: CanvasText; }
+  .ui-dot, .ui-count { forced-color-adjust: none; background: CanvasText; color: Canvas; }
+  .ui-skeleton { background: GrayText; }
+  .ui-typing > span { forced-color-adjust: none; background: CanvasText; }
+  [data-ui-tooltip]::after { border: 1px solid CanvasText; }
 }
+
+/* ---- Right-to-left icons (generated from src/icons/icons.json, "mirror") -------------------------
+   Icons that point along the line of text flip on a right-to-left page; add
+   .ui-icon--no-mirror to keep one as drawn. Zero specificity: any transform the app
+   sets on the icon (a rotated disclosure chevron, its own flip) replaces this one,
+   as in 2.0. The #ui-icon- names are the ids of a sprite inlined from another origin. */
+
+:where(svg.ui-icon:dir(rtl):not(.ui-icon--no-mirror):has(> :is(use[href$="#undo-2"], use[href$="#ui-icon-undo-2"], use[href$="#reply"], use[href$="#ui-icon-reply"], use[href$="#external-link"], use[href$="#ui-icon-external-link"], use[href$="#chevron-right"], use[href$="#ui-icon-chevron-right"], use[href$="#chevron-left"], use[href$="#ui-icon-chevron-left"], use[href$="#arrow-left"], use[href$="#ui-icon-arrow-left"], use[href$="#arrow-right"], use[href$="#ui-icon-arrow-right"], use[href$="#send"], use[href$="#ui-icon-send"], use[href$="#log-out"], use[href$="#ui-icon-log-out"]))) { transform: scaleX(-1); }
