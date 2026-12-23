@@ -43,7 +43,7 @@ from studioforge.core.ports import (
     EXIT_RESTART_REQUESTED,
     check_startup_ports,
     find_watchdog_pids,
-    port_is_bindable,
+    port_is_free,
 )
 from studioforge.logfiles import MB, rotate_if_large
 from studioforge.logging import get_logger
@@ -815,9 +815,9 @@ class TrayApp:
         return self.client.get("/health", timeout=3.0).ok
 
     def _server_port_is_free(self) -> bool:
-        """Whether nothing holds the API port -- a real bind probe, not a guess."""
+        """Whether nothing holds the API port on any address -- probed, not guessed."""
         try:
-            return port_is_bindable(self.config.server.port, self.config.server.host)
+            return port_is_free(self.config.server.port, self.config.server.host)
         except Exception:  # noqa: BLE001 - a probe failure must not crash the tray poll
             return False
 

@@ -487,7 +487,7 @@ def _port_facts(config: Any) -> tuple[bool, str]:
     host = config.server.host
     probe_host = "0.0.0.0" if host in ("", "::") else host
     try:
-        free = ports.port_is_bindable(port, probe_host)
+        free = ports.port_is_free(port, probe_host)
     except Exception:  # noqa: BLE001
         return (True, f"port {port} — could not be probed")
     if free:

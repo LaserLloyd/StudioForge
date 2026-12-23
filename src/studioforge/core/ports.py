@@ -33,6 +33,7 @@ import psutil
 
 from studioforge.config import Config
 from studioforge.logging import get_logger
+from studioforge.netports import port_listener_address
 
 log = get_logger(__name__)
 
@@ -173,9 +174,15 @@ class PortConflict:
     host: str
     holder: PortHolder = field(default_factory=PortHolder)
     setting: str = ""
+    #: The local address a listener answered on; empty when only the bind failed.
+    address: str = ""
 
     def message(self) -> str:
-        lines = [f"Port {self.port} ({self.role}) is already in use: {self.holder.describe()}."]
+        where = self.address or self.host
+        lines = [
+            f"Port {self.port} ({self.role}) is already in use on {where}: "
+            f"{self.holder.describe()}."
+        ]
         if self.holder.is_studioforge:
             lines.append(
                 "  That looks like another StudioForge instance. Stop it first "
@@ -188,6 +195,10 @@ class PortConflict:
                 "tab -- or change the port below."
             )
         lines.append(f"  Fix: quit whatever owns the port, or set {self.setting} in config.yaml.")
+        if self.role == "server":
+            lines.append("  Or start on another port: studioforge serve --port <free port>")
+        elif self.role == "watchdog":
+            lines.append("  Or start without the watchdog: studioforge serve --no-watchdog")
         return "\n".join(lines)
 
 
@@ -254,6 +265,23 @@ def port_is_bindable(port: int, host: str = "0.0.0.0") -> bool:
     return True
 
 
+def port_is_free(port: int, host: str = "0.0.0.0") -> bool:
+    """Bindable on ``host``, and no listener on any local address."""
+    return port_is_bindable(port, host) and port_listener_address(port) is None
+
+
+def port_conflict(role: str, host: str, port: int, address: str = "") -> PortConflict:
+    """A :class:`PortConflict` for ``role``, with its holder identified."""
+    return PortConflict(
+        role=role,
+        port=port,
+        host="0.0.0.0" if host in ("", "::") else host,
+        holder=find_port_holder(port),
+        setting=f"{role}.port",
+        address=address,
+    )
+
+
 def find_port_holder(port: int) -> PortHolder:
     """Identify the process listening on ``port``. Never raises."""
     holder = PortHolder()
@@ -297,28 +325,19 @@ def check_startup_ports(config: Config) -> list[PortConflict]:
     Only ports this run will actually bind are checked: a disabled GUI or
     watchdog cannot clash with anything, and reporting it would be noise.
     """
-    targets: list[tuple[str, str, int, str]] = [
-        ("server", config.server.host, config.server.port, "server.port"),
-    ]
+    targets: list[tuple[str, str, int]] = [("server", config.server.host, config.server.port)]
     if config.gui.enabled:
-        targets.append(("gui", config.gui.host, config.gui.port, "gui.port"))
+        targets.append(("gui", config.gui.host, config.gui.port))
     if config.watchdog.enabled:
-        targets.append(("watchdog", config.watchdog.host, config.watchdog.port, "watchdog.port"))
+        targets.append(("watchdog", config.watchdog.host, config.watchdog.port))
 
     conflicts: list[PortConflict] = []
-    for role, host, port, setting in targets:
+    for role, host, port in targets:
+        address = port_listener_address(port)
         probe_host = "0.0.0.0" if host in ("", "::") else host
-        if port_is_bindable(port, probe_host):
+        if address is None and port_is_bindable(port, probe_host):
             continue
-        conflicts.append(
-            PortConflict(
-                role=role,
-                port=port,
-                host=probe_host,
-                holder=find_port_holder(port),
-                setting=setting,
-            )
-        )
+        conflicts.append(port_conflict(role, host, port, address or ""))
     return conflicts
 
 
@@ -376,7 +395,7 @@ def wait_for_ports(conflicts: list[PortConflict], timeout_s: float) -> list[Port
     deadline = time.monotonic() + max(0.0, timeout_s)
     remaining = list(conflicts)
     while True:
-        remaining = [c for c in remaining if not port_is_bindable(c.port, c.host)]
+        remaining = [c for c in remaining if not port_is_free(c.port, c.host)]
         if not remaining or time.monotonic() >= deadline:
             return remaining
         time.sleep(0.25)
