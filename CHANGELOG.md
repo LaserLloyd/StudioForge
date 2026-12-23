@@ -11,6 +11,12 @@ the build implements, and the `build` field on `/health` names the exact commit.
 
 ## Unreleased
 
+### Fixed
+
+- **A second instance can no longer share a port on Windows.** Startup now refuses when anything is
+  listening on the server, panel or watchdog port on any local address, names the address and process, and
+  the listening sockets ask Windows for exclusive use.
+
 ### Added
 
 - **A GPU broker, first only watching (D110).** `broker.mode: observe` runs it beside today's lease logic: it decides nothing,

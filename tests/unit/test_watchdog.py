@@ -1529,6 +1529,7 @@ ALLOWED_STUDIOFORGE = (
     "studioforge.error_catalog",  # pure data (stdlib only): fix/docs on error results
     "studioforge.logfiles",
     "studioforge.mcp_policy",
+    "studioforge.netports",
     "studioforge.secure_files",
     "studioforge.tlsutil",
     "studioforge.watchdog",

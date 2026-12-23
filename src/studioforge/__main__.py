@@ -17,6 +17,7 @@ import asyncio
 import contextlib
 import os
 import signal
+import socket
 import subprocess
 import sys
 import time
@@ -488,6 +489,32 @@ async def _serve(config: Config, *, open_gui: bool = False) -> int:
             # failure must never stop the server from serving inference.
             log.error("gui failed to start; continuing without it", error=str(exc))
 
+    # Bind here rather than leaving it to uvicorn, which does not ask Windows
+    # for exclusive use of the port. Before the watchdog starts, so a lost race
+    # leaves nothing behind.
+    from studioforge.core.ports import (
+        EXIT_PORT_CONFLICT,
+        describe_conflicts,
+        port_conflict,
+    )
+    from studioforge.netports import bind_listeners, is_address_in_use
+
+    listeners: list[list[socket.socket] | None] = []
+    for server in servers:
+        role = "server" if server is api_server else "gui"
+        host, port = server.config.host, server.config.port
+        try:
+            listeners.append(bind_listeners(host, port))
+        except OSError as exc:
+            if not is_address_in_use(exc):
+                listeners.append(None)  # not a clash: uvicorn reports it, as before
+                continue
+            for sock in (s for bound in listeners if bound for s in bound):
+                sock.close()
+            log.error("startup port conflict", ports=[port], error=str(exc))
+            _console(describe_conflicts([port_conflict(role, host, port)]), err=True)
+            return EXIT_PORT_CONFLICT
+
     watchdog_proc = _spawn_watchdog(config) if config.watchdog.enabled else None
     # The restart path needs to reach these: a process handing over to its own
     # replacement must leave the watchdog running (D21).
@@ -538,7 +565,9 @@ async def _serve(config: Config, *, open_gui: bool = False) -> int:
     # read half-old (tlsutil.load_listeners).
     load_listeners(config, [getattr(server, "config", None) for server in servers])
     try:
-        await asyncio.gather(*(server.serve() for server in servers))
+        await asyncio.gather(
+            *(server.serve(sockets=bound) for server, bound in zip(servers, listeners, strict=True))
+        )
     finally:
         if watchdog_proc is not None and watchdog_proc.poll() is None:
             if getattr(api.state, "handing_over", False):

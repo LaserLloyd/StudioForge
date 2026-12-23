@@ -21,6 +21,7 @@ from pathlib import Path
 import pytest
 import typer
 
+from studioforge import netports
 from studioforge.__main__ import _preflight_ports
 from studioforge.config import Config
 from studioforge.core import ports as ports_module
@@ -293,3 +294,65 @@ def test_the_two_probes_agree_on_this_platform() -> None:
 
     with wildcard_listener() as busy:
         assert ports_module.port_is_bindable(busy, "127.0.0.1") == child_probe(busy, "127.0.0.1")
+
+
+# ---------------------------------------------------------------------------
+# A listener on ANY address blocks startup
+#
+# Windows lets 127.0.0.1:port bind beside a 0.0.0.0:port listener (and the
+# reverse), so a second instance started and took all local traffic.
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("held_on", "second_on"), [("0.0.0.0", "127.0.0.1"), ("127.0.0.1", "0.0.0.0")]
+)
+def test_a_second_start_on_another_address_is_refused(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], held_on: str, second_on: str
+) -> None:
+    with contextlib.closing(socket.socket(socket.AF_INET, socket.SOCK_STREAM)) as first:
+        first.bind((held_on, 0))
+        first.listen(8)
+        port = int(first.getsockname()[1])
+        config = make_config(tmp_path, server=port)
+        config.server.host = second_on
+
+        with pytest.raises(typer.Exit) as excinfo:
+            _preflight_ports(config)
+
+    assert excinfo.value.exit_code == 3
+    message = capsys.readouterr().err
+    assert f"Port {port} (server) is already in use on 127.0.0.1" in message
+    assert f"pid {os.getpid()}" in message
+    assert "--port" in message
+
+
+@pytest.mark.parametrize(
+    ("held_on", "second_on"), [("0.0.0.0", "127.0.0.1"), ("127.0.0.1", "0.0.0.0")]
+)
+def test_the_servers_own_sockets_keep_other_addresses_out(held_on: str, second_on: str) -> None:
+    """The race the preflight cannot see: two starts at once."""
+    held = netports.bind_listeners(held_on, 0)
+    try:
+        held[0].listen(8)
+        port = int(held[0].getsockname()[1])
+        with pytest.raises(OSError) as excinfo:
+            netports.bind_listeners(second_on, port)
+        if os.name == "nt":
+            assert netports.is_address_in_use(excinfo.value)
+    finally:
+        for sock in held:
+            sock.close()
+
+
+def test_the_watchdog_refuses_a_port_someone_else_is_listening_on() -> None:
+    from studioforge.watchdog.server import _bind_or_exit
+
+    with wildcard_listener() as port, pytest.raises(SystemExit) as excinfo:
+        _bind_or_exit("127.0.0.1", port)
+
+    assert excinfo.value.code == 3
+
+
+def test_no_listener_is_found_on_a_free_port() -> None:
+    assert netports.port_listener_address(free_port()) is None

@@ -65,6 +65,7 @@ import math
 import os
 import re
 import shlex
+import socket
 import subprocess
 import sys
 import time
@@ -103,6 +104,7 @@ from studioforge.credential_guard import CredentialGuard, client_key
 from studioforge.error_catalog import with_error_extras
 from studioforge.logfiles import backups_of
 from studioforge.mcp_policy import PolicyExtension, annotations_for, current_principal
+from studioforge.netports import bind_listeners, is_address_in_use, port_listener_address
 from studioforge.secure_files import write_private
 from studioforge.tlsutil import TlsError, load_listeners, resolve_tls, scheme_for
 
@@ -3129,6 +3131,39 @@ def create_asgi_app(watchdog: Watchdog, *, path: str = "/mcp") -> tuple[Any, MCP
     )
 
 
+#: ``core.ports.EXIT_PORT_CONFLICT``, which the watchdog may not import.
+_EXIT_PORT_CONFLICT = 3
+
+
+def _bind_or_exit(host: str, port: int) -> list[socket.socket] | None:
+    """The watchdog's listening sockets, or exit saying who holds the port.
+
+    ``None`` leaves the bind to uvicorn, for a failure that is not a clash.
+    """
+    address = port_listener_address(port)
+    if address is None:
+        try:
+            return bind_listeners(host, port)
+        except OSError as exc:
+            if not is_address_in_use(exc):
+                return None
+    pid = _pid_listening_on(port)
+    holder = "a process that could not be identified"
+    if pid is not None:
+        holder = f"pid {pid}"
+        with contextlib.suppress(psutil.Error):
+            holder = f"{psutil.Process(pid).name()} (pid {pid})"
+    log.error(
+        "the watchdog cannot start: port %s is already in use on %s, held by %s. "
+        "Quit it, or set watchdog.port in config.yaml (a watchdog started by hand also "
+        "takes --port), or run studioforge serve --no-watchdog.",
+        port,
+        address or host,
+        holder,
+    )
+    raise SystemExit(_EXIT_PORT_CONFLICT)
+
+
 async def serve(
     config_path: Path | None = None,
     *,
@@ -3156,15 +3191,6 @@ async def serve(
     bind_host = host or config.watchdog.host
     bind_port = port or config.watchdog.port
 
-    log.warning(
-        "watchdog listening on http://%s:%s%s (health: http://%s:%s/health)",
-        bind_host,
-        bind_port,
-        path,
-        bind_host,
-        bind_port,
-    )
-
     poll_task: asyncio.Task[None] | None = None
     if poll:
         poll_task = asyncio.create_task(watchdog.poll_loop(), name="studioforge-watchdog-poll")
@@ -3177,6 +3203,15 @@ async def serve(
         bind_host = "127.0.0.1"
     if tls is not None:
         ssl_kwargs = dict(tls.uvicorn_kwargs())
+    listeners = _bind_or_exit(bind_host, bind_port)
+    log.warning(
+        "watchdog listening on http://%s:%s%s (health: http://%s:%s/health)",
+        bind_host,
+        bind_port,
+        path,
+        bind_host,
+        bind_port,
+    )
     uv = uvicorn.Server(
         uvicorn.Config(
             asgi,
@@ -3192,7 +3227,7 @@ async def serve(
         # regenerating it right now); see tlsutil.load_listeners.
         load_listeners(config, [uv.config])
     try:
-        await uv.serve()
+        await uv.serve(sockets=listeners)
     finally:
         if poll_task is not None:
             poll_task.cancel()
