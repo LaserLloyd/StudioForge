@@ -94,6 +94,9 @@ entirely — handy in CI.
 | `sfctl leases list\|add\|release\|touch` | The GPU lease book: who holds which card, for what, until when |
 | `sfctl queue [--watch]` | Servers with the GPU broker (`vt.2`): what each card is doing (also "in use by a program outside the queue"), who waits, in what order and why, notices to leave, reservations |
 | `sfctl queue show\|cancel\|bump <ticket>` | One ticket: look, take out, change its class (`-p 1..3`). Your own with an `inference` key. Somebody else's needs an `admin` key, `--other-tenant` and a yes |
+| `sfctl queue why [--limit N]` | What the broker decided and why, one sentence each, newest first, with the counts since the server started; warns when the server is set to decide but only watches. Below `admin`: about your own tenants |
+| `sfctl queue rehearse` | What a deciding broker would do right now; nothing is done (needs an `admin` key) |
+| `sfctl queue mode [observe\|enforce] [--yes]` | Show whether the broker decides, or change it (`admin`). `enforce` asks first; `observe` stops it at once and never asks. Says when a restart is needed |
 | `sfctl reservations [set <gpus> --for 2h [--to T] \| pause <tenants> [--gpus 0,1] --for 2h \| extend <id> --for 1h \| clear <id>]` | Keep cards for one tenant (admin), or keep tenants off cards (an `inference` key may do that to its own), for a time on the server's clock. `--ref` names it, so repeating the call is safe. `--preempt` asks first (`--yes` for scripts) |
 | `sfctl priorities [set <tenant> --default N --ceiling N]` | Each tenant's default priority and the best it can reach; change them (admin) |
 | `sfctl whoami` / `sfctl audit` | What this key counts as and may do; who was cut, and who changed the queue's rules (below `admin`: your own tenants' lines) |

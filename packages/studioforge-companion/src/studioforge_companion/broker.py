@@ -71,6 +71,77 @@ _WHY = {
 }
 _CARD_WORDS = {"resident": "model loaded", "unknown": "cannot be read"}
 
+# Words of the decision log (BROKER.md sections 16 to 19), the same in meaning as the panel's.
+#: Why an acquire was refused, or a ticket waits, where ``_WHY`` has no word for it, or one too
+#: short to stand in a sentence.
+_REFUSED = {
+    "held": "another holder has the card",
+    "guarded": "its holder is protected from being moved for now",
+    "occupied": "a program outside the queue is using the card",
+    "reserved": "the card is reserved",
+    "set_aside": "the card is being kept for a request ahead of it",
+    "dormant": "passed over until its program asks again",
+    "lease_conflict": "the cards are not free",
+    "lease_outranked": "the cards are held by higher-priority work",
+    "resident_outranks": "a higher-priority model is on the card",
+    "queued_ahead": "an earlier request goes first",
+    "lease_vacating": "the cards are being given back, not free yet",
+    "queue_limit": "too many requests are already waiting",
+    "would_hold_and_wait": "it may not hold cards and wait for more",
+    "priority_not_allowed": "it may not use that priority",
+    "broker_not_ready": "the broker is not ready",
+    "unsatisfiable": "this machine cannot meet it",
+}
+#: Why somebody has to give way.
+_REASONS = {
+    "higher_priority": "needed by higher-priority work",
+    "term_ended": "its longest hold is over and others are waiting",
+    "host_memory": "host memory is running low",
+    "owner_override": "the owner's override",
+    "reservation": "the card is reserved",
+    "manual": "asked by hand",
+    "idle": "it was idle and something needs the card",
+    "timer": "it was idle long enough",
+    "force": "a request forced it",
+}
+#: Why a ticket ended without a lease.
+_REQUEST_ENDS = {
+    "request_expired": "no card in time, or nobody asked for it any more",
+    "request_cancelled": "cancelled",
+    "broker_disabled": "the broker was switched off",
+    "load_failed": "the load failed twice",
+    "exact_load_unavailable": "this machine cannot do that exact load",
+    "unsatisfiable": "this machine can no longer meet it",
+    "key_revoked": "its key was revoked",
+}
+#: ``would_do`` of the rehearsal, by the server's name of the action.
+_ACTIONS = {
+    "GrantLease": "give out a lease",
+    "EndLease": "end a lease",
+    "ShrinkLease": "change a lease's cards",
+    "AskToVacate": "ask a holder to leave",
+    "DrainResident": "let a model finish, then unload it",
+    "UndrainResident": "let a model stay after all",
+    "UnloadResident": "unload a model",
+    "RestoreResident": "load a model again",
+}
+_HOST_EFFECT = {
+    "low": "new background work that needs RAM waits",
+    "short": "work that needs RAM waits and idle models are unloaded",
+    "critical": "the broker moves work to free host memory",
+}
+_HELD_BACK = {
+    "unclean_stop": "the server did not end in good order while the broker was deciding",
+    "damaged_database": "the broker's database was damaged and has been set aside",
+    "rounds_failed": "it could not do its work several times in a row",
+}
+_MODES = {
+    "observe": "only watches: it moves nobody",
+    "enforce": "decides: lower priorities give way to higher ones",
+}
+#: The features of ``GET /api/capabilities`` that are the broker's.
+_BROKER_FEATURES = (BROKER_FEATURE, ENFORCED_FEATURE, "lease_preempt")
+
 _TENANT = re.compile(r"[a-z0-9][a-z0-9._-]{0,63}")
 _PRINCIPAL = ("kind", "key_id", "key_name", "expires_in_s", "replaced_by_rotation")
 _OVERRIDE = re.compile(r"ov_[A-Za-z0-9_-]{1,60}")
@@ -572,6 +643,359 @@ def queue_bump(
         cli.emit(doc)
     else:
         _print_ticket(doc)
+
+
+# ---------------------------------------------------------------------------
+# sfctl queue why, rehearse, mode
+# ---------------------------------------------------------------------------
+
+
+def _who(tenant: Any, priority: Any) -> str:
+    """``background bench``; below admin the server names other tenants ``other``."""
+    word = CLASS_NAMES.get(priority, "")
+    if tenant == "other":
+        return f"another tenant's {word} work" if word else "another tenant"
+    words = " ".join(part for part in (word, str(tenant or "")) if part)
+    if not words:
+        return "somebody"
+    return words if tenant else f"{words} work"
+
+
+def _on(devices: Any) -> str:
+    return f" on GPU {_cards(devices)}" if _cards(devices) else ""
+
+
+def _reason(code: Any, by_priority: Any = None) -> str:
+    if code == "higher_priority" and by_priority in CLASS_NAMES:
+        return f"needed by {CLASS_NAMES[by_priority]} work"
+    return _REASONS.get(str(code), str(code))
+
+
+def _refused(code: Any) -> str:
+    return _REFUSED.get(str(code)) or _WHY.get(str(code), str(code))
+
+
+def _lasted(seconds: Any, word: str) -> str:
+    if isinstance(seconds, (int, float)) and seconds >= 1:
+        return f" {word} {cli.fmt_duration(seconds)}"
+    return ""
+
+
+def _moved(line: Mapping[str, Any], noun: str) -> str:
+    """Who had to give way: ``background model of bench on GPU 0``."""
+    parts = []
+    for row in _rows(line.get("displaced")):
+        head = f"{CLASS_NAMES.get(row.get('priority'), '')} {row.get('what') or noun}".strip()
+        tenant = row.get("tenant")
+        if tenant:
+            head += " of another tenant" if tenant == "other" else f" of {tenant}"
+        parts.append(head + _on(row.get("devices")))
+    return " and ".join(parts) or noun + _on(line.get("devices"))
+
+
+def _decision_words(line: Mapping[str, Any]) -> str:
+    """What one decision says. A kind or a code this does not know is shown as it is."""
+    kind, rule = str(line.get("kind")), str(line.get("rule"))
+    devices = line.get("devices")
+    who = _who(line.get("tenant"), line.get("priority"))
+    cards = f"GPU {_cards(devices)}" if _cards(devices) else "the cards"
+    if kind == "grant":
+        if rule == "lease_book":
+            return f"{who} took {cards} without the queue"
+        turn = " (its turn)" if rule == "turn" else ""
+        return f"{who} was given {cards}{_lasted(line.get('waited_s'), 'after waiting')}{turn}"
+    if kind == "grant_failed":
+        return f"{who} could not be given {cards}: the lease book refused"
+    if kind == "queue":
+        if rule == "stand_in":
+            return f"{who} was refused; a place is kept for it until it asks again"
+        return f"{who} joined the queue"
+    if kind == "ready":
+        return f"{cards} held for {who} until it asks again"
+    if kind == "wait":
+        codes = line.get("codes") or [rule]
+        return f"{who} waits: {'; '.join(_refused(code) for code in codes)}"
+    if kind == "refuse":
+        return f"{who} was refused{_on(devices)}: {_refused(rule)}"
+    if kind == "notice":
+        if line.get("forced"):
+            left = line.get("deadline_in_s")
+            told = "told to leave"
+            if isinstance(left, (int, float)):
+                told += f" within {cli.fmt_duration(left)}"
+        else:
+            told = "asked to hand over"
+        return f"{_moved(line, 'lease')} {told}: {_reason(rule, line.get('by_priority'))}"
+    if kind == "withdraw":
+        return f"{_moved(line, 'lease')} may stay: no longer needed"
+    if kind == "drain":
+        return f"{_moved(line, 'model')} asked to finish: {_reason(rule, line.get('by_priority'))}"
+    if kind == "undrain":
+        return f"{_moved(line, 'model')} may stay: no longer needed"
+    if kind == "unload":
+        back = "; it comes back later" if line.get("comes_back") else ""
+        why = _reason(rule, line.get("by_priority"))
+        return f"{_moved(line, 'model')} unloaded: {why}{back}"
+    if kind == "restore":
+        word = CLASS_NAMES.get(line.get("priority"), "")
+        model = f"the {word} model" if word else "the model"
+        return f"{model} moved earlier is loaded again{_on(devices)}"
+    if kind == "end":
+        held = _lasted(line.get("held_s"), "after")
+        ends = {
+            "released": f"{who} gave back {cards}{held}",
+            "yielded": f"{who} gave back {cards} early and queued again",
+            "preempted": f"{who} made way on {cards}{held}",
+            "ttl_expired": f"{who} stopped renewing: its lease on {cards} ended",
+            "holder_gone": f"the program of {who} is gone: its lease on {cards} ended",
+            "claim_missed": f"{who} did not pick up {cards} in time",
+            "grant_failed": f"the lease of {who} on {cards} was undone: the lease book refused",
+        }
+        text = ends.get(rule, f"the lease of {who} on {cards} ended: {rule}")
+        if rule == "preempted" and line.get("because"):
+            text += f": {_reason(line['because'])}"
+        return text
+    if kind == "expired":
+        return f"{who} stopped waiting: {_REQUEST_ENDS.get(rule, rule)}"
+    if kind == "cancelled":
+        more = "" if rule == "request_cancelled" else f": {_REQUEST_ENDS.get(rule, rule)}"
+        return f"the request of {who} was cancelled{more}"
+    if kind == "failed":
+        return f"the request of {who} failed: {_REQUEST_ENDS.get(rule, rule)}"
+    if kind == "switch":
+        switches = {
+            "enforce": "the broker started deciding",
+            "observe": "the broker went back to only watching",
+        }
+        return switches.get(rule, f"the broker switched: {rule}")
+    return f"{kind} ({rule}): {who}{_on(devices)}"
+
+
+def decision_sentence(line: Mapping[str, Any]) -> str:
+    """One decision as a sentence, after its local time when it has one."""
+    words = _decision_words(line)
+    words = f"{words[:1].upper()}{words[1:]}."
+    at = line.get("at")
+    if not isinstance(at, (int, float)):
+        return words
+    return f"{cli.datetime.fromtimestamp(at).strftime('%Y-%m-%d %H:%M:%S')}  {words}"
+
+
+def counters_line(counters: Mapping[str, Any]) -> str:
+    def count(name: str, word: str) -> str:
+        value = counters.get(name)
+        n = sum(value.values()) if isinstance(value, dict) else int(value or 0)
+        return f"{n} {word}{'' if n == 1 else 's'}"
+
+    waits = _dict(counters.get("wait_s"))
+    longest = ", ".join(
+        f"{name} {cli.fmt_duration(_dict(waits.get(name)).get('longest') or 0)}"
+        for name in CLASS_NAMES.values()
+    )
+    done = ", ".join(
+        (
+            count("grants", "grant"),
+            count("preemptions", "preemption"),
+            count("restores", "restore"),
+            count("refusals", "refusal"),
+        )
+    )
+    return f"since the server started: {done}; longest wait: {longest}"
+
+
+def held_back_warning(held_back: str) -> str:
+    return (
+        "WARNING: the broker is set to enforce and only watches: "
+        f"{_HELD_BACK.get(held_back, held_back)}. Look at `sfctl queue why`, then switch it on "
+        "again with `sfctl queue mode enforce` (or keep it watching: `sfctl queue mode observe`)."
+    )
+
+
+def _warn(held_back: Any) -> None:
+    if held_back:
+        cli.STATE.console.print(
+            held_back_warning(str(held_back)), markup=False, style="bold yellow"
+        )
+
+
+async def _ask_why(
+    client: StudioForgeClient, what: str, action: str, needed: str, **params: Any
+) -> dict[str, Any]:
+    """``GET`` one of the broker's explaining documents, which an older broker does not have."""
+    try:
+        reply = await allowed(
+            client, action, needed, lambda: client.get(f"{BASE}/{what}", **params)
+        )
+    except ApiError as exc:
+        if exc.status_code != 404:
+            raise
+        raise ApiError(
+            f"this server's GPU queue has no {what}: the server is older than this command needs.",
+            code="broker_unavailable",
+            status_code=404,
+        ) from None
+    return _dict(reply)
+
+
+@queue_app.command("why")
+def queue_why(
+    limit: int = typer.Option(20, "--limit", "-n", min=1, max=1000, help="How many decisions."),
+    json_out: bool = cli.JSON_OPTION,
+) -> None:
+    """What the broker decided and why, newest first. Below admin: about your own tenants."""
+    cli.want_json(json_out)
+    payload = with_broker(
+        lambda client, _found: _ask_why(
+            client, "decisions", "read the decisions", "read", limit=limit
+        )
+    )
+    if cli.want_json(json_out):
+        cli.emit(payload)
+        return
+    _warn(payload.get("held_back"))
+    if payload.get("mode") == "observe" and not payload.get("held_back"):
+        _say(f"the broker {_MODES['observe']} (mode observe)")
+    rows = _rows(payload.get("decisions"))
+    for row in rows:
+        _say(decision_sentence(row))
+    if not rows:
+        # Below admin a page is filtered after it is cut: it may be empty with older ones left.
+        older = payload.get("next_before") is not None
+        _say(
+            f"none of the last {limit} decisions is about your tenants; try a larger --limit"
+            if older
+            else "no decision to show"
+        )
+    _say(counters_line(_dict(payload.get("counters"))))
+
+
+@queue_app.command("rehearse")
+def queue_rehearse(json_out: bool = cli.JSON_OPTION) -> None:
+    """What a deciding broker would do right now. Nothing is done (admin)."""
+    cli.want_json(json_out)
+    payload = with_broker(
+        lambda client, _found: _ask_why(client, "rehearsal", "rehearse the queue", "admin")
+    )
+    if cli.want_json(json_out):
+        cli.emit(payload)
+        return
+    _warn(payload.get("held_back"))
+    _say(f"a rehearsal: nothing is done (the mode is {payload.get('mode') or '?'})")
+    would = _dict(payload.get("would_do"))
+    if would:
+        steps = ", ".join(f"{_ACTIONS.get(name, name)} x {n}" for name, n in would.items())
+        _say(f"it would: {steps}")
+    else:
+        _say("it would change nothing right now")
+    for row in _rows(payload.get("would_decide")):
+        _say(f"  would decide: {decision_sentence(row)}")
+    _say(
+        f"requests waiting: {payload.get('waiting') or 0}; "
+        f"models it would protect: {payload.get('protected_models') or 0}"
+    )
+    memory = _dict(payload.get("host_memory"))
+    level = str(memory.get("level") or "unknown")
+    text = f"host memory: {level}"
+    if isinstance(memory.get("commit_free_gib"), (int, float)):
+        text += f", {memory['commit_free_gib']:.0f} GiB of commit free"
+    if level in _HOST_EFFECT:
+        text += f"; {_HOST_EFFECT[level]}"
+    _say(text)
+
+
+async def _mode_now(client: StudioForgeClient, found: set[str]) -> dict[str, Any]:
+    """Mode, ``held_back`` and the broker's features; the decision log carries the first two."""
+    doc = await _ask_why(client, "decisions", "read the broker's mode", "read", limit=1)
+    return {
+        "mode": doc.get("mode"),
+        "held_back": doc.get("held_back"),
+        "features": [name for name in _BROKER_FEATURES if name in found],
+    }
+
+
+def _print_mode(now: Mapping[str, Any]) -> None:
+    mode = now.get("mode")
+    if mode:
+        _say(f"mode: {mode} ({_MODES.get(str(mode), 'unknown to this sfctl')})")
+    else:
+        _say("mode: unknown, the broker does not answer now")
+    _say(f"features: {', '.join(now.get('features') or []) or 'none'}")
+    _warn(now.get("held_back"))
+
+
+async def _can_be_switched(client: StudioForgeClient) -> None:
+    """A broker that is off or has stopped is not in the capabilities, but its setting can still
+    be saved. Only a server without the setting is refused."""
+    if BROKER_FEATURE in await features(client):
+        return
+    try:
+        payload = await client.get("config")
+    except ApiError as exc:
+        if exc.status_code not in (404, 405):
+            raise
+        payload = {}
+    if "mode" not in _dict(_dict(_dict(payload).get("config")).get("broker")):
+        await require_broker(client)
+
+
+@queue_app.command("mode")
+def queue_mode(
+    mode: str | None = typer.Argument(None, help="observe or enforce; without it: show."),
+    yes: bool = _YES,
+    json_out: bool = cli.JSON_OPTION,
+) -> None:
+    """Show whether the broker decides or only watches, or change it (admin). `observe` is the
+    way to stop it and is never asked about."""
+    cli.want_json(json_out)
+    if mode is None:
+        now = with_broker(_mode_now)
+        if cli.want_json(json_out):
+            cli.emit(now)
+        else:
+            _print_mode(now)
+        return
+    if mode not in _MODES:
+        usage(
+            f"'{mode}' is not a mode: write observe or enforce (off needs "
+            "`sfctl config set broker.mode=off` and a restart)"
+        )
+    cli.with_client(_can_be_switched)
+    if mode == "enforce":
+        cli._confirm(
+            "let the broker decide (enforce): requests wait in a queue, and higher-priority work "
+            "can make lower-priority work give way",
+            yes=yes,
+        )
+
+    async def work(client: StudioForgeClient) -> dict[str, Any]:
+        reply = await allowed(
+            client,
+            "change the broker's mode",
+            "admin",
+            lambda: client.set_config({"broker.mode": mode}),
+        )
+        restart = "broker.mode" in (_dict(reply).get("restart_required") or [])
+        # The change is saved by now: not being able to look again must not read as a failure.
+        now: dict[str, Any] = {"mode": None, "held_back": None, "features": []}
+        try:
+            found = await features(client)
+            if BROKER_FEATURE in found:
+                now = await _mode_now(client, found)
+        except CompanionError:
+            pass
+        restart = restart or (now["mode"] is not None and now["mode"] != mode)
+        return {"saved": mode, **now, "restart_required": restart}
+
+    result = cli.with_client(work)
+    if cli.want_json(json_out):
+        cli.emit(result)
+        return
+    _say(f"saved: broker.mode = {mode}")
+    _print_mode(result)
+    if result["restart_required"]:
+        _say("restart needed: the change counts after a restart (sfctl recover --restart)")
+    else:
+        _say("no restart needed")
 
 
 # ---------------------------------------------------------------------------

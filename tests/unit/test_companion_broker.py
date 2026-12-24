@@ -170,6 +170,11 @@ def test_status_json_is_the_servers_document_and_asks_nothing_new(old: Front) ->
         ("priorities", "set", "bench", "--ceiling", "2"),
         ("whoami",),
         ("audit",),
+        ("queue", "why"),
+        ("queue", "rehearse"),
+        ("queue", "mode"),
+        ("queue", "mode", "observe"),
+        ("queue", "mode", "enforce", "--yes"),
     ],
     ids=lambda a: "-".join(a[:2]),
 )
@@ -542,6 +547,7 @@ def test_priorities_whoami_and_audit(rig: Any) -> None:
         ("queue", "cancel", "../leases/x", "--yes"),
         ("priorities", "set", "a/b", "--default", "1"),
         ("priorities", "set", "bench"),
+        ("queue", "mode", "off"),
     ],
 )
 def test_bad_arguments_are_refused_before_anything_is_sent(rig: Any, args: tuple[str, ...]) -> None:
@@ -549,3 +555,261 @@ def test_bad_arguments_are_refused_before_anything_is_sent(rig: Any, args: tuple
     result = sfctl(front.url, *args, "--json", key=ADMIN)
     assert result.exit_code == 2 and json.loads(result.output)["code"] == "usage"
     assert front.seen == []
+
+
+# -- sfctl queue why, rehearse, mode ---------------------------------------------------------
+
+SCHEMAS = REPO_ROOT / "docs" / "contracts" / "broker" / "schemas"
+COUNTERS = {
+    "grants": 3,
+    "queued": 1,
+    "refusals": {"lease_outranked": 2},
+    "notices": 1,
+    "withdrawn": 0,
+    "preemptions": {"higher_priority": 1},
+    "drains": 0,
+    "undrains": 0,
+    "unloads": 0,
+    "restores": 0,
+    "expired": 0,
+    "wait_s": {
+        "interactive": {"longest": 0},
+        "requested": {"le_10s": 1, "longest": 5},
+        "background": {"le_300s": 2, "longest": 125},
+    },
+}
+MODEL = {"what": "model", "tenant": "bench", "priority": 3, "devices": [0]}
+#: Newest first, as the server sends them; each with what sfctl must say about it.
+DECISIONS = [
+    (
+        {"kind": "grant", "rule": "turn", "tenant": "bench", "priority": 3,
+         "devices": [2, 3], "waited_s": 120},
+        "Background bench was given GPU 2,3 after waiting 2m00s (its turn).",
+    ),
+    (
+        {"kind": "notice", "rule": "higher_priority", "tenant": "chat", "priority": 1,
+         "by_priority": 1, "forced": True, "deadline_in_s": 90,
+         "displaced": [{**MODEL, "what": "lease"}]},
+        "Background lease of bench on GPU 0 told to leave within 1m30s: "
+        "needed by interactive work.",
+    ),
+    (
+        {"kind": "unload", "rule": "idle", "displaced": [MODEL], "comes_back": True},
+        "Background model of bench on GPU 0 unloaded: it was idle and something needs the "
+        "card; it comes back later.",
+    ),
+    (
+        {"kind": "wait", "rule": "held", "tenant": "chat", "priority": 1,
+         "codes": ["held", "host_memory"]},
+        "Interactive chat waits: another holder has the card; the machine is short of memory.",
+    ),
+    (
+        {"kind": "refuse", "rule": "lease_outranked", "tenant": "other", "priority": 2,
+         "devices": [1]},
+        "Another tenant's requested work was refused on GPU 1: "
+        "the cards are held by higher-priority work.",
+    ),
+    (
+        {"kind": "end", "rule": "preempted", "tenant": "bench", "devices": [0],
+         "held_s": 3600, "because": "host_memory"},
+        "Bench made way on GPU 0 after 1h00m: host memory is running low.",
+    ),
+    ({"kind": "switch", "rule": "enforce"}, "The broker started deciding."),
+    (
+        {"kind": "brand_new", "rule": "who_knows", "tenant": "bench"},
+        "Brand_new (who_knows): bench.",
+    ),
+]  # fmt: skip
+
+
+def _error(status: int, code: str) -> tuple[int, bytes]:
+    error = {"message": code, "type": "error", "code": code}
+    return status, json.dumps({"error": error}).encode()
+
+
+class Switch(Front):
+    """A server with the broker's explaining documents and its setting; the fake has neither."""
+
+    def __init__(self, **state: Any) -> None:
+        self.mode: str = state.get("mode", "observe")
+        self.held_back: str | None = state.get("held_back")
+        self.runs: bool = state.get("runs", True)  # False: broker.mode is off, or it stopped
+        self.page: dict[str, Any] = {}
+        self.patches: list[dict[str, Any]] = []
+        super().__init__()
+
+    def answer(
+        self, method: str, path: str, body: bytes, headers: dict[str, str]
+    ) -> tuple[int, bytes]:
+        self.seen.append(f"{method} {path}")
+        headers = {name.lower(): value for name, value in headers.items()}
+        admin = headers.get("authorization") == f"Bearer {ADMIN}"
+        path = path.partition("?")[0]
+        doc: dict[str, Any]
+        if path == "/health":
+            doc = {"status": "ok", "version": cli.__version__}
+        elif path == "/api/capabilities":
+            names = ["lease_vacate"]
+            if self.runs:
+                names += ["broker_v1"]
+                names += ["lease_queue", "lease_preempt"] if self.mode == "enforce" else []
+            doc = {"implemented": {"features": names}}
+        elif path == "/api/config" and method == "GET":
+            doc = {"config": {"broker": {"mode": self.mode if self.runs else "off"}}}
+        elif path == "/api/config":
+            if not admin:
+                return _error(403, "permission_denied")
+            self.patches.append(json.loads(body))
+            if self.runs:
+                self.mode, self.held_back = self.patches[-1]["broker.mode"], None
+            doc = {
+                "updated": ["broker.mode"],
+                "restart_required": [] if self.runs else ["broker.mode"],
+            }
+        elif path == "/api/broker/v1/decisions" and self.runs:
+            doc = {
+                "mode": self.mode,
+                "held_back": self.held_back,
+                "counters": COUNTERS,
+                "decisions": [],
+                "count": 0,
+                "next_before": None,
+                **self.page,
+            }
+        elif path == "/api/broker/v1/rehearsal" and self.runs:
+            if not admin:
+                return _error(403, "permission_denied")
+            doc = {
+                "mode": self.mode,
+                "held_back": self.held_back,
+                "would_decide": [DECISIONS[0][0]],
+                "would_do": {"GrantLease": 1, "SomethingNew": 2},
+                "protected_models": 1,
+                "host_memory": {"level": "low", "commit_free_gib": 20.4, "available_gib": 30},
+                "waiting": 2,
+            }
+        else:
+            return 404, b'{"detail": "Not Found"}'
+        return 200, json.dumps(doc).encode()
+
+
+@pytest.fixture
+def switch() -> Iterator[Switch]:
+    server = Switch()
+    yield server
+    server.close()
+
+
+def test_why_says_one_sentence_per_decision_newest_first(switch: Switch) -> None:
+    rows = [
+        {**line, "id": 100 - n, "at": 1_797_940_000.0 - n} for n, (line, _) in enumerate(DECISIONS)
+    ]
+    switch.page = {"decisions": rows, "count": len(rows)}
+    result = sfctl(switch.url, "queue", "why", "--limit", "8")
+    assert result.exit_code == 0, result.output
+    lines = result.output.splitlines()
+    said = [line.split("  ", 1)[1] for line in lines if re.match(r"\d{4}-\d\d-\d\d ", line)]
+    assert said == [sentence for _, sentence in DECISIONS]
+    assert "since the server started: 3 grants, 1 preemption, 0 restores, 2 refusals" in lines[-1]
+    assert "longest wait: interactive 0s, requested 5s, background 2m05s" in lines[-1]
+    assert "WARNING" not in result.output
+    assert "GET /api/broker/v1/decisions?limit=8" in switch.seen
+    doc = json.loads(sfctl(switch.url, "queue", "why", "--json").output)
+    assert doc["decisions"] == rows and doc["counters"] == COUNTERS
+
+
+def test_why_warns_first_when_the_broker_is_held_back(switch: Switch) -> None:
+    switch.held_back = "unclean_stop"
+    output = sfctl(switch.url, "queue", "why").output
+    assert output.startswith("WARNING: the broker is set to enforce and only watches: ")
+    assert "did not end in good order" in output.splitlines()[0]
+    assert "no decision to show" in output
+
+
+def test_an_empty_page_below_admin_does_not_claim_there_is_nothing(switch: Switch) -> None:
+    switch.page = {"next_before": 40}
+    output = sfctl(switch.url, "queue", "why").output
+    assert "none of the last 20 decisions is about your tenants" in output
+
+
+def test_rehearse_says_what_would_happen(switch: Switch) -> None:
+    result = sfctl(switch.url, "queue", "rehearse", key=ADMIN)
+    assert result.exit_code == 0, result.output
+    assert "it would: give out a lease x 1, SomethingNew x 2" in result.output
+    assert "would decide: Background bench was given GPU 2,3" in result.output
+    assert "requests waiting: 2; models it would protect: 1" in result.output
+    assert "host memory: low, 20 GiB of commit free; new background work" in result.output
+    weak = sfctl(switch.url, "queue", "rehearse", "--json")
+    assert weak.exit_code == 5 and json.loads(weak.output)["code"] == "needs_scope"
+    assert not switch.patches
+
+
+def test_mode_is_shown_with_the_brokers_features(switch: Switch) -> None:
+    switch.mode = "enforce"
+    doc = json.loads(sfctl(switch.url, "queue", "mode", "--json").output)
+    assert doc == {
+        "mode": "enforce",
+        "held_back": None,
+        "features": ["broker_v1", "lease_queue", "lease_preempt"],
+    }
+    switch.mode, switch.held_back = "observe", "rounds_failed"
+    output = sfctl(switch.url, "queue", "mode").output
+    assert "mode: observe (only watches" in output and "features: broker_v1" in output
+    assert "WARNING" in output and "several times in a row" in output
+    assert not switch.patches
+
+
+def test_enforce_asks_first_and_observe_never_does(switch: Switch) -> None:
+    asked = sfctl(switch.url, "queue", "mode", "enforce", key=ADMIN)
+    assert asked.exit_code == 3 and "requires confirmation" in asked.output
+    assert not switch.patches
+    done = sfctl(switch.url, "queue", "mode", "enforce", "--yes", key=ADMIN)
+    assert done.exit_code == 0, done.output
+    assert "mode: enforce" in done.output and "no restart needed" in done.output
+    stopped = sfctl(switch.url, "queue", "mode", "observe", "--json", key=ADMIN)
+    assert stopped.exit_code == 0, stopped.output
+    doc = json.loads(stopped.output)
+    assert (doc["saved"], doc["mode"], doc["restart_required"]) == ("observe", "observe", False)
+    assert switch.patches == [{"broker.mode": "enforce"}, {"broker.mode": "observe"}]
+
+
+def test_a_broker_that_does_not_run_can_still_be_set(switch: Switch) -> None:
+    """Off, or stopped after failing: it is in no feature list, but the setting can be saved."""
+    switch.runs = False
+    result = sfctl(switch.url, "queue", "mode", "observe", key=ADMIN)
+    assert result.exit_code == 0, result.output
+    assert "mode: unknown, the broker does not answer now" in result.output
+    assert "restart needed" in result.output
+    assert switch.patches == [{"broker.mode": "observe"}]
+
+
+def test_changing_the_mode_needs_admin(switch: Switch) -> None:
+    result = sfctl(switch.url, "queue", "mode", "observe", "--json")
+    assert result.exit_code == 5
+    assert json.loads(result.output)["code"] == "needs_scope"
+    assert not switch.patches
+
+
+@pytest.mark.parametrize("args", [("why",), ("rehearse",), ("mode",)], ids="-".join)
+def test_an_older_broker_is_said_to_be_older(rig: Any, args: tuple[str, ...]) -> None:
+    """The fake has the broker but none of these documents."""
+    _, front = rig
+    result = sfctl(front.url, "queue", *args, "--json", key=ADMIN)
+    assert result.exit_code == 1, result.output
+    assert json.loads(result.output)["code"] == "broker_unavailable"
+
+
+def test_every_word_of_the_contract_and_the_panel_has_words_here() -> None:
+    from studioforge_companion import broker
+
+    from studioforge.gui import broker_view
+
+    schema = json.loads((SCHEMAS / "decisions.schema.json").read_text("utf-8"))
+    for kind in schema["$defs"]["line"]["properties"]["kind"]["enum"]:
+        line = {"kind": kind, "rule": "x", "tenant": "bench"}
+        assert not broker.decision_sentence(line).startswith(f"{kind.capitalize()} (x)"), kind
+    assert set(broker_view.REFUSALS) <= set(broker._WHY) | set(broker._REFUSED)
+    assert set(broker_view.REASONS) == set(broker._REASONS)
+    assert set(broker_view.REQUEST_ENDS) == set(broker._REQUEST_ENDS)
+    assert set(broker_view.ACTIONS) == set(broker._ACTIONS)
+    assert set(broker_view._HELD_BACK) == set(broker._HELD_BACK)
