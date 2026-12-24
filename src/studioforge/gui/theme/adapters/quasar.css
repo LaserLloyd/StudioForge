@@ -1,7 +1,7 @@
-/* GENERATED adapter quasar.css: ThemeForge 2.1.0, drop-in bundle (ui-theme/).
+/* GENERATED adapter quasar.css: ThemeForge 2.2.0, drop-in bundle (ui-theme/).
    https://github.com/LaserLloyd/ThemeForge . Do not edit this copy: update the whole
    folder (python ui-theme/update.py) and keep app styles in the app.
-   body sha256: 8b5f89929ee68866 */
+   body sha256: dccf2855ffae8518 */
 
 /* ============================================================================
    adapter: quasar.css — contract tokens onto Quasar (NiceGUI 3.x)
@@ -257,6 +257,16 @@ a:focus-visible {
   color: var(--text-disabled);
 }
 
+/* The brand variables above are fill shades. An outlined or flat button writes its label in one
+   on the page, where the light themes need the text shade (it was 1.5:1 on Paper). */
+.q-btn--outline,
+.q-btn--flat {
+  --q-positive: var(--success-text) !important;
+  --q-negative: var(--danger-text) !important;
+  --q-info:     var(--info-text) !important;
+  --q-warning:  var(--warning-text) !important;
+}
+
 /* ---- badges ------------------------------------------------------------
    The base rule is plain CSS (`background-color: var(--q-primary); color:
    #fff`); only the hard-coded text colour needs fixing here. A colour= prop
@@ -357,12 +367,13 @@ a:focus-visible {
 }
 
 /* ---- toggle ------------------------------------------------------------------
-   On and off differ in fill, knob size, knob colour and a mark, never in hue
-   alone (an accent "on" beside a --control-track "off" is 1.0-1.6:1 in most
-   themes). Off: a hollow track outlined in --unselected-border, a small
-   --unselected-fg knob, a ring mark. On: a filled --selected track, a full
-   --on-selected knob, a bar mark. Quasar's geometry is kept (thumb .5em,
-   from .25em to .65em); the track is thickened to hold the knob. */
+   On and off differ without colour: the mark in the knob (a cross when off, a
+   tick when on), the track and the side. Off: a hollow track outlined in
+   --unselected-border, an --unselected-fg knob. On: a filled --selected track,
+   an --on-selected knob. Quasar's geometry is kept (thumb .5em, from .25em to
+   .65em); the track is thickened to hold the knob. The mark is drawn on the
+   track, above the thumb, because Quasar uses the thumb's ::before for its
+   focus ripple. A toggle with its own icon shows that icon instead. */
 
 .q-toggle__track {
   height: .5em;
@@ -377,19 +388,23 @@ a:focus-visible {
 .q-toggle__track::after {
   content: "";
   position: absolute;
+  z-index: 2;
   top: 50%;
-  inset-inline-end: .1em;
-  width: .16em;
-  height: .16em;
-  margin-top: -.08em;
-  border: 2px solid var(--unselected-fg);
-  border-radius: 50%;
+  inset-inline-start: .13em;
+  width: .24em;
+  height: .24em;
+  margin-top: -.12em;
+  background: var(--surface-0);
+  clip-path: polygon(20% 0, 50% 30%, 80% 0, 100% 20%, 70% 50%, 100% 80%, 80% 100%, 50% 70%, 20% 100%, 0 80%, 30% 50%, 0 20%);
+  pointer-events: none;
 }
+.q-toggle__inner--indet .q-toggle__track::after,
+.q-toggle__inner:has(.q-toggle__thumb .q-icon) .q-toggle__track::after { content: none; }
 
 .q-toggle__thumb:after {
   background: var(--unselected-fg);
   box-shadow: none;
-  transform: scale(.6);
+  transform: scale(.76);
   transition: transform var(--dur-fast) var(--ease-out), background-color var(--dur-fast) var(--ease-standard);
 }
 
@@ -400,20 +415,18 @@ a:focus-visible {
 }
 
 .q-toggle__inner--truthy .q-toggle__track::after {
-  inset-inline-end: auto;
-  inset-inline-start: .17em;
-  width: 2px;
-  height: .2em;
-  margin-top: -.1em;
-  border: 0;
-  border-radius: 1px;
-  background: var(--on-selected);
+  inset-inline-start: .43em;
+  background: var(--selected);
+  clip-path: polygon(14% 44%, 0 65%, 50% 100%, 100% 16%, 80% 0, 43% 62%);
 }
 
 .q-toggle__inner--truthy .q-toggle__thumb:after {
   background: var(--on-selected);
-  transform: scale(.72);
 }
+
+/* Centre the knob in the round end of the thicker track (dense already is). */
+.q-toggle:not(.q-toggle--dense) .q-toggle__inner--falsy .q-toggle__thumb:after { inset-inline: .05em -.05em; }
+.q-toggle:not(.q-toggle--dense) .q-toggle__inner--truthy .q-toggle__thumb:after { inset-inline: -.05em .05em; }
 
 .q-toggle__thumb .q-icon,
 .q-toggle__inner--truthy .q-toggle__thumb .q-icon {
@@ -747,13 +760,9 @@ a:focus-visible {
     background: var(--text-disabled) !important;
   }
 
-  /* The mark keeps its shape: a hollow ring when off, a bar when on. */
+  /* The mark keeps its shape: a cross when off, a tick when on. */
   .q-toggle.disabled .q-toggle__track::after {
-    border-color: var(--text-disabled) !important;
-  }
-
-  .q-toggle.disabled .q-toggle__inner--truthy .q-toggle__track::after {
-    background: var(--text-disabled) !important;
+    background: var(--surface-0) !important;
   }
 
   .q-checkbox.disabled .q-checkbox__inner,

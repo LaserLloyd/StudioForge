@@ -1,9 +1,0 @@
-/* ui-layered-nobase.css: ui-layered.css without the base layer (ThemeForge 2.1.0).
-   For an app that has element styles of its own (body, headings, links, scrollbars) and wants
-   only the tokens and the .ui- components, with every unlayered app rule winning. The layers
-   have the same names and order, so an app can move to ui-layered.css later. An unlayered
-   reset (* { margin: 0; padding: 0 }) beats the components too: put it in a layer declared
-   first (@layer reset, tf.base, tf.components, tf.themes;). */
-@layer tf.base, tf.components, tf.themes;
-@import url("ui-components.css") layer(tf.components);
-@import url("ui-theme.css") layer(tf.themes);

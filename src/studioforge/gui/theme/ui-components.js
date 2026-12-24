@@ -1,7 +1,7 @@
-/* GENERATED component helpers: ThemeForge 2.1.0, drop-in bundle (ui-theme/).
+/* GENERATED component helpers: ThemeForge 2.2.0, drop-in bundle (ui-theme/).
    https://github.com/LaserLloyd/ThemeForge . Do not edit this copy: update the whole
    folder (python ui-theme/update.py) and keep app styles in the app.
-   body sha256: 890ce1017d24771c */
+   body sha256: c8782583dd877c82 */
 /* ============================================================================
    ui-components.js — behaviour for the component layer (optional) · ThemeForge
    ----------------------------------------------------------------------------
@@ -116,7 +116,50 @@
     notSaved: 'Not saved. Try again.',
     unsaved: 'Unsaved changes: {count}',
     settingsFound: 'Settings found: {count}',
-    settingsNone: 'No setting matches “{query}”.'
+    settingsNone: 'No setting matches “{query}”.',
+    // the windows part
+    winMinimise: 'Minimise',
+    winClose: 'Close {name}',
+    winLayout: 'Window layout',
+    winFloat: 'Float',
+    winDockLeft: 'Dock left',
+    winDockRight: 'Dock right',
+    winFull: 'Full screen',
+    winMove: '{name}. Drag to move. With the keyboard: arrows move it, Alt and arrows resize it, Enter fills the screen.',
+    winRestore: 'Open {name}',
+    winFinished: '{name} has something new',
+    winPaused: 'Asleep',
+    winAsleep: '{name} was put to sleep to save memory. Open it to reload it.',
+    winRelease: 'Let go to close',
+    winBusy: '{name} is still working on something. Close it anyway?',
+    winUnsaved: '{name} has changes that are not saved. Close it anyway?',
+    winCloseAnyway: 'Close',
+    winKeepOpen: 'Keep it open',
+    winNarrow: 'Not enough room to dock here. It fills the screen until the window is wider.',
+    winDivider: 'Resize the docked window',
+    winSwitcher: 'Minimised windows',
+    // the viewer part
+    viewerDialog: 'Picture viewer',
+    viewerPrevious: 'Previous picture',
+    viewerNext: 'Next picture',
+    viewerZoomIn: 'Zoom in',
+    viewerZoomOut: 'Zoom out',
+    viewerZoomFit: 'Fit to screen',
+    viewerOptions: 'Options',
+    viewerHideOptions: 'Hide options',
+    viewerToolbar: 'Picture tools',
+    viewerDetails: 'Details',
+    viewerPosition: 'Picture {n} of {total}',
+    viewerDownload: 'Download',
+    viewerOpenOriginal: 'Open original',
+    viewerCopyImage: 'Copy image',
+    viewerImageCopied: 'Image copied',
+    viewerRetry: 'Retry',
+    viewerLoadError: 'This picture could not be loaded.',
+    viewerFile: 'File',
+    viewerSize: 'Size',
+    viewerCopyText: 'Copy text',
+    viewerPicture: 'Picture'
   };
   // The languages in locales/ besides English (a test compares them with the folder).
   var SHIPPED = ['ar', 'de', 'es', 'fr', 'ja', 'pt', 'zh'];
@@ -148,6 +191,8 @@
       }
     }
     labelPickers();
+    // The other parts write their words again.
+    if (typeof global.CustomEvent === 'function') doc.dispatchEvent(new global.CustomEvent('ui-strings'));
     return strings();
   }
 
@@ -361,6 +406,46 @@
     st.overflow = 'hidden';
     st.clipPath = 'inset(50%)';
     return node;
+  }
+
+  /* ---- What is open on top of the page ---------------------------------- */
+
+  // Parts that put something over the page (a picture viewer, a window on a phone) say so here,
+  // so one place knows what Escape and Back should close, and an app that locks can close it all.
+  var openLayers = [];
+
+  // pushLayer({ node, close }) returns a function that takes the entry off again.
+  function pushLayer(entry) {
+    openLayers.push(entry);
+    return function () {
+      var i = openLayers.indexOf(entry);
+      if (i >= 0) openLayers.splice(i, 1);
+    };
+  }
+
+  // Closes everything above the page, newest first: registered layers, dialogs, popovers.
+  // Call it before an app draws its own lock screen: a dialog in the browser's top layer
+  // shows above any z-index.
+  function closeLayers() {
+    openLayers.slice().reverse().forEach(function (entry) {
+      try { entry.close(); } catch (e) { global.console.error('UIComponents: closing a layer failed', e); }
+    });
+    openLayers = [];
+    var pops = doc.querySelectorAll('[popover]:not(.ui-toasts)');
+    for (var p = 0; p < pops.length; p++) hidePop(pops[p]);
+    var boxes = doc.querySelectorAll('dialog[open]');
+    for (var i = boxes.length - 1; i >= 0; i--) boxes[i].close('cancel');
+  }
+
+  // Is a dialog, menu or registered layer open? Escape belongs to that one first.
+  function layerOpen(except) {
+    if (openLayers.some(function (entry) { return entry.node !== except; })) return true;
+    if (doc.querySelector('dialog[open]')) return true;
+    var pops = doc.querySelectorAll('.ui-menu[popover], .ui-popover[popover]');
+    for (var i = 0; i < pops.length; i++) {
+      try { if (pops[i].matches(':popover-open')) return true; } catch (e) { return false; }
+    }
+    return false;
   }
 
   // announce(message[, node]): `node` (optional) is where the message comes from, so a
@@ -1103,7 +1188,8 @@
       [].forEach.call(root.querySelectorAll('[data-ui-miss]'), function (n) { n.removeAttribute('data-ui-miss'); });
       if (!wanted.length) {
         root.removeAttribute('data-searching');
-        opened.forEach(function (d) { d.open = false; });
+        opened.forEach(function (d) { d.node.open = false; });
+        opened.forEach(function (d) { if (d.name) d.node.setAttribute('name', d.name); });
         opened = [];
         if (none) none.hidden = true;
         return 0;
@@ -1115,7 +1201,13 @@
         var rows = [].filter.call(pane.querySelectorAll(ROWS), function (row) {
           return !row.hidden && !(row.closest('[hidden]') && pane.contains(row.closest('[hidden]')));
         });
-        var hits = rows.filter(function (row) { return says(haystack(row)); });
+        var hits = rows.filter(function (row) {
+          var own = haystack(row);
+          if (says(own)) return true;
+          // "advanced timeout": one word from the row, the other from the drop-down it is in.
+          var d = row.closest('details');
+          return !!d && wanted.some(function (w) { return own.indexOf(w) >= 0; }) && says(own + ' ' + fold(textOf(d, 'summary')));
+        });
         // A drop-down's own line says what is in it: when only that line matches, all of it does.
         [].forEach.call(pane.querySelectorAll('details'), function (d) {
           if (hits.some(function (h) { return d.contains(h); }) || !says(fold(textOf(d, 'summary')))) return;
@@ -1137,7 +1229,12 @@
             var keep = inside || pending.some(function (b) { return child.contains(b); });
             miss(child, !keep);
             if (!keep) return;
-            if (inside && child.tagName === 'DETAILS' && !child.open) { child.open = true; opened.push(child); }
+            if (inside && child.tagName === 'DETAILS' && !child.open) {
+              // Drop-downs that share a name close each other: not while they hold matches.
+              opened.push({ node: child, name: child.getAttribute('name') });
+              child.removeAttribute('name');
+              child.open = true;
+            }
             trim(child);
           });
         })(pane);
@@ -1169,7 +1266,12 @@
     }
     function onHash() {
       var id = decode(global.location.hash.slice(1));
-      if (paneFor(id)) show(id, { history: false }); else if (!id) select(home, false);
+      if (paneFor(id)) { show(id, { history: false }); return; }
+      if (id) return;
+      var from = linkOf(current()), held = main.contains(doc.activeElement);
+      select(home, false);
+      // Back to the list on a narrow page: the focus goes to the line it came from.
+      if (held && from && !main.getClientRects().length) from.focus();
     }
     // Someone at work in a section stays in it when the window gets narrow.
     function onFocus() { if (!root.hasAttribute('data-searching')) root.setAttribute('data-open', ''); }
@@ -1275,22 +1377,43 @@
         return c.type === 'radio' ? c.checked && k.value !== 'true' : read(c) !== k.value;
       });
     }
+    // The bar must not hide the field in use: its parent is told how much room it takes, and a
+    // field it would cover moves up.
+    function clear() {
+      var home = bar.parentElement;
+      if (!home) return;
+      if (bar.hidden) { home.removeAttribute('data-ui-savebar'); home.style.removeProperty('--ui-savebar-room'); return; }
+      home.setAttribute('data-ui-savebar', '');
+      home.style.setProperty('--ui-savebar-room', Math.ceil(bar.offsetHeight + 28) + 'px');
+      var c = doc.activeElement;
+      if (!c || !watch.contains(c) || bar.contains(c)) return;
+      var f = c.getBoundingClientRect(), b = bar.getBoundingClientRect();
+      if (f.bottom > b.top && f.top < b.bottom) c.scrollIntoView({ block: 'nearest' });
+    }
     function update() {
       var n = changed().length;
       if (!n) bar.removeAttribute('data-state');
       var fresh = bar.hidden && n;
       bar.hidden = !n;
       if (n && bar.getAttribute('data-state') !== 'error') text.textContent = t('unsaved', bar, { count: formatNumber(n) });
-      if (fresh) announce(text.textContent, bar);
+      if (fresh) {
+        // A search may have put away the box the bar is in.
+        for (var p = bar.parentElement; p; p = p.parentElement) p.removeAttribute('data-ui-miss');
+        announce(text.textContent, bar);
+      }
+      if (fresh || !n) clear();
       flag(n);
       return n;
     }
     // On a settings page the list marks the section that holds the changes, so they are not
     // forgotten in another section.
     function flag(n) {
+      bar.__uiUnsaved = n;
       var pane = bar.closest('.ui-settings-pane[id]');
       var page = pane && pane.closest('.ui-settings-page');
       if (!page) return;
+      n = 0;
+      [].forEach.call(pane.querySelectorAll('.ui-savebar'), function (b) { n += b.__uiUnsaved || 0; });
       [].forEach.call(page.querySelectorAll('.ui-nav__item'), function (a) {
         if ((a.getAttribute('data-pane') || (a.getAttribute('href') || '').replace(/^[^#]*#/, '')) !== pane.id) return;
         var dot = a.querySelector('.ui-settings-page__unsaved');
@@ -1308,6 +1431,10 @@
       var spot = c;
       for (var d = c.closest('details'); d; d = d.parentNode.closest('details')) {
         if (!d.open && !(d.querySelector('summary') || d).contains(c)) spot = d.querySelector('summary') || d;
+      }
+      if (!spot.getClientRects().length) {  // a search put it away
+        var page = bar.closest('.ui-settings-page');
+        spot = page && page.querySelector('.ui-search > .ui-input') || spot;
       }
       spot.focus();
     }
@@ -1342,10 +1469,11 @@
       }, function (err) {
         lock(false);
         bar.setAttribute('data-state', 'error');
-        // fetch() answers with a TypeError and words for programmers when nothing answered it.
-        plain = !(err && err.message) || err.name === 'TypeError';
+        // When nothing answered, or not in time, fetch() has words for programmers.
+        plain = !(err && err.message) || /^(TypeError|TimeoutError|AbortError)$/.test(err.name);
         text.textContent = plain ? t('notSaved', bar) : err.message;
         bar.hidden = false;
+        clear();
         announce(text.textContent, bar);
         return false;
       });
@@ -1387,6 +1515,16 @@
       e.preventDefault();
       save();
     }
+    // Browsers send a form on Enter only when it has one field or a submit button.
+    function onEnter(e) {
+      var c = e.target;
+      if (e.key !== 'Enter' || e.isComposing || e.defaultPrevented || bar.contains(c) || c.tagName !== 'INPUT' ||
+        /^(button|submit|reset|image|file|checkbox|radio|search)$/.test(c.type) || c.closest('[data-ui-save="off"]')) return;
+      if (!c.form) { e.preventDefault(); save(); return; }
+      if (!watch.contains(c.form) || c.form.querySelector('button:not([type]), [type="submit"], [type="image"]')) return;
+      e.preventDefault();
+      c.form.requestSubmit();
+    }
     // The bar's own words, again when the language changes.
     function speak() {
       fill(saveBtn, 'save');
@@ -1399,6 +1537,7 @@
     if (saveBtn) saveBtn.addEventListener('click', save);
     if (dropBtn) dropBtn.addEventListener('click', discard);
     watch.addEventListener('submit', onSubmit);
+    watch.addEventListener('keydown', onEnter);
     watch.addEventListener('input', onEdit);
     watch.addEventListener('change', onEdit);
     global.addEventListener('beforeunload', onLeave);
@@ -1413,8 +1552,10 @@
         watch.removeEventListener('input', onEdit);
         watch.removeEventListener('change', onEdit);
         watch.removeEventListener('submit', onSubmit);
+        watch.removeEventListener('keydown', onEnter);
         global.removeEventListener('beforeunload', onLeave);
         flag(0);
+        if (bar.parentElement) { bar.parentElement.removeAttribute('data-ui-savebar'); bar.parentElement.style.removeProperty('--ui-savebar-room'); }
         if (bar.__uiSaveBar === controller) bar.__uiSaveBar = null;
       }
     };
@@ -1924,7 +2065,7 @@
 
   // A browser cache or a half-finished copy can pair this script with stylesheets of another
   // release, and the page then looks broken for no visible reason. Say so once, in the console.
-  var VERSION = /*@version*/'2.1.0';
+  var VERSION = /*@version*/'2.2.0';
   function checkBundle() {
     if (!VERSION || !global.console || !global.getComputedStyle) return;
     var css = global.getComputedStyle(doc.documentElement);
@@ -1944,6 +2085,20 @@
         '. Reload without the cache; if it stays, the ui-theme/ copy is incomplete (forgeui vendor --check, or update.py --verify).');
     }
     return bad;
+  }
+
+  // An optional part (parts/ui-<name>.js) says here which release it and its stylesheet are.
+  var partFiles = {};
+  function part(name, version, styled) {
+    partFiles[name] = version;
+    if (!version || !VERSION) return;
+    var check = function () {
+      var css = styled ? String(global.getComputedStyle(doc.documentElement).getPropertyValue('--ui-file-' + name)).replace(/["'\s]/g, '') : version;
+      if (version === VERSION && css === version) return;
+      global.console.warn('ThemeForge: ui-components.js is ' + VERSION + ' but part ' + name + ' is ' + version +
+        (css === version ? '' : ' with ' + (css ? 'the stylesheet of ' + css : 'no ui-' + name + '.css')) + '. Copy the parts and the core together.');
+    };
+    if (doc.readyState === 'complete') check(); else global.addEventListener('load', check);
   }
 
   /* ---- Page wiring ------------------------------------------------------ */
@@ -2044,6 +2199,9 @@
     settingsPage: settingsPage,
     saveBar: saveBar,
     announce: announce,
+    part: part,
+    parts: partFiles,
+    layers: { push: pushLayer, closeAll: closeLayers, isOpen: layerOpen },
     init: init,
     t: t,
     strings: strings,

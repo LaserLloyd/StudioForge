@@ -298,6 +298,12 @@ There is also [a write-up](https://www.laserlloyd.com/projects/studioforge-gpu-o
 
 [`CONTRIBUTING.md`](CONTRIBUTING.md) has the setup and the checks. Run `pytest tests/unit`, never a bare `pytest`: the contract tests load real models onto real GPUs.
 
+<!-- themeforge:start -->
+## Interface
+
+The look, the controls and some of the scripts come from [ThemeForge](https://github.com/LaserLloyd/ThemeForge) and are committed here, so nothing has to be downloaded. How the interface works and how to change it: [docs/UI.md](docs/UI.md).
+<!-- themeforge:end -->
+
 ## License and contact
 
 **MIT-0** (MIT No Attribution), copyright 2026 Laser Lloyd. See [`LICENSE`](LICENSE). Some dependencies are copyleft, all installed unmodified by pip: `pystray` (LGPL-3.0, the Windows tray icon) and the MPL-2.0 packages `certifi`, `orjson`, `tqdm`, `bidict` and, in development only, `pathspec`. The diagrams embed two fonts under the SIL Open Font License. Details: [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md).

@@ -1,4 +1,4 @@
-/* GENERATED theme tokens: ThemeForge 2.1.0, drop-in bundle (ui-theme/).
+/* GENERATED theme tokens: ThemeForge 2.2.0, drop-in bundle (ui-theme/).
    https://github.com/LaserLloyd/ThemeForge . Do not edit this copy: update the whole
    folder (python ui-theme/update.py) and keep app styles in the app.
    body sha256: 56b22d70af80b32e */
@@ -3208,4 +3208,4 @@ html[data-reading="comfort"] {
 }
 
 
-:root { --ui-file-theme: "2.1.0"; }
+:root { --ui-file-theme: "2.2.0"; }

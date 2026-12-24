@@ -1,4 +1,4 @@
-/* GENERATED base layer: ThemeForge 2.1.0, drop-in bundle (ui-theme/).
+/* GENERATED base layer: ThemeForge 2.2.0, drop-in bundle (ui-theme/).
    https://github.com/LaserLloyd/ThemeForge . Do not edit this copy: update the whole
    folder (python ui-theme/update.py) and keep app styles in the app.
    body sha256: d421582688e10c5a */
@@ -330,4 +330,4 @@ html[data-motion="reduce"] .skeleton { background-image: none !important; }
 .ui-markdown del, .ui-markdown s { color: var(--text-tertiary); }
 .ui-markdown img { max-width: 100%; border-radius: var(--radius-sm); }
 
-:root { --ui-file-base: "2.1.0"; }
+:root { --ui-file-base: "2.2.0"; }

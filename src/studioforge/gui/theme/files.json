@@ -1,39 +1,70 @@
 {
   "name": "ThemeForge",
-  "version": "2.1.0",
-  "hash": "26a2aae679e7",
+  "version": "2.2.0",
+  "hash": "b26846baee3d",
   "repo": "LaserLloyd/ThemeForge",
+  "parts": {
+    "core": {
+      "needs": [],
+      "use": "themes, buttons, fields, lists, dialogs, menus, toasts, settings"
+    },
+    "layers": {
+      "needs": [],
+      "use": "the phone's Back button, dragging and swiping for your own panels"
+    },
+    "windows": {
+      "needs": [
+        "layers"
+      ],
+      "use": "windows people keep open, docked beside the page or minimised to pills"
+    },
+    "viewer": {
+      "needs": [
+        "layers"
+      ],
+      "use": "full-screen pictures and videos with swipe, zoom and details"
+    }
+  },
   "files": {
-    "README.md": "7ab7ccafe626251a53edbe98421b4defcdfd12976f9d5c905178ef2d7b6dec0d",
-    "VERSION": "153f8c2b691fde2d65130f6f1bdc580f98fe676db99f3ee871523002f1a87a4a",
-    "adapters/quasar.css": "234bb999112fcacafa8346e14832835aa2dedb6b30979f0493861d22eee23253",
-    "adapters/quasar.js": "0eb72ee6b8223d82266cf110b299e1381af2205caff7a1cdd607d921bc0bfba0",
+    "VERSION": "cc1a794b2d21c2ceb09224a02ad5ca1e9f9014e944e3f73180b61426857491ac",
+    "adapters/quasar.css": "9f5a785237a00319cddecfdf6c9c26efb29e9c084d5c34766d0fbcf61d454e09",
+    "adapters/quasar.js": "8d19dbd870d0feeca4ea66aca78095712040c449e72491a0f7630259e60bed4c",
     "icons-LICENSE.txt": "0978fe25be7223b058e8183a442a1f82010c452c1ef96698197e8a988df19065",
-    "icons.json": "77dc96ca60f95cbf70c8b5690be193e4006420f4f39a240a9d75d24e40c112d8",
-    "icons.svg": "87e196603ccc093a7ae6a6497e205301d40dbc62a98bf3187709ebdb0c69103b",
-    "locales/ar.json": "40b8fa96b2fe2191cc504e07f7bcb1cf3cc795c3608722dcec6a7bc24b1c1ecd",
-    "locales/de.json": "3a3b4f85dd296c836ce667fcdef78e229a0e8498d67698a7768de8ba54fafbfa",
-    "locales/en.json": "2fb738c40f2a746fd710e3fd8cc8beccb28ea821c6e1dc662d3622c599527747",
-    "locales/es.json": "800cbaa5a27816921a5078a8a212d8bbb791eb470768c04584b7eef5f8de8c88",
-    "locales/fr.json": "8315550e1363b287e6f84a4fedf82b2dfd38acef3578250949bc0a2d4b7f441a",
-    "locales/ja.json": "777d136577422f15a27d82008e76992dc0b3a0933ec0746a4f2053e1d6a087f9",
-    "locales/pt.json": "33f466082b4252f6aa9d8397176405255cf33cef8fbf8e43a882247927ea6505",
-    "locales/zh.json": "e4ec058d29748a2ad8bb91006297527a0b1f268a38cdbe64badf471dca78391d",
-    "themes.json": "680c606887c83096b9b316e7773a2ad4f5392f831e217493575b852edefc0b1d",
-    "ui-components.css": "3cb9f7cc135e40a4a56f3be3dbcfcb32c19fcca95b8017c0cccff8c5ee0c9674",
-    "ui-components.js": "ff30fa8c2ee30c4c5c50f720b6a7b8d317c40b5e30ce37038d120b54b0b71561",
-    "ui-icon-masks.css": "797c753a16117ce49bc9b4132a7456abd9e95c2a7c7fbda40135e7745adc1a6b",
-    "ui-layered-nobase.css": "45100dc84e12d47820ff2ff47e4eb66345d5322d2a87eff35c3d48b42b7bead8",
-    "ui-layered.css": "d5a114c47a97f7162a4bd328752e4076b042ba0f8547a7f50871721eaf5957c4",
-    "ui-theme-base.css": "165d9c158e9365af70b47bb3d92c474b368a6eda5a85f10b3b6118fee7059fad",
-    "ui-theme.css": "5008e285dc133726d119ccdb0a35adb8ebe46c0fdf24b565f770314306955289",
-    "ui-theme.d.ts": "e7beb4caac1371e15293f120b6ac523910917e54813e38a36474d28738db11db",
-    "ui-theme.js": "05d59a0d7f8d0eec4b7a614d15af62da8ed1cc7d933c1e1a1a258532918cd0f4",
-    "update.py": "f971d09b4806e1c37382765936479a53ac9fc08d964eb41c84fc21bc3e8c0d38"
+    "icons.svg": "9d4bb81d604dca3d3a40bf45c44f3dbfd4b83d262886a875329f39be0c1b29cb",
+    "locales/ar.json": "a007027c7c04afeb5f3df9598c7d7ebcef0222f5e042f9a53e7477d6ded3ab7a",
+    "locales/de.json": "68dcd0cb958e1717b355dd93c5f665275cafc94d52e72051b5b8ea6b79442d9c",
+    "locales/en.json": "ad65f969e5fe83bc4f32a15fcc2bf777b62874b52ec0c07e109063240dec1268",
+    "locales/es.json": "7ce9c86026bdf43f8db426e43116d531d40883afe4cb8dcc73a7ac0ad18a9549",
+    "locales/fr.json": "ed9eb8fe7a57aa31bcadd6c324df3483fa56b8f8f6ae95c4c2effcf7edd20612",
+    "locales/ja.json": "51d0a27640442c72fb3380286b9218a97e3baba47c9e785958c89e0b1dffc4e4",
+    "locales/pt.json": "f79a29319997104777b5771ba84763e5ab0e020813b41df30a5fdbce49109566",
+    "locales/zh.json": "92b25811029cb8e0347dd2ac619c56cc8d73dd902b8424dd4bf004d59240f05e",
+    "parts/core.md": "349fa70466533d6a4ed670b7c17fbc3f44b1d5c404b2500a08b2e513f90ce6b6",
+    "parts/index.md": "a8ef98ce9c4efb100145079e479c00ffe354f8b6b543a781d19f3c9495568dc4",
+    "themes.json": "9c34c9a26e583d68e1de02e4e8b6adf29f9b955ec70a09e3bc0eb456eb7e500f",
+    "ui-components.css": "11b55f6b3b9900852c738f397dce93612fbc449e3ca6701366b137a54bbb306f",
+    "ui-components.js": "191b9fbf263518aa67f76f9fd18722a866199a000fa9848adda07ff2aa6ffb9a",
+    "ui-theme-base.css": "90e99bac57d0c76f7f6eed0c07da45201a4054d11228b3e0c8ce1ea6ba9d988e",
+    "ui-theme.css": "c5f5ea2d0df7d61ac48619aedae1054b27df0a37eb0ffbd4323313a847ebf972",
+    "ui-theme.js": "1256135afbfb8fef8d483df4a4cefac38055026c2e67a7aee0af26cb6dfdc106"
   },
   "subset": {
     "adapters": [
       "quasar"
-    ]
+    ],
+    "files": [
+      "adapters/quasar.css",
+      "adapters/quasar.js",
+      "icons-LICENSE.txt",
+      "icons.svg",
+      "locales/",
+      "themes.json",
+      "ui-components.css",
+      "ui-components.js",
+      "ui-theme-base.css",
+      "ui-theme.css",
+      "ui-theme.js"
+    ],
+    "parts": []
   }
 }

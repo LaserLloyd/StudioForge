@@ -1,7 +1,7 @@
-/* GENERATED component layer: ThemeForge 2.1.0, drop-in bundle (ui-theme/).
+/* GENERATED component layer: ThemeForge 2.2.0, drop-in bundle (ui-theme/).
    https://github.com/LaserLloyd/ThemeForge . Do not edit this copy: update the whole
    folder (python ui-theme/update.py) and keep app styles in the app.
-   body sha256: ea3e6fe2f2828b70 */
+   body sha256: af6786760dae38c2 */
 /* ============================================================================
    components.css — the component layer. Theme-agnostic.
    ----------------------------------------------------------------------------
@@ -723,9 +723,10 @@ html:has(.ui-app > .ui-app__header) { --scroll-pad-top: var(--header-h); }
      <input type="checkbox" role="switch" class="ui-switch"> Notifications
      <span class="ui-switch-state" aria-hidden="true"></span>
    </label>
-   The switch shows its state four ways, so it reads in every theme: fill
-   (hollow outline when off, solid --selected when on), knob size and colour,
-   knob position, and a mark (a ring when off, a bar when on).
+   The switch shows its state three ways that need no colour, so it reads in
+   every theme and in black and white: the mark in the knob (a cross when off,
+   a tick when on), the track (hollow outline when off, solid --selected when
+   on) and the knob's side.
    .ui-switch-state prints "On" or "Off" next to it; data-on / data-off on
    the span change the words. The label is the hit area, at least
    --target-min tall. */
@@ -807,40 +808,33 @@ html:has(.ui-app > .ui-app__header) { --scroll-pad-top: var(--header-h); }
   height: calc(var(--toggle-h) - 6px);
   border-radius: var(--radius-pill);
   background: var(--unselected-fg);
-  transform: scale(.62);
   transition: transform var(--dur-slow) var(--ease-spring-spatial), background-color var(--dur-base) var(--ease-standard);
 }
-/* The mark: a ring at the empty end when off, a bar when on. */
+/* The mark, cut into the knob and moving with it: a cross when off, a tick when on. */
 .ui-switch::after {
   content: "";
   position: absolute;
-  top: 50%;
-  inset-inline-end: 7px;
-  width: 7px;
-  height: 7px;
-  margin-top: -3.5px;
-  border: 2px solid var(--unselected-fg);
-  border-radius: var(--radius-pill);
+  top: calc((var(--toggle-h) - 10px) / 2);
+  inset-inline-start: calc((var(--toggle-h) - 10px) / 2);
+  width: 10px;
+  height: 10px;
+  background: var(--surface-0);
+  clip-path: polygon(20% 0, 50% 30%, 80% 0, 100% 20%, 70% 50%, 100% 80%, 80% 100%, 50% 70%, 20% 100%, 0 80%, 30% 50%, 0 20%);
+  transition: transform var(--dur-slow) var(--ease-spring-spatial);
 }
 .ui-switch:checked {
   background: var(--selected);
   box-shadow: none;
 }
-.ui-switch:checked::before {
-  background: var(--on-selected);
-  transform: translateX(calc(var(--toggle-w) - var(--toggle-h)));
-}
-.ui-switch:checked:dir(rtl)::before { transform: translateX(calc(var(--toggle-h) - var(--toggle-w))); }
+.ui-switch:checked::before { background: var(--on-selected); }
 .ui-switch:checked::after {
-  inset-inline-end: auto;
-  inset-inline-start: 9px;
-  width: 2px;
-  height: 10px;
-  margin-top: -5px;
-  border: 0;
-  border-radius: 1px;
-  background: var(--on-selected);
+  background: var(--selected);
+  clip-path: polygon(14% 44%, 0 65%, 50% 100%, 100% 16%, 80% 0, 43% 62%);
 }
+.ui-switch:checked::before,
+.ui-switch:checked::after { transform: translateX(calc(var(--toggle-w) - var(--toggle-h))); }
+.ui-switch:checked:dir(rtl)::before,
+.ui-switch:checked:dir(rtl)::after { transform: translateX(calc(var(--toggle-h) - var(--toggle-w))); }
 
 .ui-switch-state {
   min-width: 2.2em;
@@ -856,7 +850,7 @@ html:has(.ui-app > .ui-app__header) { --scroll-pad-top: var(--header-h); }
 .ui-check:has(.ui-switch:disabled) .ui-switch-state { color: var(--text-disabled); }
 
 /* Disabled: no fill even when on, a dashed outline, the disabled tier for
-   the knob, tick and mark. A disabled "on" still shows its knob and bar on
+   the knob, tick and mark. A disabled "on" still shows its knob and tick on
    the on side, so the value stays readable. */
 .ui-checkbox:disabled,
 .ui-radio:disabled {
@@ -876,8 +870,7 @@ html:has(.ui-app > .ui-app__header) { --scroll-pad-top: var(--header-h); }
   cursor: not-allowed;
 }
 .ui-switch:disabled::before { background: var(--text-disabled); }
-.ui-switch:disabled::after { border-color: var(--text-disabled); }
-.ui-switch:disabled:checked::after { background: var(--text-disabled); }
+.ui-switch:disabled::after { background: var(--surface-0); }
 
 .ui-range {
   width: 100%;
@@ -1840,7 +1833,9 @@ dialog.ui-dialog:not([open])::backdrop { opacity: 0; }
   border-radius: var(--radius-container);
   background: var(--surface-2);
 }
+/* A search looks through every row, so what it finds shows whatever the filter says. */
 .ui-settings[data-level-filter="basic"] > .ui-setting[data-level="advanced"] { display: none; }
+[data-searching] .ui-settings[data-level-filter="basic"] > .ui-setting[data-level="advanced"]:not([data-ui-miss]) { display: flex; }
 .ui-setting {
   display: flex;
   flex-wrap: wrap;
@@ -1949,7 +1944,11 @@ dialog.ui-dialog:not([open])::backdrop { opacity: 0; }
   flex-direction: column;
   gap: var(--space-3);
   min-width: 0;
+  max-height: calc(100dvh - var(--ui-settings-top, 0px));
 }
+/* A long list scrolls by itself. The room around it is for the focus ring. */
+.ui-settings-page__side > .ui-nav { min-height: 0; margin: -4px; padding: 4px; overflow-y: auto; }
+.ui-settings-page .ui-setting { padding-block: max(var(--space-3), calc(var(--fs-xs) + 6px)); }
 .ui-settings-page__main {
   flex: 1 1 0;
   display: flex;
@@ -2000,7 +1999,7 @@ dialog.ui-dialog:not([open])::backdrop { opacity: 0; }
 .ui-settings-group__desc { margin: 0; max-width: 62ch; color: var(--text-secondary); font-size: var(--fs-xs); line-height: var(--lh-snug); }
 
 /* Rarely used rows. The summary names what is inside, so nobody opens it to find out. */
-.ui-settings-more > summary { flex-wrap: wrap; padding-block: var(--space-2); }
+.ui-details.ui-settings-more > summary { flex-wrap: wrap; padding-block: var(--space-2); }
 .ui-settings-more__names {
   flex: 1 1 12rem;
   color: var(--text-secondary);
@@ -2027,11 +2026,11 @@ dialog.ui-dialog:not([open])::backdrop { opacity: 0; }
   font-size: var(--fs-xs);
 }
 .ui-setting__status:empty { display: none; }
-/* Beside a menu or a field it goes in the row's own bottom space, so nothing changes size. */
+/* It goes in the row's own bottom space, so nothing moves when the word comes and goes. */
 .ui-setting__control:has(> .ui-setting__status) { position: relative; }
-.ui-setting__control:not(:has(> :is(.ui-switch, .ui-check > .ui-switch))) > .ui-setting__status:not([data-state="error"]) {
+.ui-setting__status:not([data-state="error"]) {
   position: absolute;
-  top: calc(100% + 1px);
+  top: calc(100% + 3px);
   inset-inline-start: 0;
   line-height: 1;
   white-space: nowrap;
@@ -2039,8 +2038,9 @@ dialog.ui-dialog:not([open])::backdrop { opacity: 0; }
 }
 .ui-setting__status[data-state="saved"] { color: var(--success-text); }
 .ui-setting__status[data-state="error"] { flex-basis: 100%; color: var(--danger-text); font-weight: var(--fw-medium); }
-/* A switch keeps its place: the word comes and goes before it, and flipping it back is its reset. */
-.ui-setting__control:has(> :is(.ui-switch, .ui-check > .ui-switch)) > .ui-setting__status { order: -1; }
+/* Under a switch it ends where the switch ends. Flipping the switch back is its reset. */
+.ui-setting__control:has(> :is(.ui-switch, .ui-check > .ui-switch)) > .ui-setting__status:not([data-state="error"]) { inset-inline: auto 0; }
+.ui-setting__control:has(> :is(.ui-switch, .ui-check > .ui-switch)) > .ui-setting__status[data-state="error"] { order: -1; }
 .ui-settings-page .ui-setting__control:has(> :is(.ui-switch, .ui-check > .ui-switch)) > .ui-setting__reset { display: none; }
 
 /* Unsaved changes. Shown only while there are some; it stays in view at the bottom of the
@@ -2061,13 +2061,16 @@ dialog.ui-dialog:not([open])::backdrop { opacity: 0; }
   box-shadow: var(--shadow-2);
 }
 .ui-savebar__text { flex: 1 1 12rem; min-width: 0; color: var(--text-primary); font-size: var(--fs-control); overflow-wrap: anywhere; }
-/* A field the keyboard moves to stops above the bar, not behind it. */
-:has(> .ui-savebar:not([hidden])) > :not(.ui-savebar) :is(input, select, textarea, button, summary, a) { scroll-margin-bottom: var(--ui-savebar-room, 7rem); }
+/* A field the keyboard moves to stops above the bar, not behind it. saveBar() sets both the
+   mark and the room on the bar's parent; :has() here would cost every page on every change. */
+[data-ui-savebar] :is(input, select, textarea, button, summary, a) { scroll-margin-bottom: var(--ui-savebar-room, 7rem); }
+.ui-savebar :is(button, a) { scroll-margin-bottom: 0; }
 .ui-savebar[data-state="error"] { border-color: var(--danger-border); }
 .ui-savebar[data-state="error"] .ui-savebar__text { color: var(--danger-text); font-weight: var(--fw-medium); }
 
 @container ui-settings-page (max-width: 719.98px) {
-  .ui-settings-page__side { position: static; flex: 1 1 100%; gap: var(--space-4); }
+  .ui-settings-page__side { position: static; flex: 1 1 100%; gap: var(--space-4); max-height: none; }
+  .ui-settings-more__names { flex-basis: 100%; }
   .ui-settings-page__main { flex: 1 1 100%; max-width: none; }
   /* The list first, then the section it opens. On paper both, or the page prints no setting. */
   @media not print {
@@ -2075,7 +2078,7 @@ dialog.ui-dialog:not([open])::backdrop { opacity: 0; }
     .ui-settings-page[data-ui-ready]:not([data-open], [data-searching]) > .ui-settings-page__main { display: none; }
   }
   .ui-settings-page[data-searching] .ui-settings-page__side > .ui-nav { display: none; }
-  .ui-settings-page__side > .ui-nav { gap: 0; border: 1px solid var(--border); border-radius: var(--radius-container); background: var(--surface-2); }
+  .ui-settings-page__side > .ui-nav { gap: 0; margin: 0; padding: 0; overflow: visible; border: 1px solid var(--border); border-radius: var(--radius-container); background: var(--surface-2); }
   .ui-settings-page__side .ui-nav__item { min-height: 56px; padding: var(--space-2) var(--space-4); border-radius: 0; color: var(--text-primary); }
   .ui-settings-page__side .ui-nav__item:first-child { border-start-start-radius: var(--radius-container); border-start-end-radius: var(--radius-container); }
   .ui-settings-page__side .ui-nav__item:last-child { border-end-start-radius: var(--radius-container); border-end-end-radius: var(--radius-container); }
@@ -2987,39 +2990,32 @@ select[data-ui-theme-picker]:empty { display: none; }
   height: calc(var(--toggle-h) - 6px);
   border-radius: var(--radius-pill);
   background: var(--unselected-fg);
-  transform: scale(.62);
   transition: transform var(--dur-slow) var(--ease-spring-spatial), background-color var(--dur-base) var(--ease-standard);
 }
 .ui-native input[type="checkbox"][role="switch"]:where(:not([class*="ui-"]))::after {
   content: "";
   position: absolute;
-  top: 50%;
-  inset-inline-end: 7px;
-  width: 7px;
-  height: 7px;
-  margin-top: -3.5px;
-  border: 2px solid var(--unselected-fg);
-  border-radius: var(--radius-pill);
+  top: calc((var(--toggle-h) - 10px) / 2);
+  inset-inline-start: calc((var(--toggle-h) - 10px) / 2);
+  width: 10px;
+  height: 10px;
+  background: var(--surface-0);
+  clip-path: polygon(20% 0, 50% 30%, 80% 0, 100% 20%, 70% 50%, 100% 80%, 80% 100%, 50% 70%, 20% 100%, 0 80%, 30% 50%, 0 20%);
+  transition: transform var(--dur-slow) var(--ease-spring-spatial);
 }
 .ui-native input[type="checkbox"][role="switch"]:where(:not([class*="ui-"])):checked {
   background: var(--selected);
   box-shadow: none;
 }
-.ui-native input[type="checkbox"][role="switch"]:where(:not([class*="ui-"])):checked::before {
-  background: var(--on-selected);
-  transform: translateX(calc(var(--toggle-w) - var(--toggle-h)));
-}
-.ui-native input[type="checkbox"][role="switch"]:where(:not([class*="ui-"])):checked:dir(rtl)::before { transform: translateX(calc(var(--toggle-h) - var(--toggle-w))); }
+.ui-native input[type="checkbox"][role="switch"]:where(:not([class*="ui-"])):checked::before { background: var(--on-selected); }
 .ui-native input[type="checkbox"][role="switch"]:where(:not([class*="ui-"])):checked::after {
-  inset-inline-end: auto;
-  inset-inline-start: 9px;
-  width: 2px;
-  height: 10px;
-  margin-top: -5px;
-  border: 0;
-  border-radius: 1px;
-  background: var(--on-selected);
+  background: var(--selected);
+  clip-path: polygon(14% 44%, 0 65%, 50% 100%, 100% 16%, 80% 0, 43% 62%);
 }
+.ui-native input[type="checkbox"][role="switch"]:where(:not([class*="ui-"])):checked::before,
+.ui-native input[type="checkbox"][role="switch"]:where(:not([class*="ui-"])):checked::after { transform: translateX(calc(var(--toggle-w) - var(--toggle-h))); }
+.ui-native input[type="checkbox"][role="switch"]:where(:not([class*="ui-"])):checked:dir(rtl)::before,
+.ui-native input[type="checkbox"][role="switch"]:where(:not([class*="ui-"])):checked:dir(rtl)::after { transform: translateX(calc(var(--toggle-h) - var(--toggle-w))); }
 .ui-native input[type="checkbox"]:where(:not([role="switch"], [class*="ui-"])):disabled,
 .ui-native input[type="radio"]:where(:not([class*="ui-"])):disabled {
   border-style: dashed;
@@ -3038,8 +3034,7 @@ select[data-ui-theme-picker]:empty { display: none; }
   cursor: not-allowed;
 }
 .ui-native input[type="checkbox"][role="switch"]:where(:not([class*="ui-"])):disabled::before { background: var(--text-disabled); }
-.ui-native input[type="checkbox"][role="switch"]:where(:not([class*="ui-"])):disabled::after { border-color: var(--text-disabled); }
-.ui-native input[type="checkbox"][role="switch"]:where(:not([class*="ui-"])):disabled:checked::after { background: var(--text-disabled); }
+.ui-native input[type="checkbox"][role="switch"]:where(:not([class*="ui-"])):disabled::after { background: var(--surface-0); }
 @media (forced-colors: active) {
   .ui-native input[type="checkbox"]:where(:not([role="switch"], [class*="ui-"])), .ui-native input[type="radio"]:where(:not([class*="ui-"])), .ui-native input[type="checkbox"][role="switch"]:where(:not([class*="ui-"])) { appearance: auto; -webkit-appearance: auto; box-shadow: none; }
   .ui-native input[type="checkbox"]:where(:not([role="switch"], [class*="ui-"]))::before, .ui-native input[type="checkbox"]:where(:not([role="switch"], [class*="ui-"]))::after, .ui-native input[type="radio"]:where(:not([class*="ui-"]))::before, .ui-native input[type="radio"]:where(:not([class*="ui-"]))::after, .ui-native input[type="checkbox"][role="switch"]:where(:not([class*="ui-"]))::before, .ui-native input[type="checkbox"][role="switch"]:where(:not([class*="ui-"]))::after { content: none; }
@@ -3060,4 +3055,4 @@ select[data-ui-theme-picker]:empty { display: none; }
 
 :where(svg.ui-icon:dir(rtl):not(.ui-icon--no-mirror):has(> :is(use[href$="#undo-2"], use[href$="#ui-icon-undo-2"], use[href$="#reply"], use[href$="#ui-icon-reply"], use[href$="#external-link"], use[href$="#ui-icon-external-link"], use[href$="#chevron-right"], use[href$="#ui-icon-chevron-right"], use[href$="#chevron-left"], use[href$="#ui-icon-chevron-left"], use[href$="#arrow-left"], use[href$="#ui-icon-arrow-left"], use[href$="#arrow-right"], use[href$="#ui-icon-arrow-right"], use[href$="#send"], use[href$="#ui-icon-send"], use[href$="#log-out"], use[href$="#ui-icon-log-out"]))) { transform: scaleX(-1); }
 
-:root { --ui-file-components: "2.1.0"; }
+:root { --ui-file-components: "2.2.0"; }
