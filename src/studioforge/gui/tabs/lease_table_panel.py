@@ -18,6 +18,8 @@ from studioforge.gui.tabs import (
 WORDS = {
     "unreadable": "The table of GPU leases cannot be read. Every GPU counts as leased: no model is "
     "loaded and no lease is given. Loaded models go on serving. The server tries again every 30 s.",
+    "damaged_rows": "Stored GPU leases are damaged. Their GPUs count as leased by somebody unknown "
+    "(see the leases below); the other GPUs work as ever.",
     "declared_empty": "The table of GPU leases cannot be read and was declared empty. Models load; "
     "leases do not survive a restart until it can be read again.",
 }
@@ -69,7 +71,7 @@ def render(ctx: GuiContext) -> None:
         table = table_of(ctx)
         card.set_visibility(table != "ok")
         words.set_text(WORDS.get(table, ""))
-        button.set_visibility(table == "unreadable")
+        button.set_visibility(table in ("unreadable", "damaged_rows"))
 
     show()
     ui.timer(5.0, show)

@@ -592,7 +592,8 @@ async def declare_leases_empty(
     """The owner's way out while the table of GPU leases cannot be read (D111).
 
     Until it can, every GPU counts as leased: nothing is loaded or leased. This says that no
-    program holds a GPU besides the leases this server still knows, which stay. ``admin`` only;
+    program holds a GPU besides the leases this server still knows, which stay. It also ends what
+    stands for damaged rows (``lease_table: damaged_rows``) and deletes them. ``admin`` only;
     the body must be ``{"confirm": true}``. ``409 leases_readable`` when there is nothing to
     declare. When the table can be read again, its old rows are deleted.
     """

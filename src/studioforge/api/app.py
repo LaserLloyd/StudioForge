@@ -770,7 +770,8 @@ def leases_refusal(state: Any, method: str, path: str) -> StudioForgeError | Non
         )
     if not isinstance(book, LeaseBook) or not book.blocked or not path.startswith("/api/leases"):
         return None
-    if book.known and not (method == "POST" and path == "/api/leases"):
+    lost = path.split("/")[3] in book.lost if path.count("/") > 2 else False
+    if book.known and not lost and not (method == "POST" and path == "/api/leases"):
         return None  # the book is right, only its table is away: holders renew and leave as ever
     try:
         book.refuse_if_blocked()
@@ -797,7 +798,7 @@ def tell_lease_table(state: Any) -> None:
     state.lease_table_told = table
     notices = getattr(state, "notices", None)
     if table == "ok":
-        log.info("the table of GPU leases can be read again")
+        log.info("the GPU leases can all be read again")
         if notices is not None:
             notices.clear("leases:unreadable")
         return
@@ -806,8 +807,24 @@ def tell_lease_table(state: Any) -> None:
         return
     from studioforge.core.notices import Condition
 
-    blocked = table == "unreadable"
     notices.clear("leases:unreadable")
+    if table == "damaged_rows":
+        damaged = [x for x in state.manager.leases.all() if x.id in state.manager.leases.damaged]
+        rows = ", ".join(f"{x.id} (GPU {', '.join(str(d) for d in x.devices)})" for x in damaged)
+        notices.report(
+            Condition(
+                "leases:unreadable",
+                "leases",
+                "error",
+                "GPU leases",
+                f"Stored GPU leases are damaged: {rows}. Those GPUs count as leased by somebody "
+                "unknown; the others work as ever.",
+                "If no program uses them: `sfctl leases declare-empty`, or the button on the "
+                "Status page.",
+            )
+        )
+        return
+    blocked = table == "unreadable"
     notices.report(
         Condition(
             "leases:unreadable",

@@ -2981,6 +2981,13 @@ def _warn_lease_table(payload: Any) -> None:
             style="bold red",
             markup=False,
         )
+    elif table == "damaged_rows":
+        STATE.console.print(
+            "STORED LEASES ARE DAMAGED: their GPUs count as leased by somebody unknown (see the "
+            "leases). If no program uses them: sfctl leases declare-empty",
+            style="bold red",
+            markup=False,
+        )
     elif table is not None:
         STATE.console.print(
             "the lease table cannot be read and was declared empty; leases do not survive a "

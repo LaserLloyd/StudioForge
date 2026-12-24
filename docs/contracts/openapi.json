@@ -4117,7 +4117,7 @@
     },
     "/api/leases/declare-empty": {
       "post": {
-        "description": "The owner's way out while the table of GPU leases cannot be read (D111).\n\nUntil it can, every GPU counts as leased: nothing is loaded or leased. This says that no\nprogram holds a GPU besides the leases this server still knows, which stay. ``admin`` only;\nthe body must be ``{\"confirm\": true}``. ``409 leases_readable`` when there is nothing to\ndeclare. When the table can be read again, its old rows are deleted.",
+        "description": "The owner's way out while the table of GPU leases cannot be read (D111).\n\nUntil it can, every GPU counts as leased: nothing is loaded or leased. This says that no\nprogram holds a GPU besides the leases this server still knows, which stay. It also ends what\nstands for damaged rows (``lease_table: damaged_rows``) and deletes them. ``admin`` only;\nthe body must be ``{\"confirm\": true}``. ``409 leases_readable`` when there is nothing to\ndeclare. When the table can be read again, its old rows are deleted.",
         "operationId": "declare_leases_empty_api_leases_declare_empty_post",
         "requestBody": {
           "content": {

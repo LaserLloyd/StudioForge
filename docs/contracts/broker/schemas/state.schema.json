@@ -568,9 +568,10 @@
     "lease_table": {
       "enum": [
         "unreadable",
+        "damaged_rows",
         "declared_empty"
       ],
-      "description": "Only while the server's table of leases cannot be read. unreadable: every card counts as leased, nothing is granted or loaded"
+      "description": "Only while the server's table of leases cannot be read. unreadable: every card counts as leased, nothing is granted or loaded. damaged_rows: the cards of a damaged lease count as leased by somebody unknown"
     },
     "unleased": {
       "type": "array",

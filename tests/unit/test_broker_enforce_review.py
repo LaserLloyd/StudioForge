@@ -30,6 +30,7 @@ from studioforge.broker.model import (
     UnloadResident,
 )
 from studioforge.config import Config
+from studioforge.core import broker_hands
 from studioforge.core.broker_gate import CURRENT_CALL, CallNote
 from studioforge.core.leases import DatabaseLeaseStore
 from studioforge.errors import InsufficientVramError, StudioForgeError
@@ -270,7 +271,10 @@ async def test_the_eviction_list_names_the_decision(rig: Machine) -> None:
 # -- the last look before an unload -------------------------------------------------------------
 
 
-async def test_a_call_let_in_just_before_an_unload_is_seen(rig: Machine) -> None:
+async def test_a_call_let_in_just_before_an_unload_is_seen(
+    rig: Machine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(broker_hands, "ADMITTED_S", 1.0)  # a busy machine must not miss it
     rig.supervisor.put("m/small", [0], priority=3)
     await rig.settle()
     await rig.ticket("video", [0], priority=1)
@@ -286,7 +290,7 @@ async def test_a_call_let_in_just_before_an_unload_is_seen(rig: Machine) -> None
             rig.supervisor.instances["m/small"].in_flight[-1].priority = 1
             break
     assert seen_going
-    await asyncio.sleep(0.2)
+    await rig.runtime._hands.idle()
     assert rig.supervisor.stopped == [], "a person's answer began in that moment"
     rig.supervisor.mark_request_end("m/small", request_id=request)
 

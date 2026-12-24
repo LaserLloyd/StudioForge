@@ -812,7 +812,8 @@ class BrokerRuntime:
         actor = lease.holder_key or "local"
         holder = str(lease.holder)[:MAX_TEXT]
         caller = Caller(actor, label=str(lease.holder_label or holder)[:MAX_TEXT])
-        self.service.note_label(caller)
+        if lease.id not in self._book.damaged:
+            self.service.note_label(caller)
         tenant, matched_by = self.policy.match(caller, holder)
         starting = wall - lease.created_at < STARTING_S
         return Lease(

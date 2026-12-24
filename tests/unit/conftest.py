@@ -38,6 +38,17 @@ def _plain_wide_cli_help(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture(autouse=True)
+def _enough_system_memory(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A load is refused when the system runs short of commit charge (D111); what else happens to
+    run on the machine must not decide a test. Those about it set their own numbers."""
+    from studioforge.api import app
+    from studioforge.core import broker_reading
+
+    for module in (app, broker_reading):
+        monkeypatch.setattr(module, "commit_charge", lambda: (256.0, 200.0))
+
+
+@pytest.fixture(autouse=True)
 def _no_install_discovery(monkeypatch: pytest.MonkeyPatch) -> None:
     """The CLI must never discover the developer's real install from a test (D81).
 

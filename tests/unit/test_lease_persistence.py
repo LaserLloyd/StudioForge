@@ -253,7 +253,7 @@ def test_save_lease_upserts_and_list_leases_answers_oldest_first(db: Database) -
     assert db.list_leases() == []
 
 
-def test_list_leases_skips_an_unreadable_row(db: Database, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_list_leases_marks_an_unreadable_row(db: Database, monkeypatch: pytest.MonkeyPatch) -> None:
     """One torn row must not cost the restore every other lease on the box."""
     import studioforge.db as db_mod
 
@@ -273,8 +273,10 @@ def test_list_leases_skips_an_unreadable_row(db: Database, monkeypatch: pytest.M
     db.connect().execute("UPDATE gpu_leases SET devices_json = 'not json' WHERE id = 'torn'")
 
     rows = db.list_leases()
+    db.list_leases()  # looked at every 30 s, and said once
 
-    assert [row["id"] for row in rows] == ["good"]
+    assert [(row["id"], row.get("damaged")) for row in rows] == [("good", None), ("torn", True)]
+    assert rows[1]["devices"] is None
     assert [f["lease_id"] for e, f in recorder.warnings if e == "db.lease_row_unreadable"] == [
         "torn"
     ]

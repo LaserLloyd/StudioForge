@@ -8372,6 +8372,8 @@ class ModelManager:
             return self.restore_leases()
         if book.known or book.declared:
             book.looked(answers)
+        if answers and book.mended():
+            return self.restore_leases()
         return not book.blocked
 
     def _restore_leases(self) -> None:
@@ -8392,6 +8394,9 @@ class ModelManager:
             kept = 0
             for lease in restored:
                 unknown = [d for d in lease.devices if known is not None and d not in known]
+                if unknown and lease.id in self.leases.damaged:
+                    self.leases.cards_unknown(lease.id)
+                    continue
                 if unknown:
                     self.leases.release(lease.id)
                     log.warning(

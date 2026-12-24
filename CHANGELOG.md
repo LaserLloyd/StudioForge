@@ -16,7 +16,8 @@ the build implements, and the `build` field on `/health` names the exact commit.
 - **A restart no longer looks like "no leases" (D111).** Leases come back before anything is answered; until then the lease routes
   and `/api/status` say `503 server_starting`. A lease that ran out while the server was down is kept for 45 s, for its holder to renew. While the lease
   table cannot be read every GPU counts as leased: nothing loads (`503 leases_unreadable`), loaded models serve, and it recovers by
-  itself. `sfctl leases declare-empty` is the owner's way out.
+  itself. A damaged lease row keeps its GPUs leased.
+  `sfctl leases declare-empty` is the owner's way out.
 - **A model load can no longer use up the system's memory (D111).** One that would leave less than `planner.min_commit_free_gb` (4 GiB)
   of commit charge is refused with `507 insufficient_memory`, before anything is evicted.
 - **A second instance can no longer share a port on Windows.** Startup now refuses when anything is

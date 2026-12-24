@@ -19,7 +19,7 @@ says `host_memory_gib`.
 - `blocked_by: resident_protected`: a model of a program that did not agree to be moved; `until` when it is idle and has a time after which it goes. Programs whose label no policy row knows count as not having agreed.
 - Only a reservation of `origin: panel` moves every model on its cards; one made with a key moves what class 1 could.
 - Host memory: the defaults are now 4 (reserve), 8 (`low`), 4 (`short`) and 2 GiB (`critical`), and no class uses the reserve. `held_back` can also be `leases_unreadable`.
-- `lease_table` in the state (`unreadable`, `declared_empty`), only while the server's lease table cannot be read. Until then every acquire is `503 leases_unreadable`.
+- `lease_table` in the state (`unreadable`, `damaged_rows`, `declared_empty`), only while the server's lease table cannot be read. Until then every acquire is `503 leases_unreadable`.
 - Settings `queue_per_key` (100: tickets one key may have waiting, whatever tenants it acts as) and `vt1_preempts` (true: `vt.1` callers that outrank a holder move it, `BROKER.md` section 18).
 
 ## rc4 → rc5 (2026-12-23)

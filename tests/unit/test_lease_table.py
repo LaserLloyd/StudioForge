@@ -247,4 +247,102 @@ def test_it_is_the_same_with_the_broker_off(tmp_path: Path, table: Table) -> Non
 def test_every_word_of_the_panel_has_its_state() -> None:
     from studioforge.gui.tabs import lease_table_panel
 
-    assert set(lease_table_panel.WORDS) == {"unreadable", "declared_empty"}
+    assert set(lease_table_panel.WORDS) == {"unreadable", "damaged_rows", "declared_empty"}
+
+
+# -- a single damaged row ----------------------------------------------------------------------
+
+
+def damage(rig: Machine, lease_id: str, column: str, value: str = "not json") -> None:
+    db = rig.app.state.db.connect()
+    db.execute(f"UPDATE gpu_leases SET {column} = ? WHERE id = ?", (value, lease_id))
+    db.commit()
+
+
+@pytest.mark.parametrize(
+    ("column", "value"), [("model_ids_json", "not json"), ("created_at", "yesterday")]
+)
+async def test_a_damaged_row_keeps_its_cards_and_only_those(
+    rig: Machine, monkeypatch: pytest.MonkeyPatch, column: str, value: str
+) -> None:
+    good = await rig.hold("translator", [1])
+    bad = await rig.hold("painter", [0], idle_ttl_s=60)
+    damage(rig, bad, column, value)
+    watch, told = await boot_again(rig, monkeypatch)
+    try:
+        await rig.settle()
+        assert rig.runtime.mode == rig.mode, "the broker decides as it was told to"
+        assert bad in told["leases:unreadable"].message
+        for force in (False, True):
+            asked = await rig.ask("video", [0], priority=1, force=force)
+            error = asked.json()["error"]
+            assert asked.status_code == 409 and f"damaged lease row {bad}" in error["message"]
+        blocked = rig.book.blocked_for("m/chat")
+        assert 0 in blocked, "what the planner may not use"
+        assert f"damaged lease row {bad}" in str(rig.manager.planner._lease_lines(blocked))
+        assert (await rig.ask("video", [2])).status_code == 200, "other cards work"
+        assert (await chat(rig, "m/chat"))[0] == 200
+        assert rig.supervisor.instances["m/chat"].plan.devices == [3]
+        assert (await rig.state())["lease_table"] == "damaged_rows"
+        await rig.pass_(4000, step=100)
+        assert rig.book.get(bad) is not None, "nobody can say when it ends"
+        assert "unknown" not in str((await rig.state()).get("unmatched_labels"))
+        reply = await rig.http.post(
+            DECLARE, json={"confirm": True}, headers=rig.key("admin", "admin")
+        )
+        assert reply.json()["lease_table"] == "ok"
+        assert "leases:unreadable" not in told
+        assert rig.book.get(bad) is None and bad not in {x.id for x in rig.book.store.load()}
+        assert rig.book.store.damaged == {}
+        assert (await rig.ask("video", [0])).status_code == 200
+        assert good not in rig.book.damaged
+    finally:
+        watch.cancel()
+
+
+@pytest.mark.parametrize("value", ["not json", "[]", '["0"]', "[77]"])
+async def test_a_damaged_row_whose_cards_cannot_be_read_blocks_them_all(
+    rig: Machine, monkeypatch: pytest.MonkeyPatch, value: str
+) -> None:
+    good = await rig.hold("translator", [1])
+    bad = await rig.hold("painter", [0])
+    damage(rig, bad, "devices_json", value)
+    damage(rig, bad, "model_ids_json")
+    watch, told = await boot_again(rig, monkeypatch)
+    try:
+        assert told["leases:unreadable"].severity == "error"
+        assert await chat(rig, "m/chat") == (503, "leases_unreadable")
+        asked = await rig.ask("video", [2])
+        assert asked.status_code == 503 and bad in asked.json()["error"]["message"]
+        assert (await rig.renew("translator", good)).status_code == 200, "that one is known"
+        assert (await rig.renew("painter", bad)).status_code == 503, "not 404: it has not ended"
+        assert (await rig.state())["lease_table"] == "unreadable"
+        reply = await rig.http.post(
+            DECLARE, json={"confirm": True}, headers=rig.key("admin", "admin")
+        )
+        assert reply.json() == {"lease_table": "ok", "standing": 1}
+        assert (await rig.ask("video", [2])).status_code == 200
+        assert rig.book.store.load() and rig.book.store.damaged == {}
+    finally:
+        watch.cancel()
+
+
+@pytest.mark.parametrize("column", ["devices_json", "model_ids_json"])
+async def test_a_row_mended_by_hand_comes_back_by_itself(
+    rig: Machine, monkeypatch: pytest.MonkeyPatch, column: str
+) -> None:
+    bad = await rig.hold("painter", [0])
+    damage(rig, bad, column)
+    watch, told = await boot_again(rig, monkeypatch)
+    try:
+        assert rig.book.table != "ok"
+        damage(rig, bad, column, "[0]" if column == "devices_json" else "[]")
+        for _ in range(100):
+            await asyncio.sleep(0.02)
+            if not told:
+                break
+        assert rig.book.table == "ok" and told == {}
+        lease = rig.book.get(bad)
+        assert lease is not None and (lease.holder, lease.devices) == ("painter", [0])
+    finally:
+        watch.cancel()

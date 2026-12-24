@@ -398,6 +398,8 @@ class Database:
     """
 
     def __init__(self, path: Path) -> None:
+        #: ``(lease id, column)`` of damaged lease rows that were logged.
+        self._damaged_told: set[tuple[str, str]] = set()
         self._path = Path(path)
         self._local = threading.local()
         self._write_lock = threading.Lock()
@@ -1388,20 +1390,23 @@ class Database:
     def list_leases(self) -> list[dict[str, Any]]:
         """Every stored lease, oldest first; the JSON columns come back as lists.
 
-        A row whose JSON will not parse is skipped, with its id in the log:
-        one hand-edited or torn row must not cost the restore every other
-        lease on the box.
+        A row whose JSON will not parse comes back with ``damaged: True`` and
+        ``None`` for what could not be read: it must not cost the restore every
+        other lease on the box, and nobody may take it for no lease (D111).
         """
         rows = self.connect().execute("SELECT * FROM gpu_leases ORDER BY created_at, id").fetchall()
         out: list[dict[str, Any]] = []
         for row in rows:
             record = _row_to_dict(row)
-            try:
-                record["devices"] = json.loads(record.pop("devices_json"))
-                record["model_ids"] = json.loads(record.pop("model_ids_json"))
-            except (TypeError, ValueError):
-                log.warning("db.lease_row_unreadable", lease_id=record.get("id"))
-                continue
+            for column in ("devices", "model_ids"):
+                try:
+                    record[column] = json.loads(record.pop(f"{column}_json"))
+                except (TypeError, ValueError):
+                    told = (str(record.get("id")), column)
+                    if told not in self._damaged_told:  # the table is read every 30 s
+                        self._damaged_told.add(told)
+                        log.warning("db.lease_row_unreadable", lease_id=told[0], column=column)
+                    record[column], record["damaged"] = None, True
             # D91: the instances are parsed on their own -- a torn instances column
             # loses the instances, never the lease (its cards and holder survive).
             raw_instances = record.pop("instances_json", None)

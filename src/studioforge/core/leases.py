@@ -298,11 +298,38 @@ def _instances_from_row(row: Mapping[str, Any]) -> list[LeaseInstance]:
     return out
 
 
+def _placeholder(row: Mapping[str, Any]) -> GpuLease | None:
+    """A lease by somebody unknown on the cards of a damaged row; ``None``: they cannot be read.
+
+    It has no TTL and nobody who could be asked to leave. Who took it may still release it, when
+    that part of the row is whole.
+    """
+    devices = row.get("devices")
+    if not isinstance(devices, list) or not devices:
+        return None
+    if any(isinstance(d, bool) or not isinstance(d, int) or d < 0 for d in devices):
+        return None
+    key, now = row.get("holder_key"), time.time()
+    return GpuLease(
+        id=str(row.get("id")),
+        devices=sorted(set(devices)),
+        holder=f"unknown (damaged lease row {row.get('id')})",
+        reason="its stored row is damaged; `sfctl leases declare-empty` if nobody uses the GPU",
+        created_at=now,
+        last_activity_at=now,
+        idle_ttl_s=None,
+        priority=PRIORITY_LEVELS[0],
+        holder_key=key if isinstance(key, str) and key else None,
+    )
+
+
 class DatabaseLeaseStore:
     """:class:`LeaseStore` over the registry's ``gpu_leases`` table."""
 
     def __init__(self, db: LeaseRows) -> None:
         self._db = db
+        #: The damaged rows :meth:`load` last found, by id: see :func:`_placeholder`.
+        self.damaged: dict[str, GpuLease | None] = {}
 
     def put(self, lease: GpuLease) -> None:
         self._db.save_lease(lease_row(lease))
@@ -312,15 +339,16 @@ class DatabaseLeaseStore:
 
     def load(self) -> list[GpuLease]:
         out: list[GpuLease] = []
+        damaged: dict[str, GpuLease | None] = {}
         for row in self._db.list_leases():
             try:
+                if row.get("damaged"):
+                    raise ValueError("a column cannot be read")
                 out.append(lease_from_row(row))
             except Exception as exc:  # noqa: BLE001 - one bad row must not lose the rest
-                log.warning(
-                    "gpu lease row skipped at restore: unreadable",
-                    lease_id=row.get("id") if isinstance(row, Mapping) else None,
-                    error=type(exc).__name__,
-                )
+                damaged[str(row.get("id"))] = _placeholder(row)
+                log.debug("damaged gpu lease row", lease_id=row.get("id"), error=repr(exc))
+        self.damaged = damaged
         return out
 
 
@@ -366,6 +394,10 @@ class LeaseBook:
         self.declared = False
         #: Rows that could not be deleted from the table yet.
         self._to_delete: set[str] = set()
+        #: Leases in this book that stand for a damaged row, whose cards could be read.
+        self.damaged: set[str] = set()
+        #: Damaged rows whose cards could not: any card may be theirs.
+        self.lost: set[str] = set()
         #: Called after a lease came, went (``True``) or changed its cards. MUST NOT block or raise.
         self.on_change: Callable[[GpuLease, bool], None] | None = None
         #: More cards a model may not be planned onto, whoever leases them (the broker's bars).
@@ -391,8 +423,8 @@ class LeaseBook:
         self._store = store
 
     def _persist(self, lease: GpuLease, *, at: float) -> None:
-        if self._store is None:
-            return
+        if self._store is None or lease.id in self.damaged:
+            return  # what is left of a damaged row is not written over
         try:
             self._store.put(lease)
         except Exception as exc:  # noqa: BLE001 - the book is authoritative; disk is a mirror
@@ -403,6 +435,7 @@ class LeaseBook:
         self._store_warned.clear()
 
     def _forget(self, lease_id: str) -> None:
+        self.damaged.discard(lease_id)
         self._written_at.pop(lease_id, None)
         if self._store is None:
             return
@@ -435,25 +468,75 @@ class LeaseBook:
         """**Every card counts as held by an unknown lease.** The one answer for loads
         (``ModelManager._load_locked``) and grants (:meth:`acquire`), whatever the broker does or
         whether there is one: a store that does not answer is never "nothing is leased"."""
-        return not self.declared and not (self.known and self.readable)
+        return not self.declared and not (self.known and self.readable and not self.lost)
 
     @property
     def table(self) -> str:
         """In a word, for whoever shows it."""
-        if self.known and self.readable:
-            return "ok"
-        return "declared_empty" if self.declared else "unreadable"
+        if self.blocked:
+            return "unreadable"
+        if not (self.known and self.readable):
+            return "declared_empty"
+        return "damaged_rows" if self.damaged else "ok"
 
     def refuse_if_blocked(self) -> None:
-        if self.blocked:
-            raise StudioForgeError(
-                "The table of GPU leases cannot be read, so any GPU may be leased: nothing is "
-                "loaded or leased until it answers again. Loaded models go on serving. The server "
-                "tries again by itself.",
-                code="leases_unreadable",
-                status_code=503,
-                details={"retry_after_s": 30},
-            )
+        if not self.blocked:
+            return
+        details: dict[str, Any] = {"retry_after_s": 30}
+        what = "The table of GPU leases cannot be read"
+        if self.lost and self.known and self.readable:
+            details["damaged_rows"] = sorted(self.lost)
+            what = f"The stored GPU lease {', '.join(sorted(self.lost))} is damaged beyond its GPUs"
+        raise StudioForgeError(
+            f"{what}, so any GPU may be leased: nothing is loaded or leased until that is mended. "
+            "Loaded models go on serving. The server looks again by itself; if no program holds a "
+            "GPU, the owner can say so with `sfctl leases declare-empty`.",
+            code="leases_unreadable",
+            status_code=503,
+            details=details,
+        )
+
+    def _found_damaged(self) -> dict[str, GpuLease | None]:
+        return dict(getattr(self._store, "damaged", None) or {})
+
+    def mended(self) -> bool:
+        """Has a damaged row been repaired or deleted by hand since? Then it is no longer in the
+        way, and :meth:`restore` brings back what it says now. After a :meth:`look`."""
+        gone = (self.damaged | self.lost) - set(self._found_damaged())
+        for lease_id in gone:
+            self.lost.discard(lease_id)
+            self.damaged.discard(lease_id)
+            lease = self._leases.pop(lease_id, None)
+            if lease is not None:
+                self._changed(lease, gone=True)
+        return bool(gone)
+
+    def cards_unknown(self, lease_id: str) -> None:
+        """A damaged row names a card this machine does not have: its cards mean nothing."""
+        lease = self._leases.pop(lease_id)
+        self.damaged.discard(lease_id)
+        self.lost.add(lease_id)
+        self._changed(lease, gone=True)
+
+    def _hold_for_damaged(self, stamp: float) -> list[GpuLease]:
+        out = []
+        for lease_id, lease in sorted(self._found_damaged().items()):
+            if lease_id in self._leases or lease_id in self.lost:
+                continue
+            if lease is None:
+                self.lost.add(lease_id)
+                log.error("a stored gpu lease is damaged and its cards cannot be read", id=lease_id)
+                continue
+            taken = {d for other in self.conflicts(lease.devices) for d in other.devices}
+            lease.devices = [d for d in lease.devices if d not in taken]
+            log.error("a stored gpu lease is damaged", lease_id=lease_id, devices=lease.devices)
+            if not lease.devices:
+                continue  # leases that can be read hold them all
+            lease.restored_at = stamp
+            self._leases[lease_id] = lease
+            self.damaged.add(lease_id)
+            out.append(lease)
+        return out
 
     def look(self) -> bool:
         """Does the table answer? Changes nothing; from any thread."""
@@ -477,7 +560,8 @@ class LeaseBook:
         gone = set(self._to_delete)
         if self._store is not None and not self.known:
             try:  # declared empty: what the table still has is over, or it would come back later
-                gone |= {lease.id for lease in self._store.load()} - set(self._leases)
+                rows = {lease.id for lease in self._store.load()} | set(self._found_damaged())
+                gone |= rows - set(self._leases)
             except Exception as exc:  # noqa: BLE001 - next time
                 self._store_failed("load", exc)
                 return
@@ -493,14 +577,22 @@ class LeaseBook:
 
     def declare_empty(self) -> int:
         """The owner's word: no lease stands besides those in this book. Returns how many do."""
-        if not self.blocked:
+        if not self.blocked and not self.damaged:
             raise StudioForgeError(
                 "The table of GPU leases can be read; there is nothing to declare.",
                 code="leases_readable",
                 status_code=409,
             )
-        self.declared = True
-        log.warning("the owner declared the unreadable gpu lease table empty", standing=len(self))
+        rows = sorted(self.damaged | self.lost)
+        for lease_id in sorted(self.damaged):
+            self.release(lease_id)
+        for lease_id in sorted(self.lost):
+            self._forget(lease_id)
+        self.lost.clear()
+        self.declared = not (self.known and self.readable)
+        log.warning(
+            "the owner declared the unreadable gpu leases over", standing=len(self), rows=rows
+        )
         return len(self)
 
     def __len__(self) -> int:
@@ -989,7 +1081,7 @@ class LeaseBook:
             # immediate rewrite of a row that just came back.
             self._written_at[lease.id] = stamp
             restored.append(lease)
-        return restored
+        return [*restored, *self._hold_for_damaged(stamp)]
 
 
 def holder_family(holder: str) -> str:
