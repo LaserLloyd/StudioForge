@@ -58,6 +58,7 @@ from studioforge.authkeys import key_warnings, lapse_notice
 from studioforge.build import build_id
 from studioforge.config import Config, load_config
 from studioforge.core.accounts import AccountStore
+from studioforge.core.broker_reading import commit_charge
 from studioforge.core.broker_runtime import build_broker
 from studioforge.core.downloader import Downloader
 from studioforge.core.engine import EngineManager, same_tag
@@ -353,6 +354,11 @@ class AuthMiddleware(BaseHTTPMiddleware):
         started = time.monotonic()
         if metrics is not None:
             metrics.begin()
+        broker = getattr(request.app.state, "broker", None)
+        if broker is not None:
+            refused = broker_routes.credential_in_url(request, path)
+            if refused is not None:
+                return refused
         try:
             check_request(request, self.config)
         except StudioForgeError as exc:
@@ -370,8 +376,21 @@ class AuthMiddleware(BaseHTTPMiddleware):
             return error_response(request, exc.to_payload(), exc.status_code, headers)
         if path not in _NO_BOOT_WAIT_PATHS:
             await wait_for_boot(request.app.state, timeout_s=SCAN_WAIT_S, scan_only=True)
+        if path.startswith(LEASE_PATHS) and leases_pending(request.app.state):
+            starting = StudioForgeError(
+                "The server is starting and has not read its leases yet. Retry in a moment; "
+                "leases from before the restart are still valid.",
+                code="server_starting",
+                status_code=503,
+                details={"retry_after_s": 2},
+            )
+            return error_response(request, starting.to_payload(), 503, {"Retry-After": "2"})
         try:
-            response = await call_next(request)
+            response = None
+            if broker is not None and broker.mode == "enforce":
+                response = await broker_routes.check_inference(request, path)
+            if response is None:
+                response = await call_next(request)
         except Exception as exc:
             # An unhandled error is answered outside this middleware, so without
             # this line a change that crashed half way left no audit trail (D101).
@@ -691,6 +710,9 @@ class BootStatus:
         self.error: str | None = None
         self.scanned = asyncio.Event()
         self.done = asyncio.Event()
+        #: The leases from before the restart are not back yet. Until they are, nobody may be told
+        #: that there are none, or be given a card that one of them holds.
+        self.leases_pending = False
 
     def set_phase(self, phase: str) -> None:
         self.phase = phase
@@ -705,6 +727,7 @@ class BootStatus:
         self.error = error
         self.finished_at = time.time()
         self.phase = "ready" if error is None else f"failed: {error}"
+        self.leases_pending = False
         self.scanned.set()
         self.done.set()
 
@@ -719,6 +742,15 @@ class BootStatus:
             "elapsed_s": round((self.finished_at or time.time()) - self.started_at, 1),
             "error": self.error,
         }
+
+
+#: Routes that read or change the lease book.
+LEASE_PATHS = ("/api/leases", "/api/status", "/api/broker/")
+
+
+def leases_pending(state: Any) -> bool:
+    boot = getattr(state, "boot", None)
+    return boot is not None and boot.leases_pending
 
 
 async def wait_for_boot(state: Any, *, timeout_s: float, scan_only: bool = False) -> bool:
@@ -772,6 +804,13 @@ async def _boot(state: Any, *, start_background: bool) -> None:
             )
             for path, error in scan.errors[:10]:
                 log.warning("model scan error", path=path, error=error)
+        if boot.leases_pending:
+            # Needs the library (a lease's own instances are copies of its models) and nothing
+            # else; the engine, which may take minutes to install, comes after it.
+            restore = getattr(state.manager, "restore_leases", None)  # a test's stand-in has none
+            if restore is not None:
+                restore()
+            boot.leases_pending = False
         boot.scanned.set()
 
         # A secondary instance does nothing in the background at all -- no
@@ -1105,6 +1144,9 @@ def create_app(
         # wrong one.
         app.state.usage.start()
         app.state.boot = BootStatus()
+        app.state.boot.leases_pending = (
+            start_background and getattr(app.state, "instance_role", "primary") == "primary"
+        )
         app.state.manager.boot_gate = app.state.boot.done
         app.state.boot_task = asyncio.create_task(
             _boot(app.state, start_background=start_background), name="studioforge-boot"
@@ -1130,6 +1172,11 @@ def create_app(
                     await asyncio.to_thread(app.state.verify_jobs.close)
             with contextlib.suppress(Exception):
                 await app.state.downloader.stop()
+            # Before the models are stopped: a broker that went on deciding would see them leave
+            # and act on it. Its leases stay in the lease book.
+            if getattr(app.state, "broker", None) is not None:
+                with contextlib.suppress(Exception):
+                    await app.state.broker.stop()
             tenants = getattr(app.state, "tenants", None)
             if tenants is not None:
                 with contextlib.suppress(Exception):
@@ -1164,9 +1211,6 @@ def create_app(
                 await app.state.engine_manager.aclose()
             with contextlib.suppress(Exception):
                 await app.state.updater.aclose()
-            if getattr(app.state, "broker", None) is not None:
-                with contextlib.suppress(Exception):
-                    await app.state.broker.stop()
             # The last usage totals, before the database closes (D102).
             with contextlib.suppress(Exception):
                 await app.state.usage.stop()
@@ -1242,6 +1286,7 @@ def create_app(
         app.state.instance_role = role
         if role != "primary" and lock is not None:
             app.state.instance_holder = lock.holder()
+        app.state.manager.commit_free_gib = lambda: commit_charge()[1]
         if role == "primary" and app.state.broker is None:
             app.state.broker = build_broker(app.state)  # None unless broker.mode says so
 

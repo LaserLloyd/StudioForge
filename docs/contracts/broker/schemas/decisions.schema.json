@@ -1,0 +1,285 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$comment": "SPDX-License-Identifier: MIT-0",
+  "title": "GET /api/broker/v1/decisions",
+  "description": "What the broker decided and why, newest first. Below admin only the decisions about the caller's tenants are listed, and other tenants in them are called other. A page is filtered after it is cut: a caller below admin may get fewer rows than `limit`, none included, while `next_before` still says where to go on. `counters` are those of the whole server.",
+  "type": "object",
+  "required": [
+    "mode",
+    "held_back",
+    "counters",
+    "decisions",
+    "count",
+    "next_before"
+  ],
+  "properties": {
+    "mode": {
+      "type": "string",
+      "enum": [
+        "observe",
+        "enforce"
+      ]
+    },
+    "held_back": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "Why a server configured to enforce only watches (BROKER.md section 17, rule 8); null otherwise."
+    },
+    "counters": {
+      "$ref": "#/$defs/counters"
+    },
+    "decisions": {
+      "type": "array",
+      "items": {
+        "allOf": [
+          {
+            "$ref": "#/$defs/line"
+          },
+          {
+            "required": [
+              "id",
+              "at"
+            ]
+          }
+        ]
+      }
+    },
+    "count": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Rows in this reply"
+    },
+    "next_before": {
+      "type": [
+        "integer",
+        "null"
+      ],
+      "minimum": 1,
+      "description": "Send it as `before` for the older page; null: there is none. The page after the last full one may be empty."
+    }
+  },
+  "$defs": {
+    "line": {
+      "description": "One decision. An empty field is left out. Never a prompt, a model id, a holder's text or a key. Fields that belong to one kind of decision stand beside the common ones.",
+      "type": "object",
+      "required": [
+        "kind",
+        "rule"
+      ],
+      "properties": {
+        "id": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Rising"
+        },
+        "at": {
+          "$ref": "common.schema.json#/$defs/epoch_s"
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "grant",
+            "grant_failed",
+            "queue",
+            "ready",
+            "wait",
+            "refuse",
+            "notice",
+            "withdraw",
+            "drain",
+            "undrain",
+            "unload",
+            "restore",
+            "end",
+            "cancelled",
+            "expired",
+            "failed",
+            "switch"
+          ]
+        },
+        "rule": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The rule that fired, or the code of the refusal or the reason"
+        },
+        "tenant": {
+          "$ref": "common.schema.json#/$defs/tenant"
+        },
+        "priority": {
+          "$ref": "common.schema.json#/$defs/priority"
+        },
+        "request_id": {
+          "anyOf": [
+            {
+              "$ref": "common.schema.json#/$defs/request_id"
+            },
+            {
+              "const": ""
+            }
+          ],
+          "description": "Empty on a refusal that has no ticket"
+        },
+        "lease_id": {
+          "$ref": "common.schema.json#/$defs/lease_id"
+        },
+        "devices": {
+          "$ref": "common.schema.json#/$defs/devices"
+        },
+        "displaced": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/displaced"
+          },
+          "description": "Who had to give way"
+        },
+        "codes": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "wait: every blocked_by code"
+        },
+        "waited_s": {
+          "$ref": "common.schema.json#/$defs/seconds"
+        },
+        "held_s": {
+          "$ref": "common.schema.json#/$defs/seconds"
+        },
+        "deadline_in_s": {
+          "type": "number"
+        },
+        "by_priority": {
+          "$ref": "common.schema.json#/$defs/priority"
+        },
+        "forced": {
+          "type": "boolean"
+        },
+        "comes_back": {
+          "type": "boolean",
+          "description": "unload: the model is loaded again when its card is free"
+        },
+        "because": {
+          "$ref": "common.schema.json#/$defs/reason_code"
+        },
+        "for_request": {
+          "$ref": "common.schema.json#/$defs/request_id"
+        }
+      }
+    },
+    "displaced": {
+      "type": "object",
+      "required": [
+        "what",
+        "tenant",
+        "devices"
+      ],
+      "properties": {
+        "what": {
+          "type": "string",
+          "enum": [
+            "lease",
+            "model"
+          ]
+        },
+        "tenant": {
+          "$ref": "common.schema.json#/$defs/tenant"
+        },
+        "priority": {
+          "$ref": "common.schema.json#/$defs/priority"
+        },
+        "devices": {
+          "$ref": "common.schema.json#/$defs/devices"
+        },
+        "lease_id": {
+          "$ref": "common.schema.json#/$defs/lease_id"
+        }
+      }
+    },
+    "counters": {
+      "description": "Since the server started",
+      "type": "object",
+      "required": [
+        "grants",
+        "queued",
+        "refusals",
+        "notices",
+        "withdrawn",
+        "preemptions",
+        "drains",
+        "undrains",
+        "unloads",
+        "restores",
+        "expired",
+        "wait_s"
+      ],
+      "properties": {
+        "grants": {
+          "$ref": "#/$defs/count"
+        },
+        "queued": {
+          "$ref": "#/$defs/count"
+        },
+        "refusals": {
+          "$ref": "#/$defs/by_name",
+          "description": "By rule"
+        },
+        "notices": {
+          "$ref": "#/$defs/count"
+        },
+        "withdrawn": {
+          "$ref": "#/$defs/count"
+        },
+        "preemptions": {
+          "$ref": "#/$defs/by_name",
+          "description": "Leases cut, by reason_code"
+        },
+        "drains": {
+          "$ref": "#/$defs/count"
+        },
+        "undrains": {
+          "$ref": "#/$defs/count"
+        },
+        "unloads": {
+          "$ref": "#/$defs/count"
+        },
+        "restores": {
+          "$ref": "#/$defs/count"
+        },
+        "expired": {
+          "$ref": "#/$defs/count"
+        },
+        "wait_s": {
+          "type": "object",
+          "description": "Grants by class and by how long they waited: le_1s, le_10s, ... and longer, with the longest wait",
+          "required": [
+            "interactive",
+            "requested",
+            "background"
+          ],
+          "additionalProperties": {
+            "type": "object",
+            "required": [
+              "longest"
+            ],
+            "additionalProperties": {
+              "type": "number",
+              "minimum": 0
+            }
+          }
+        }
+      }
+    },
+    "count": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "by_name": {
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "#/$defs/count"
+      }
+    }
+  }
+}

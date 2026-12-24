@@ -8908,3 +8908,39 @@ in one evening, with RAM free.
 
 **Files.** `broker/`, `core/broker_reading.py`, `core/broker_runtime.py`, `api/broker_routes.py`, `api/mgmt_routes.py` (`_broker_beside`), `config.py` (`BrokerConfig`),
 `packages/studioforge-tenant`, `scripts/broker_sim.py`, `docs/BROKER.md`, `docs/BROKER-INTEGRATION.md`, `tests/unit/broker/`, `tests/unit/test_broker_observe.py`.
+
+## D111 -- A load must leave system memory, and a restart must not look like "no leases"
+
+**Context.** On 2026-12-22 and again on 2026-12-24 the server process itself died: a 2.3 MB allocation failed inside a library while the machine was at its commit limit,
+seconds after a large model had been started. On Windows what a model takes on the cards counts against that limit, too. The tray started the server again; for less than a second it
+listed no leases, and one tenant gave its lease up because of that. An acquire in that second could also have got a card that a restored lease holds, and the restored one would have been dropped.
+
+**Decision.**
+
+1. Before anything is evicted, a planned load is held against the free commit charge, read at that moment: what the plan puts on the cards plus 1 GiB, less what the evicted models give back, must leave
+   `planner.min_commit_free_gb` (4 GiB). Otherwise `507 insufficient_memory`, with the numbers and a `Retry-After`. The VRAM figures are the estimate because they are what was seen (a 26B model: about 28 GiB). A system without a commit limit is not affected.
+2. The leases are restored right after the library scan and before the engine, and until they are the lease routes, `/api/status` and the broker answer `503 server_starting`.
+3. A lease whose TTL ran out while the server was down is kept if that was at most 45 s ago, and every restored lease has at least 45 s left: its holder could not renew. A holder that is dead costs its card that much longer.
+
+**Files.** `core/manager.py` (`_refuse_without_memory`, `restore_leases`), `core/leases.py` (`restore`), `api/app.py`, `config.py`.
+
+## D112 -- The broker decides
+
+**Context.** D110 built the broker and let it watch. In the meantime contention was handled by hand: a background model's prompt cache held 60 GiB of system memory while the program its owner was waiting for could not
+start, and background picture jobs took a card. Every program on the machine still speaks `vt.1`, so a broker that only serves tickets would have changed nothing.
+
+**Decision.**
+
+1. `broker.mode: enforce`, switched at run time in both directions. Layers, threads and places are in `docs/BROKER-INTEGRATION.md`; states and invariants in `docs/BROKER.md` sections 16 to 19.
+2. **Old callers that outrank a holder move it** (`vt1_preempts`, on): a refused acquire or load leaves a *stand-in* ticket, which makes room like any other and is never granted; asking again then works. The answers stay as they were. The class is the policy's, never only what was sent.
+3. **The same code watches and decides.** What `observe` logs is computed on a copy of the broker by the functions that `enforce` uses.
+4. **It can always be left.** Clearing one attribute returns every answer to today's; tickets, notices and drains are tidied up after that. Too old a picture, a stuck lock and failing rounds all lead there.
+5. After a crash or with a damaged database it watches, whatever the configuration says, until somebody switches it on again.
+6. **Host memory** can be a reason to move work on another card: a tenant's row says what its programs need (`host_memory_gib`), because `vt.1` cannot.
+7. A tenant that is `opt_in` keeps its leases, its busy models move for class 1 only, and no client is told a code that it cannot know.
+8. The two points D110 left open are settled in `docs/BROKER-INTEGRATION.md`, "Decided while building it".
+
+**Found on the way.** The random days on a whole server showed what the core's own could not: a plan that counted an empty card although an outside program was on it moved a model for nothing. The conformance suite showed that the broker answered from its last picture of the lease book; it now catches up before every answer.
+
+**Not done.** `docs/BROKER-INTEGRATION.md`, "Known limits".
+

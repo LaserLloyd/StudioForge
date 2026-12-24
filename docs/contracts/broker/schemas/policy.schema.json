@@ -108,6 +108,12 @@
           "maximum": 900,
           "description": "After a vt.1 lease of this tenant was released, the same holder family comes first on its cards for so long."
         },
+        "host_memory_gib": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 4096,
+          "description": "Host memory this tenant's programs need. It counts for every acquire that does not say it itself, vt.1 ones included."
+        },
         "idle_evict_after": {
           "description": "Seconds. This tenant's idle models stay loaded until they have been idle this long, then the broker unloads them by timer. Before that only a strictly better class can move them. null: never for being idle. Absent: the class rule (on demand).",
           "type": [

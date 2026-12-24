@@ -22,3 +22,19 @@ CREATE TABLE IF NOT EXISTS broker_policy (
     document  TEXT NOT NULL,       -- policy.schema.json
     rotations TEXT NOT NULL        -- {new key id: old key id}
 );
+
+-- What was decided, and why (docs/BROKER.md section 17, rule 9). Bounded.
+CREATE TABLE IF NOT EXISTS broker_decisions (
+    id     INTEGER PRIMARY KEY AUTOINCREMENT,
+    at     REAL NOT NULL,          -- Unix seconds
+    tenant TEXT,
+    line   TEXT NOT NULL           -- JSON
+);
+
+-- How the last run of the server used this file, so that a crash is noticed.
+CREATE TABLE IF NOT EXISTS broker_run (
+    id    INTEGER PRIMARY KEY CHECK (id = 1),
+    mode  TEXT NOT NULL,           -- observe | enforce
+    clean INTEGER NOT NULL,        -- 0 while it runs, 1 after an orderly end
+    at    REAL NOT NULL
+);

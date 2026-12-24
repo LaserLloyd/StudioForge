@@ -608,8 +608,11 @@ async def capabilities(
     if broker is not None and broker.stopped_because is None:
         # Only while it runs (docs/BROKER.md section 1). Queueing and preemption are not
         # announced in observe mode: nothing enforces them.
-        implemented["features"] = sorted([*implemented["features"], "broker_v1"])
-        implemented["feature_decisions"] = {**implemented["feature_decisions"], "broker_v1": "D110"}
+        decisions = {"broker_v1": "D110"}
+        if broker.mode == "enforce":
+            decisions |= {"lease_queue": "D112", "lease_preempt": "D112"}
+        implemented["features"] = sorted([*implemented["features"], *decisions])
+        implemented["feature_decisions"] = {**implemented["feature_decisions"], **decisions}
 
     payload["update"] = {"checked": False}
     if check_update:

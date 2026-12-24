@@ -82,6 +82,12 @@ class World:
     def published(self, event: dict[str, Any], tenant: str | None) -> None:
         pass
 
+    def decided(self, decision: Any) -> None:
+        pass
+
+    def settled(self, broker: Any) -> None:
+        pass
+
     def reading(self) -> Reading:
         cards = tuple(Card(i, key, total, total) for i, key, total in CARDS)
         return Reading(cards, commit_limit_gib=192.0, commit_free_gib=128.0)

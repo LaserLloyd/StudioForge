@@ -342,15 +342,18 @@ def test_every_mcp_tool_and_sfctl_command_is_in_the_registry_or_exempt(
         "leases release",
         "tenants list",
     }
-    # The broker's commands (vt.2). This server has no /api/broker routes yet; when it gets
-    # them, each moves to a registry row beside its route and leaves this list.
+    # The broker's commands (vt.2). Its routes are there only while a broker runs (``broker.mode``)
+    # and are described by their own contract, docs/contracts/broker/openapi.yaml.
     broker_only = {
         "audit",
         "whoami",
         "priorities set",
         "queue bump",
         "queue cancel",
+        "queue mode",
+        "queue rehearse",
         "queue show",
+        "queue why",
         "reservations clear",
         "reservations extend",
         "reservations pause",

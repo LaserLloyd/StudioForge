@@ -1,55 +1,76 @@
 # SPDX-License-Identifier: MIT-0
-"""The broker beside the live server, in ``observe`` mode (docs/BROKER-INTEGRATION.md).
+"""The broker beside the live server (docs/BROKER-INTEGRATION.md).
 
-It measures, shows (``/api/broker/v1``) and writes down **what it would do**. It decides nothing: no
-lease, load or unload goes through it, and whatever goes wrong in here stays in here:
+One object, two modes, and the same decisions in both:
+
+* ``observe``: it measures, shows (``/api/broker/v1``) and writes down **what it would do**. Every
+  acquire of today's clients is judged after the fact, by the code that judges it in ``enforce``, on
+  a copy of the broker (:meth:`Broker.twin`).
+* ``enforce``: the same, with hands (:mod:`studioforge.core.broker_hands`) and with a gate for the
+  model manager (:mod:`studioforge.core.broker_gate`).
+
+What keeps it from ever costing the server anything:
 
 * It measures on a thread of its own, with counters of its own. The cards it asks through the
   server's probe, the only one that may talk to the driver: should that call hang, everybody else
   gets the last figures after a short wait (D99), and no worker thread is taken from a request.
 * It keeps its state in a file of its own, ``broker.sqlite3``; it never opens the registry.
-* The one entrance from the live server (:meth:`BrokerRuntime.note_acquire`) puts a note in a short
-  list and returns. It waits for nothing and never raises.
+* The event loop never waits for its lock. A request that needs its opinion asks in a worker thread,
+  for at most :data:`ASK_WAIT_S`; then today's code decides alone.
+* :meth:`BrokerRuntime._classic_again` is the first step of every way out, and needs no lock.
 """
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
+import functools
 import json
 import sqlite3
 import threading
 import time
 from collections import Counter, deque
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
 
+import anyio
+import anyio.to_thread
 from starlette.concurrency import run_in_threadpool
 
+from studioforge.broker import classic
 from studioforge.broker.api import BrokerApi
+from studioforge.broker.classic import Asked, Judgement
 from studioforge.broker.core import Broker
 from studioforge.broker.events import Event
+from studioforge.broker.keyhook import KeyPolicyHook
 from studioforge.broker.model import (
     AuditNote,
     BrokerRefusal,
     Caller,
     Clock,
+    Decision,
     Effect,
+    EndLease,
     GrantLease,
     Lease,
-    Limits,
     Spec,
     UnloadResident,
 )
 from studioforge.broker.policy import PolicyBook, PolicyError
 from studioforge.broker.service import BrokerService
-from studioforge.broker.store import BrokerStore
-from studioforge.broker.wire import read_acquire
+from studioforge.broker.store import BrokerStore, StoreError
 from studioforge.core.attribution import client_label
-from studioforge.core.broker_reading import BrokerReader
-from studioforge.core.leases import lease_view
+from studioforge.core.broker_callbacks import Callbacks
+from studioforge.core.broker_gate import BrokerGate
+from studioforge.core.broker_hands import ServerHands
+from studioforge.core.broker_reading import BrokerReader, calmly
+from studioforge.core.instances import parse_instance_requests
+from studioforge.core.leases import lease_view, validate_vacate_token, validate_vacate_url
 from studioforge.db import _Connection
+from studioforge.errors import BadRequestError, LeaseNotFoundError, ModelNotFoundError
 from studioforge.logging import get_logger
+from studioforge.netguard import TenantUrlError, validate_tenant_url
 
 log = get_logger(__name__)
 
@@ -74,6 +95,19 @@ MAX_MODELS = 50
 STOP_WAIT_S = 3.0
 #: ... and then for a call that is using the broker's database.
 CLOSE_WAIT_S = 1.0
+#: How long a request waits for the broker's opinion before today's code decides without it.
+ASK_WAIT_S = 2.0
+#: Rounds that somebody asked for do not follow each other faster than this.
+MIN_PAUSE_S = 0.2
+#: A lease of an old client counts what its tenant declares it needs until its program has had the
+#: time to take it; after that only what is measured.
+STARTING_S = 180.0
+#: Threads for the questions of old clients, apart from those of the broker's own routes.
+_ask_pool = anyio.CapacityLimiter(4)
+
+
+class Busy(RuntimeError):
+    """The broker's lock was not free in time."""
 
 
 class _Watcher:
@@ -114,6 +148,12 @@ class _Watcher:
     def published(self, event: Event, tenant: str | None) -> None:
         pass  # streams poll
 
+    def decided(self, decision: Decision) -> None:
+        pass  # the store keeps it
+
+    def settled(self, broker: Broker) -> None:
+        pass  # nobody asks a broker that only watches
+
 
 class _Keys:
     """What the broker may know of a key (``KeyDirectory``): never its value or hash."""
@@ -134,36 +174,45 @@ class _Keys:
 
 
 class BrokerRuntime:
-    """Built by ``create_app`` when ``broker.mode`` is ``observe``."""
+    """Built by ``create_app`` when ``broker.mode`` is not ``off``."""
 
-    def __init__(self, state: Any, *, reader: BrokerReader | None = None) -> None:
+    def __init__(
+        self,
+        state: Any,
+        *,
+        reader: BrokerReader | None = None,
+        mono: Callable[[], float] = time.monotonic,
+        wall: Callable[[], float] = time.time,
+    ) -> None:
         config = state.config
-        self.mode: str = config.broker.mode
+        self._mono, self._wall = mono, wall
         self._state = state
         self._seen: Counter[str] = Counter()
         self._watcher = _Watcher(self._seen)
         self._book = state.leases
-        self._db = sqlite3.connect(
-            str(Path(config.data_dir) / DB_FILE),
-            check_same_thread=False,
-            timeout=1.0,
-            factory=_Connection,
-        )
-        self._db.execute("PRAGMA journal_mode=WAL")
-        self._db.execute("PRAGMA synchronous=NORMAL")
-        self._db.execute("PRAGMA journal_size_limit=4194304")
-        store = BrokerStore(self._db)
-        store.create()
-        self.policy = _load_policy(store, config.broker.policy_file)
-        self.service = BrokerService(
-            self.policy, lambda at: Clock(start=at), self._watcher, store, unsaid=NOT_DONE
-        )
+        #: Why it watches although it is set to decide; ``None``: it does as it was told.
+        self.held_back: str | None = None
+        self._path = Path(config.data_dir) / DB_FILE
+        self._store, self.service = self._open(config)
+        self.policy = self.service.policy
+        self._start_deciding = config.broker.mode == "enforce" and self.held_back is None
+        #: What it does now: ``observe`` until :meth:`start`.
+        self.mode = "observe"
         self.api = BrokerApi(
             self.service,
-            mode=self.mode,
+            mode="observe",
             keys=_Keys(getattr(state, "accounts", None)),
             lease_base=self._lease_base,
+            rehearse=self.rehearse,
+            held_back=lambda: self.held_back,
             version=state.version,
+        )
+        self.gate = BrokerGate(
+            self.policy,
+            ask_room=self._ask_room,
+            room_ready=self._room_ready,
+            end_room=self._end_room,
+            clock=mono,
         )
         self._reader = reader or BrokerReader(
             state.probe,
@@ -173,116 +222,454 @@ class BrokerRuntime:
             data_dir=config.data_dir,
             models_dir=lambda: config.models.dir,
         )
+        self._book_changed = True
+        if not self._start_deciding:
+            self.service.call(_only_watch)
+        self.service.catch_up = self._catch_up
+        #: The number of the last round that began, and of the last that was finished.
+        self._begun = self.rounds = 0
         self._failures = 0
         self.stopped_because: str | None = None
         self._thread: threading.Thread | None = None
         self._wake = threading.Event()
+        self._kicked = False
         self._ending = False
         self._summary_at = time.monotonic() + SUMMARY_EVERY_S
         self._last_used: dict[str, float] = {}
-        self._notes: deque[tuple[dict[str, Any], Caller, str]] = deque(maxlen=MAX_NOTES)
+        self._notes: deque[tuple[dict[str, Any], Caller, str, int, float | None]] = deque(
+            maxlen=MAX_NOTES
+        )
+        self._stayed: deque[str] = deque()
+        #: Leases that left the book since the broker last looked at it.
+        self._left: deque[Any] = deque(maxlen=MAX_NOTES)
+        self._vacate_urls: dict[str, str] = {}
+        self._hands: ServerHands | None = None
+        self._callbacks: Callbacks | None = None
+        self._loop: asyncio.AbstractEventLoop | None = None
+        self._switching: asyncio.Lock | None = None
+        self._tasks: set[asyncio.Task[Any]] = set()
 
-    # -- life --------------------------------------------------------------------------------
+    # -- its file --------------------------------------------------------------------------
+
+    def _open(self, config: Any) -> tuple[BrokerStore, BrokerService]:
+        """A file that cannot be used is set aside, and the broker starts afresh, watching."""
+        try:
+            return self._read_file(config)
+        except (sqlite3.Error, StoreError, ValueError, KeyError, TypeError) as exc:
+            with contextlib.suppress(sqlite3.Error, AttributeError):
+                self._db.close_within(CLOSE_WAIT_S)
+            aside = _set_aside(self._path)
+            if config.broker.mode == "enforce":
+                self.held_back = "damaged_database"
+            log.error(
+                "the broker's database cannot be used; it was set aside and the broker watches",
+                error=type(exc).__name__,
+                file=aside,
+            )
+            return self._read_file(config)
+
+    def _read_file(self, config: Any) -> tuple[BrokerStore, BrokerService]:
+        self._db = sqlite3.connect(
+            str(self._path), check_same_thread=False, timeout=1.0, factory=_Connection
+        )
+        self._db.execute("PRAGMA journal_mode=WAL")
+        self._db.execute("PRAGMA synchronous=NORMAL")
+        self._db.execute("PRAGMA journal_size_limit=4194304")
+        store = BrokerStore(self._db)
+        store.create()
+        policy = _load_policy(store, config.broker.policy_file)
+        service = BrokerService(policy, self._clock, self._watcher, store, unsaid=NOT_DONE)
+        last = store.last_run()
+        if config.broker.mode == "enforce" and self.held_back is None and last is not None:
+            mode, clean = last
+            if mode == "held" or not clean:
+                self.held_back = "unclean_stop"
+        return store, service
+
+    def _clock(self, start: float) -> Clock:
+        return Clock(self._mono, self._wall, start=start)
+
+    # -- life ------------------------------------------------------------------------------
 
     def start(self) -> None:
-        """Once the server is up."""
-        if self._thread is None:
+        """Once the server is up; on the event loop."""
+        if self._thread is not None:
+            return
+        with contextlib.suppress(RuntimeError):  # none in some tests: then it can only watch
+            self._loop = asyncio.get_running_loop()
+        self._install_key_policy()
+        self._book.on_change = self._note_book
+        if self._start_deciding and self._loop is not None:
+            self._decide_from_now_on()
+        else:
+            self._note_run("held" if self.held_back else "observe", clean=False)
             log.info("broker observes; it decides nothing", mode=self.mode)
-            # A daemon: should a driver call never return, the process can still end.
-            self._thread = threading.Thread(target=self._run, name="broker-observe", daemon=True)
-            self._thread.start()
+        if self.held_back is not None:
+            log.error(
+                "the broker is set to enforce and only watches; switch it on again when ready",
+                because=self.held_back,
+            )
+            self._tell_owner()
+        # A daemon: should a driver call never return, the process can still end.
+        self._thread = threading.Thread(target=self._run, name="broker", daemon=True)
+        self._thread.start()
 
     async def stop(self) -> None:
         """Waits at most ``STOP_WAIT_S``, whatever the thread is stuck in."""
+        self._classic_again()
+        for task in list(self._tasks):
+            task.cancel()
+        if self._callbacks is not None:
+            await self._callbacks.close()
         await run_in_threadpool(self._stop)
 
     def _stop(self) -> None:
         self._ending = True
+        self._book.on_change = None
         self._wake.set()
         if self._thread is not None:
             self._thread.join(STOP_WAIT_S)
             if self._thread.is_alive():
-                log.warning("broker observe: a measurement hangs; left behind")
+                log.warning("broker: a measurement hangs; left behind")
                 return  # it may still use the database, which ends with the process
         # A worker of the API may still be saving. ``_Connection`` is never closed under a call
         # (D99); the service's lock, which every use of the database holds, keeps whole saves whole.
         if not self.service.changed.acquire(timeout=CLOSE_WAIT_S):
-            log.warning("broker observe: its database is in use; left open")
+            log.warning("broker: its database is in use; left open")
             return
         try:
+            if self._thread is not None:
+                self._note_run("held" if self.held_back else self.mode, clean=True)
             with contextlib.suppress(sqlite3.Error):
                 self._db.close_within(CLOSE_WAIT_S)
         finally:
             self.service.changed.release()
 
+    def _note_run(self, mode: str, *, clean: bool) -> None:
+        try:
+            with self.service.changed:
+                self._store.note_run(mode, time.time(), clean=clean)
+        except StoreError as exc:
+            log.warning("broker: how it runs could not be noted", error=str(exc))
+
+    def _tell_owner(self) -> None:
+        notices = getattr(self._state, "notices", None)
+        if notices is None:
+            return
+        from studioforge.core.notices import Condition
+
+        why = {
+            "unclean_stop": "the server did not end in good order while it ran",
+            "damaged_database": "its database was damaged and has been set aside",
+            "rounds_failed": "it could not measure the machine several times in a row",
+        }.get(self.held_back or "", self.held_back or "")
+        with contextlib.suppress(Exception):
+            notices.report(
+                Condition(
+                    "broker:held_back",
+                    "broker",
+                    "warning",
+                    "GPU broker",
+                    f"The GPU broker only watches although it is set to enforce: {why}. Models and "
+                    "leases work as they do without it.",
+                    "Look at its last decisions, then switch broker.mode to enforce again.",
+                )
+            )
+
+    def _install_key_policy(self) -> None:
+        """Key management tells the policy about rotated and revoked keys (``KEY-POLICY-HOOK``)."""
+        keys = getattr(self._state, "key_policy", None)
+        if keys is None:
+            return
+
+        def changed(actor: str, target: str, old: Any, new: Any) -> None:
+            def work(broker: Broker) -> None:
+                self._store.save_policy(self.policy.document(), self.policy.rotations)
+                broker.policy_changed(Caller(actor, "admin"), target, old, new)
+
+            self._later(lambda: self.service.call(work))
+
+        def revoked(actor: str) -> None:
+            self._later(lambda: self.service.call(lambda broker: broker.key_revoked(actor)))
+
+        keys.install(KeyPolicyHook(self.policy, keys, changed=changed, revoked=revoked))
+
+    # -- switching -------------------------------------------------------------------------
+
+    async def switch(self, mode: str) -> None:
+        """``observe`` or ``enforce``, at run time. On the event loop."""
+        if mode != "enforce":
+            self._classic_again()  # before anything that could have to wait
+        if self._switching is None:
+            self._switching = asyncio.Lock()
+        async with self._switching:
+            if mode == "enforce":
+                if self.stopped_because is not None or self._thread is None:
+                    raise RuntimeError("the broker is not running; restart the server")
+                self.held_back = None
+                if self.mode != "enforce":
+                    if not await self._ask(_step_up, False):
+                        raise RuntimeError("the broker does not answer")
+                    self._decide_from_now_on()
+                notices = getattr(self._state, "notices", None)
+                if notices is not None:
+                    with contextlib.suppress(Exception):
+                        notices.clear("broker:held_back")
+            else:
+                self.held_back = None
+                await self._step_down()
+            self.kick()
+
+    def _decide_from_now_on(self) -> None:
+        """On the loop. The gate opens last: until then nobody asks it anything."""
+        assert self._loop is not None
+        manager = self._state.manager
+        self._callbacks = Callbacks(self._loop, lambda: self.service.broker)
+        self._hands = ServerHands(
+            manager,
+            self._loop,
+            lease_of=lambda lease_id: self.service.broker.leases.get(lease_id),
+            kick=self.kick,
+            still_here=self._note_stayed,
+            settled=self._after_a_call,
+            decided=self._log_decision,
+            published=self._callbacks.offer,
+            audit=self._write_audit,
+        )
+        self.service.use_hands(self._hands)
+        self.mode = "enforce"
+        self.api.use_mode("enforce")
+        self._note_run("enforce", clean=False)
+        self._book_changed = True
+        self._book.also_blocked = self.gate.barred
+        manager.planner.keeps = self.gate.keeps
+        manager.broker_gate = self.gate
+        self._state.supervisor.class_of_request = self.gate.note_use
+        log.info("the broker decides from now on", mode=self.mode)
+
+    def _after_a_call(self, broker: Broker) -> None:
+        """With the lock held: leave the picture for the gate, and the classes for the book."""
+        self.gate.publish(broker.outlook())
+        for lease in broker.leases.values():
+            if lease.standing and not lease.foreign:
+                found = self._book.get(lease.id)
+                if found is not None and found.priority != lease.priority:
+                    self._later_on_loop(
+                        functools.partial(self._book.reprioritise, lease.id, lease.priority)
+                    )
+
+    def _classic_again(self) -> None:
+        """From this instant every answer is the one of a server without a broker.
+
+        No lock, no disk, nothing that can fail: whatever else is wrong, this works.
+        """
+        manager = self._state.manager
+        manager.broker_gate = None
+        manager.planner.keeps = None
+        self._book.also_blocked = None
+        self._state.supervisor.class_of_request = None
+        if self._hands is not None:
+            self._hands.let_go()
+
+    async def _step_down(self) -> None:
+        """Back to watching: tickets end, notices are taken back, leases go on as ``vt.1`` ones."""
+        self._classic_again()
+        if self.mode != "enforce":
+            return
+        self.mode = "observe"
+        try:
+            async with asyncio.timeout(CLOSE_WAIT_S + ASK_WAIT_S):
+                await run_in_threadpool(self._step_down_locked)
+        except TimeoutError:
+            log.error("the broker does not answer; the server goes on without it")
+            self.stopped_because = "hangs"
+
+    def _step_down_locked(self) -> None:
+        if not self.service.changed.acquire(timeout=CLOSE_WAIT_S):
+            raise TimeoutError
+        try:
+            self.api.use_mode("observe")
+            self.service.call(lambda broker: broker.step_down())
+            self.service.use_hands(self._watcher, NOT_DONE)
+            self._note_run("held" if self.held_back else "observe", clean=False)
+        finally:
+            self.service.changed.release()
+        self._hands = None
+        log.info("the broker only watches from now on", because=self.held_back)
+
+    # -- the thread ------------------------------------------------------------------------
+
+    def _note_book(self, lease: Any, gone: bool) -> None:
+        """The lease book changed. On the event loop; also a lease that came and went between two
+        rounds is seen: its holder may want its card back."""
+        if gone and self.mode == "enforce":
+            self._left.append(lease)
+        self.kick()
+
+    def kick(self) -> None:
+        """Something changed: measure soon. From any thread; returns at once."""
+        self._book_changed = self._kicked = True
+        self._wake.set()
+
     def _run(self) -> None:
         try:
             while not self._ending and self.stopped_because is None:
+                self._kicked = False
                 self.round()
-                next_at = time.monotonic() + self._pause_s()
+                began = time.monotonic()
+                next_at = began + self._pause_s()
                 while not self._ending and (left := next_at - time.monotonic()) > 0:
                     self._wake.wait(left)
                     self._wake.clear()
                     self.compare_noted()
+                    if self._kicked and self.mode == "enforce":
+                        next_at = min(next_at, max(time.monotonic(), began + MIN_PAUSE_S))
         except Exception as exc:  # noqa: BLE001 - a silent end would look like a quiet machine
-            self.stopped_because = type(exc).__name__
-            log.error("broker observe: stopped; the server goes on", error=type(exc).__name__)
+            self._give_up(type(exc).__name__)
 
     def _pause_s(self) -> float:
         return self.policy.limits.tick_s
 
+    def _give_up(self, why: str) -> None:
+        """It cannot do its work: out of the way first, then say so."""
+        self._classic_again()
+        self.stopped_because = why
+        if self.mode == "enforce":
+            self.held_back, self.mode = "rounds_failed", "observe"
+            with contextlib.suppress(Exception):
+                self._step_down_locked()
+            self._later_on_loop(self._tell_owner)
+        log.error("broker: stopped after repeated failures; the server goes on", error=why)
+
     def round(self) -> None:
-        """Look once. A failure is logged and counted; it never leaves this method."""
+        """Look once, and act on it. A failure is logged and counted; it never leaves here."""
         try:
-            wall = time.time()
+            self._begun += 1
+            number, wall = self._begun, self._wall()
             reading = self._reader.read(self.service.clock, wall)
             used = {r.id: r.last_used_at for r in reading.residents}
             changed = {i for i, at in self._last_used.items() if abs(used.get(i, -1.0) - at) > 1.0}
             self._watcher.forget(changed)
             self._last_used = used
+            self.gate.forget_models(set(used))
 
             def work(broker: Broker) -> None:
+                while self._stayed:
+                    broker.still_here(self._stayed.popleft())
                 self._follow_book(broker, wall)
                 broker.observe(reading)
                 broker.tick()
 
             self.service.call(work)
+            self.rounds = number
             self._failures = 0
             if time.monotonic() >= self._summary_at:
                 self._summarise()
-        except Exception as exc:  # noqa: BLE001 - observing must never cost the server anything
+        except Exception as exc:  # noqa: BLE001 - it must never cost the server anything
             self._failures += 1
             log.warning(
-                "broker observe: a round failed",
+                "broker: a round failed",
                 error=type(exc).__name__,
                 in_a_row=self._failures,
                 exc_info=self._failures == 1,
             )
             if self._failures >= MAX_FAILURES:
-                self.stopped_because = type(exc).__name__
-                log.error("broker observe: stopped after repeated failures; the server goes on")
+                self._give_up(type(exc).__name__)
 
     def _summarise(self) -> None:
         self._summary_at = time.monotonic() + SUMMARY_EVERY_S
         broker = self.service.broker
         log.info(
-            "broker observe: the last hour",
+            f"broker {self.mode}: the last hour",
             **{key.replace(":", "_").lower(): n for key, n in sorted(self._seen.items())},
             occupied=sorted(broker.occupancy.occupied),
             host_memory=broker.memory.level,
+            commit_free_gib=broker.memory.commit_free_gib,
             unmatched_labels=len(self.service.unmatched_labels),
         )
         self._seen.clear()
 
-    # -- the lease book ------------------------------------------------------------------------
+    def _log_decision(self, decision: Decision) -> None:
+        if decision.kind == "wait":
+            return  # the record has it; the log would repeat it for every ticket
+        log.info(
+            f"broker: {decision.kind}",
+            rule=decision.rule,
+            tenant=decision.tenant,
+            priority=decision.priority,
+            lease_id=decision.lease_id,
+            request_id=decision.request_id,
+            devices=list(decision.devices) or None,
+            displaced=list(decision.displaced) or None,
+            **{k: v for k, v in decision.detail.items() if k != "priority"},
+        )
+
+    def _write_audit(self, note: AuditNote) -> None:
+        """On the loop: forced ends also stand in the server's own audit log."""
+        audit = getattr(self._state, "audit", None)
+        if audit is not None and note.action in ("broker.preempted", "broker.forced_unload"):
+            audit.record(
+                actor=note.actor,
+                action=note.action,
+                target=note.target,
+                result="ok",
+                surface="broker",
+                peer=None,
+                detail=json.dumps(note.new) if note.new else None,
+            )
+
+    # -- the lease book --------------------------------------------------------------------
+
+    def _catch_up(self, broker: Broker) -> None:
+        """Before every answer: a lease that came or went since the last round counts already."""
+        if self._book_changed:
+            try:
+                self._follow_book(broker, self._wall())
+            except Exception as exc:  # noqa: BLE001 - the next round tries again, and counts it
+                log.warning("broker: the lease book could not be read", error=type(exc).__name__)
+
+    async def measured(self) -> None:
+        """After a card was given back: wait for the measurement that shows it, for a moment.
+
+        Without it a caller would be told to queue for a card that is free.
+        """
+        if self._thread is None:
+            return
+        need = self._begun + (1 if self._kicked else 0)
+        end = time.monotonic() + ASK_WAIT_S
+        while self.rounds < need and time.monotonic() < end:  # noqa: ASYNC110 - a poll
+            if self.stopped_because is not None:
+                return
+            await asyncio.sleep(0.02)
 
     def _follow_book(self, broker: Broker, wall: float) -> None:
-        standing = {lease.id: lease for lease in self._book.all()}
-        for known in [x for x in broker.leases.values() if x.foreign and x.standing]:
+        """The book is right. What only the broker knows has ended; what only the book knows is a
+        ``vt.1`` lease; and what the broker ended has to leave the book."""
+        self._book_changed = False
+        while self._left:
+            lease = self._left.popleft()
+            if lease.id not in broker.leases:
+                broker.observe_foreign_lease(self._foreign(lease, wall))
+                broker.foreign_lease_gone(lease.id)
+        standing = {lease.id: lease for lease in calmly(self._book.all)}
+        for known in [x for x in broker.leases.values() if x.standing]:
             if known.id not in standing:
                 broker.foreign_lease_gone(known.id)
+        self._vacate_urls = {i: x.vacate_url for i, x in standing.items() if x.vacate_url}
         for lease in standing.values():
-            broker.observe_foreign_lease(self._foreign(lease, wall))
+            seen = broker.leases.get(lease.id)
+            if seen is not None and not seen.standing and not self._came_back(seen):
+                if self._hands is not None:  # told already; it did not happen, or not yet
+                    cards = tuple(int(d) for d in lease.devices)
+                    self._hands.act(EndLease(lease.id, cards, True, seen.end_reason or "ended"))
+                continue
+            if seen is None or seen.foreign or not seen.standing:
+                broker.observe_foreign_lease(self._foreign(lease, wall))
+
+    @staticmethod
+    def _came_back(known: Lease) -> bool:
+        """A lease of the book that the broker had only lost sight of."""
+        return known.foreign and known.end_reason != "preempted"
 
     def _foreign(self, lease: Any, wall: float) -> Lease:
         def at(stamp: float) -> float:
@@ -293,15 +680,18 @@ class BrokerRuntime:
         caller = Caller(actor, label=str(lease.holder_label or holder)[:MAX_TEXT])
         self.service.note_label(caller)
         tenant, matched_by = self.policy.match(caller, holder)
+        starting = wall - lease.created_at < STARTING_S
         return Lease(
             id=lease.id,
-            # No vacate_url: in observe mode the broker must not even think of asking.
             spec=Spec(
                 priority=lease.priority,
                 ttl_s=lease.idle_ttl_s,
                 vt2=False,
                 holder=holder,
                 model_ids=tuple(str(m)[:MAX_TEXT] for m in lease.model_ids[:MAX_MODELS]),
+                # A broker that only watches must not even think of asking.
+                vacate_url=lease.vacate_url if self.mode == "enforce" else None,
+                host_memory_gib=self.policy.tenant(tenant).host_memory_gib if starting else None,
             ),
             actor=actor,
             tenant=tenant,
@@ -320,22 +710,161 @@ class BrokerRuntime:
         found = self._book.get(lease.id)
         if found is None:
             return {}
-        return lease_view(found, gpu_uuids=self._reader.uuids())
+        view = lease_view(found, gpu_uuids=self._reader.uuids())
+        # The class is the broker's to work out; the book follows a moment later.
+        return view if lease.foreign else {**view, "priority": lease.priority}
 
     def _whose(self, instance: Any) -> tuple[str | None, int]:
-        """The tenant a loaded model counts as, by the label of whoever loaded or uses it."""
+        """The tenant a loaded model counts as: the best of those who use it, else its loader."""
         label = client_label(instance.loaded_by_client)
-        if not label:
-            return None, instance.priority
-        tenant, matched_by = self.policy.match(Caller("local", label=label))
-        return (tenant if matched_by != "default" else None), instance.priority
+        loader = None
+        if label:
+            tenant, matched_by = self.policy.match(Caller("local", label=label))
+            loader = tenant if matched_by != "default" else None
+        return self.gate.whose(instance, loader)
 
-    # -- beside the live acquire ---------------------------------------------------------------
+    # -- old clients: before and after today's code ----------------------------------------
 
-    def note_acquire(self, body: Mapping[str, Any], caller: Caller, today: str) -> None:
-        """An acquire was answered: ``granted``, or the refusal's code. Compared later."""
-        if self.stopped_because is None:
-            self._notes.append((dict(body), caller, today))
+    async def _ask[T](self, work: Callable[[Broker], T], fallback: T) -> T:
+        """An answer of the broker for a request that is waiting; ``fallback`` if there is none."""
+
+        def locked() -> T:
+            if not self.service.changed.acquire(timeout=ASK_WAIT_S):
+                raise Busy
+            try:
+                return self.service.call(work)
+            finally:
+                self.service.changed.release()
+
+        try:
+            with anyio.fail_after(ASK_WAIT_S * 1.5):
+                return await anyio.to_thread.run_sync(
+                    locked, limiter=_ask_pool, abandon_on_cancel=True
+                )
+        except (TimeoutError, Busy):
+            log.warning("the broker did not answer in time; today's code decides alone")
+        except BrokerRefusal:
+            pass  # it cannot read this body, and has no opinion
+        except Exception as exc:  # noqa: BLE001 - see the module's docstring
+            log.error("the broker failed at a question", error=type(exc).__name__, exc_info=True)
+        return fallback
+
+    async def judge(self, body: Mapping[str, Any], caller: Caller, holder: str) -> Judgement:
+        """``enforce``: what stands in the way of this acquire that the lease book cannot see."""
+        if self.mode != "enforce":
+            return classic.GO
+        return await self._ask(
+            lambda broker: classic.judge(broker, classic.read(body, caller, holder)), classic.GO
+        )
+
+    async def check_call(self, caller: Caller, lease_id: str | None, loads: bool) -> Any:
+        """The refusal for a call under a lease that was cut, or ``None``."""
+
+        def work(_broker: Broker) -> Any:
+            return self.api.check_call(caller, lease_id=lease_id, loads=loads)
+
+        return await self._ask(work, None)
+
+    async def prepare(self, body: dict[str, Any], *, admin: bool) -> dict[str, Any]:
+        """An acquire that opted in, with what only this server can check: its models, and the
+        addresses it wants called. Raises the refusals that the route has today."""
+        manager = self._state.manager
+        out = dict(body)
+        names = out.get("model_ids")
+        if isinstance(names, list) and all(isinstance(n, str) for n in names):
+            found = []
+            for name in names:
+                record = manager.registry.resolve(name)
+                if record is None:
+                    raise ModelNotFoundError(name, known=manager.registry.known_ids())
+                found.append(manager.serving_record(record).id)
+            out["model_ids"] = list(dict.fromkeys(found))
+        for request in parse_instance_requests(out.get("instances")):
+            where = f"instances[{request.index}]"
+            source = manager._instance_source(request.model, where)
+            manager._validate_launch(source, request.launch, f"{where}.launch")
+        url = out.get("vacate_url")
+        if isinstance(url, str):
+            validate_vacate_url(url)
+            validate_vacate_token(out.get("vacate_token"), has_url=True)
+            if not admin:
+                try:
+                    validate_tenant_url(
+                        url,
+                        field="vacate_url",
+                        allowed_hosts=self._state.config.tenants.allowed_hosts,
+                    )
+                except TenantUrlError as exc:
+                    raise BadRequestError(
+                        str(exc), code="tenant_url_refused", param="vacate_url"
+                    ) from exc
+            if await manager._vacate_url_is_ours(url):
+                raise BadRequestError(
+                    "vacate_url points at this server itself. Register the holder's endpoint.",
+                    param="vacate_url",
+                )
+        return out
+
+    def renewed(self, lease_id: str) -> None:
+        """On the loop: the lease book hears of every renewal, so that a lease of the broker does
+        not run out the moment the broker is switched off."""
+        with contextlib.suppress(LeaseNotFoundError):
+            self._book.touch(lease_id)
+
+    def today_view(self, lease_id: str) -> dict[str, Any] | None:
+        """On the loop: the record of a standing lease as the old routes show it."""
+        found = self._book.get(lease_id)
+        return None if found is None else lease_view(found, gpu_uuids=self._reader.uuids())
+
+    # -- idempotency of old callers ----------------------------------------------------------------
+
+    async def begin_once(self, caller: Caller, key: str, body: Any) -> tuple[Any, Any]:
+        """As ``BrokerService.begin_once``. Raises its refusals; ``(None, None)``: no broker."""
+        refusals: list[BrokerRefusal] = []
+
+        def work(_broker: Broker) -> tuple[Any, Any]:
+            try:
+                return self.service.begin_once(caller, "POST /api/leases", key, body)
+            except BrokerRefusal as refusal:
+                refusals.append(refusal)
+                return None, None
+
+        found = await self._ask(work, (None, None))
+        if refusals:
+            raise refusals[0]
+        return found
+
+    def end_once(self, name: Any, lease_id: str | None) -> None:
+        self._start_task(self._ask(lambda _b: self.service.end_once(name, lease_id), None))
+
+    def note_refused(
+        self,
+        body: Mapping[str, Any],
+        caller: Caller,
+        holder: str,
+        status: int,
+        retry_after_s: float | None,
+    ) -> None:
+        """``enforce``: today's code said no. Room is made while the caller waits to ask again."""
+        if self.mode != "enforce" or status not in classic.ROOM_HELPS:
+            return
+
+        def work(broker: Broker) -> None:
+            classic.refused(broker, classic.read(body, caller, holder), status, retry_after_s)
+
+        self._start_task(self._ask(work, None))
+
+    def note_acquire(
+        self,
+        body: Mapping[str, Any],
+        caller: Caller,
+        today: str,
+        status: int = 409,
+        retry_after_s: float | None = None,
+    ) -> None:
+        """``observe``: an acquire was answered: ``granted``, or a refusal's code."""
+        if self.stopped_because is None and self.mode == "observe":
+            self._notes.append((dict(body), caller, today, status, retry_after_s))
             self._wake.set()
 
     def compare_noted(self) -> None:
@@ -343,27 +872,35 @@ class BrokerRuntime:
             while not self._ending:
                 self.compare(*self._notes.popleft())
 
-    def compare(self, body: Mapping[str, Any], caller: Caller, today: str) -> str | None:
-        """What the broker would have said to this acquire. ``None`` when it cannot tell."""
+    def _twin(self) -> Broker:
+        """A copy that is about to decide: with what a watching broker leaves out."""
+        with self.service.changed:
+            twin = self.service.broker.twin()
+        twin.pretend_to_enforce(self._vacate_urls)
+        return twin
+
+    def compare(
+        self,
+        body: Mapping[str, Any],
+        caller: Caller,
+        today: str,
+        status: int = 409,
+        retry_after_s: float | None = None,
+    ) -> str | None:
+        """What an enforcing broker would have made of this acquire. ``None``: it cannot tell."""
         try:
-            spec = read_acquire(body, None, Limits(), local=False).spec
-            with self.service.changed:
-                broker = self.service.broker
-                bars = broker.vt1_bars(caller, spec)
-                cards = {c.index for c in broker.reading.cards} if broker.reading else set()
-                tenant, matched_by = self.policy.match(caller, spec.holder)
-                self.service.note_label(caller)
-            claim = spec.claims[0]
-            wanted = set(claim.devices) if claim.devices is not None else cards - set(claim.avoid)
-            in_the_way = {d: case for d, (case, _) in bars.items() if d in wanted}
-            # Named cards: one barred card refuses. "auto": only when too few are left.
-            stuck = bool(in_the_way) and (
-                claim.devices is not None or len(wanted) - len(in_the_way) < claim.count
-            )
-            if today == "granted":
-                verdict = "would_refuse" if stuck else "same"
-            else:
-                verdict = "could_queue"
+            holder = str(body.get("holder") or caller.label or "api")
+            asked: Asked = classic.read(body, caller, holder)
+            twin = self._twin()
+            twin.take_decisions()
+            judged = classic.judge(twin, asked)
+            made_room = False
+            if today != "granted" and judged.case is None:
+                made_room = classic.refused(twin, asked, status, retry_after_s) is not None
+            verdict = classic.verdict_of(judged, today, made_room or judged.making_room)
+            moved = [d for d in twin.take_decisions() if d.kind in ("notice", "drain", "unload")]
+            tenant, matched_by = self.policy.match(caller, asked.spec.holder)
+            self.service.note_label(caller)
         except BrokerRefusal:
             return None  # the live route refused this body, too
         except Exception as exc:  # noqa: BLE001 - see the module's docstring
@@ -375,12 +912,125 @@ class BrokerRuntime:
                 "broker observe: acquire",
                 today=today,
                 broker=verdict,
-                cases=sorted(set(in_the_way.values())),
+                cases=[judged.case] if judged.case else [],
+                would_move=[dict(row, how=d.kind) for d in moved for row in d.displaced] or None,
                 tenant=tenant,
                 matched_by=matched_by,
-                priority=spec.priority or 3,
+                priority=asked.spec.priority or 3,
             )
         return verdict
+
+    def rehearse(self) -> dict[str, Any]:
+        """What enforcing would do right now, on a copy: the round that would come next."""
+        from studioforge.broker.store import _decision_line
+
+        twin = self._twin()
+        twin.take_decisions()
+        twin.tick()
+        effects = Counter(type(e).__name__ for e in twin.take_effects())
+        outlook = twin.outlook()
+        return {
+            "mode": self.mode,
+            "held_back": self.held_back,
+            "would_decide": [_decision_line(d) for d in twin.take_decisions()],
+            "would_do": dict(sorted(effects.items())),
+            "protected_models": len(outlook.protected),
+            "host_memory": {
+                "level": twin.memory.level,
+                "commit_free_gib": twin.memory.commit_free_gib,
+                "available_gib": twin.memory.available_gib,
+            },
+            "waiting": len(twin.queue()),
+        }
+
+    # -- room for a model ------------------------------------------------------------------
+
+    async def _ask_room(
+        self,
+        caller: Caller,
+        model_id: str,
+        priority: int,
+        need_gib: float,
+        devices: tuple[int, ...] | None,
+        memory_gib: float | None,
+    ) -> str | None:
+        def work(broker: Broker) -> str | None:
+            request = classic.room_for_model(
+                broker,
+                caller,
+                model_id,
+                priority,
+                need_gib,
+                devices=devices,
+                memory_gib=memory_gib,
+            )
+            return None if request is None else request.id
+
+        return await self._ask(work, None)
+
+    async def _room_ready(self, request_id: str) -> bool | None:
+        def work(broker: Broker) -> bool | None:
+            broker.get_request(request_id, asked=True)
+            return broker.is_ready(request_id)
+
+        return await self._ask(work, None)
+
+    async def _end_room(self, caller: Caller, model_id: str) -> None:
+        await self._ask(lambda broker: classic.room_done(broker, caller, model_id), None)
+
+    # -- small things ----------------------------------------------------------------------
+
+    def _note_stayed(self, model_id: str) -> None:
+        self._stayed.append(model_id)
+        self.kick()
+
+    def _start_task(self, work: Any) -> None:
+        """On the loop: something that nobody waits for."""
+        task = asyncio.ensure_future(work)
+        self._tasks.add(task)
+        task.add_done_callback(self._tasks.discard)
+
+    def _later(self, work: Callable[[], Any]) -> None:
+        """A call that may come from the event loop, which must not wait for the lock."""
+
+        def run() -> None:
+            try:
+                work()
+            except Exception as exc:  # noqa: BLE001 - key management must not fail over it
+                log.error("the broker could not follow a change of a key", error=repr(exc))
+
+        threading.Thread(target=run, name="broker-later", daemon=True).start()
+
+    def _later_on_loop(self, work: Callable[[], Any]) -> None:
+        if self._loop is not None:
+            with contextlib.suppress(RuntimeError):
+                self._loop.call_soon_threadsafe(work)
+
+
+def _step_up(broker: Broker) -> bool:
+    broker.step_up()
+    return True
+
+
+def _only_watch(broker: Broker) -> None:
+    """After a run that decided: what waits then is told, what stands goes on in the book."""
+    if any(r.waiting for r in broker.requests.values()) or any(
+        x.standing and not x.foreign for x in broker.leases.values()
+    ):
+        broker.step_down()
+
+
+def _set_aside(path: Path) -> str | None:
+    """Rename a damaged database out of the way; nothing of it is deleted."""
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    name = None
+    for suffix in ("", "-wal", "-shm"):
+        old = path.with_name(path.name + suffix)
+        if old.exists():
+            new = path.with_name(f"{path.name}.damaged-{stamp}{suffix}")
+            old.replace(new)
+            name = name or new.name
+    return name
 
 
 def _load_policy(store: BrokerStore, file: Path | None) -> PolicyBook:
@@ -417,3 +1067,22 @@ def build_broker(state: Any) -> BrokerRuntime | None:
             error=f"{type(exc).__name__}: {exc}",
         )
         return None
+
+
+async def follow_config(state: Any, updates: Mapping[str, Any], updated: Any) -> bool:
+    """After a change of the configuration: does ``broker.mode`` count now? ``False``: it was not
+    changed, or needs a restart (``off``; and until then the broker only watches)."""
+    if not any(key == "broker" or key == "broker.mode" for key in updates):
+        return False
+    runtime, wanted = getattr(state, "broker", None), updated.broker.mode
+    if runtime is None:
+        return False
+    try:
+        await runtime.switch("enforce" if wanted == "enforce" else "observe")
+    except RuntimeError as exc:
+        log.warning("broker.mode cannot be changed now", error=str(exc))
+        return False
+    if wanted == "off":
+        return False
+    state.config.broker.mode = wanted
+    return True

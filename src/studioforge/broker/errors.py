@@ -17,6 +17,7 @@ STATUS: dict[str, tuple[int, float | None]] = {
     "gpu_leased": (507, 300),
     "broker_not_ready": (503, 5),
     "queue_unavailable": (503, 30),
+    "server_starting": (503, 2),
     "queue_limit": (429, 30),
     "stream_limit": (429, 30),
     "lease_conflict": (409, 300),

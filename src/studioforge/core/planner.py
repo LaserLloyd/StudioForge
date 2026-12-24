@@ -1361,6 +1361,9 @@ class Planner:
         #: model being planned is absent from every placement; ``None`` (tests,
         #: the catalog's throwaway planners) means no leases exist.
         self.leases = leases
+        #: ``keeps(model_id, priority)``: a load of that class may not evict it (a deciding broker's
+        #: rule about chat models, D112).
+        self.keeps: Callable[[str, int], bool] | None = None
         #: Whether an accepted or refused plan is worth an INFO line. False for
         #: a planner that exists only to *ask* questions -- the catalog runs one
         #: plan per model per context tier per hardware state, which at INFO
@@ -4756,6 +4759,7 @@ class Planner:
         lease is released, never evicted around.
         """
         protected = self._lease_protected(for_model)
+        keeps = self.keeps if for_priority is not None else None
         candidates = [
             i
             for i in loaded
@@ -4764,6 +4768,7 @@ class Planner:
             and (include_busy or i.active_requests == 0)
             and (for_priority is None or i.priority >= for_priority)
             and i.model_id not in protected
+            and not (keeps is not None and keeps(i.model_id, for_priority or 0))
         ]
         return sorted(
             candidates,

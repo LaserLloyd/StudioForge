@@ -32,7 +32,12 @@ PACKAGES = ROOT / "packages"
 
 #: The broker (D110) has a catalogue of its own, ``docs/contracts/broker/errors.json``: its
 #: codes are part of a contract that other servers implement, too.
-_BROKER = ("src/studioforge/broker/", "studioforge_tenant/testing/", "studioforge_tenant/broker.py")
+_BROKER = (
+    "src/studioforge/broker/",
+    "src/studioforge/api/broker_routes.py",
+    "studioforge_tenant/testing/",
+    "studioforge_tenant/broker.py",
+)
 
 #: Keyword arguments / assignment targets whose string value is an error code.
 _CODE_NAMES = frozenset({"code", "reason_code"})
@@ -98,7 +103,9 @@ def raised_codes(*, broker: bool = False) -> dict[str, list[str]]:
 
 
 def test_every_code_in_src_is_catalogued() -> None:
-    missing = {code: where for code, where in raised_codes().items() if code not in CATALOG}
+    # What ``sfctl`` says itself about the broker's commands; no server sends these.
+    own = {"broker_unavailable", "needs_scope", "other_tenant", "unsupported_by_server", "usage"}
+    missing = {c: where for c, where in raised_codes().items() if c not in {*CATALOG, *own}}
     assert not missing, (
         "error codes raised in src/ but missing from studioforge/error_catalog.py "
         "(add a row with a status, message, fix and docs slug -- never rename a code): "
@@ -114,7 +121,7 @@ def test_every_code_of_the_broker_is_in_its_own_contract() -> None:
     known |= {row["code"] for rows in errors["cases"].values() for row in rows}
     known |= set(common["$defs"]["blocked_by"]["properties"]["code"]["enum"])
     known |= set(common["$defs"]["reason_code"]["enum"])
-    # ``reply_lost`` and ``unsupported`` are the client's own words for what it saw, never sent.
+    # The clients' own words for what they saw, never sent.
     known |= {"reply_lost", "unsupported"}
     raised = raised_codes(broker=True)
     missing = {

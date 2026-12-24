@@ -1,5 +1,5 @@
 {
-  "count": 152,
+  "count": 153,
   "env_nested_delimiter": "__",
   "env_prefix": "SF_",
   "levels": [
@@ -1131,6 +1131,22 @@
       "type": "float"
     },
     {
+      "choices": null,
+      "constraints": {
+        "ge": 0
+      },
+      "default": 4.0,
+      "description": "System memory (commit charge, GiB) that a model load must leave free (D111); 0 = never refuse.",
+      "env": "SF_PLANNER__MIN_COMMIT_FREE_GB",
+      "key": "planner.min_commit_free_gb",
+      "label": "Min commit free gb",
+      "level": "advanced",
+      "restart_required": false,
+      "secret": false,
+      "section": "planner",
+      "type": "float"
+    },
+    {
       "choices": [
         "evict",
         "reject"
@@ -1976,11 +1992,12 @@
     {
       "choices": [
         "off",
-        "observe"
+        "observe",
+        "enforce"
       ],
       "constraints": {},
       "default": "off",
-      "description": "The GPU broker (docs/BROKER.md): off | observe. `observe` runs it beside today's lease logic: it decides nothing, shows what it sees under /api/broker/v1 and logs what it would do. Read at start.",
+      "description": "The GPU broker (docs/BROKER.md): off | observe | enforce. `observe` runs it beside today's lease logic: it decides nothing, shows what it sees under /api/broker/v1 and logs what it would do. `enforce`: lower priorities give way to higher ones. Between those two it switches while running; `off` needs a restart.",
       "env": "SF_BROKER__MODE",
       "key": "broker.mode",
       "label": "Mode",
@@ -1988,7 +2005,7 @@
       "restart_required": true,
       "secret": false,
       "section": "broker",
-      "type": "\"off\" | \"observe\""
+      "type": "\"off\" | \"observe\" | \"enforce\""
     },
     {
       "choices": null,

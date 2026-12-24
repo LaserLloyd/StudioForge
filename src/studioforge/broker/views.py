@@ -39,7 +39,7 @@ _CLOCKED = ("generated_at", "server_time", "age_s", "idle_s", "estimated_wait_s"
 _PRIVATE = frozenset(
     {
         *("model_ids", "reason", "instances", "job_id", "vacate_url", "lease"),
-        *("successor_request", "predecessor_lease"),
+        *("successor_request", "predecessor_lease", "vacate_requested_by"),
     }
 )
 
@@ -72,6 +72,9 @@ class Views:
         self._mode = mode
 
     # -- helpers ---------------------------------------------------------------------------
+
+    def use_mode(self, mode: str) -> None:
+        self._mode = mode
 
     def owns(self, caller: Caller, actor: str) -> bool:
         return self._policy.same_owner(caller.actor, actor)
@@ -213,13 +216,15 @@ class Views:
         placement["missing"] = missing
         out["placement"] = placement
         out["filtered"] = False
-        return out if sees else self.filtered(out, lease.tenant)
+        return out if sees else self.filtered(caller, out, lease.tenant)
 
-    @staticmethod
-    def filtered(row: Mapping[str, Any], tenant: str) -> dict[str, Any]:
+    def filtered(self, caller: Caller, row: Mapping[str, Any], tenant: str) -> dict[str, Any]:
         """Another holder's lease for a ``vt.2`` caller. Fields are left out, never emptied: an
         empty ``model_ids`` would say that nothing may be loaded there."""
+        tenant = self.tenant_name(caller, tenant, False) or "other"
         out = {k: v for k, v in row.items() if k not in _PRIVATE}
+        if "tenant" in out:
+            out["tenant"] = tenant
         out |= {name: tenant for name in ("holder", "holder_identity") if name in out}
         out["holder_family"] = re.split(r"[-:]", tenant)[0]
         out["filtered"] = True
@@ -229,10 +234,11 @@ class Views:
 
     def ticket(self, caller: Caller, request: Request) -> dict[str, Any]:
         sees = self._sees(caller, request.actor)
+        mine = self._policy.identify(caller)
         done = not request.waiting
         meta: dict[str, Any] = {
             "phase": request.phase,
-            "tenant": request.tenant,
+            "tenant": self.tenant_name(caller, request.tenant, self.owns(caller, request.actor)),
             "tenant_matched_by": request.matched_by,
             "on_behalf_of": request.spec.on_behalf_of,
             "priority": request.priority,
@@ -247,7 +253,12 @@ class Views:
             "position": None,
             "estimated_wait_s": None,
             "estimate_quality": None,
-            "blocked_by": list(request.blocked_by),
+            "blocked_by": [
+                {**b, "tenant": self.tenant_name(caller, b["tenant"], b["tenant"] == mine)}
+                if b.get("tenant")
+                else b
+                for b in request.blocked_by
+            ],
             "job_id": request.spec.job_id if sees else None,
             "predecessor_lease": request.predecessor_lease if sees else None,
             "successor_request": request.successor_request if sees else None,

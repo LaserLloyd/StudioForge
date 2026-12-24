@@ -21,10 +21,12 @@ from studioforge.gui.tabs import (
     GuiContext,
     admin_control,
     api_request,
+    broker_panel,
     busy,
     element_alive,
     engines,
     notify_error,
+    panel_guard,
     require_local_admin,
     run_blocking,
     single_flight,
@@ -127,6 +129,7 @@ def render(ctx: GuiContext) -> None:
         _gpu_panel(ctx)
         _vram_holders_panel(ctx)
         _leases_panel(ctx)
+        _broker_panel(ctx)
         _tenants_panel(ctx)
         _loaded_panel(ctx)
         _log_panel(ctx)
@@ -142,6 +145,7 @@ def overview_panels(ctx: GuiContext) -> None:
 def placement_panels(ctx: GuiContext) -> None:
     """Who holds GPU memory on purpose: leases and registered tenants (the Placement page)."""
     _leases_panel(ctx)
+    _broker_panel(ctx)
     _tenants_panel(ctx)
 
 
@@ -357,6 +361,12 @@ def _release_lease(ctx: GuiContext, lease_id: str, refresh: Any) -> None:
         return
     ui.notify(f"lease {lease_id} released", type="positive")
     refresh()
+
+
+def _broker_panel(ctx: GuiContext) -> None:
+    """The broker's queue (docs/BROKER.md); nothing on a server without a broker."""
+    with panel_guard("The GPU queue"):
+        broker_panel.render(ctx)
 
 
 # ---------------------------------------------------------------------------

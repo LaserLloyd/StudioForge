@@ -122,6 +122,7 @@ class Limits:
     pinned_idle_evict_after_s: float | None = None
     presence_away_after_s: float = 300.0
     queue_per_tenant: float = 20
+    queue_per_key: float = 100
     queue_total: float = 200
     event_streams: float = 32
     host_reserve_gib: float = 16.0
@@ -138,6 +139,9 @@ class Limits:
     ended_request_keep_s: float = 604800.0
     clamp_vt1: bool = False
     vt1_refuse_occupied: bool = False
+    vt1_preempts: bool = True
+    vt1_reacquire_hold: bool = False
+    vt1_defaults: bool = False
 
     @classmethod
     def from_settings(cls, settings: dict[str, Any] | None) -> Limits:
@@ -370,6 +374,12 @@ class Request:
     #: What its predecessor was measured using when it was cut for host memory. It needs at least
     #: that, whatever it declared.
     memory_floor_gib: float | None = None
+    #: The place of a caller that cannot queue (docs/BROKER.md section 18): it makes room like any
+    #: ticket and is never granted. Its cards are held until the caller itself asks again.
+    #: Which of the caller's programs it is for; ``None``: an ordinary ticket.
+    stand_in: str | None = None
+    #: A stand-in whose cards (and memory) are free now.
+    ready: bool = False
 
     @property
     def waiting(self) -> bool:
@@ -460,6 +470,8 @@ class Lease:
     arrival: int = 0
     #: See :attr:`Request.memory_floor_gib`.
     memory_floor_gib: float | None = None
+    #: The request it was cut for.
+    cut_for: str | None = None
 
     @property
     def devices(self) -> tuple[int, ...]:
@@ -564,6 +576,8 @@ class UnloadResident:
     devices: tuple[int, ...]
     forced: bool
     reason: str
+    #: The class it makes room for: a request of that class or better on it saves it.
+    by_priority: int | None = None
 
 
 @dataclass(frozen=True)
@@ -606,3 +620,23 @@ class AuditNote:
     new: dict[str, Any] | None = None
     #: Whose lease, request or model it was; ``None``: no single tenant's.
     tenant: str | None = None
+
+
+@dataclass(frozen=True)
+class Decision:
+    """One thing the broker decided, and why: what an operator reads afterwards.
+
+    ``rule`` is the rule of docs/BROKER.md that fired. ``displaced`` says who had to give way:
+    ``{"what": "lease" | "model", "tenant", "priority", "devices", "lease_id"?}``. Never a prompt, a
+    model id, a holder's text or a key.
+    """
+
+    kind: str
+    rule: str
+    tenant: str | None = None
+    priority: int | None = None
+    request_id: str | None = None
+    lease_id: str | None = None
+    devices: tuple[int, ...] = ()
+    displaced: tuple[dict[str, Any], ...] = ()
+    detail: dict[str, Any] = field(default_factory=dict)

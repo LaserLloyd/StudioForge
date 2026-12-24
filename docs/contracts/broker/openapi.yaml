@@ -2,7 +2,7 @@
 openapi: 3.1.0
 info:
   title: StudioForge broker (vt.2)
-  version: "1.0.0-rc5"
+  version: "1.0.0-rc6"
   summary: Priorities, a queue and polite preemption for the GPUs of one machine.
   description: >-
     The normative text is docs/BROKER.md. Leases stay at /api/leases; everything new is under /api/broker/v1.
@@ -460,6 +460,35 @@ paths:
                   count: {type: integer}
                   next_cursor: {type: [integer, "null"]}
         "403": {$ref: "#/components/responses/Problem"}
+  /api/broker/v1/decisions:
+    get:
+      tags: [status]
+      operationId: getDecisions
+      summary: "What the broker decided and why, newest first. Below admin: the decisions about your own tenants."
+      description: >-
+        Rows are filtered after the page is cut, so a caller below admin may get fewer than `limit`, none included,
+        while `next_before` still says where to go on.
+      parameters:
+        - {name: limit, in: query, schema: {type: integer, minimum: 1, maximum: 1000, default: 100}}
+        - {name: before, in: query, description: "next_before of the page before: only older decisions", schema: {type: integer, minimum: 0}}
+      responses:
+        "200":
+          description: Newest first
+          content: {application/json: {schema: {$ref: schemas/decisions.schema.json}}}
+        "400": {$ref: "#/components/responses/Problem"}
+        "401": {$ref: "#/components/responses/Problem"}
+  /api/broker/v1/rehearsal:
+    get:
+      tags: [owner]
+      operationId: getRehearsal
+      summary: What a broker that decides would do right now. Nothing is done (admin).
+      responses:
+        "200":
+          description: The next round, tried on a copy
+          content: {application/json: {schema: {$ref: schemas/rehearsal.schema.json}}}
+        "401": {$ref: "#/components/responses/Problem"}
+        "403": {$ref: "#/components/responses/Problem"}
+        "404": {$ref: "#/components/responses/Problem"}
 webhooks:
   brokerEvent:
     post:

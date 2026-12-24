@@ -41,7 +41,7 @@ import socket
 import ssl
 import time
 import uuid
-from collections.abc import Iterable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from typing import Any, Protocol
 from urllib.parse import urlsplit
 
@@ -358,6 +358,14 @@ class LeaseBook:
         #: current run of failures; cleared by the next success so a store
         #: that comes back and fails again is heard again.
         self._store_warned: set[str] = set()
+        #: Called after a lease came, went (``True``) or changed its cards. MUST NOT block or raise.
+        self.on_change: Callable[[GpuLease, bool], None] | None = None
+        #: More cards a model may not be planned onto, whoever leases them (the broker's bars).
+        self.also_blocked: Callable[[str | None], frozenset[int]] | None = None
+
+    def _changed(self, lease: GpuLease, *, gone: bool = False) -> None:
+        if self.on_change is not None:
+            self.on_change(lease, gone)
 
     @property
     def store(self) -> LeaseStore | None:
@@ -438,6 +446,7 @@ class LeaseBook:
         holder_key: str | None = None,
         now: float | None = None,
         holder_label: str | None = None,
+        lease_id: str | None = None,
     ) -> GpuLease:
         """Record a lease, or raise :class:`LeaseConflictError` if a card is taken.
 
@@ -445,7 +454,7 @@ class LeaseBook:
         better class may *ask* the holder to leave is the manager's call
         (:meth:`ModelManager.acquire_lease`), made before this is reached.
         ``holder_peer`` is the address the lease was registered from over
-        HTTP (D55) -- stored, never shown.
+        HTTP (D55) -- stored, never shown. ``lease_id``: the id the broker gave it.
         """
         wanted = sorted({int(d) for d in devices})
         if not wanted:
@@ -466,7 +475,7 @@ class LeaseBook:
             raise self.conflict_error(wanted, clash)
         stamp = time.time() if now is None else now
         lease = GpuLease(
-            id=uuid.uuid4().hex[:12],
+            id=lease_id or uuid.uuid4().hex[:12],
             devices=wanted,
             holder=holder,
             model_ids=list(dict.fromkeys(model_ids)),
@@ -483,6 +492,28 @@ class LeaseBook:
         )
         self._leases[lease.id] = lease
         self._persist(lease, at=stamp)
+        self._changed(lease)
+        return lease
+
+    def reprioritise(self, lease_id: str, priority: int) -> None:
+        """The broker worked out another class for a lease of its own."""
+        lease = self._leases.get(lease_id)
+        if lease is not None and lease.priority != priority:
+            lease.priority = priority
+            self._persist(lease, at=time.time())
+
+    def resize(self, lease_id: str, devices: Iterable[int]) -> GpuLease:
+        """The lease goes on with these cards. The caller has checked that nobody else has them."""
+        lease = self._leases.get(lease_id)
+        if lease is None:
+            raise LeaseNotFoundError(f"no lease '{lease_id}'", param="lease_id")
+        wanted = sorted({int(d) for d in devices})
+        clash = [other for other in self.conflicts(wanted) if other.id != lease_id]
+        if clash or not wanted:
+            raise self.conflict_error(wanted, clash)
+        lease.devices = wanted
+        self._persist(lease, at=time.time())
+        self._changed(lease)
         return lease
 
     @staticmethod
@@ -614,6 +645,7 @@ class LeaseBook:
                 param="lease_id",
             )
         self._forget(lease.id)
+        self._changed(lease, gone=True)
         return lease
 
     def touch(self, lease_id: str, *, at: float | None = None) -> GpuLease:
@@ -763,6 +795,9 @@ class LeaseBook:
         for lease in self._leases.values():
             if model_id is None or model_id not in lease.model_ids:
                 blocked.update(lease.devices)
+        if self.also_blocked is not None:
+            own = self.for_model(model_id) if model_id is not None else None
+            blocked |= self.also_blocked(model_id) - set(own.devices if own is not None else ())
         return frozenset(blocked)
 
     def for_model(self, model_id: str) -> GpuLease | None:
@@ -780,7 +815,7 @@ class LeaseBook:
             if lease.idle_ttl_s is not None and stamp - lease.last_activity_at >= lease.idle_ttl_s
         ]
 
-    def restore(self, now: float | None = None) -> list[GpuLease]:
+    def restore(self, now: float | None = None, *, grace_s: float = 0.0) -> list[GpuLease]:
         """Re-enter the leases the store holds; the ones a restart should keep (D61).
 
         Oldest first, and for each row: a lease idle past its ``idle_ttl_s``
@@ -793,6 +828,9 @@ class LeaseBook:
         clocks, its ``vacate_url``/``vacate_token`` and its ``holder_peer``,
         the vacate window cleared (a new better-class ask re-runs D56 from
         scratch) and ``restored_at`` stamped. Returns the restored leases.
+        ``grace_s``: how long after its TTL a lease is still kept, and the least
+        it then has left to be renewed in: a renewal that met a restarting
+        server is tried again by its holder a few seconds later.
 
         A store that cannot be read is a warning and an empty answer, never
         a boot failure: the server serves without its leases the way it did
@@ -811,7 +849,7 @@ class LeaseBook:
             idle = max(0.0, stamp - lease.last_activity_at)
             if lease.id in self._leases:
                 continue  # already standing: nothing to do
-            if lease.idle_ttl_s is not None and idle >= lease.idle_ttl_s:
+            if lease.idle_ttl_s is not None and idle >= lease.idle_ttl_s + grace_s:
                 log.info(
                     "gpu lease not restored: idle past its ttl while the server was down",
                     lease_id=lease.id,
@@ -843,6 +881,10 @@ class LeaseBook:
                 )
                 self._forget(lease.id)
                 continue
+            if lease.idle_ttl_s is not None:
+                # Its holder could not renew while nobody listened: it has a moment to do so.
+                enough = stamp - max(0.0, lease.idle_ttl_s - grace_s)
+                lease.last_activity_at = max(lease.last_activity_at, min(stamp, enough))
             lease.vacate_requested_at = None
             lease.vacate_requested_by = None
             lease.vacate_deadline = None
@@ -1421,6 +1463,7 @@ def choose_auto_devices(
     allowed: Iterable[int] | None = None,
     allowed_reason: str | None = None,
     count: int = 1,
+    keeps: Callable[[str], bool] | None = None,
 ) -> AutoPlacement:
     """Pick the card(s) for an exclusive lease, the way the grant itself would judge them (D78).
 
@@ -1454,6 +1497,7 @@ def choose_auto_devices(
     slower one, so an automatic pair is never a mixed pair; name the cards to
     mix. The class whose best ``count`` cards rank best (same keys, summed)
     wins. No class with ``count`` candidates is a refusal like any other.
+    ``keeps(model_id)`` names residents that no ``force`` moves (docs/BROKER.md section 6).
     """
     owner_ids = set(owners)
     prefer_rank = {int(d): i for i, d in enumerate(prefer)}
@@ -1511,8 +1555,10 @@ def choose_auto_devices(
             row["verdict"] = VERDICT_PINNED
             row["detail"] = ", ".join(i.model_id for i in pinned)
             continue
-        better = [i for i in here if i.priority < priority]
-        if better and not force:
+        # A chat model whose own idle time is not over: ``force`` does not move it.
+        kept = [i for i in here if keeps is not None and keeps(i.model_id)]
+        better = kept or [i for i in here if i.priority < priority]
+        if better and (kept or not force):
             row["verdict"] = VERDICT_BETTER_TIER
             row["detail"] = ", ".join(f"{i.model_id} (priority {i.priority})" for i in better)
             continue

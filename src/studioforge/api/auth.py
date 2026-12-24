@@ -104,6 +104,8 @@ def is_public_brief_capabilities(path: str, query: Any, config: Any) -> bool:
 
 #: "Which key am I, and what may I do?": any valid key may ask (D101).
 WHOAMI_PATH = "/api/whoami"
+#: New routes, so no old client matches on their codes: "no key" and "a wrong key" differ here.
+BROKER_PATH = "/api/broker/v1"
 
 #: Query values meaning "false" for the /health ``deep`` flag. Anything else
 #: (including junk) fails closed: ``/health?deep=true`` runs a real completion
@@ -1244,7 +1246,8 @@ def check_request(request: Request, config: Config, accounts: Any = None) -> Non
         # caller could walk the 8-digit PIN space through the header without
         # ever tripping the per-address lockout (only the bearer form counted).
         GUARD.record_failure(client)
-    if path == WHOAMI_PATH and not (provided or header_pin):
+    asks_the_broker = path.startswith(BROKER_PATH)
+    if (path == WHOAMI_PATH or asks_the_broker) and not (provided or header_pin):
         # The one route a program calls to find out what is wrong with its key, so "none
         # arrived" and "that one is wrong" are different codes here. Every other route
         # keeps ``invalid_api_key`` for both, which clients match on.

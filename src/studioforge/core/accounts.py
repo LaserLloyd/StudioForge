@@ -67,6 +67,9 @@ from studioforge.secure_files import write_private
 
 log = get_logger(__name__)
 
+#: A key made under the name of one that expired within this many days continues it.
+CONTINUES_DAYS = 30
+
 __all__ = ["Account", "AccountStore", "LEGACY_KEY_NAME", "MIN_PASSWORD_LENGTH"]
 
 LOCAL_CLI_KEY_FILE = "cli.key"
@@ -400,9 +403,22 @@ class AccountStore:
             lifetime_s=None if expires_at is None else expires_at - now,
             notice_url=notice_url,
         )
+        before = self._continues(record) if self.policy.installed else None
         self._insert(record, created_by=created_by)
         log.info("api key created", key_id=record.id, name=record.name, scope=record.scope)
+        if before is not None:
+            self.policy.continued(before.id, record.id)
         return record, token
+
+    def _continues(self, record: KeyRecord) -> KeyRecord | None:
+        """The key that a new one of the same name goes on for: live, or expired not long ago."""
+        since = record.created_at - CONTINUES_DAYS * 86400.0
+        same = [
+            key
+            for key in self.list_keys(include_revoked=False)
+            if key.name == record.name and (key.expires_at is None or key.expires_at >= since)
+        ]
+        return same[-1] if same else None
 
     def _insert(self, record: KeyRecord, *, created_by: str | None) -> None:
         self.db.execute_write(

@@ -54,6 +54,8 @@ TIER_BACKGROUND = 30
 SEARCH_BUDGET = 3000
 
 Placement = dict[str, tuple[int, ...]]
+#: Less than this a program outside is not worth counting; the empty card was measured with it.
+STRANGER_GIB = 0.5
 
 
 # -- the moment --------------------------------------------------------------------------
@@ -221,6 +223,8 @@ class Model:
     by_timer: bool = False
     #: Its idle time is a promise (chat models), which a memory shortage respects too.
     keeps_its_time: bool = False
+    #: Its tenant is ``opt_in``: only class 1 moves it before it has been idle for its time.
+    only_for_1: bool = False
     drain_until: float | None = None
     unloading: bool = False
     commit_gib: float = 0.0
@@ -658,6 +662,8 @@ def reach_model(view: View, want: Want, model: Model) -> Occupant:
     if _forces(want) and not (model.busy or model.present or kept):
         return found(Step.IDLE_MODEL, "memory_not_free", on_demand=True)
     outranked = strictly_better(want, model) and not model.pinned
+    if model.only_for_1 and class_against(want, model) > INTERACTIVE:
+        outranked = False
     if view.now < model.stay_until and class_against(want, model) > INTERACTIVE:
         return found(Step.HELD, "resident_not_idle", model.stay_until)
     timed_out = model.yields_at is not None and view.now >= model.yields_at
@@ -864,7 +870,15 @@ def _fits(claim: Claim, reach: Reach) -> bool:
         return False
     if reach.step == Step.FREE:
         return (reach.card.free_gib or 0.0) + reach.own_gib >= claim.min_free_gib
-    return reach.card.bare_gib >= claim.min_free_gib
+    return reach.card.bare_gib - _stays(reach.card) + reach.own_gib >= claim.min_free_gib
+
+
+def _stays(card: CardView) -> float:
+    """Memory of programs that hold no lease: nobody can make them leave, so moving a model or
+    a lease does not free it. On a leased card everything is taken for the holder's."""
+    if card.holders:
+        return 0.0
+    return sum(p.gib for p in card.processes if p.kind == "other" and p.gib >= STRANGER_GIB)
 
 
 class _Search:
@@ -1176,7 +1190,12 @@ class _Sweep:
         if want.dormant:
             return Block("dormant", until=want.dormant_until)
         if not want.spec.vt2:
-            return Block("tenant_paused", tenant=want.tenant) if want.paused else None
+            if want.paused:
+                return Block("tenant_paused", tenant=want.tenant)
+            # Only a stand-in is queued here; what its tenant is known to need has to be there.
+            need = want.memory_need_gib if want.queued else None
+            short = need and not hostmem.admits(self.view.limits, self.memory, want.priority, need)
+            return Block("host_memory") if short else None
         if want.paused:
             return Block("tenant_paused", tenant=want.tenant)
         stuck_on = sorted(d for d, t in self.view.occupancy.unreleased.items() if t == want.tenant)
@@ -1225,14 +1244,15 @@ class _Sweep:
     def _make_room_for(
         self, want: Want, claims: tuple[Claim, ...], reach: dict[int, Reach], short: Block
     ) -> Verdict:
-        """The cards could be had, the host memory not. For class 1, one worse holder goes.
+        """The cards could be had, the host memory not: one thing of a worse class goes.
 
-        Only one whose memory is enough by itself: nobody ends a program for a request that still
-        could not start.
+        The cheapest that is enough, on whatever card it is: idle models first, then for class 1 a
+        busy model, then a lease. Nobody ends anything for a request that still could not start.
         """
         wait = Verdict("wait", blocked=(short,))
-        if want.priority != INTERACTIVE or not want.queued:
+        if want.priority == BACKGROUND or not want.queued:
             return wait
+        for_1 = want.priority == INTERACTIVE
         plan = find_placement(claims, reach, Step.CUT)
         if plan is None:
             return wait
@@ -1241,9 +1261,14 @@ class _Sweep:
         if not self.view.memory_measured or any(m.unloading for m in self.view.models.values()):
             # Somebody has just left: keep the cards and what is under way, and see what it gave.
             self._demand(want, cards, chosen_reach, only=Step.LEAVING)
+        elif self._plan_frees_enough(want, chosen_reach):
+            self._demand(want, cards, chosen_reach)
         elif (model := self._idle_model_with_enough(want)) is not None:
             self._demand_model(want, model)
-        elif (lease := self._holder_with_enough(want, cards)) is not None:
+        elif for_1 and (model := self._busy_model_with_enough(want)) is not None:
+            self._demand_model(want, model)
+            short = Block("host_memory", (), model.tenant, model.priority, model.until)
+        elif for_1 and (lease := self._holder_with_enough(want, cards)) is not None:
             self._demand(want, cards, chosen_reach)
             devices = frozenset(lease.devices)
             demand = LeaseDemand("host_memory", devices, True, INTERACTIVE, want.id)
@@ -1256,14 +1281,41 @@ class _Sweep:
         self._spend_memory(want)
         return Verdict("prepare", plan, blocked=(short, *blocks(chosen_reach.values())))
 
+    def _plan_frees_enough(self, want: Want, reach: Mapping[int, Reach]) -> bool:
+        """The models that have to leave its cards anyway give the memory, too."""
+        there = {o.id: o for r in reach.values() for o in r.occupants}
+        if not there or any(o.kind == "lease" for o in there.values()):
+            return False
+        moving = any(o.step == Step.CUT or o.asked for o in there.values())
+        if moving and want.priority != INTERACTIVE:
+            return False
+        freed = sum(self.view.models[id].commit_gib for id in there)
+        return self._would_admit(want, freed, 0.0)
+
     def _idle_model_with_enough(self, want: Want) -> Occupant | None:
+        """The smallest that is enough; else the largest, when all of them together are."""
         seen = [
             (model.commit_gib, model.id, reach_model(self.view, want, model))
             for model in self.view.models.values()
-            if self._would_admit(want, model.commit_gib, 0.0)
         ]
-        idle = [row for row in seen if row[2].step == Step.IDLE_MODEL]
-        return min(idle, key=lambda row: row[:2])[2] if idle else None
+        idle = [row for row in seen if row[2].step == Step.IDLE_MODEL and row[0] > 0]
+        enough = [row for row in idle if self._would_admit(want, row[0], 0.0)]
+        if enough:
+            return min(enough, key=lambda row: row[:2])[2]
+        if idle and self._would_admit(want, sum(row[0] for row in idle), 0.0):
+            return max(idle, key=lambda row: row[:2])[2]
+        return None
+
+    def _busy_model_with_enough(self, want: Want) -> Occupant | None:
+        """One at a time: the one that is draining already, else the worst class, the smallest."""
+        seen = [
+            (model.commit_gib, reach_model(self.view, want, model))
+            for model in self.view.models.values()
+            if model.busy and self._would_admit(want, model.commit_gib, 0.0)
+        ]
+        able = [row for row in seen if row[1].step in (Step.CUT, Step.LEAVING) and row[1].outranked]
+        best = min(able, key=lambda row: (not row[1].asked, -row[1].priority, row[0]), default=None)
+        return best[1] if best is not None else None
 
     def _holder_with_enough(self, want: Want, cards: set[int]) -> Holder | None:
         """The one that has to leave anyway, else the worst class, else who loses least."""

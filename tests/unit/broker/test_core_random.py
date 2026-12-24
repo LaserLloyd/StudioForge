@@ -4,6 +4,9 @@
 :class:`Checker` is written from docs/BROKER.md alone. It uses nothing of the scheduler: it judges
 every effect by the last reading the broker was given and by what it wrote down itself. After the
 storm everybody behaves, and the queue has to empty itself: that is the liveness half.
+
+Old clients that are refused get a stand-in (section 18) and ask again later; the server's lease
+book, which is played here, takes the cards then. Now and then the broker is switched off and on.
 """
 
 from __future__ import annotations
@@ -11,17 +14,20 @@ from __future__ import annotations
 import itertools
 import json
 import random
-from dataclasses import replace
+import re
+from collections import Counter
+from dataclasses import dataclass, replace
 from typing import Any
 
 import pytest
 
-from studioforge.broker.core import Broker
+from studioforge.broker.core import Broker, stand_in_key
 from studioforge.broker.model import (
     BrokerRefusal,
     Caller,
     Card,
     Claim,
+    Decision,
     DrainResident,
     EndLease,
     GrantLease,
@@ -32,6 +38,7 @@ from studioforge.broker.model import (
     Resident,
     RestoreResident,
     Spec,
+    UndrainResident,
     UnloadResident,
 )
 from studioforge.broker.policy import SCHEMA, PolicyBook
@@ -60,6 +67,8 @@ CODES = {
     "dormant",
 }
 TENANTS = ["chat-app", "voice-server", "video-pipeline", "image-frontend", "translator", "bench"]
+#: One whose programs need much host memory, and one that is never better than background work.
+TENANTS += ["loader", "batch"]
 #: Window work is what most of the special rules are about.
 ASKERS = [*TENANTS, "bench", "bench", "video-pipeline"]
 SETTINGS = {
@@ -84,6 +93,25 @@ ROWS = [
     {**row, "min_runtime_s": 70, "reacquire_hold_s": 60} if row["name"] == "bench" else row
     for row in RIG_TENANTS
 ]
+ROWS += [
+    {"name": "loader", "default_priority": 1, "priority_ceiling": 1, "host_memory_gib": 30},
+    {"name": "batch", "default_priority": 3, "priority_ceiling": 3},
+]
+CEILING = {row["name"]: row.get("priority_ceiling", 3) for row in ROWS}
+
+
+def family(lease: Lease) -> str:
+    """Of the holder's name (docs/TENANTS.md)."""
+    return re.split(r"[-:]", (lease.spec.holder or lease.tenant).lower())[0]
+
+
+@dataclass(eq=False)
+class OldClient:
+    """A ``vt.1`` program that was refused and will ask again."""
+
+    caller: Caller
+    spec: Spec
+    keep_s: float
 
 
 class Checker:
@@ -117,7 +145,10 @@ class Checker:
         #: Before the call: lease id -> what its notice said.
         self.before: dict[str, dict[str, Any]] = {}
         self.by_owner: set[str] = set()
+        #: Request -> number of the reading in hand when something last went for its memory.
+        self.memory_moved: dict[str, int] = {}
         self.counts = {"grants": 0, "cuts": 0, "drained": 0, "notices": 0, "memory": 0}
+        self.counts |= {"places": 0, "booked": 0, "switched": 0, "memory_moves": 0}
 
     @property
     def broker(self) -> Broker:
@@ -132,11 +163,12 @@ class Checker:
         self.notices = {i: (cards, now) for i, (cards, _) in self.notices.items()}
         self.shown.clear()
         self.drains.clear()
+        self.memory_moved.clear()
         self.reading = None
 
     # -- after every call ------------------------------------------------------------------
 
-    def check(self, effects: list[Any], audit: list[Any]) -> None:
+    def check(self, effects: list[Any], audit: list[Any], decisions: list[Decision]) -> None:
         now = self.world.now
         cut = {a.target: a.new for a in audit if a.action == "broker.preempted"}
         cut = {target: new for target, new in cut.items() if new["forced"]}
@@ -151,12 +183,88 @@ class Checker:
                 self.keep(effect, now)
             elif isinstance(effect, DrainResident):
                 self.drains[effect.resident_id] = now
+            elif isinstance(effect, UndrainResident):
+                self.drains.pop(effect.resident_id, None)
             elif isinstance(effect, UnloadResident):
                 self.unload(effect, audit, now)
                 self.leave(effect.devices)
         self.leases(now)
         self.requests()
+        for decision in decisions:
+            self.counts["places"] += (decision.kind, decision.rule) == ("queue", "stand_in")
+            self.within_its_ceiling(decision)
+        self.one_thing_at_a_time(decisions)
         self.remember(now)
+
+    def within_its_ceiling(self, decision: Decision) -> None:
+        """A model gives way for a strictly better class, and nobody is better than its ceiling."""
+        if decision.kind not in ("drain", "unload") or decision.rule != "higher_priority":
+            return
+        request = self.broker.requests.get(decision.request_id or "")
+        if request is None or self.outranks(request.tenant):
+            return  # a caller that does not queue, or the owner's own decision
+        by = decision.detail["by_priority"]
+        assert by >= CEILING.get(request.tenant, 3), f"{request.tenant} moved a model as {by}"
+        for row in decision.displaced:
+            assert by < row["priority"], f"class {row['priority']} moved by class {by}"
+
+    def one_thing_at_a_time(self, decisions: list[Decision]) -> None:
+        """Section 19: for host memory one thing goes, and memory is measured before the next.
+
+        What has to leave the request's own cards anyway is not counted.
+        """
+        waiting = {r.id: r for r in self.broker.requests.values() if r.waiting}
+        moved: set[str] = set()
+        for decision in decisions:
+            if decision.kind not in ("drain", "unload", "notice"):
+                continue
+            if decision.kind == "unload" and decision.detail["forced"]:
+                continue  # the end of a drain that was counted when it began
+            request = waiting.get(decision.request_id or "")
+            if request is None or "host_memory" not in {b["code"] for b in request.blocked_by}:
+                continue
+            planned = {d for cards in (request.plan or {}).values() for d in cards}
+            if planned & {d for row in decision.displaced for d in row["devices"]}:
+                continue
+            assert request.priority <= 2, "background work moved somebody for memory"
+            assert request.id not in moved, "two things at once for one request"
+            last = self.memory_moved.get(request.id, -1)
+            assert last < self.reading_no, "a second one before memory was measured again"
+            if decision.kind != "unload":
+                assert request.priority == 1, "class 2 moved somebody busy"
+                for row in decision.displaced:
+                    worse = row["priority"] > request.priority
+                    assert worse or self.outranks(request.tenant), "moved for no better class"
+            moved.add(request.id)
+            self.memory_moved[request.id] = self.reading_no
+            self.counts["memory_moves"] += 1
+
+    def book(self, lease: Lease, own: set[str], klass: int) -> None:
+        """The lease book is about to take cards for an old client that came back.
+
+        ``own``: its stand-ins. ``klass``: the class it asks as.
+        """
+        self.counts["booked"] += 1
+        healthy = self.broker.ready()[1] in (None, "settling")
+        wall = self.world.wall0 + self.world.t
+        for d in lease.devices:
+            actor, kept_for, until = self.kept.pop(d, ("", "", 0.0))
+            if not healthy:
+                continue  # without a reading nothing is barred: the server does as ever
+            if self.world.now < until and klass > 1 and not self.outranks(lease.tenant):
+                same = (lease.actor, family(lease)) == (actor, kept_for)
+                assert same, f"card {d} is kept for {kept_for}"
+            for o in self.broker.overrides.values():
+                if o.kind == "reserve_devices" and o.active(wall) and d in o.devices:
+                    assert o.tenant == lease.tenant, f"card {d} is reserved"
+                if o.kind == "pause_tenant" and lease.tenant in o.target_tenants and o.active(wall):
+                    assert o.devices and d not in o.devices, f"{lease.tenant} is paused on {d}"
+            mine = 0 if self.outranks(lease.tenant) else klass
+            for other in self.broker.requests.values():
+                held = other.stand_in is not None and other.waiting and other.ready
+                if held and other.id not in own and d in other.set_aside:
+                    theirs = 0 if self.outranks(other.tenant) else other.priority
+                    assert mine < theirs, f"card {d} is held for a class {theirs} caller"
 
     def leave(self, devices: tuple[int, ...]) -> None:
         for d in devices:
@@ -168,7 +276,7 @@ class Checker:
         if effect.reason == "released" and not lease.spec.vt2 and notice is None:
             hold_s = 60 if lease.tenant == "bench" else 40
             for d in effect.devices:
-                self.kept[d] = (lease.actor, lease.tenant.split("-")[0], now + hold_s)
+                self.kept[d] = (lease.actor, family(lease), now + hold_s)
 
     def grant(self, effect: GrantLease) -> None:
         self.counts["grants"] += 1
@@ -181,9 +289,16 @@ class Checker:
         for d in effect.devices:
             self.free_card(lease, d, cards)
         assert lease.request_id not in self.dormant, "a sleeping ticket was granted"
+        asked = self.broker.requests.get(lease.request_id or "")
+        assert asked is None or asked.stand_in is None, "a stand-in became a lease"
         if lease.priority == 3 and lease.tenant == "bench" and self.world.window_open:
             ends_in = 40 * 60 - (self.world.wall0 + self.world.t - NOON)
             self.tails[lease.id] = self.world.t + ends_in + TAIL_S
+        for other in self.broker.requests.values():
+            held = other.stand_in is not None and other.waiting and other.ready
+            if held and set(other.set_aside) & set(effect.devices):
+                theirs, mine = self.classes(other, lease)
+                assert mine < theirs, f"class {mine} got cards held for a class {theirs} caller"
 
     def all_required(self, lease: Lease, cards: dict[int, Card]) -> None:
         for claim in lease.spec.claims:
@@ -224,10 +339,10 @@ class Checker:
                 assert o.tenant == lease.tenant, f"card {d} is reserved"
             if o.kind == "pause_tenant" and lease.tenant in o.target_tenants and o.active(wall):
                 assert o.devices and d not in o.devices, f"{lease.tenant} is paused on card {d}"
-        actor, family, until = self.kept.pop(d, ("", "", 0.0))
+        actor, kept_for, until = self.kept.pop(d, ("", "", 0.0))
         if self.world.now < until and lease.priority > 1 and not self.outranks(lease.tenant):
-            same = (lease.actor, lease.tenant.split("-")[0]) == (actor, family)
-            assert same, f"card {d} is kept for {family}"
+            same = (lease.actor, family(lease)) == (actor, kept_for)
+            assert same, f"card {d} is kept for {kept_for}"
 
     def cut(self, effect: EndLease, said: dict[str, Any], now: float) -> None:
         """A forced end: with notice, grace over, no guard, and by somebody entitled to it."""
@@ -398,7 +513,13 @@ class Checker:
 
     def requests(self) -> None:
         for request in self.broker.requests.values():
+            if request.stand_in is not None and request.phase == "granted":
+                lease = self.broker.leases.get(request.lease_id or "")
+                assert lease is None or lease.foreign, "a stand-in became a lease of the broker"
             if request.waiting:
+                if request.stand_in is not None or request.spec.vt2:
+                    ceiling = CEILING.get(request.tenant, 3)
+                    assert request.priority >= ceiling, f"{request.tenant} is above its ceiling"
                 assert request.lease_id is None and request.blocked_by, "waits without a reason"
                 assert {b["code"] for b in request.blocked_by} <= CODES
             elif request.phase == "granted":
@@ -453,6 +574,8 @@ class World(Rig):
         #: Jobs whose client is gone: they claim nothing and renew nothing.
         self.deaf: set[str | None] = set()
         self.forcing = False
+        #: Old clients that will ask again.
+        self.old: list[OldClient] = []
         #: Unloads that take a while: resident id -> when it is really gone.
         self.leaving: dict[str, float] = {}
         super().__init__(cards, policy=book, wall=NOON + self.dice.choice([0, -600, 1500, -7200]))
@@ -466,7 +589,7 @@ class World(Rig):
         fresh = self.broker.take_effects()
         audit = self.broker.take_audit()
         self.broker.take_events()
-        self.checker.check(fresh, audit)
+        self.checker.check(fresh, audit, self.broker.take_decisions())
         for effect in fresh:
             if isinstance(effect, UnloadResident):
                 self.leaving[effect.resident_id] = self.t + self.dice.choice([0, 0, 8, 30])
@@ -530,6 +653,10 @@ class World(Rig):
             (3, self.memory_changes),
             (1, self.the_server_restarts),
             (1, self.something_fails),
+            (6, self.an_old_client_is_refused),
+            (8, self.an_old_client_comes_back),
+            (1, self.the_broker_is_switched_off_and_on),
+            (3, self.memory_runs_short_for_somebody),
         ]
         weights, calls = zip(*acts, strict=True)
         self.dice.choices(calls, weights)[0]()
@@ -643,7 +770,10 @@ class World(Rig):
 
     def a_holder_leaves(self) -> None:
         lease = self.a_holder()
-        if lease is not None:
+        if lease is not None and lease.foreign and self.dice.random() < 0.5:
+            self.broker.foreign_lease_gone(lease.id)
+            self.drain()
+        elif lease is not None:
             self.stop_programs(lease, sure=self.dice.random() < 0.9)
             requeue = self.dice.choice([None, None, True, False])
             self.attempt(self.broker.release, Caller(lease.actor), lease.id, requeue=requeue)
@@ -687,7 +817,7 @@ class World(Rig):
                 priority=dice.choice([1, 2, 3]),
                 busy=dice.random() < 0.4,
                 pinned=dice.random() < 0.1,
-                commit_gib=6.0,
+                commit_gib=dice.choice([6.0, 30.0]),
             )
 
     def a_stranger_comes_or_goes(self) -> None:
@@ -750,6 +880,19 @@ class World(Rig):
         self.commit_free = self.dice.choice([5.0, 5.0, 12.0, 20.0, 30.0, 60.0, None])
         self.measure()
 
+    def memory_runs_short_for_somebody(self) -> None:
+        """Cards there may be, and host memory for the one who needs much of it only if moved."""
+        self.commit_free = 30.0
+        self.measure()
+        tenant = self.dice.choice(["loader", "loader", "video-pipeline"])
+        spec = Spec(
+            claims=(Claim(),),
+            priority=self.dice.choice([1, 1, 2]),
+            host_memory_gib=None if tenant == "loader" else 30,
+            accepts_preemption=True,
+        )
+        self.attempt(self.broker.submit, as_tenant(tenant), spec, queue=True)
+
     def the_server_restarts(self) -> None:
         data = json.loads(json.dumps(self.broker.snapshot()))
         self.t += self.dice.choice([5, 300])
@@ -767,6 +910,89 @@ class World(Rig):
             assert lease.id not in self.broker.leases
         else:
             self.attempt(self.broker.load_failed, lease.id)
+
+    # -- old clients and the switch --------------------------------------------------------
+
+    def an_old_client_is_refused(self) -> None:
+        dice = self.dice
+        cards = list(self.cards)
+        some = dice.sample(cards, dice.choice([1, 1, 1, min(2, len(cards))]))
+        spec = Spec(
+            claims=(Claim(devices=tuple(sorted(some))),),
+            vt2=False,
+            priority=dice.choice([None, 1, 1, 2]),
+            holder=self.name("slot-"),
+            vacate_url=dice.choice([None, "http://127.0.0.1/x"]),
+            model_ids=dice.choice([(), ("m",)]),
+        )
+        old = OldClient(as_tenant(dice.choice(ASKERS)), spec, dice.choice([60, 240]))
+        if self.attempt(self.broker.submit, old.caller, spec, queue=False) is None:
+            self.attempt(self.broker.stand_in, old.caller, spec, keep_s=old.keep_s)
+            self.old = [*self.old[-5:], old]
+
+    def an_old_client_comes_back(self) -> None:
+        if self.old:
+            self.ask_again(self.dice.choice(self.old))
+
+    def ask_again(self, old: OldClient) -> None:
+        """As the server does it: the broker's bars first, then the lease book."""
+        self.broker.tick()
+        self.drain()
+        caller, spec = old.caller, old.spec
+        wanted = set(spec.claims[0].devices or ())
+        mine = [
+            r
+            for r in self.broker.requests.values()
+            if r.waiting and r.stand_in == stand_in_key(spec) and r.owner_label == caller.label
+        ]
+        leased = {d for x in self.standing() for d in x.devices}
+        barred = self.broker.vt1_bars(caller, spec)
+        if any(r.ready and set(r.set_aside) == wanted for r in mine) and not wanted & leased:
+            assert not wanted & set(barred), f"held for it, and asking again fails: {barred}"
+        if wanted & (leased | set(barred)):
+            self.attempt(self.broker.stand_in, caller, spec, keep_s=old.keep_s)
+            return
+        lease = Lease(
+            id=self.name("book-"),
+            spec=spec,
+            actor=caller.actor,
+            tenant=caller.label or "",
+            priority_requested=spec.priority or 3,
+            priority=spec.priority or 3,
+            clamped_by=None,
+            placement={"main": tuple(sorted(wanted))},
+            created_at=self.now,
+            renewed_at=self.now,
+            requested_at=self.now,
+            owner_label=caller.label,
+        )
+        self.checker.book(
+            lease, {r.id for r in mine}, min([lease.priority, *(r.priority for r in mine)])
+        )
+        self.old.remove(old)
+        self.broker.observe_foreign_lease(lease)
+        self.drain()
+
+    def the_broker_is_switched_off_and_on(self) -> None:
+        """Section 17, rule 7: nothing ends and nothing is unloaded by switching off."""
+        self.checker.counts["switched"] += 1
+        standing = {x.id for x in self.standing()}
+        seen = self.checker.reading
+        drained = (
+            set(self.checker.drains) & {r.id for r in seen.residents if seen} if seen else set()
+        )
+        self.broker.step_down()
+        said = self.drain()
+        assert not any(r.waiting for r in self.broker.requests.values()), "somebody still waits"
+        assert not any(x.preemption for x in self.standing()), "a notice still stands"
+        assert {x.id for x in self.standing()} == standing, "a lease ended by switching off"
+        assert all(x.foreign for x in self.standing())
+        assert all(isinstance(e, UndrainResident) for e in said), said
+        assert drained <= {e.resident_id for e in said}, "a model stays drained"
+        self.checker.kept.clear()
+        self.checker.memory_moved.clear()
+        self.broker.step_up()
+        self.drain()
 
     # -- after the storm -------------------------------------------------------------------
 
@@ -805,7 +1031,7 @@ class World(Rig):
         self.processes, self.residents, self.commit, self.leaving = [], {}, {}, {}
         for id in list(self.broker.overrides):
             self.attempt(self.broker.clear_override, OWNER, id)
-        for _ in range(1000):
+        for round_no in range(1000):
             waiting = [r for r in self.broker.requests.values() if r.waiting and self.can_be(r)]
             if not waiting and not self.standing():
                 self.residents = {}
@@ -817,8 +1043,12 @@ class World(Rig):
                     assert codes <= {"no_fit"}, "impossible, and does not say so"
                 return
             for request in waiting:
-                self.broker.get_request(request.id, asked=True)
+                if request.stand_in is None:  # nobody was given a stand-in's id
+                    self.broker.get_request(request.id, asked=True)
             self.drain()
+            if round_no % 6 == 0:  # half a minute: what a Retry-After would ask of them
+                for old in list(self.old):
+                    self.ask_again(old)
             self.t += 5
             for id, model in self.residents.items():
                 self.residents[id] = replace(model, busy=False)  # one that came back is done
@@ -838,9 +1068,12 @@ def storm(seed: int, steps: int = 300) -> World:
     for step in range(steps):
         try:
             world.happen()
-        except AssertionError as error:
-            raise AssertionError(f"seed {seed}, step {step}: {error}") from error
-    world.calm_down()
+        except Exception as error:
+            raise AssertionError(f"seed {seed}, step {step}: {error!r}") from error
+    try:
+        world.calm_down()
+    except Exception as error:
+        raise AssertionError(f"seed {seed}, after the storm: {error!r}") from error
     return world
 
 
@@ -851,10 +1084,16 @@ def test_the_safety_rules_hold_and_the_queue_empties_for_any_sequence_of_calls(s
 
 def test_the_storm_reaches_the_paths_it_is_meant_to_check():
     """A random test that never cuts anybody would pass for the wrong reason."""
-    total = {"grants": 0, "cuts": 0, "drained": 0, "notices": 0, "memory": 0}
-    for seed in range(100, 110):
-        for name, count in storm(seed).checker.counts.items():
-            total[name] += count
+    total: Counter[str] = Counter()
+    for seed in range(100, 115):
+        total.update(storm(seed).checker.counts)
     assert total["grants"] > 200
     assert total["cuts"] > 10 and total["notices"] > 40 and total["drained"] > 0, total
-    assert total["memory"] > 0, total
+    assert total["memory"] > 0 and total["memory_moves"] > 0, total
+    assert total["places"] > 20 and total["booked"] > 20 and total["switched"] > 0, total
+
+
+def test_a_long_soak_of_many_short_storms_keeps_the_rules():
+    """Five thousand steps over many machines. A failure says which seed and step."""
+    for seed in range(1000, 1050):
+        storm(seed, steps=100)

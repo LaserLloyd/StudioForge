@@ -468,6 +468,8 @@ _FALLBACK_DESCRIPTIONS: dict[str, str] = {
     "engine.cache_ram_mb": "Host-RAM prompt cache per model (llama.cpp --cache-ram); auto "
     "shares a pool, 0 disables.",
     "planner.headroom_fraction": "Fraction of every GPU's VRAM left free (0.10 is 10%).",
+    "planner.min_commit_free_gb": "System memory (commit charge, GiB) that a model load must "
+    "leave free; 0 never refuses a load for it.",
     "planner.on_insufficient": "What to do when a load does not fit: evict other models or "
     "reject the load.",
     "planner.compute_overhead_fraction": "Fraction of model size reserved for compute buffers.",

@@ -100,12 +100,16 @@ class BrokerApi:
         keys: KeyDirectory | None = None,
         lease_base: Callable[[Lease], Mapping[str, Any]] | None = None,
         release_extras: Callable[[Lease], Mapping[str, Any]] | None = None,
+        rehearse: Callable[[], Mapping[str, Any]] | None = None,
+        held_back: Callable[[], str | None] = lambda: None,
         version: str = "",
     ) -> None:
         self._service = service
         self._keys = keys
         self._lease_base = lease_base or (lambda _lease: {})
         self._release_extras = release_extras or (lambda _lease: {})
+        self._rehearse = rehearse
+        self._held_back = held_back
         self._mode = mode
         self._version = version
         #: Actor -> open streams.
@@ -119,6 +123,16 @@ class BrokerApi:
             listens=lambda actor: actor in self._streams,
             unmatched=lambda: list(service.unmatched_labels),
         )
+
+    @property
+    def mode(self) -> str:
+        return self._mode
+
+    def use_mode(self, mode: str) -> None:
+        """Between two calls: ``observe`` takes no requests, ``enforce`` does."""
+        with self._service.changed:
+            self._mode = mode
+            self.views.use_mode(mode)
 
     def knows(self, lease_id: str) -> bool:
         """Is this lease the broker's own (standing or ended), not one of the ``vt.1`` book?"""
@@ -137,7 +151,7 @@ class BrokerApi:
         if lease is None or caller.is_admin or self.views.owns(caller, lease.actor):
             return dict(row)
         if headers.get("x-sf-protocol", "").strip().lower() == "vt.2":
-            return self.views.filtered(row, lease.tenant)
+            return self.views.filtered(caller, row, lease.tenant)
         # Every vt.1 field as ever; what vt.2 added for the holder alone is not for others.
         private = ("job_id", "successor_request", "predecessor_lease")
         return {k: None if k in private else v for k, v in row.items()}
@@ -153,6 +167,7 @@ class BrokerApi:
                 if job:
                     call = replace(call, caller=replace(call.caller, job=job))
                 self._service.note_label(call.caller)
+                self._service.look()
                 return self._route(call)
         except BrokerRefusal as refusal:
             return self._refused(call, refusal)
@@ -544,7 +559,7 @@ class BrokerApi:
         fields = _override_fields(body)
 
         def work() -> str:
-            made = self._service.call(
+            made = self._service.keep(
                 lambda broker: broker.add_override(call.caller, body["kind"], **fields)
             )
             self._service.tick()  # with preempt, the notices go out now
@@ -571,7 +586,7 @@ class BrokerApi:
             changes["preempt"] = wire.flag(body, "preempt")
 
         def work() -> str:
-            self._service.call(lambda b: b.patch_override(call.caller, override_id, **changes))
+            self._service.keep(lambda b: b.patch_override(call.caller, override_id, **changes))
             self._service.tick()
             return override_id
 
@@ -587,7 +602,7 @@ class BrokerApi:
             broker.tick()
             return gone
 
-        return Reply(200, self.views.override(call.caller, self._service.call(work)))
+        return Reply(200, self.views.override(call.caller, self._service.keep(work)))
 
     def _preempt(self, call: Call) -> Reply:
         body = self._body(call)
@@ -607,10 +622,41 @@ class BrokerApi:
         lease = self._service.broker.get_lease(lease_id)
         return Reply(202, self._lease_body(call.caller, lease))
 
+    # -- why ---------------------------------------------------------------------------------
+
+    def _get_decisions(self, call: Call) -> Reply:
+        """The last decisions, newest first. Below ``admin``: those about the caller's tenants."""
+        limit = _limit_of(call)
+        before = call.query.get("before")
+        if before is not None and not (before.isascii() and before.isdigit()):
+            raise wire.wrong("before", "must be the id of a decision")
+        rows = self._service.decision_lines(limit, before=int(before) if before else None)
+        following = rows[-1]["id"] if len(rows) == limit else None
+        if not call.caller.is_admin:
+            mine = set(self._service.policy.tenants_of(call.caller))
+            if self._service.policy.key(call.caller.key_id) is None:
+                mine = {self._service.policy.identify(call.caller)}
+            rows = [seen for row in rows if (seen := _own_decision(row, mine)) is not None]
+        return Reply(
+            200,
+            {
+                "mode": self._mode,
+                "held_back": self._held_back(),
+                "counters": self._service.counters.document(),
+                "decisions": rows,
+                "count": len(rows),
+                "next_before": following,
+            },
+        )
+
+    def _get_rehearsal(self, call: Call) -> Reply:
+        """What a broker that decides would do right now. Nothing is done."""
+        if self._rehearse is None:
+            raise BrokerRefusal("request_not_found", "This server has no rehearsal.")
+        return Reply(200, dict(self._rehearse()))
+
     def _get_audit(self, call: Call) -> Reply:
-        text = call.query.get("limit", "100")
-        if not text.isascii() or not text.isdigit() or not 1 <= int(text) <= 1000:
-            raise wire.wrong("limit", "must be 1 to 1000")
+        limit = _limit_of(call)
         cursor = call.query.get("cursor")
         if cursor is not None and not (cursor.isascii() and cursor.isdigit()):
             raise wire.wrong("cursor", "must be the next_cursor of the page before")
@@ -624,7 +670,7 @@ class BrokerApi:
             row = policy.key(caller.key_id)
             tenants = list(row.tenants) if row is not None else []
         rows, following = self._service.audit_lines(
-            int(text), since=since, cursor=int(cursor) if cursor else None, tenants=tenants
+            limit, since=since, cursor=int(cursor) if cursor else None, tenants=tenants
         )
         if not caller.is_admin:
             for line in rows:
@@ -697,6 +743,32 @@ class Stream:
             if self._open:
                 self._open = False
                 self._api._stream_closed(self._caller)
+
+
+def _limit_of(call: Call) -> int:
+    text = call.query.get("limit", "100")
+    if not text.isascii() or not text.isdigit() or not 1 <= int(text) <= 1000:
+        raise wire.wrong("limit", "must be 1 to 1000")
+    return int(text)
+
+
+def _own_decision(row: dict[str, Any], mine: set[str]) -> dict[str, Any] | None:
+    """What it says about these tenants; ``None``: nothing. Others are "other" in it."""
+    hit = [d for d in row.get("displaced", ()) if d.get("tenant") in mine]
+    if row.get("tenant") not in mine and not hit:
+        return None
+    out = dict(row)
+    if out.get("tenant") not in mine:
+        out["tenant"] = "other"
+        out.pop("request_id", None)
+        out.pop("lease_id", None)
+    if "displaced" in out:
+        hidden = {"tenant": "other", "lease_id": None}
+        out["displaced"] = [
+            d if d in hit else {k: v for k, v in {**d, **hidden}.items() if v is not None}
+            for d in out["displaced"]
+        ]
+    return out
 
 
 def _override_fields(body: Mapping[str, Any]) -> dict[str, Any]:
@@ -797,6 +869,8 @@ def _routes() -> list[tuple[str, re.Pattern[str], str, str]]:
         ("DELETE", f"{BASE}/overrides/{one}", "inference", "_delete_override"),
         ("POST", f"{BASE}/preemptions", "admin", "_preempt"),
         ("GET", f"{BASE}/audit", "inference", "_get_audit"),
+        ("GET", f"{BASE}/decisions", "read", "_get_decisions"),
+        ("GET", f"{BASE}/rehearsal", "admin", "_get_rehearsal"),
     ]
     return [(verb, re.compile(path), scope, name) for verb, path, scope, name in rows]
 

@@ -3,7 +3,8 @@
 
 No server is involved: schemas, ``openapi.yaml``, ``errors.json``, the example
 policies and the two normative pages are read from disk and held against one
-another, and against the settings the conformance suite runs a server under.
+another, and against the settings the conformance suite runs a server under, the
+broker's own routes and limits, and what a real ``BrokerService`` writes down.
 """
 
 from __future__ import annotations
@@ -11,6 +12,7 @@ from __future__ import annotations
 import copy
 import json
 import re
+import sqlite3
 import sys
 from collections.abc import Iterator
 from pathlib import Path
@@ -27,7 +29,16 @@ SDK_SRC = REPO_ROOT / "packages" / "studioforge-tenant" / "src"
 if str(SDK_SRC) not in sys.path:
     sys.path.insert(0, str(SDK_SRC))
 
-from studioforge_tenant.testing import conformance  # noqa: E402
+from studioforge_tenant.testing import conformance, fake_broker  # noqa: E402
+
+from studioforge.broker import classic  # noqa: E402
+from studioforge.broker.api import _ROUTES, BrokerApi, Call  # noqa: E402
+from studioforge.broker.api import BASE as API_BASE  # noqa: E402
+from studioforge.broker.model import Caller, Clock, Limits  # noqa: E402
+from studioforge.broker.policy import PolicyBook, PolicyError  # noqa: E402
+from studioforge.broker.service import BrokerService  # noqa: E402
+from studioforge.broker.store import BrokerStore  # noqa: E402
+from tests.unit.broker.core_server import Keys, World  # noqa: E402
 
 DOCS = REPO_ROOT / "docs"
 CONTRACT = DOCS / "contracts" / "broker"
@@ -421,6 +432,45 @@ def _without(doc: dict[str, Any], name: str) -> dict[str, Any]:
     return out
 
 
+DECISION = {
+    "id": 4,
+    "at": 1.8e9,
+    "kind": "grant",
+    "rule": "asked",
+    "tenant": "tenant-a",
+    "priority": 3,
+    "lease_id": "ab12cd34ef56",
+    "devices": [0],
+    "waited_s": 0.0,
+}
+COUNTERS = {
+    **dict.fromkeys(("grants", "queued", "notices", "withdrawn", "drains"), 0),
+    **dict.fromkeys(("undrains", "unloads", "restores", "expired"), 0),
+    "refusals": {"reserved": 2},
+    "preemptions": {},
+    "wait_s": {
+        name: {"le_1s": 1, "longest": 0.5} for name in ("interactive", "requested", "background")
+    },
+}
+DECISIONS = {
+    "mode": "enforce",
+    "held_back": None,
+    "counters": COUNTERS,
+    "decisions": [DECISION],
+    "count": 1,
+    "next_before": None,
+}
+REHEARSAL = {
+    "mode": "observe",
+    "held_back": None,
+    "would_decide": [],
+    "would_do": {},
+    "protected_models": 0,
+    "host_memory": {"level": "ok", "commit_free_gib": 90.0, "available_gib": None},
+    "waiting": 0,
+}
+
+
 #: ref -> (good documents, bad documents)
 SAMPLES: dict[str, tuple[list[Any], list[Any]]] = {
     "lease-request": (
@@ -522,6 +572,9 @@ SAMPLES: dict[str, tuple[list[Any], list[Any]]] = {
             _with(POLICY, tenants=[{"name": "a", "labels": [""]}]),
             _with(POLICY, tenants=[{"name": "a", "min_runtime_s": 3601}]),
             _with(POLICY, tenants=[{"name": "a", "reacquire_hold_s": 901}]),
+            _with(POLICY, tenants=[{"name": "a", "host_memory_gib": 0}]),
+            _with(POLICY, tenants=[{"name": "a", "host_memory_gib": 4097}]),
+            _with(POLICY, tenants=[{"name": "a", "host_memory_gib": "64"}]),
         ],
     ),
     "lease-patch": (
@@ -544,8 +597,17 @@ SAMPLES: dict[str, tuple[list[Any], list[Any]]] = {
             {"priority_ceiling": 2},
             {"idle_evict_after": None},
             {"labels": ["cf-*"], "min_runtime_s": 0, "reacquire_hold_s": 0},
+            {"host_memory_gib": 4096},
+            {"host_memory_gib": None},
         ],
-        [{}, {"priority_ceiling": 0}, {"name": "x"}, {"idle_evict_after": 5}],
+        [
+            {},
+            {"priority_ceiling": 0},
+            {"name": "x"},
+            {"idle_evict_after": 5},
+            {"host_memory_gib": 0},
+            {"host_memory_gib": 5000},
+        ],
     ),
     "presence": (
         [{"present": True, "ttl_s": 90}],
@@ -593,6 +655,30 @@ SAMPLES: dict[str, tuple[list[Any], list[Any]]] = {
             _with(AUDIT, target="example/model"),
             _with(AUDIT, new="a model id"),
             _with(AUDIT, extra=1),
+        ],
+    ),
+    "decisions": (
+        [
+            DECISIONS,
+            _with(DECISIONS, decisions=[], count=0, next_before=17, held_back="unclean_stop"),
+            _with(DECISIONS, decisions=[_with(DECISION, request_id="", kind="refuse")]),
+        ],
+        [
+            _without(DECISIONS, "counters"),
+            _with(DECISIONS, mode="off"),
+            _with(DECISIONS, decisions=[_without(DECISION, "id")]),
+            _with(DECISIONS, decisions=[_with(DECISION, kind="guess")]),
+            _with(DECISIONS, decisions=[_with(DECISION, request_id="17")]),
+            _with(DECISIONS, decisions=[_with(DECISION, displaced=[{"what": "model"}])]),
+        ],
+    ),
+    "rehearsal": (
+        [REHEARSAL, _with(REHEARSAL, would_decide=[{"kind": "switch", "rule": "enforce"}])],
+        [
+            _without(REHEARSAL, "would_do"),
+            _with(REHEARSAL, waiting=-1),
+            _with(REHEARSAL, would_do={"GrantLease": 0}),
+            _with(REHEARSAL, would_decide=[{"kind": "grant"}]),
         ],
     ),
     "common#/$defs/preemption": ([NOTICE], [_with(NOTICE, reason_code="because")]),
@@ -654,3 +740,105 @@ def test_old_vt1_lease_request_still_validates(body: dict[str, Any]) -> None:
 
 def test_old_vt1_renew_body_still_validates() -> None:
     assert _errors({"renew_time": "<anything>"}, "schemas/lease-patch.schema.json") == []
+
+
+# --------------------------------------------------------------------------- the server's own
+
+
+def test_openapi_lists_every_route_of_the_broker() -> None:
+    def shape(path: str) -> str:
+        return re.sub(r"\{[^}]*\}|\(\[\^/\]\+\)", "{}", path)
+
+    served = {(verb, shape(pattern.pattern)) for verb, pattern, _scope, _name in _ROUTES}
+    served.add(("GET", f"{API_BASE}/events"))  # the stream is not in the table
+    listed = {(method, shape(path)) for method, path, _ in _operations()}
+    assert served <= listed, served - listed
+    assert listed - served == {("GET", "/api/leases")}  # the server's own route
+
+
+def test_the_limits_on_the_page_are_the_brokers_own() -> None:
+    limits, built = _section_12(), Limits()
+    assert {"queue_per_key", "vt1_preempts"} <= set(limits)
+    for name, value in limits.items():
+        assert getattr(built, name) == value, name
+
+
+def test_the_memory_case_of_lease_vacating_is_listed() -> None:
+    (case,) = ERRORS["cases"]["lease_vacating"]
+    assert case["code"] == "host_memory"
+    assert case["retry_after_default_s"] == classic.MEMORY_RETRY_S
+    _check_retry(case)
+
+
+def test_the_tenants_host_memory_goes_round() -> None:
+    row = {"name": "tenant-a", "default_priority": 3, "priority_ceiling": 1}
+    book = PolicyBook(_with(POLICY, tenants=[{**row, "host_memory_gib": 64}]))
+    stored = book.document()
+    assert _errors(stored, "schemas/policy.schema.json") == []
+    assert stored["tenants"][0]["host_memory_gib"] == 64
+    assert PolicyBook(stored).document() == stored
+    fake_broker._check_policy(stored)  # the fake takes what the server writes
+    changed = book.patch_tenant("tenant-a", {"host_memory_gib": None}).document()
+    assert "host_memory_gib" not in changed
+    for wrong in (0, 4097, "64"):
+        with pytest.raises(PolicyError):
+            book.patch_tenant("tenant-a", {"host_memory_gib": wrong})
+
+
+def test_the_decisions_of_a_real_broker_validate() -> None:
+    """A grant, a queue, a refusal, a preemption and its end, read by an admin and by each side."""
+    now = [1000.0]
+    world = World()
+    store = BrokerStore(sqlite3.connect(":memory:", check_same_thread=False))
+    store.create()
+
+    def clock(at: float) -> Clock:
+        return Clock(lambda: now[0], lambda: 1.8e9 + now[0], start=at)
+
+    service = BrokerService(PolicyBook(conformance.suite_policy("k-a", "k-b")), clock, world, store)
+    keys = {"a": ("k-a", "inference"), "b": ("k-b", "inference")}
+    api = BrokerApi(service, keys=Keys(keys), lease_base=lambda _lease: {})
+    a = Caller("key:k-a", "inference", "tenant-a")
+    b = Caller("key:k-b", "inference", "tenant-b")
+    admin = Caller("key:k-admin", "admin")
+
+    def step() -> None:
+        now[0] += 1.0
+        with service.changed:
+            service.tick(world.reading())
+
+    def acquire(who: Caller, **body: Any) -> Any:
+        headers = {"prefer": "respond-async"}
+        reply = api.handle(Call("POST", "/api/leases", who, headers=headers, body=body))
+        step()
+        return reply
+
+    step()
+    held = acquire(a, devices=[0, 1, 2, 3], client_capabilities=["preempt_notice"])
+    assert held.status == 200, held.body
+    assert acquire(b, devices=[0], priority=1).status == 202
+    asked = classic.read({"devices": [0]}, b, "tenant-b")
+    service.call(lambda broker: broker.note_refusal("reserved", asked.caller, asked.spec, (0,)))
+    released = api.handle(Call("DELETE", f"/api/leases/{held.body['id']}", a))
+    assert released.status == 200, released.body
+    step()
+    step()
+
+    def read(who: Caller, **query: str) -> dict[str, Any]:
+        reply = api.handle(Call("GET", f"{API_BASE}/decisions", who, query=query))
+        assert reply.status == 200, reply.body
+        document = json.loads(json.dumps(reply.body))
+        assert _errors(document, "schemas/decisions.schema.json") == []
+        return document
+
+    everything = read(admin, limit="500")
+    kinds = {row["kind"] for row in everything["decisions"]}
+    assert {"grant", "queue", "notice", "end", "refuse"} <= kinds, kinds
+    for who in (a, b):
+        mine = read(who)
+        assert mine["decisions"]
+        assert {row.get("tenant") for row in mine["decisions"]} <= {who.label, "other"}
+    page = read(admin, limit="2")
+    assert page["count"] == 2 and page["next_before"] == page["decisions"][-1]["id"]
+    older = read(admin, limit="2", before=str(page["next_before"]))
+    assert older["decisions"][0]["id"] < page["next_before"]

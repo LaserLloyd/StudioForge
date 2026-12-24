@@ -1270,6 +1270,10 @@ class InFlightRequest(BaseModel):
     id: str
     started_at: float
     client: str | None = None
+    #: Its class, while a broker decides (D112): what may cut it. Not part of any answer.
+    priority: int | None = Field(default=None, exclude=True)
+    #: ... and its tenant, for the same purpose.
+    tenant: str | None = Field(default=None, exclude=True)
 
 
 class InstanceInfo(BaseModel):

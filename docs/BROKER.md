@@ -4,8 +4,8 @@
 Priorities, a queue and polite preemption for the GPUs of one machine. This page is **normative**: MUST, SHOULD
 and MAY are used as in RFC 2119. It extends [`TENANTS.md`](TENANTS.md) (`vt.1`) and changes nothing in it.
 
-Status: **contract release candidate `vt2-contract-rc5`** ([changes](contracts/broker/CHANGELOG.md)). The contract, the client and the broker core exist; the
-server runs it with `broker.mode: observe` (it watches and decides nothing, D110). `enforce` is not in a build yet; section 1 says how a client can tell.
+Status: **contract release candidate `vt2-contract-rc6`** ([changes](contracts/broker/CHANGELOG.md)). The contract, the client and the broker exist. The server
+runs it with `broker.mode: observe` (it watches and decides nothing, D110) or `enforce` (it decides and carries out, D112); section 1 says how a client can tell.
 
 | File | What |
 | --- | --- |
@@ -45,10 +45,11 @@ Lower is better. The server works out the **effective** priority, in this order:
 1. the value asked for, else the tenant's `default_priority`;
 2. no better than the tenant's `priority_ceiling`, and no better than the key's own cap if it has one;
 3. with `on_behalf_of`, no better than the other tenant's ceiling and presence allow;
-4. for a tenant with `presence_rule`: class 3 while nobody is present (section 9);
+4. for a tenant with `presence_rule`: class 3 while nobody is present (section 9), but not for work it does `on_behalf_of` another tenant;
 5. an owner override replaces the result.
 
-A call that uses nothing of `vt.2` keeps the priority it sent, as today, unless `settings.clamp_vt1` is on.
+A call that uses nothing of `vt.2` keeps the priority it sent, as today, unless `settings.clamp_vt1` is on. A `vt.1` lease that states none is class 3, as today; with `settings.vt1_defaults` it gets its tenant's default, and a load under a lease that states none gets the
+class of the lease (or the model's own, if that is better). Only tenants with a row of their own have such a default.
 
 Too good a priority is lowered, never refused. The reply has `priority_requested`, `priority` and
 `priority_clamped_by`.
@@ -285,11 +286,11 @@ lease_conflict`. The wording of the old cases stays as it is, and new cases do n
 | 409 | `would_hold_and_wait`, `idempotency_in_progress`, `idempotency_ended`, `broker_disabled`, `exact_load_unavailable`, `load_failed`, `not_preemptible`, `override_conflict` |
 | 422 | `idempotency_mismatch`, `unsatisfiable` |
 | 429 + `Retry-After` | `queue_limit`, `stream_limit` |
-| 503 + `Retry-After` | `preempted`, `preempting`, `broker_not_ready`, `queue_unavailable` |
+| 503 + `Retry-After` | `preempted`, `preempting`, `broker_not_ready`, `queue_unavailable`, `server_starting` |
 
 ## 9. Presence
 
-An app with `presence_rule` says whether a person is there: `PUT /api/broker/v1/presence {"present": true, "ttl_s": 90}` every 30 s while a page
+Presence is kept in memory only: after a restart it is unknown until the app says it again, within 30 s. An app with `presence_rule` says whether a person is there: `PUT /api/broker/v1/presence {"present": true, "ttl_s": 90}` every 30 s while a page
 is visible and had input in the last 120 s, a chat turn is being answered, or a voice session is open. No news for `ttl_s` means away; the broker
 then waits until 5 min after the last sign before it lowers anything. It is one yes/no per tenant and carries nothing else. A chat request is its own
 proof of presence. When presence changes, the tenant's standing leases and tickets change class with it.
@@ -368,6 +369,7 @@ not restore models onto them.
 | `pinned_idle_evict_after_s` | null | Pinned models never yield for being idle |
 | `presence_away_after_s` | 300 | After the last sign of presence |
 | `queue_per_tenant` / `queue_total` | 20 / 200 | Waiting requests |
+| `queue_per_key` | 100 | Waiting requests of one key, whatever tenants it acts as |
 | `event_streams` | 32 | |
 | `host_reserve_gib`, `host_low_gib`, `host_short_gib`, `host_critical_gib` | 16, 24, 16, 8 | Commit charge |
 | `disk_low_gib` / `disk_critical_gib` | 20 / 5 | Shown only |
@@ -375,6 +377,9 @@ not restore models onto them.
 | `leftover_mib` | 1536 | What an old holder's processes may keep before the next grant |
 | `clamp_vt1` | false | Apply ceilings to callers that use nothing of `vt.2` |
 | `vt1_refuse_occupied` | false | Section 7 |
+| `vt1_defaults` | false | A `vt.1` lease without a priority gets its tenant's default, a load under a lease the lease's class (section 2) |
+| `vt1_reacquire_hold` | false | A card that was just given back is kept from other `vt.1` callers, too; tickets always wait for it |
+| `vt1_preempts` | true | A `vt.1` caller that outranks what is in its way moves it (section 18) |
 
 ## 13. Privacy
 
@@ -407,3 +412,88 @@ not restore models onto them.
 does the same from a test. It talks HTTP only and needs no test hooks: a server with at least two cards and nothing on them, an `admin` key and two
 `inference` keys (read from the environment). It **replaces the policy** and takes every card, so it refuses to start on a server with standing leases and must never be
 pointed at one in use. A server conforms when every check passes. The fake broker in the same package passes it.
+
+## 16. State machines
+
+**Ticket** (`phase`). `stand-in` rows are the places the broker holds for `vt.1` callers (section 18).
+
+| From | To | Trigger | If it goes wrong |
+| --- | --- | --- | --- |
+| - | `queued` | An opted-in acquire that cannot be granted now, and the queue was **saved** | Not saved: `503 queue_unavailable`, no ticket |
+| `queued` | `preparing` | A plan exists: every required card is free, clearing, under an idle model, or under somebody this request may cut | The plan falls through in any later round: back to `queued`, its notices are withdrawn in that same round |
+| `queued`, `preparing` | `granted` | All required cards measured free, after the last user left | The lease book refuses: back to `queued`, old place, next try after 5, 10 ... 60 s |
+| `queued`, `preparing` | `expired` | Nobody asked for `keepalive_s`, or `max_wait_s` is over | - |
+| `queued`, `preparing` | `cancelled` | `DELETE`; its key was revoked | - |
+| `queued`, `preparing` | `failed` | The broker was switched off (`broker_disabled`) | - |
+| `queued` | `failed` | This machine could not meet it for 60 s (`unsatisfiable`), or two exact loads failed | - |
+| `preparing` (stand-in) | held | Its cards are free: nobody of an equal or worse class gets them until it asks again | It does not ask within its `keepalive_s`: `expired`, the cards are anybody's |
+
+**Preemption** of a lease or of a model that serves without one.
+
+| State | Entered by | Left by | Timeout | Failure branch |
+| --- | --- | --- | --- | --- |
+| running | - | A strictly better class needs what it has (a card, or host memory) and no guard, minimum runtime, limit or settling period stands against it | - | Any of those: the asker waits and `blocked_by` says which, until when |
+| **asked** (lease, `forced: false`) | `ask` leases with a `vacate_url`; a term that is over | It leaves; or its window ends and it **stays** | The `vt.1` window | The request cannot be delivered: it stays, and is not asked again for one window |
+| **notified** (lease, `forced: true`) | `requeue` and `unload` leases | It leaves; nobody needs it any more (withdrawn: it goes on as if nothing had been) | Delivery (at most `notice_delivery_s`) **plus** the whole grace | The deadline: *ended* |
+| **draining** (model) | A busy model of a worse class | Its last request ends; nobody needs it any more (undrained); **somebody of the asker's class or better starts using it** (undrained) | `grace_default_s` | The deadline: *unloading*, whatever worse-class work it still does |
+| **ended** (lease) | Leaving during a forced notice, or its deadline | - | - | The book did not let go: told again every round until it did |
+| **unloading** | An idle model that gives way; a drained one; the models of an ended lease | It is gone from the next measurement | 60 s, then it is ordered again | **A class 1 answer is running on it: the unload waits for that answer.** The card stays taken, nobody is granted it |
+| **restored / came back** | The card is free, nobody waits for it, `restore_cooldown_s` is over | Loaded once, with the settings it had | One attempt | It comes back with its next request |
+
+A lease that was cut comes back as its successor ticket (`requeue`), with its original time. One that did not opt in is told by the `vt.1` vacate request and gets no ticket: while its cards are in
+use by, or held for, those it was cut for, and for at most `cut_yield_s`, its calls answer `503 priority_hold` with `Retry-After`, a code that every old client has known all along; never `preempted`. Then they are calls like any other.
+
+**A holder that has not opted in, and a class 1 request that needs its card.** What can happen to it follows from its tenant's row, and it is never a silent unload:
+
+| The holder's tenant | The holder gave a `vacate_url` | It did not |
+| --- | --- | --- |
+| `opt_in` (every benchmark tenant) | The `vt.1` vacate request, once per window. If it does not leave, **it stays**; the class 1 request waits (`held`) | Nothing at all. The request waits |
+| `notified`, with a row of its own, lease on this server's models | The vacate request and its whole window; then its models are unloaded and the lease ends | Nothing. The request waits |
+| Anybody else | The vacate request; it may stay | Nothing. The request waits |
+
+Models that an `opt_in` tenant uses **without** a lease are moved for class 1 only, and by the ordinary ways: when idle, or after a grace in which new calls get `503 priority_hold`. For classes 2 and 3 they are in the way until they have been idle for their class's time.
+
+## 17. What always holds
+
+1. **One holder per card.** The lease book is the only record of who has a card, and every grant, the broker's included, is written there in one step that refuses a card already held.
+2. **A class 1 answer is never cut.** Not by a deadline, not for memory, not when the lease above it ends: the unload waits for it.
+3. **Nobody is unloaded without having been told, in words its client knows**, and never before the grace it was told. For an old client that is the vacate request (also when its address does not answer: then the whole window passes first). Idle models have nothing in flight and are not told.
+4. **Only a strictly better class takes anything**, and only from those the policy allows: never an `opt_in` tenant's lease whose client did not opt in, never a pinned model, never a chat model whose own idle time runs. The owner's own hand (a reservation with `preempt`; for a pinned model also the `vt.1` `force`) is the one exception.
+5. **Free means measured free**, after the last user left. In doubt nothing is granted.
+6. **The broker cannot block the server.** A picture older than 60 s, a lock that does not answer within 2 s, five failed rounds: from then on everything is as if it were switched off.
+7. **Switching off converges.** The first step needs no lock and no disk: from that instant every answer is the `vt.1` one. Then tickets end with `broker_disabled`, notices are withdrawn, drained models take requests again, and standing leases go on as
+   `vt.1` leases. Nothing is unloaded by switching off.
+8. **A crash recovers.** The server process is one point of failure for every tenant's lease, so its end must not look like the end of a lease: until the leases are back the lease routes answer `503 server_starting`, never an empty list, and each has at least 45 s to be renewed in. The book and the broker save separately. After a restart the book wins: a lease only the broker knows has ended, one only the book knows is a `vt.1` lease. After a crash, or with a damaged database, the broker starts by **observing**, whatever the
+   configuration says, and says so (`held_back`).
+9. **Every decision has a reason on record** (`GET /api/broker/v1/decisions`).
+
+## 18. `vt.1` callers that outrank a holder
+
+A `vt.1` caller cannot wait in the queue, so on its own it could never move anybody busy. When a `vt.1` acquire (or a model load) is refused, and by **policy** its class is strictly better than what is in its way, the broker keeps a
+**stand-in** ticket for it: the preemption of section 4 begins, exactly as for a ticket of that class, and once the cards are free they are held for the caller until it asks again.
+
+- **The answer does not change.** It is the refusal it always was, with the same code and the same `Retry-After`; what is new is that asking again works. Two refusals can be new for it: a card kept for somebody ahead of it (`409 lease_conflict` with the case, section 2), and `409 lease_vacating`
+  while host memory its tenant is known to need is being freed (section 7).
+- Its class here is the **effective** one of section 2, ceilings included, whatever `clamp_vt1` says. A program nobody mapped counts as the default tenant and moves nobody.
+- A stand-in is made only when somebody is really on the way out. It lives for its `Retry-After` plus 30 s (60 to 240 s) after the last time the caller asked. A tenant has at most four.
+- It never becomes a lease by itself: only the caller's own next acquire takes the cards.
+- A model load waits for the room itself, at most 75 s, then answers as ever.
+- `settings.vt1_preempts: false` switches all of this off.
+
+## 19. Fairness, and tenants that misbehave
+
+Order: owner override, class, original time, arrival. Class 3 ages after 4 h and is reserved for after 12 h (section 2). A tenant has at most `queue_per_tenant` tickets waiting, a **key** `queue_per_key` whatever tenants it acts as, everybody together `queue_total`.
+
+| A tenant that ... | gets |
+| --- | --- |
+| ignores a vacate request (`ask`) | to stay; it is asked again after a quiet window. The asker's ticket says `held` |
+| ignores a forced notice | the end of its lease at the deadline; the server's models under it are unloaded; a program of its own that still holds memory makes the card `occupied` and keeps its tenant from new grants until it lets go |
+| renews late | nothing worse, as long as the TTL has not run out. After that `404 lease_not_found` with `phase: expired`; it asks again like anybody |
+| dies holding a lease | its end within about 10 s when its processes were named, else at the TTL |
+| never claims its grants | the card taken back after `claim_s`, its place kept, and grants further and further apart |
+| floods the queue | `429 queue_limit`; polling runs in four threads of the broker's own and slows nobody else |
+| claims class 1 for everything | its ceiling |
+
+**Host memory beside cards.** A request may need cards, memory, or both, and is granted when both are there. A tenant's row may say what its programs need (`host_memory_gib`), which counts for every acquire that does not say it itself, `vt.1` ones included. When the cards could be had and the memory could not, a class 1 or 2
+request moves **one** thing at a time that is strictly worse (or idle for long enough to give way to anybody, section 6), cheapest first: an idle model with enough; idle models that together have enough, the largest first; and only for class 1 a busy model with enough (drained), then a lease with enough (notified). It does not matter which card they are on. After each one memory is measured again. Nobody is moved if it would still
+not be enough.

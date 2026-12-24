@@ -715,6 +715,7 @@ def _check_policy(doc: Any) -> None:
             "labels": lambda v: strings(v) and len(v) <= 32 and all(1 <= len(s) <= 64 for s in v),
             "min_runtime_s": lambda v: _is_num(v) and 0 <= v <= 3600,
             "reacquire_hold_s": lambda v: _is_num(v) and 0 <= v <= 900,
+            "host_memory_gib": nullable(lambda v: _is_num(v) and 0 < v <= 4096),
         },
     )
     names = [t["name"] for t in doc["tenants"]]
@@ -3381,6 +3382,8 @@ class FakeBroker:
         spec.job_id = check("job_id", lambda v: isinstance(v, str) and bool(_OPAQUE_RE.match(v)))
         spec.label = check("label", lambda v: isinstance(v, str) and bool(_OPAQUE_RE.match(v)))
         spec.host_memory_gib = check("host_memory_gib", lambda v: _is_num(v) and v >= 0)
+        if spec.host_memory_gib is None:  # what the tenant's row says its programs need
+            spec.host_memory_gib = self._tenant(spec.tenant).get("host_memory_gib")
         check("expected_duration_s", lambda v: _is_num(v) and v >= 0)
         check("exact", lambda v: isinstance(v, bool))
         spec.grace_s = check(
@@ -4087,18 +4090,22 @@ class FakeBroker:
             "labels",
             "min_runtime_s",
             "reacquire_hold_s",
+            "host_memory_gib",
         }
         if not isinstance(body, dict) or not body or not set(body) <= allowed:
             raise _bad(f"change some of {sorted(allowed)}", "body")
         changed = {**(row or {"name": name}), **body}
         _check_policy({"schema": "studioforge.broker.policy/v1", "tenants": [changed]})
+        if changed.get("host_memory_gib") is None:
+            changed.pop("host_memory_gib", None)
         old = None if row is None else dict(row)
         target = f"tenants/{name}"
         self._record(who.actor, "policy_changed", target, old=old, new=dict(changed), tenant=name)
         if row is None:
             self._policy["tenants"].append(dict(changed))
         else:
-            row.update(body)
+            row.clear()
+            row.update(changed)
         self._emit("policy.changed", f"tenants/{name}", {"tenant": name})
         self._tick()
         return _Reply(200, changed)

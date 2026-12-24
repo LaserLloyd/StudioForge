@@ -6,7 +6,7 @@ For whoever builds on `studioforge.broker.core`. Behaviour is in [`BROKER.md`](B
 ## Calling it
 
 - **Single-threaded.** `Broker` has no lock. The caller serialises every call, the reading ones included.
-- After every call, drain `take_effects()`, `take_events()` and `take_audit()`.
+- After every call, drain `take_effects()`, `take_events()`, `take_audit()` and `take_decisions()`.
 - `observe(reading)` changes no grant by itself; call `tick()` after it.
 - A reading MUST be made **after** the last effects were carried out. Nothing is granted on a card that somebody left
   until a later reading shows it free.
@@ -50,3 +50,14 @@ All have defaults. `Request`: `place_at`, `arrival`, `retry_at`, `grant_failures
 `behind`, `behind_until`, `dormant`, `dormant_until`, `claims_missed`. `Lease`: `claimed_at`, `turn_until`, `load_failures`, `arrival`, `memory_floor_gib`,
 `owner_label`, `matched_by`, `waited_before_s`, `notice_seq`, `checkpoint_seq`, `guard_strong`, `window_tenants`, `window_until`, `claims_missed`.
 `Preemption`: `seq`, `delivered_at`, `grace_s`. `Override`: `target_tenants`. `AuditNote`: `tenant`.
+
+## Old callers, switching, copies
+
+- `stand_in(caller, spec, keep_s=, key=)` after a refusal; `None`: nobody may be moved for it. The same caller asking for the same again keeps its place. It is never granted: when its cards are free `is_ready(id)` is true, others are barred, and the caller's own
+  `vt1_bars` leaves it out. It ends when a foreign lease of the same holder appears, with `end_stand_ins`, or after `keep_s`.
+- `still_here(resident_id)`: an `UnloadResident` was not carried out, because somebody began to use the model. `UnloadResident.by_priority` is the class it makes room for.
+- `outlook()` is what the parts of the server read that place models by themselves: immutable, in broker time, to be dropped when it is old.
+- `step_up()` and `step_down()` switch between watching and deciding. After `step_down()` every standing lease is `foreign`, nothing waits, and no effect asks for an unload.
+- `twin()` is a copy that shares no state: try something on it and throw it away. `pretend_to_enforce(vacate_urls)` makes the copy of a watching broker decide.
+- `Lease.cut_for`, `Request.stand_in` and `Request.ready` have defaults; an older build ignores them in a snapshot.
+

@@ -1,124 +1,92 @@
 <!-- SPDX-License-Identifier: MIT-0 -->
 # Wiring the broker into the server
 
-**State: `observe` is wired (D110), `enforce` is not.** What the core does is in [`BROKER.md`](BROKER.md); how to call it, in
-[`broker-core-interface-notes.md`](broker-core-interface-notes.md). `tests/unit/broker/core_server.py` shows every seam of `enforce` on a pretend machine.
+**State: wired, both `observe` (D110) and `enforce` (D112).** What it does is in [`BROKER.md`](BROKER.md) (sections 16 to 19: states, invariants, old callers, fairness); how to call the core, in
+[`broker-core-interface-notes.md`](broker-core-interface-notes.md). This page: how it is built into the server, how to operate it, and what is known not to be there.
 
-| Done for `observe` | Where |
-| --- | --- |
-| Measuring: cards, processes, models, commit charge, disks | `core/broker_reading.py` |
-| Rounds, following the lease book, "would have" lines, stopping itself after five failures | `core/broker_runtime.py` |
-| `/api/broker/v1`, and telling a caller that asks to be queued that there is no queue | `api/broker_routes.py` |
-| The comparison beside `POST /api/leases` | `api/mgmt_routes.py`, `_broker_beside` |
-| `broker.mode`, `broker.policy_file`, the feature `broker_v1` | `config.py`, `api/admin_routes.py` |
-| State and policy in a database of its own, `broker.sqlite3` in the data directory (delete it to start afresh; a settings backup does not contain it) | `broker/store.py`, `broker/schema.sql` |
-
-**Left for `enforce`:** the real `Hands` (lease book, unload, drain, vacate, restore), `vt1_bars` before `grant_lease`, routing `/api/leases/{id}` of broker leases to `BrokerApi`, skipping them in the idle sweep, `check_call` before
-inference and loads, JIT placement around barred cards, the pin reconciler, `KeyPolicyHook`, webhooks, `401 missing_api_key`, `sfctl` verbs, the panel card, and ending tickets when it is switched off. The rest of this page is the plan for that.
-
-What to look for in the log while it observes: `broker observe: acquire` (`would_refuse` with its cases, `could_queue`), `broker observe: would unload an idle model`, `broker observe: the last hour`, and labels that match no tenant.
-
-## The pieces and what you write
+## The layers
 
 ```
- HTTP route ──> BrokerApi.handle(Call) ──> BrokerService (lock, save, events) ──> Broker (decides)
-                                                   │ effects
-                                                   v
-                                     Hands: YOU write this (lease book, unload, vacate, webhook)
- measuring loop: YOU write this ──> service.tick(Reading)
+ HTTP route ── LeaseRoute / broker_route ──> BrokerApi.handle(Call) ──> BrokerService (lock, save, events, decisions) ──> Broker (decides)
+ old acquire ── acquire_beside ──> runtime.judge / note_refused ──> broker/classic.py ───────────────────────────────────> Broker
+                                                                                             │ effects                      │ outlook
+                                                                                             v                              v
+                                                                    ServerHands (event loop: book, manager)      BrokerGate (manager, planner)
+ broker thread: BrokerRuntime.round ── BrokerReader.read ──> observe, tick
 ```
 
-| For `enforce` | Against | Notes |
+| Module | Has | Must not |
 | --- | --- | --- |
-| `api/broker_routes.py` | `BrokerApi.handle`, `open_stream`, `check_call` | One catch-all under `/api/broker/v1`, plus the hooks in the lease routes. Fill `Call` from the request: `Caller(actor, scope, label)`, `network`, lower-case headers |
-| `core/broker_hands.py` | `service.Hands` | See "Effects" |
-| `core/broker_loop.py` | `BrokerService.tick(reading)` | See "Measuring" |
-| `config.py` | `broker.mode: off \| observe \| enforce` | Default `off`: no service object, no route, no feature flag |
+| `broker/scheduler.py`, `core.py`, `policy.py`, `hostmem.py`, `occupancy.py` | Every decision | Do I/O, know a model or HTTP |
+| `broker/classic.py` | The decisions about old callers | As above. Runs on `Broker.twin()` while observing, so what the log says is what `enforce` does |
+| `broker/service.py`, `store.py`, `counters.py` | One lock; carry out, save, publish, record | Decide |
+| `core/broker_runtime.py` | The thread, following the lease book, switching, every way out | Decide |
+| `core/broker_hands.py` | Doing it, on the event loop; looks once more at what may have changed since the measurement | Decide |
+| `core/broker_gate.py` | What the model manager asks, answered from the last `Outlook` | Take the lock |
+| `core/broker_callbacks.py` | Webhooks, four tries, `410` ends them | Block |
+| `api/broker_routes.py` | HTTP in and out | Decide |
 
-## Threads and the event loop
+## Threads
 
-`Broker` is single-threaded; `BrokerService` has the one lock. Its calls take well under 100 ms with 200 waiting requests on 16 cards, but they save to SQLite: call them in a worker thread, never on the
-event loop, and not in the server's shared pool either (`_off_loop` in `api/broker_routes.py`). `Hands` methods run **with the lock held**: `grant` must finish there, everything else must only *start* work (`loop.call_soon_threadsafe`). `service.changed` is a `threading.Condition`; for long polls and streams let
-`Hands.published` set an `asyncio.Event` instead of parking a thread per client.
+- `Broker` is single-threaded; `BrokerService` has the one lock. **The event loop never waits for it.** Requests ask in a worker thread (four of the broker's own for its routes, four for old acquires), at most 2 s; then today's code decides alone.
+- `Hands.grant` runs with the lock held and waits for the event loop, at most 5 s: the lease is in the book before anybody is told. A grant that was given up is never made afterwards. Everything else is only started.
+- After every call the broker leaves an immutable `Outlook`. The manager and the planner read that; older than 60 s it counts as none.
+- Before every answer the broker catches up with the lease book (`service.catch_up`), so a lease that came or went a moment ago counts. An opted-in acquire also waits, up to 2 s, for a measurement that is due.
 
-A reply with a `hold`: wait until `hold.done()` or `hold.seconds`, then send `hold.finish()`. Call both in the thread pool.
+## Where the server asks
 
-## Effects
-
-| Effect | Do |
+| Place | What |
 | --- | --- |
-| `GrantLease` | `LeaseBook.acquire(...)` with **this** `lease_id`, now, in the call. The book stays the only record of who has a card. If it raises, raise: the core puts the request back. Load nothing |
-| `EndLease(unload)` | Take it out of the book. With `unload`, stop the server's own models under it, also busy ones (`instance_released` for their streams) |
-| `ShrinkLease` | Change the lease's cards in the book (fewer, or more after `lease.grown`) |
-| `AskToVacate` | `send_vacate_request` with `deadline_s` from the effect. Do not start the D56 window of the manager as well |
-| `DrainResident` / `UndrainResident` | Stop / resume routing **new** requests to that model: they get `503 priority_hold` with `Retry-After`. What is in flight goes on |
-| `UnloadResident(forced)` | `manager.unload`. `forced`: also when busy. Write an eviction record as today |
-| `RestoreResident` | Load it exactly as it was. Never retried |
+| `POST /api/leases`, old | `judge`: barred cards (`409 lease_conflict` with the case), host memory (`409 lease_vacating`), the class of a call that states none. `note_refused`: a stand-in |
+| `LeaseRoute` | Opted-in acquires, and every call about a lease of the broker's own |
+| Auth middleware | `credential_in_query`; who calls (`CURRENT_CALL`); a call under a lease that was cut |
+| `ensure_loaded`, `admission_check` | A draining model: `503 priority_hold` for a worse class than the one it makes room for |
+| `_load_locked` | Nothing under a lease that is about to end; cards that are reserved or spoken for; a refused load of class 1 or 2 waits for room, up to 75 s, and is planned once more |
+| `LeaseBook.blocked_for`, `Planner._evictable`, `grant_lease` | The same bars; a chat model's own idle time, `force` or not |
+| Idle sweep, pin reconciler | Skip the broker's leases; leave a moved model alone |
+| `Supervisor.mark_request_start` | The class of each request in flight: what may not be cut |
 
-After carrying out any of them, **measure at once and call `tick(reading)`**: nothing is granted on a card somebody left before a later reading shows it free. Waiting for the next 5 s round works, but every hand-over then costs up to 5 s.
-Observe at once, too, when a load starts outside a lease (`residents`, `busy=True`); until then the card looks free to the broker.
+## Operating it
 
-## Measuring (`Reading`, every `tick_s`)
-
-| Field | From |
+| You want to | Do |
 | --- | --- |
-| `cards` | `GpuProbe.list_gpus()`; `class_key` from `card_class_key`. A card that fails: `free_gib=None`. A probe that fails: `probe_ok=False`. Do not filter a card with 0 bytes out: that is the sign of a broken reading |
-| `processes` | `pdh_process_gpu_bytes()` with the process's start time and parents (`psutil`). `kind="server"` for our own children, `"desktop"` for the known window system processes. **`None`, not `()`, when the counters cannot be read** |
-| `residents` | The supervisor's instances: `tenant` and `priority` as `identify_call` gave them at the load, `busy` = loading or requests in flight, `pinned` = TTL 0 or on the pin list, `lease_id` for a model loaded under a lease |
-| `commit_*` | Windows: `GetPerformanceInfo` (`CommitLimit - CommitTotal`, times the page size); Linux: `CommitLimit - Committed_AS` only when overcommit is off, else `None` |
-| `process_commit_gib` | Private bytes of the pids that leases name and of our own model processes |
-| `disk_*`, `model_disk_*` | `shutil.disk_usage`; `None` when the path is gone |
+| Know what it would do | `GET /api/broker/v1/rehearsal` (the panel: "What would it do now?"), and in the log `broker observe: acquire` with `would_make_room` / `would_refuse` and `would_move` |
+| Switch it on, or off | Panel, Advanced, GPU queue; or `sfctl config set broker.mode=enforce` (`=observe`); or `PATCH /api/config {"broker.mode": "enforce"}`. At once, no restart. `off` and back need a restart |
+| Stop it in a hurry | The same with `observe`. Its first step needs neither lock nor disk. With a server that does not answer: `broker.mode: observe` in `config.yaml` and restart |
+| Know why something happened | `GET /api/broker/v1/decisions`: ticket, rule, who had to give way; counters since the start. Kept: 5000 |
+| Change who may do what | `PATCH /api/broker/v1/tenants/{name}`, `PUT /api/broker/v1/policy` |
 
-`ready_at` and `last_used_at` are **broker time** (`service.clock`), not Unix time.
+- **`held_back`.** After a crash (also a killed process: a deploy that kills the server must switch to `observe` first), with a damaged database, or after five failed rounds it watches although it is set to enforce. It says so in the log, as a notice, in the panel and in `decisions`, until somebody switches
+  it on again. A damaged `broker.sqlite3` is renamed, never deleted; the policy is then read from `broker.policy_file` again, and changes made over the API since are in the renamed file.
+- After switching on, nobody is moved for `settling_s` (2 min).
+- **Before the first time**: `host_memory` in the state and `host_memory=` in the hourly line. `low` (under 24 GiB of free commit) makes class 3 wait, `short` (16) class 2, `critical` (8) sends a holder away. If that is the machine's normal state, change `host_low_gib`, `host_short_gib` and `host_reserve_gib` first, or it begins with everybody waiting.
+- **Then the policy**: labels that match no tenant (`unmatched_labels`) count as the key's default tenant, and move nobody. Leave `clamp_vt1` off until every program has a row.
 
-## The lease routes
+## Decided while building it
 
-1. `POST /api/leases`: `if opted_in(body, prefer)` → `BrokerApi`. Else **today's code, unchanged**, with three additions in `enforce` mode:
-   - before `manager.grant_lease`: `broker.vt1_bars(caller, spec)` gives the barred cards with their case. Named cards: refuse `409 lease_conflict` with `error.studioforge.code` = the case. `devices: "auto"`: add them to `avoid`;
-   - an `Idempotency-Key` counts here too: run the acquire inside `service.once(...)`;
-   - after every change of the book (grant, release, expiry, the server's own benchmarks): `observe_foreign_lease(lease)` / `foreign_lease_gone(id)`. At start-up, once for each lease in the book that the broker does not know.
-   `force` goes on to `manager.grant_lease` as today: idle pinned models give way. `vt1_bars` does not look at models, so nothing of the broker is in the way, with one exception to add: an idle
-   model of a tenant whose `idle_evict_after` is not over (`Broker.model_times`) must refuse as `resident_outranks`, `force` or not; the pin reconciler must not reload a pinned model onto a card that is leased, reserved, set aside or held for a
-   returning holder.
-2. `GET`, `PATCH`, `DELETE /api/leases/{id}`, `/touch`: `if api.knows(lease_id)` → `BrokerApi`. Else today's code. `GET /api/leases/{id}` is new for `vt.1` leases, too.
-3. `GET /api/leases` and `/api/status` stay as they are; broker leases are in the book, so they are listed. Pass `lease_base=lambda lease: lease_view(book.get(lease.id), ...)` so that every `vt.1` field is on a broker lease with today's meaning. Run each row of the list through
-   `api.list_row(caller, headers, lease_id, row)`: it changes nothing for an old caller and filters others' leases for one that sends `X-SF-Protocol: vt.2`. The leases inside a `409` or `507` are never filtered.
-4. The manager's idle sweep must **skip** broker leases: the core ends them.
+1. **What cannot be saved is refused** (from D110). Overrides: the change is made on a copy, saved, and only then made; else `503 broker_not_ready` and nothing has changed. Presence is news of the last minutes: it stays in memory, answers `200`, and is said again within 30 s.
+2. **Commit memory before switching** (from D110): the script that switches shows level and history, and refuses at `short` or worse.
+3. **Old answers win over the contract** where the two differ. For old callers `GET /api/leases` has no `server_time`, `kind` comes from the holder's name and not from the tenant's role, no key is `invalid_api_key` outside `/api/broker/v1`, a card just given back is anybody's (`vt1_reacquire_hold`), and a lease without a priority is class 3 (`vt1_defaults`).
+4. **A holder that did not opt in** is asked and given its whole window, or left alone (BROKER.md section 16). It never sees `preempted`.
+5. **The class of a load** by a program with a row is that row's default when it states none: a chat need not say that it is one.
+6. A drained model comes back as it was, also a class 3 one: it was in use.
+7. After a crash it does not go on by itself, although it could: what crashed the server may have been its doing.
 
-## Inference and loads
+## Tests
 
-1. Before `ensure_loaded` and in the load routes: `api.check_call(caller, lease_id=X-SF-Lease or the instance's lease, loads=...)`. Not `None`: send it (in the OpenAI shape on `/v1/*`) and load nothing.
-2. The class of a call without a lease: `policy.identify_call(caller, model_id, requested)`; store its tenant and class on the instance. An unlabelled, unmatched call keeps today's class.
-3. JIT placement must also avoid cards that are `reserved`, `occupied`, `unknown` or set aside; the refusal is `507 gpu_leased` when a lease is the reason, else `503 priority_hold`.
-4. An `exact` load that fails: `broker.load_failed(lease_id)`.
-
-5. Call `service.note_label(caller)` for every labelled call, also on `/v1/*`: it logs, once per label, that nobody mapped it.
-
-## Keys
-
-`KeyPolicyHook` is ready; its contract with key management is [`contracts/broker/KEY-POLICY-HOOK.md`](contracts/broker/KEY-POLICY-HOOK.md). Pass `changed=` a function that saves and calls `broker.policy_changed`, `revoked=broker.key_revoked`.
-Two new things for the auth layer: `401 missing_api_key` when no key was sent (today both cases are `invalid_api_key`), and `credential_in_query` before anything logs the URL. New `inference` writes: `/api/broker/v1/{presence,requests/*,overrides*}` and
-`GET /api/broker/v1/audit`; the core checks whose they are.
-
-## Modes
-
-- `off`: nothing exists. `observe`: measuring loop, state, whoami, events; pass `mode="observe"` to `BrokerApi` (it then refuses tickets) and a `Hands` that only logs; `Broker.submit` is never called. Features: `broker_v1`.
-- `enforce`: everything. Features: `broker_v1`, `lease_queue`, `lease_preempt`.
-- Switching off with tickets waiting: end them with `broker_disabled`; standing leases go on in the book as `vt.1` leases.
-
-## Before it is switched on
-
-1. `pytest tests/unit/broker` and all existing lease tests, unchanged.
-2. The conformance suite against `studioforge serve` with fake cards and the stub engine, both with `--url` and with the inference checks (`Target.model_id`).
-3. Record the answers of the build before this one for everything an old client calls (acquire, conflict, vacating, busy, `force`, renew, touch, release, `priority_hold`, status, health) and compare byte for byte, with `off` **and** `enforce`.
-4. An older build starts on the same data directory (it ignores `broker.sqlite3` and the `broker` section).
-5. Days in `observe`: look at `usage_mismatch`, `unleased` and `occupied` before you trust `vt1_refuse_occupied`.
+| What | Where |
+| --- | --- |
+| The core: rules, random calls with restarts and switching, a soak | `tests/unit/broker/test_core_*.py` |
+| Everything an old client calls, against the recording of the build before (off, observe, enforce with and without a policy) | `tests/unit/test_classic_recorded.py` |
+| The contract, black box, against the real server | `tests/unit/broker/test_conformance_server.py` |
+| Each promise once, on a whole server with pretend cards and time | `tests/unit/test_broker_enforce.py` |
+| Random days on that server, invariants after every step | `tests/unit/test_broker_storm.py` |
 
 ## Known limits
 
-- Class of a model that several tenants use: the last caller's, unless the integration keeps the best one in flight.
-- Placement search is exact up to 3000 steps, then the best found so far.
-- `estimated_wait_s` does not count requests that are ahead in the queue; its quality says `low` then.
-- Shared cards are read and answered with a whole card and a warning.
-- Webhooks: the core keeps the callback (`spec.passthrough["callback"]`) and `events.signature_headers` signs; sending, retrying within the grace and the 410 rule are the integration's.
-- Two small wishes of the benchmark client for the load route: say `shape_ignored: true` when a model is already up with other slots than asked, and answer `exact_load_unavailable` when `exact` was asked.
+- The MCP tool `reserve_gpus` and the server's own benchmarks take leases through the book as ever: they are seen and never cut, but reserved cards and tickets do not hold them back.
+- A streaming request whose cards are all leased is refused before the stream begins, as ever; room is made for its next try.
+- The tenant that a **model rule** of a key names counts for the class of a call, not for the stand-in it makes: there the label decides.
+- Placement search is exact up to 3000 steps, then the best found so far. `estimated_wait_s` does not count requests that are ahead; its quality then says `low`.
+- Shared cards are read and answered with a whole card and a warning. `exact` is kept and handed back, and answered by nobody yet.
+- The server process is one point of failure for every lease: what stands comes back from the registry at the start, with at least 45 s to be renewed in, and until it is back the lease routes answer `503 server_starting` (D111).

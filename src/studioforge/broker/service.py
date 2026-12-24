@@ -16,12 +16,14 @@ from collections.abc import Callable
 from typing import Any, Protocol, TypeVar
 
 from studioforge.broker.core import Broker
+from studioforge.broker.counters import Counters
 from studioforge.broker.events import Event, EventLog
 from studioforge.broker.model import (
     AuditNote,
     BrokerRefusal,
     Caller,
     Clock,
+    Decision,
     Effect,
     GrantLease,
     Lease,
@@ -58,6 +60,12 @@ class Hands(Protocol):
     def published(self, event: Event, tenant: str | None) -> None:
         """An event was made: wake the streams, send the webhook. MUST NOT block."""
 
+    def decided(self, decision: Decision) -> None:
+        """One decision, for the server's log. MUST NOT block."""
+
+    def settled(self, broker: Broker) -> None:
+        """Everything of this call is done: look at what stands now. Be quick; MUST NOT raise."""
+
 
 class BrokerService:
     def __init__(
@@ -80,6 +88,10 @@ class BrokerService:
         self.changed = threading.Condition(self._lock)
         self.version = 0
         self.saved = True
+        self.counters = Counters()
+        #: Called first in every call from outside, with the lock held: what the server knows and
+        #: the broker does not yet (the lease book). It MUST be quick and MUST NOT raise.
+        self.catch_up: Callable[[Broker], None] | None = None
         self.clock: Clock
 
         def make(start: float) -> Clock:
@@ -97,6 +109,7 @@ class BrokerService:
         #: ``X-SF-Client`` values that no tenant answers to (a dict used as an ordered set).
         self.unmatched_labels: dict[str, None] = {}
         self._idempotent: dict[tuple[str, str, str], tuple[float, str, Any]] = {}
+        self._running: dict[tuple[str, str, str], str] = {}
         with self._lock:
             standing = [x for x in self.broker.leases.values() if x.standing]
             known = [(x.actor, x.owner_label) for x in standing]
@@ -126,9 +139,15 @@ class BrokerService:
         """Run ``work`` on the broker, then carry out, save and publish what came of it."""
         with self._lock:
             try:
+                self.look()
                 return work(self.broker)
             finally:
                 self._settle()
+
+    def look(self) -> None:
+        """See what changed in the lease book since. For readers, which settle nothing."""
+        if self.catch_up is not None:
+            self.catch_up(self.broker)
 
     def tick(self, reading: Reading | None = None) -> None:
         """One round: every ``limits.tick_s``, with a fresh reading when there is one.
@@ -146,8 +165,17 @@ class BrokerService:
     def submit(self, caller: Caller, spec: Spec, *, queue: bool) -> Lease | Request:
         """As :meth:`Broker.submit`; nobody is promised a place that a restart would lose."""
         with self._lock:
-            if queue and not self.saved:
-                self._save()
+            if queue and self._store is not None:
+                # First of all: a request that is refused for this must not have moved anybody.
+                try:
+                    self._store.check()
+                except StoreError:
+                    self.saved = False
+                    raise BrokerRefusal(
+                        "queue_unavailable",
+                        "The queue cannot be saved right now.",
+                        retry_after_s=30.0,
+                    ) from None
             found = self.call(lambda broker: broker.submit(caller, spec, queue=queue))
             if isinstance(found, Lease) and found.end_reason == "grant_failed":
                 request = self.broker.requests.get(found.request_id or "")
@@ -163,6 +191,30 @@ class BrokerService:
                     "queue_unavailable", "The queue cannot be saved right now.", retry_after_s=30.0
                 )
             return found
+
+    def use_hands(self, hands: Hands, unsaid: frozenset[str] = frozenset()) -> None:
+        """Between two calls: from now on these carry out what is decided."""
+        with self._lock:
+            self._hands, self._unsaid = hands, unsaid
+
+    def keep(self, work: Callable[[Broker], T]) -> T:
+        """As :meth:`call`, for what a caller relies on afterwards (overrides).
+
+        It is written down before it counts: when it cannot be saved it is refused, and nothing
+        has changed.
+        """
+        with self._lock:
+            if self._store is not None:
+                trial = self.broker.twin()
+                work(trial)  # a refusal of the core's own comes from here
+                try:
+                    self._store.save({**trial.snapshot(), "last_event_id": self.events.last_id})
+                except StoreError:
+                    self.saved = False
+                    raise BrokerRefusal(
+                        "broker_not_ready", "This cannot be saved right now.", retry_after_s=30.0
+                    ) from None
+            return self.call(work)
 
     def change_policy(self, caller: Caller, target: str, work: Callable[[PolicyBook], T]) -> T:
         """Change the policy book, save it, and let everything that stands and waits follow."""
@@ -199,30 +251,59 @@ class BrokerService:
         """
         if not key:
             return work(), False
+        with self._lock:
+            name, known = self.begin_once(caller, route, key, body)
+            if known is not None:
+                return known, True
+            out = None
+            try:
+                out = work()
+                return out, False
+            finally:
+                self.end_once(name, out)
+
+    def begin_once(
+        self, caller: Caller, route: str, key: str, body: Any
+    ) -> tuple[tuple[str, str, str], Any]:
+        """The two halves of :meth:`once`, for work that takes a while: ``(name, what it made)``.
+
+        ``None`` made: do the work now, then :meth:`end_once` with the name, whatever came of it.
+        """
         if len(key) > 255:
             raise BrokerRefusal(
                 "invalid_request_error", "Idempotency-Key is too long.", param="Idempotency-Key"
             )
         with self._lock:
-            now = self.clock.now()
-            old = now - IDEMPOTENCY_KEEP_S
+            old = self.clock.now() - IDEMPOTENCY_KEEP_S
             self._idempotent = {k: v for k, v in self._idempotent.items() if v[0] >= old}
             digest = hashlib.sha256(json.dumps(body, sort_keys=True).encode()).hexdigest()
             who = f"{caller.actor}/{self.policy.identify(caller)}"
             # The key itself may be anything; only its hash is kept, like the body's.
             name = (who, route, hashlib.sha256(key.encode()).hexdigest())
             known = self._idempotent.get(name)
+            other = known[1] if known is not None else self._running.get(name)
+            if other is not None and other != digest:
+                raise BrokerRefusal(
+                    "idempotency_mismatch", "This idempotency key had another body."
+                )
             if known is not None:
-                if known[1] != digest:
-                    raise BrokerRefusal(
-                        "idempotency_mismatch", "This idempotency key had another body."
-                    )
-                return known[2], True
-            out = work()
-            self._idempotent[name] = (now, digest, out)
+                return name, known[2]
+            if other is not None:
+                raise BrokerRefusal(
+                    "idempotency_in_progress", "The first call is still running.", retry_after_s=2.0
+                )
+            self._running[name] = digest
+            return name, None
+
+    def end_once(self, name: tuple[str, str, str], made: Any) -> None:
+        """``made``: what a repeat is answered with; ``None``: it was refused, and may be tried."""
+        with self._lock:
+            digest = self._running.pop(name, None)
+            if digest is None or made is None:
+                return
+            self._idempotent[name] = (self.clock.now(), digest, made)
             while len(self._idempotent) > MAX_IDEMPOTENT:
                 del self._idempotent[next(iter(self._idempotent))]
-            return out, False
 
     def audit_lines(
         self,
@@ -236,6 +317,17 @@ class BrokerService:
             return [], None
         with self._lock:
             return self._store.audit(limit, since=since, cursor=cursor, tenants=tenants)
+
+    def decision_lines(self, limit: int, *, before: int | None = None) -> list[dict[str, Any]]:
+        if self._store is None:
+            return []
+        with self._lock:
+            return self._store.decisions(limit, before=before)
+
+    def record(self, decision: Decision) -> None:
+        """A decision made beside the core (an answer to an old client)."""
+        with self._lock:
+            self._keep_decisions([decision])
 
     # -- after every call -------------------------------------------------------------------
 
@@ -254,13 +346,27 @@ class BrokerService:
                 self._store.add_audit(audit, self.clock.wall())
             except StoreError as exc:
                 log.error("%d audit lines could not be saved (%s)", len(audit), exc)
+        self._keep_decisions(self.broker.take_decisions())
         notes = [n for n in self.broker.take_events() if n.type not in self._unsaid]
         fresh = [(self.events.append(note, self.clock.wall()), note.tenant) for note in notes]
         self._save()
         self.version += 1
         for event, tenant in fresh:
             self._hands.published(event, tenant)
+        self._hands.settled(self.broker)
         self.changed.notify_all()
+
+    def _keep_decisions(self, decisions: list[Decision]) -> None:
+        if not decisions:
+            return
+        self.counters.note(decisions)
+        for decision in decisions:
+            self._hands.decided(decision)
+        if self._store is not None:
+            try:
+                self._store.add_decisions(decisions, self.clock.wall())
+            except StoreError as exc:
+                log.warning("%d decisions could not be saved (%s)", len(decisions), exc)
 
     def _carry_out(self, effect: Effect) -> None:
         if not isinstance(effect, GrantLease):

@@ -31,6 +31,7 @@ from studioforge.core.arch_support import (
     startup_rejection,
 )
 from studioforge.core.attribution import attributed_source
+from studioforge.core.broker_gate import BrokerGate
 from studioforge.core.chat_template import MAX_TEMPLATE_BYTES, oversized_embedded_template
 from studioforge.core.engine_library import EngineChoice, EngineLibrary
 from studioforge.core.gpu import vram_processes
@@ -87,12 +88,18 @@ from studioforge.core.planner import (
     post_load_headroom_shortfall,
     resident_weight_bytes,
 )
-from studioforge.core.priority import PRIORITY_BACKGROUND, PriorityLock, normalise_priority
+from studioforge.core.priority import (
+    PRIORITY_BACKGROUND,
+    PRIORITY_CHAT,
+    PriorityLock,
+    normalise_priority,
+)
 from studioforge.core.registry import Registry
 from studioforge.core.supervisor import Supervisor
 from studioforge.db import Database
 from studioforge.errors import (
     BadRequestError,
+    InsufficientMemoryError,
     InsufficientVramError,
     LeaseConflictError,
     LeaseNotFoundError,
@@ -212,6 +219,14 @@ def reload_settings(plan: LoadPlan) -> dict[str, Any]:
     if plan.kv_unified:
         settings["kv_unified"] = True
     return settings
+
+
+#: What a model's process takes beside what its plan says, in GiB of commit charge.
+LOAD_OVERHEAD_GIB = 1.0
+GIB = 1024.0**3
+MEMORY_RETRY_AFTER_S = 30.0
+#: A lease that ran out while the server was down is kept this long, for its holder to come back.
+RESTART_GRACE_S = 45.0
 
 
 @dataclass
@@ -929,6 +944,12 @@ class ModelManager:
         #: who-used-this rollup in /api/status. The open :1234 trade means
         #: attribution is the whole defence until a key is set.
         self._client_events: deque[tuple[float, str, str]] = deque(maxlen=CLIENT_EVENT_HISTORY)
+        #: What a broker that decides has to say about loads and calls (D112); ``None``: there is
+        #: none, or it only watches. See :mod:`studioforge.core.broker_gate`.
+        self.broker_gate: BrokerGate | None = None
+        #: Free commit charge of the system in GiB, ``None`` when it has no such limit. Set by the
+        #: app; without it no load is refused for memory.
+        self.commit_free_gib: Callable[[], float | None] | None = None
         self._draining = False
         #: Set by the app to the boot's "done" event (D33): a JIT load that
         #: arrives while the library is still being scanned or the engine is
@@ -1182,9 +1203,13 @@ class ModelManager:
         if tier is not None:
             return tier
         memo = self._model_priority.get(model_id)
-        if memo is not None:
-            return memo
-        return self._settings_priority(model_id)
+        standing = memo if memo is not None else self._settings_priority(model_id)
+        if self.broker_gate is None:
+            return standing
+        lease = self.leases.for_model(model_id)
+        return self.broker_gate.class_of_load(
+            model_id, standing, lease.priority if lease is not None else None
+        )
 
     def _current_hold(self) -> tuple[str, int] | None:
         """The winning hold -- best tier, model id as the tiebreak -- or None.
@@ -1217,6 +1242,8 @@ class ModelManager:
             model_id,
             priority=tier if tier is not None else self._effective_priority(model_id),
         )
+        if self.broker_gate is not None:
+            self.broker_gate.admit(model_id, tier, self._effective_priority(model_id))
 
     def lease_check(self, model_id: str) -> None:
         """Raise the 507 a *load* of this model would meet on GPU leases (D53).
@@ -1258,7 +1285,12 @@ class ModelManager:
         record_for_arch = self.registry.resolve(model_id)
         if record_for_arch is not None:
             self._refuse_unsupported(self.serving_record(record_for_arch))
-        blocked = self.leases.blocked_for(model_id)
+        gate = self.broker_gate
+        if gate is None:
+            blocked = self.leases.blocked_for(model_id)
+        else:
+            with gate.placing(model_id, self._effective_priority(model_id), "jit"):
+                blocked = self.leases.blocked_for(model_id)
         if not blocked:
             return
         record = self.registry.resolve(model_id)
@@ -1298,6 +1330,11 @@ class ModelManager:
                 if set(lease.devices) & set(blocked)
             ],
         )
+        if gate is not None:
+            if not rejected.leases:
+                raise self._spoken_for(model_id)
+            size = record.size_bytes if record is not None else None
+            gate.hint_room(model_id, self._effective_priority(model_id), size)
         raise self._vram_error(rejected)
 
     # -- architecture preflight (D66) -------------------------------------
@@ -1853,6 +1890,8 @@ class ModelManager:
         requested = normalise_priority(priority)
         tier = requested if requested is not None else self._effective_priority(serving.id)
         self._refuse_if_held(serving.id, priority=tier)
+        if self.broker_gate is not None:
+            self.broker_gate.admit(serving.id, requested, self._effective_priority(serving.id))
 
         instance = self.supervisor.get(serving.id)
         if instance is not None and instance.state == "ready":
@@ -1892,6 +1931,10 @@ class ModelManager:
                 # turn cold-loads the chat model at tier 3 and it stays there
                 # for its whole residency, with no path back.
                 load_tier = standing if requested is None else min(requested, standing)
+                if self.broker_gate is not None:
+                    # A program that the policy knows by its label need not say its class (D112).
+                    named = self.broker_gate.class_of(serving.id, requested, load_tier)
+                    load_tier = min(load_tier, named)
                 instance = await self._load_locked(
                     serving,
                     source=source,
@@ -4653,6 +4696,38 @@ class ModelManager:
             return None
 
     async def _load_locked(
+        self, record: ModelRecord, *, priority: int = PRIORITY_BACKGROUND, **how: Any
+    ) -> InstanceInfo:
+        """:meth:`_load_once`; and once more when the broker made room for it (D112).
+
+        Without a deciding broker this is :meth:`_load_once` and nothing else. The gate is not
+        held while it waits, so other loads go on.
+        """
+        gate = self.broker_gate
+        if gate is None:
+            return await self._load_once(record, priority=priority, **how)
+        lease = self.leases.for_model(record.id)
+        gate.refuse_closing(lease.id if lease is not None else None)
+        with gate.placing(record.id, priority, str(how.get("source") or "api")):
+            try:
+                return await self._load_once(record, priority=priority, **how)
+            except (InsufficientVramError, InsufficientMemoryError, ModelBusyError) as exc:
+                if self._draining or how.get("reload_of") is not None:
+                    raise
+                cards = record.settings.device_override
+                if not await gate.make_room(
+                    record.id,
+                    priority,
+                    exc,
+                    devices=tuple(int(d) for d in cards) if cards else None,
+                    size_bytes=record.size_bytes,
+                ):
+                    raise
+                return await self._load_once(record, priority=priority, **how)
+            finally:
+                gate.room_used(record.id)
+
+    async def _load_once(
         self,
         record: ModelRecord,
         *,
@@ -4909,9 +4984,12 @@ class ModelManager:
                     f"the running instance of {reload_of} was left loaded with its "
                     f"previous settings; nothing was unloaded"
                 )
+            if plan_result.reason_code == "gpu_leased" and not plan_result.leases:
+                raise self._spoken_for(record.id)
             raise self._vram_error(plan_result)
 
         plan: LoadPlan = plan_result
+        self._refuse_without_memory(record, plan, reload_of=reload_of)
         # From here to the settle this load is headed for these cards and only
         # these (D87, A-10): a lease grant elsewhere need not wait for it.
         self._loading_devices[record.id] = frozenset(int(d) for d in plan.devices)
@@ -5089,6 +5167,60 @@ class ModelManager:
                     f"reduce parallel from {int(plan.parallel)} to {fewer}",
                     "or reduce the context per slot",
                 ],
+            },
+        )
+
+    def _refuse_without_memory(
+        self, record: ModelRecord, plan: LoadPlan, *, reload_of: str | None
+    ) -> None:
+        """507 ``insufficient_memory`` before anything is evicted, when the system's commit charge
+        would not leave ``planner.min_commit_free_gb`` (D111).
+
+        What a model takes on the cards counts against it on Windows, so the plan's own figures
+        are the estimate, for this model and for those that make room for it.
+        """
+        reserve = self.config.planner.min_commit_free_gb
+        free = self.commit_free_gib() if self.commit_free_gib is not None and reserve else None
+        if free is None:
+            return
+        need = sum(plan.per_gpu_bytes.values()) / GIB + LOAD_OVERHEAD_GIB
+        leaving = {*plan.evict_model_ids, *([reload_of] if reload_of is not None else [])}
+        given = sum(
+            sum(Planner.instance_footprint(i).values())
+            for i in self.supervisor.list()
+            if i.model_id in leaving
+        )
+        if free + given / GIB - need >= reserve:
+            return
+        log.warning(
+            "load refused: the system would run out of memory",
+            model_id=record.id,
+            commit_free_gib=round(free, 1),
+            needed_gib=round(need, 1),
+            reserve_gib=reserve,
+        )
+        raise InsufficientMemoryError(
+            f"Loading '{record.id}' takes about {need:.1f} GiB of system memory (commit charge); "
+            f"{free:.1f} GiB is free and {reserve:g} GiB of it is kept free. The graphics cards "
+            f"have room.",
+            details={
+                "required_bytes": int(sum(plan.per_gpu_bytes.values())),
+                "required_commit_gib": round(need, 2),
+                "commit_free_gib": round(free, 2),
+                "reserve_gib": reserve,
+                "retry_after_s": MEMORY_RETRY_AFTER_S,
+            },
+        )
+
+    def _spoken_for(self, model_id: str) -> ModelBusyError:
+        """No lease is in the way: the broker keeps the cards for somebody else for now (D112)."""
+        return ModelBusyError(
+            f"the cards that '{model_id}' could use are reserved, or kept for work that comes "
+            f"first. Retry shortly.",
+            code="priority_hold",
+            details={
+                "retry_after_s": BUSY_RETRY_AFTER_S,
+                "priority_hold": {"model_id": model_id, "priority": PRIORITY_CHAT},
             },
         )
 
@@ -7250,6 +7382,8 @@ class ModelManager:
         busy: list[InstanceInfo] = []
         pinned: list[InstanceInfo] = []
         tiered: list[InstanceInfo] = []
+        #: Chat models whose own idle time is not over: a deciding broker's rule (D112).
+        kept: list[InstanceInfo] = []
         victims: list[InstanceInfo] = []
         adopted: list[str] = []
         held_elsewhere: list[tuple[InstanceInfo, GpuLease]] = []
@@ -7277,6 +7411,8 @@ class ModelManager:
                 continue
             if instance.state == "loading" or instance.active_requests > 0:
                 busy.append(instance)
+            elif self.broker_gate is not None and self.broker_gate.keeps(instance.model_id, tier):
+                kept.append(instance)
             elif instance.ttl_s == 0 and not force:
                 pinned.append(instance)
             elif instance.priority < tier and not force:
@@ -7300,6 +7436,19 @@ class ModelManager:
                 f"{names} is serving on CUDA {wanted}; a lease never interrupts a stream "
                 f"(D36). Retry when it is idle.",
                 details={"retry_after_s": BUSY_RETRY_AFTER_S, "busy_models": _busy_rows(busy)},
+            )
+        if kept:
+            names = ", ".join(i.model_id for i in kept)
+            raise LeaseConflictError(
+                f"{names} on CUDA {wanted} belongs to an interactive program and has not been "
+                f"idle for long enough to give way, force or not. Retry later, or lease other "
+                f"cards",
+                details={
+                    "code": "resident_outranks",
+                    "priority_models": [i.model_id for i in kept],
+                    "priority": tier,
+                    "retry_after_s": BUSY_RETRY_AFTER_S,
+                },
             )
         if pinned:
             names = ", ".join(i.model_id for i in pinned)
@@ -7679,6 +7828,7 @@ class ModelManager:
             else:
                 continue
             allowed = cards if allowed is None else allowed & cards
+        gate = self.broker_gate
         placement = choose_auto_devices(
             gpus,
             self.supervisor.list(),
@@ -7693,6 +7843,7 @@ class ModelManager:
             allowed=allowed,
             allowed_reason="; ".join(why) or None,
             count=count or 1,
+            keeps=None if gate is None else functools.partial(gate.keeps, against=priority),
         )
         if not placement.refused:
             log.info(
@@ -8188,6 +8339,11 @@ class ModelManager:
                 details={"lease_id": lease.id, "lease_devices": sorted(held)},
             )
 
+    def restore_leases(self) -> None:
+        """The leases from before the restart; early in the boot, before anybody is answered
+        (:meth:`start` does it again, which changes nothing)."""
+        self._restore_leases()
+
     def _restore_leases(self) -> None:
         """Re-enter the leases the registry holds from before the restart (D61).
 
@@ -8200,7 +8356,7 @@ class ModelManager:
         which is exactly the pre-D61 boot plus a reason.
         """
         try:
-            restored = self.leases.restore()
+            restored = self.leases.restore(grace_s=RESTART_GRACE_S)
             known = self._known_devices()
             now = time.time()
             kept = 0
@@ -8311,6 +8467,8 @@ class ModelManager:
                 if last:
                     self.leases.touch(lease.id, at=last)
         for lease in self.leases.expired():
+            if self.broker_gate is not None and self.broker_gate.owns_lease(lease.id):
+                continue  # the broker ends its own, with a successor where one is due
             # D91: the lease's instances become unreachable before the book entry
             # goes; their children stop in the task below, busy or not.
             ended = self._end_instances(lease, why="expired")
@@ -8585,6 +8743,8 @@ class ModelManager:
                 continue
             if serving_id in self._pin_suppressed:
                 continue
+            if self.broker_gate is not None and self.broker_gate.is_away(serving_id):
+                continue  # the broker moved it, and brings it back when there is room
             next_at, _delay = self._pin_retry.get(serving_id, (0.0, 0.0))
             if now < next_at:
                 continue

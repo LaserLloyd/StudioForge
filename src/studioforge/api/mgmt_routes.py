@@ -30,6 +30,7 @@ from studioforge.api.auth import (
     require_admin_action,
     require_owner,
 )
+from studioforge.api.broker_routes import Beside, LeaseRoute, acquire_beside
 from studioforge.api.holder import caller_of
 from studioforge.build import build_id
 from studioforge.config import (
@@ -51,6 +52,7 @@ from studioforge.core.benchmark import (
     BenchmarkJobs,
     available_modes,
 )
+from studioforge.core.broker_runtime import follow_config
 from studioforge.core.diskspace import disk_report
 from studioforge.core.instances import Caller, exact_owners, names_other_holder
 from studioforge.core.leases import (
@@ -94,6 +96,8 @@ from studioforge.types import AdapterAttachment, ModelSettings, VirtualPreset
 log = get_logger(__name__)
 
 router = APIRouter()
+#: The lease routes: while a broker decides, its own leases are answered by it (D112).
+lease_router = APIRouter(route_class=LeaseRoute)
 
 #: How many finished benchmark jobs stay pollable in memory. Completed
 #: reports live in SQLite, so evicting an old job loses nothing durable.
@@ -578,7 +582,7 @@ def _lease_uuids(state: Any) -> dict[int, str | None]:
     return gpu_uuid_map(getattr(planner, "probe", None))
 
 
-@router.get("/leases")
+@lease_router.get("/leases")
 async def list_leases(request: Request) -> dict[str, Any]:
     """Every standing GPU lease: which cards, held by whom, for which models.
 
@@ -610,7 +614,7 @@ async def list_leases(request: Request) -> dict[str, Any]:
     }
 
 
-@router.post("/leases")
+@lease_router.post("/leases")
 async def create_lease(
     request: Request,
     devices: list[int] | str | None = Body(None),
@@ -748,18 +752,21 @@ async def create_lease(
     # The registering peer is the holder's proof on the open unload routes
     # (D55, ``may_unload_lease_held``): stored on the lease, never shown.
     peer = str(getattr(getattr(request, "client", None), "host", None) or "") or None
-    beside = await _broker_beside(request, state)
+    name = (holder or "").strip() or client_label or "api"
+    beside = await _broker_beside(request, state, name)
     if isinstance(beside, Response):
         return cast("dict[str, Any]", beside)  # it asked to queue, and there is no queue here
+    if beside.avoid and not isinstance(devices, list):
+        avoid = sorted({*(avoid or []), *beside.avoid})
     try:
         grant = await state.manager.grant_lease(
             devices,
-            holder=(holder or "").strip() or client_label or "api",
+            holder=name,
             model_ids=model_ids or [],
             reason=reason,
             idle_ttl_s=idle_ttl_s,
             force=force,
-            priority=priority,
+            priority=priority if priority is not None else beside.priority,
             vacate_url=vacate_url,
             vacate_token=vacate_token,
             holder_peer=peer,
@@ -778,25 +785,24 @@ async def create_lease(
             holder_label=clean_client_label(request.headers.get("x-sf-client")),
         )
     except StudioForgeError as exc:
-        beside(exc.code or "refused")
+        beside.refused(exc)
         raise
-    beside("granted")
+    beside.granted(grant.lease.id)
     return lease_grant_reply(grant, gpu_uuids=_lease_uuids(state), live=_live(state, grant.lease))
 
 
-async def _broker_beside(request: Request, state: Any) -> Any:
-    """The broker next to this acquire (D110): a function that is told how it ended.
+async def _broker_beside(request: Request, state: Any, holder: str) -> Any:
+    """The broker next to this acquire (D110, D112); it is told how it ended.
 
-    While the broker observes, today's code decides and the broker only compares, after the fact
-    and off this request. The one exception is a caller that asks to be queued: it is told that
-    there is no queue (docs/BROKER.md section 1) rather than given an answer it did not ask for.
+    While it observes, today's code decides and the broker only compares, after the fact and off
+    this request. The one exception is a caller that asks to be queued: it is told that there is no
+    queue (docs/BROKER.md section 1) rather than given an answer it did not ask for. While it
+    enforces, it may refuse first (``409``), and learns of a refusal in order to make room.
     """
     runtime = getattr(state, "broker", None)
     if runtime is None:
-        return lambda _outcome: None
-    from studioforge.api.broker_routes import acquire_beside
-
-    return await acquire_beside(request, runtime)
+        return Beside()
+    return await acquire_beside(request, runtime, holder)
 
 
 def lease_grant_reply(grant: Any, *, gpu_uuids: Any = None, live: Any = None) -> dict[str, Any]:
@@ -862,7 +868,7 @@ def _require_lease_owner(
     require_owner(request, lease.holder_key, f"lease {lease_id}")
 
 
-@router.delete("/leases/{lease_id}")
+@lease_router.delete("/leases/{lease_id}")
 async def release_lease(
     lease_id: str,
     request: Request,
@@ -904,7 +910,7 @@ async def release_lease(
     }
 
 
-@router.patch("/leases/{lease_id}")
+@lease_router.patch("/leases/{lease_id}")
 async def renew_lease(
     lease_id: str, request: Request, body: dict[str, Any] = Body(...)
 ) -> dict[str, Any]:
@@ -935,7 +941,7 @@ async def renew_lease(
     return lease_view(state.manager.renew_lease(lease_id), gpu_uuids=_lease_uuids(state))
 
 
-@router.post("/leases/{lease_id}/touch")
+@lease_router.post("/leases/{lease_id}/touch")
 async def touch_lease(lease_id: str, request: Request, response: Response) -> dict[str, Any]:
     """Restart the idle clock -- for a holder outside this server that is still busy.
 
@@ -948,6 +954,9 @@ async def touch_lease(lease_id: str, request: Request, response: Response) -> di
     _require_lease_owner(state, request, lease_id)
     response.headers.update(deprecation_headers())
     return lease_view(state.manager.touch_lease(lease_id), gpu_uuids=_lease_uuids(state))
+
+
+router.include_router(lease_router)
 
 
 # ---------------------------------------------------------------------------
@@ -3099,6 +3108,9 @@ async def set_config(request: Request, updates: dict[str, Any] = Body(...)) -> d
     # The panel calls this handler with a stand-in request that has no .state.
     with contextlib.suppress(AttributeError):
         request.state.audit_target = ", ".join(changed)
+
+    if await follow_config(state, updates, updated):
+        needs_restart = [key for key in needs_restart if key != "broker.mode"]
 
     log.info("config updated", keys=changed, restart_required=needs_restart)
     return {"updated": changed, "restart_required": needs_restart}

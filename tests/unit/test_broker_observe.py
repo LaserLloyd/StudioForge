@@ -314,7 +314,7 @@ def test_it_writes_down_what_it_would_have_answered(
     found = {(f["today"], f["broker"], tuple(f["cases"])) for f in compared()}
     assert found == {
         ("granted", "would_refuse", ("reserved",)),
-        ("lease_conflict", "could_queue", ()),
+        ("lease_conflict", "same_refusal", ()),
     }
     assert runtime._seen["acquire:same"] == 1
     text = json.dumps(said, default=str)
@@ -385,7 +385,7 @@ def test_a_failing_comparison_never_reaches_the_caller(
 
 
 @pytest.mark.parametrize("damage", ["no database", "a folder", "state from the future"])
-def test_without_its_database_there_is_no_broker_and_a_server(tmp_path: Path, damage: str) -> None:
+def test_a_damaged_database_is_set_aside_and_it_starts_afresh(tmp_path: Path, damage: str) -> None:
     file = tmp_path / "data" / DB_FILE
     file.parent.mkdir(parents=True)
     if damage == "a folder":
@@ -399,9 +399,31 @@ def test_without_its_database_there_is_no_broker_and_a_server(tmp_path: Path, da
         db.commit()
         db.close()
     app = make_app(tmp_path)
-    assert app.state.broker is None
+    assert app.state.broker is not None and app.state.broker.mode == "observe"
+    assert len(list(file.parent.glob(f"{DB_FILE}.damaged-*"))) >= 1, "nothing is deleted"
     with TestClient(app, client=LOOPBACK) as http:
         assert lease(http, [0]).status_code == 200
+        assert http.get(f"{BASE}/state").status_code == 200
+
+
+def test_when_not_even_a_new_database_can_be_made_the_server_has_no_broker(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def never(*_: Any, **__: Any) -> Any:
+        raise sqlite3.OperationalError("disk full")
+
+    monkeypatch.setattr(broker_runtime.sqlite3, "connect", never)
+    runtime = build_broker_of(tmp_path)
+    assert runtime is None
+
+
+def build_broker_of(tmp_path: Path) -> Any:
+    from types import SimpleNamespace
+
+    config = SimpleNamespace(
+        data_dir=tmp_path, broker=SimpleNamespace(mode="observe", policy_file=None)
+    )
+    return build_broker(SimpleNamespace(config=config, leases=None, version="0"))
 
 
 def test_a_broken_probe_is_shown_as_unknown_cards(http: TestClient, app: Any) -> None:

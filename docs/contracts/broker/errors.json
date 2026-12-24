@@ -94,6 +94,16 @@
       "retry_after_default_s": 300
     },
     {
+      "code": "server_starting",
+      "status": 503,
+      "where": "any",
+      "meaning": "The server has just started and has not read its leases yet. They are still valid.",
+      "client_action": "Ask again in two seconds. Do not take it for the end of a lease.",
+      "since": "vt.2",
+      "retry": "after_s",
+      "retry_after_default_s": 2
+    },
+    {
       "code": "lease_vacating",
       "status": 409,
       "where": "lease",
@@ -425,6 +435,15 @@
     }
   ],
   "cases": {
+    "lease_vacating": [
+      {
+        "code": "host_memory",
+        "meaning": "Host memory the caller's tenant is known to need is being freed for it (vt.1 acquire); work of a lower priority has been asked to make room.",
+        "retry": "after_s",
+        "retry_after_default_s": 10,
+        "since": "vt.2"
+      }
+    ],
     "lease_conflict": [
       {
         "code": "lease_conflict",

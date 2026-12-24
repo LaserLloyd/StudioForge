@@ -15,7 +15,9 @@ no hash crosses this module.
 **What ``key_rotated`` receives.** A rotation here gives the *same* key a new secret, so
 the id does not change: the call is ``key_rotated(key_id, key_id)``. The key's policy row,
 its leases and its queue entries already belong to that id and nothing has to be copied.
-For the same reason ``replaced_by`` in :meth:`KeyPolicy.key_info` is always ``None``.
+For the same reason ``replaced_by`` in :meth:`KeyPolicy.key_info` is always ``None``. With two
+different ids the second is a new key made under the name of the first (live, or expired less than
+30 days ago): it goes on with the first one's policy row, leases and queue entries.
 
 **``key_revoked``** is called once for a key that was revoked, whichever process did it
 (the ``studioforge keys revoke`` command writes the database itself, and the server
@@ -147,6 +149,10 @@ class KeyPolicy:
 
     def rotated(self, key_id: str) -> None:
         self._call("key_rotated", key_id, key_id)
+
+    def continued(self, old_id: str, new_id: str) -> None:
+        """A new key was made under the name of another one: the two are one principal."""
+        self._call("key_rotated", old_id, new_id)
 
     def revoked(self, key_id: str) -> None:
         self._told.add(key_id)

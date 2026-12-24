@@ -1,0 +1,88 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$comment": "SPDX-License-Identifier: MIT-0",
+  "title": "GET /api/broker/v1/rehearsal",
+  "description": "What a broker that decides would do right now, tried on a copy of its state. Nothing is done and nothing is written down. For admins.",
+  "type": "object",
+  "required": [
+    "mode",
+    "held_back",
+    "would_decide",
+    "would_do",
+    "protected_models",
+    "host_memory",
+    "waiting"
+  ],
+  "properties": {
+    "mode": {
+      "type": "string",
+      "enum": [
+        "observe",
+        "enforce"
+      ]
+    },
+    "held_back": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "would_decide": {
+      "type": "array",
+      "items": {
+        "$ref": "decisions.schema.json#/$defs/line"
+      },
+      "description": "The decisions of the next round; they have no id and no time"
+    },
+    "would_do": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "integer",
+        "minimum": 1
+      },
+      "description": "How many of each kind of action the next round would carry out, by its name in the server"
+    },
+    "protected_models": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Loaded models the server's own eviction would have to leave alone"
+    },
+    "host_memory": {
+      "type": "object",
+      "required": [
+        "level",
+        "commit_free_gib",
+        "available_gib"
+      ],
+      "properties": {
+        "level": {
+          "type": "string",
+          "enum": [
+            "ok",
+            "low",
+            "short",
+            "critical",
+            "unknown"
+          ]
+        },
+        "commit_free_gib": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "available_gib": {
+          "type": [
+            "number",
+            "null"
+          ]
+        }
+      }
+    },
+    "waiting": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Tickets that wait"
+    }
+  }
+}

@@ -13,12 +13,22 @@ the build implements, and the `build` field on `/health` names the exact commit.
 
 ### Fixed
 
+- **A restart no longer looks like "no leases" (D111).** Leases come back before anything is answered; until then the lease routes
+  and `/api/status` say `503 server_starting`. A lease that ran out while the server was down is kept for 45 s, for its holder to renew.
+- **A model load can no longer use up the system's memory (D111).** One that would leave less than `planner.min_commit_free_gb` (4 GiB)
+  of commit charge is refused with `507 insufficient_memory`, before anything is evicted.
 - **A second instance can no longer share a port on Windows.** Startup now refuses when anything is
   listening on the server, panel or watchdog port on any local address, names the address and process, and
   the listening sockets ask Windows for exclusive use.
 
 ### Added
 
+- **The GPU broker decides (D112).** `broker.mode: enforce`: programs can wait in a queue, and work of a lower priority gives way to a
+  higher one: asked first, given its grace, then unloaded, and brought back. Answers to a person are never cut, chat models keep their
+  half hour, pinned models stay, benchmarks move only for a person and only as far as their client understands. Old clients keep their
+  answers; when they outrank what is in their way, asking again now works. A tenant's memory need counts beside cards. Switched on and
+  off at run time (panel, `sfctl queue mode`, API), every decision on record (`/api/broker/v1/decisions`, `sfctl queue why`), a rehearsal
+  beforehand (`sfctl queue rehearse`). Contract rc6.
 - **A GPU broker, first only watching (D110).** `broker.mode: observe` runs it beside today's lease logic: it decides nothing,
   shows cards (also memory no lease explains), leases, idle models, commit memory and disks under `/api/broker/v1`, and logs what it
   would have done. Off by default. `docs/BROKER.md` is the contract (`vt.2`: priorities, a queue, notices with grace, reservations), with

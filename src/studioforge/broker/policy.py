@@ -68,6 +68,8 @@ class TenantPolicy:
     labels: tuple[str, ...] = ()
     own_min_runtime_s: float | None = None
     own_reacquire_hold_s: float | None = None
+    #: Commit charge its programs need, for every acquire that does not say it itself.
+    host_memory_gib: float | None = None
 
     @property
     def is_benchmark(self) -> bool:
@@ -124,6 +126,8 @@ class TenantPolicy:
             out["min_runtime_s"] = self.own_min_runtime_s
         if self.own_reacquire_hold_s is not None:
             out["reacquire_hold_s"] = self.own_reacquire_hold_s
+        if self.host_memory_gib is not None:
+            out["host_memory_gib"] = self.host_memory_gib
         if self.callback_hosts:
             out["callback_hosts"] = list(self.callback_hosts)
         return out
@@ -240,6 +244,15 @@ def _seconds(data: Mapping[str, Any], name: str, param: str, most: float) -> flo
     return float(value)
 
 
+def _gib(data: Mapping[str, Any], name: str, param: str) -> float | None:
+    value = data.get(name)
+    if value is None:
+        return None
+    ok = isinstance(value, int | float) and not isinstance(value, bool) and 0 < value <= 4096
+    _need(ok, f"{param}.{name}", "must be more than 0 and at most 4096 GiB")
+    return float(value)
+
+
 def read_tenant(row: Any, param: str = "tenant") -> TenantPolicy:
     data = _object(row, param)
     _no_extra(
@@ -257,6 +270,7 @@ def read_tenant(row: Any, param: str = "tenant") -> TenantPolicy:
             "labels",
             "min_runtime_s",
             "reacquire_hold_s",
+            "host_memory_gib",
         },
         param,
     )
@@ -301,6 +315,7 @@ def read_tenant(row: Any, param: str = "tenant") -> TenantPolicy:
         labels=_strings(data.get("labels", []), f"{param}.labels"),
         own_min_runtime_s=_seconds(data, "min_runtime_s", param, 3600),
         own_reacquire_hold_s=_seconds(data, "reacquire_hold_s", param, 900),
+        host_memory_gib=_gib(data, "host_memory_gib", param),
     )
 
 
@@ -501,6 +516,7 @@ class PolicyBook:
                 "labels",
                 "min_runtime_s",
                 "reacquire_hold_s",
+                "host_memory_gib",
             },
             "body",
         )
@@ -668,11 +684,13 @@ class PolicyBook:
             ("tenant_ceiling", own.priority_ceiling),
             ("key_ceiling", (row.priority_ceiling if row else None) or INTERACTIVE),
         ]
-        if on_behalf_of and on_behalf_of != tenant:
+        for_another = bool(on_behalf_of) and on_behalf_of != tenant
+        if on_behalf_of and for_another:
             other = self.tenant(on_behalf_of)
             away = other.presence_rule and present(on_behalf_of) is False
             steps.append(("on_behalf_of", BACKGROUND if away else other.priority_ceiling))
-        if own.presence_rule and present(tenant) is False:
+        # Work for another tenant is that tenant's: whether a person is there is said by its row.
+        if own.presence_rule and not for_another and present(tenant) is False:
             steps.append(("presence", BACKGROUND))
         return _clamp(asked, steps)
 

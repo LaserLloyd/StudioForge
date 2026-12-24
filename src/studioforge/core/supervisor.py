@@ -1698,6 +1698,9 @@ class Supervisor:
         # ledger and credited back when it exits. Never set against real cards.
         self._stub_children = bool(stub_children)
         self._instances: dict[str, _Instance] = {}
+        #: ``class_of_request(model_id)``: class and tenant of the request that begins now, while a
+        #: broker decides (D112).
+        self.class_of_request: Callable[[str], tuple[int | None, str | None]] | None = None
         self._locks: dict[str, asyncio.Lock] = {}
         # The holder set the last cache_ram_pool_oversubscribed WARNING was
         # about, or None while the pool is not over-committed (D64, CR-6).
@@ -4010,9 +4013,17 @@ class Supervisor:
         inst.info.total_requests += 1
         inst.info.last_activity_at = now
         request_id = uuid.uuid4().hex[:12]
+        classify = self.class_of_request
+        priority, tenant = classify(model_id) if classify is not None else (None, None)
         if len(inst.info.in_flight) < IN_FLIGHT_RECORDS_MAX:
             inst.info.in_flight.append(
-                InFlightRequest(id=request_id, started_at=now, client=client)
+                InFlightRequest(
+                    id=request_id,
+                    started_at=now,
+                    client=client,
+                    priority=priority,
+                    tenant=tenant,
+                )
             )
         return request_id
 

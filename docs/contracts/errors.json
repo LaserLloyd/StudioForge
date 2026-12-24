@@ -459,6 +459,15 @@
       "surface": "api"
     },
     {
+      "code": "insufficient_memory",
+      "docs": "errors/insufficient_memory",
+      "error_type": "server_error",
+      "fix": "Retry later (see Retry-After), unload another model, close programs that hold a lot of memory, or enlarge the page file. planner.min_commit_free_gb is what is kept free.",
+      "http_status": 507,
+      "message": "Cannot load '{model}': the graphics cards have room, but the system would run out of memory (commit charge).",
+      "surface": "api"
+    },
+    {
       "code": "insufficient_vram",
       "docs": "errors/insufficient_vram",
       "error_type": "server_error",
@@ -909,6 +918,15 @@
       "surface": "api"
     },
     {
+      "code": "preempting",
+      "docs": "errors/preempting",
+      "error_type": "server_error",
+      "fix": "Finish what is running and release the lease; the program keeps its place in the queue (docs/BROKER.md section 4).",
+      "http_status": 503,
+      "message": "This lease is about to end; nothing was loaded.",
+      "surface": "api"
+    },
+    {
       "code": "priority_hold",
       "docs": "errors/priority_hold",
       "error_type": "server_error",
@@ -978,6 +996,15 @@
       "fix": "Send the restore to the instance that owns the data directory (/health says which process that is), or stop it and restart this one.",
       "http_status": 503,
       "message": "Another StudioForge instance owns this data directory; restore there.",
+      "surface": "api"
+    },
+    {
+      "code": "server_starting",
+      "docs": "errors/server_starting",
+      "error_type": "server_error",
+      "fix": "Retry after the Retry-After interval. Leases from before the restart are still valid.",
+      "http_status": 503,
+      "message": "The server is starting and has not read its leases yet.",
       "surface": "api"
     },
     {

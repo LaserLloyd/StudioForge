@@ -1,6 +1,21 @@
 <!-- SPDX-License-Identifier: MIT-0 -->
 # Changes of the `vt.2` contract
 
+## rc5 → rc6 (2026-12-24)
+
+The server can now run `broker.mode: enforce` (D112). Everything here is new and optional; no field, code or status changed its meaning. **Nothing to re-vendor**: replace the `studioforge_tenant` folder only if your tests run its fake broker with a policy that
+says `host_memory_gib`.
+
+- `GET /api/broker/v1/decisions` (`limit` 1 to 1000, `before`): what was decided and why, with counters; below `admin` only your own tenants. Schema `decisions.schema.json`.
+- `GET /api/broker/v1/rehearsal` (`admin`): what a broker that decides would do right now; nothing is done. Schema `rehearsal.schema.json`.
+- A tenant's row may say `host_memory_gib` (over 0, at most 4096): what its programs need of host memory, for every acquire that does not say it itself. `PATCH /tenants/{name}` with `null` takes it away. The fake broker knows the field.
+- While host memory is freed for it, a `vt.1` acquire is answered `409 lease_vacating` with the case `host_memory` (`errors.json`, `cases`).
+- A ticket that waits when the broker is switched off ends `failed` with `broker_disabled`.
+- `503 server_starting` on the lease routes, `/api/status` and the broker's routes for the first moments after a start: the leases from before are not read yet, and still valid.
+- Settings `vt1_defaults` and `vt1_reacquire_hold` (both false): the class of a `vt.1` lease that states none, and whether `vt.1` callers wait for a returning holder.
+- A holder that did not opt in is told `503 priority_hold`, never `preempted`; the models of an `opt_in` tenant move for class 1 only, unless they are idle; `presence_rule` does not lower work done `on_behalf_of` another tenant.
+- Settings `queue_per_key` (100: tickets one key may have waiting, whatever tenants it acts as) and `vt1_preempts` (true: `vt.1` callers that outrank a holder move it, `BROKER.md` section 18).
+
 ## rc4 → rc5 (2026-12-23)
 
 From connecting key management and from a review of the server's `observe` mode. No schema or client changed. **Nothing to re-vendor.**

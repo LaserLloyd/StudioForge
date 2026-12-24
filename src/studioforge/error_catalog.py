@@ -402,6 +402,30 @@ _ENTRIES: tuple[ErrorEntry, ...] = (
         "or free VRAM held by another program (GET /api/vram/holders).",
     ),
     _e(
+        "insufficient_memory",
+        507,
+        _SERVER,
+        "Cannot load '{model}': the graphics cards have room, but the system would run out of "
+        "memory (commit charge).",
+        "Retry later (see Retry-After), unload another model, close programs that hold a lot of "
+        "memory, or enlarge the page file. planner.min_commit_free_gb is what is kept free.",
+    ),
+    _e(
+        "preempting",
+        503,
+        _SERVER,
+        "This lease is about to end; nothing was loaded.",
+        "Finish what is running and release the lease; the program keeps its place in the queue "
+        "(docs/BROKER.md section 4).",
+    ),
+    _e(
+        "server_starting",
+        503,
+        _SERVER,
+        "The server is starting and has not read its leases yet.",
+        "Retry after the Retry-After interval. Leases from before the restart are still valid.",
+    ),
+    _e(
         "gpu_leased",
         507,
         _SERVER,

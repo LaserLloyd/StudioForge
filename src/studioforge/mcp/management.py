@@ -83,6 +83,7 @@ from studioforge.config import (
     saved_dump,
 )
 from studioforge.core import parallel_bench, throughput
+from studioforge.core.broker_runtime import follow_config
 from studioforge.core.chat_template import (
     diagnose,
     effective_template,
@@ -3055,6 +3056,9 @@ def build_management_mcp(state: Any) -> MCPServer:
             from studioforge.config import apply_live
 
             apply_live(config, updated)
+
+        if await follow_config(state, updates, updated):
+            needs_restart = [key for key in needs_restart if key != "broker.mode"]
 
         log.info("config updated via mcp", keys=changed, restart_required=needs_restart)
         return {

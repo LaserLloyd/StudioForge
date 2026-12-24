@@ -774,6 +774,11 @@ class MonitorConfig(BaseModel):
 
 class PlannerConfig(BaseModel):
     headroom_fraction: float = Field(default=0.10, ge=0.0, lt=0.9)
+    #: System memory (commit charge) that a model load must leave free, in GiB (D111). On Windows
+    #: what a model takes on the cards also counts against the commit limit, and when that is
+    #: reached the next small allocation of ANY process fails: this server died of one twice.
+    #: ``0`` never refuses a load for it. A system without a commit limit is not affected.
+    min_commit_free_gb: NonNegativeFloat = 4.0
     on_insufficient: Literal["evict", "reject"] = "evict"
     # Compute/graph buffers scale with batch and model width; calibrated against
     # observed loads and refined by predicted-vs-actual logging. See DECISIONS.md.
@@ -1098,9 +1103,11 @@ class BrokerConfig(BaseModel):
     """The GPU broker (docs/BROKER.md): priorities, a queue and polite preemption."""
 
     #: ``off``: it does not exist. ``observe``: it runs beside today's lease logic, decides
-    #: nothing, shows what it sees under ``/api/broker/v1`` and logs what it would do. There is no
-    #: ``enforce`` in this build. Read at start.
-    mode: Literal["off", "observe"] = "off"
+    #: nothing, shows what it sees under ``/api/broker/v1`` and logs what it would do. ``enforce``:
+    #: it decides: a queue, and lower priorities give way to higher ones. ``observe`` and
+    #: ``enforce`` can be changed into each other while the server runs; ``off`` needs a restart.
+    #: After a crash an enforcing broker starts by observing, until it is switched on again.
+    mode: Literal["off", "observe", "enforce"] = "off"
     #: A policy document (docs/contracts/broker/schemas/policy.schema.json) to import when the
     #: broker has none stored yet: tenants, their labels, classes and ceilings. Once stored it is
     #: changed through ``PUT /api/broker/v1/policy``. Empty: every tenant is unknown. Read at start.

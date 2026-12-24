@@ -13,11 +13,12 @@ from collections.abc import Iterable, Mapping
 from pathlib import Path
 from typing import Any
 
-from studioforge.broker.model import AuditNote
+from studioforge.broker.model import AuditNote, Decision
 
 AUDIT_KEEP_S = 180 * 86400.0
 AUDIT_KEEP_LINES = 20_000
 AUDIT_LINE_MAX = 16_384
+DECISIONS_KEEP = 5_000
 SCHEMA = Path(__file__).with_name("schema.sql")
 _LISTS = {"leases": "lease", "requests": "request", "overrides": "override"}
 
@@ -34,10 +35,28 @@ def _audit_line(note: AuditNote) -> str:
     return line
 
 
+def _decision_line(decision: Decision) -> dict[str, Any]:
+    """As the API shows it. Empty fields are left out."""
+    row: dict[str, Any] = {
+        "kind": decision.kind,
+        "rule": decision.rule,
+        "tenant": decision.tenant,
+        "priority": decision.priority,
+        "request_id": decision.request_id,
+        "lease_id": decision.lease_id,
+        "devices": list(decision.devices),
+        "displaced": list(decision.displaced),
+        **decision.detail,
+    }
+    return {k: v for k, v in row.items() if v not in (None, [], "")}
+
+
 class BrokerStore:
     def __init__(self, connection: sqlite3.Connection) -> None:
         self._db = connection
         self._written: dict[tuple[str, str], str] = {}
+        #: A save failed: what is on disk is not known, and everything there is replaced next time.
+        self._unsure = False
 
     def create(self) -> None:
         """Make the tables (the server's migration does this in production)."""
@@ -59,6 +78,8 @@ class BrokerStore:
         gone = [key for key in self._written if key not in fresh]
         try:
             with self._db:
+                if self._unsure:
+                    self._db.execute("DELETE FROM broker_items")
                 self._db.executemany(
                     "INSERT INTO broker_items (kind, id, body) VALUES (?, ?, ?) "
                     "ON CONFLICT (kind, id) DO UPDATE SET body = excluded.body",
@@ -66,9 +87,17 @@ class BrokerStore:
                 )
                 self._db.executemany("DELETE FROM broker_items WHERE kind = ? AND id = ?", gone)
         except sqlite3.Error as exc:
-            self._written = {}  # what is on disk is not known any more: write everything next time
+            self._written, self._unsure = {}, True
             raise StoreError(type(exc).__name__) from exc
-        self._written = fresh
+        self._written, self._unsure = fresh, False
+
+    def check(self) -> None:
+        """Can it be written right now? Raises :class:`StoreError`; changes nothing."""
+        try:
+            with self._db:
+                self._db.execute("UPDATE broker_items SET id = id WHERE kind = 'meta'")
+        except sqlite3.Error as exc:
+            raise StoreError(type(exc).__name__) from exc
 
     def load(self) -> dict[str, Any] | None:
         """The last snapshot, or ``None`` when there is none (or it cannot be read)."""
@@ -144,6 +173,56 @@ class BrokerStore:
             for row in rows[:limit]
         ]
         return lines, lines[-1]["id"] if len(rows) > limit else None
+
+    # -- decisions -------------------------------------------------------------------------
+
+    def add_decisions(self, decisions: Iterable[Decision], wall: float) -> None:
+        rows = [(wall, d.tenant, json.dumps(_decision_line(d))) for d in decisions]
+        try:
+            with self._db:
+                self._db.executemany(
+                    "INSERT INTO broker_decisions (at, tenant, line) VALUES (?, ?, ?)", rows
+                )
+                self._db.execute(
+                    "DELETE FROM broker_decisions WHERE id <= "
+                    "(SELECT MAX(id) FROM broker_decisions) - ?",
+                    (DECISIONS_KEEP,),
+                )
+        except sqlite3.Error as exc:
+            raise StoreError(type(exc).__name__) from exc
+
+    def decisions(self, limit: int, *, before: int | None = None) -> list[dict[str, Any]]:
+        """Newest first; ``before``: only older ones than this id."""
+        try:
+            rows = self._db.execute(
+                "SELECT id, at, line FROM broker_decisions WHERE id < ? ORDER BY id DESC LIMIT ?",
+                (before if before is not None else 1 << 62, limit),
+            ).fetchall()
+        except sqlite3.Error as exc:
+            raise StoreError(type(exc).__name__) from exc
+        return [{"id": row[0], "at": round(row[1], 3), **json.loads(row[2])} for row in rows]
+
+    # -- the last run ----------------------------------------------------------------------
+
+    def note_run(self, mode: str, wall: float, *, clean: bool) -> None:
+        try:
+            with self._db:
+                self._db.execute(
+                    "INSERT INTO broker_run (id, mode, clean, at) VALUES (1, ?, ?, ?) "
+                    "ON CONFLICT (id) DO UPDATE SET mode = excluded.mode, "
+                    "clean = excluded.clean, at = excluded.at",
+                    (mode, int(clean), wall),
+                )
+        except sqlite3.Error as exc:
+            raise StoreError(type(exc).__name__) from exc
+
+    def last_run(self) -> tuple[str, bool] | None:
+        """``(mode, did it end in good order)`` of the run before this one."""
+        try:
+            row = self._db.execute("SELECT mode, clean FROM broker_run WHERE id = 1").fetchone()
+        except sqlite3.Error as exc:
+            raise StoreError(type(exc).__name__) from exc
+        return None if row is None else (str(row[0]), bool(row[1]))
 
     # -- the policy ----------------------------------------------------------------------
 

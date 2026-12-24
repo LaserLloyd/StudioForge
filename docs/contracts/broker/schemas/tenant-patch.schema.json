@@ -60,6 +60,15 @@
       "minimum": 0,
       "maximum": 900,
       "description": "After a vt.1 lease of this tenant was released, the same holder family comes first on its cards for so long."
+    },
+    "host_memory_gib": {
+      "type": [
+        "number",
+        "null"
+      ],
+      "exclusiveMinimum": 0,
+      "maximum": 4096,
+      "description": "Host memory this tenant's programs need; null takes the figure away."
     }
   },
   "additionalProperties": false

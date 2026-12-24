@@ -145,6 +145,14 @@ class InsufficientVramError(StudioForgeError):
     code = "insufficient_vram"
 
 
+class InsufficientMemoryError(StudioForgeError):
+    """The cards have room and the system has not: a load would use up its commit charge (D111)."""
+
+    status_code = 507
+    error_type = "server_error"
+    code = "insufficient_memory"
+
+
 class ModelBusyError(StudioForgeError):
     status_code = 503
     error_type = "server_error"
