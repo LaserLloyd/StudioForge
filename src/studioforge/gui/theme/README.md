@@ -17,17 +17,18 @@ app's own styles in your app's own CSS files.
 | `ui-components.css` | component classes: `.ui-btn`, `.ui-input`, `.ui-card`, `.ui-switch`, `.ui-dialog`, ... | `<link>` **before** your CSS |
 | `ui-theme.css` | the colour tokens of every theme | `<link>` **after** your CSS |
 | `ui-layered.css` | optional, in place of the three stylesheets above: the same files in cascade layers, so any app rule outside a layer wins | one `<link>` **before** your CSS |
+| `ui-layered-nobase.css` | the same without `ui-theme-base.css`, for an app with element styles of its own | one `<link>` **before** your CSS |
 | `ui-icon-masks.css` | optional: every icon as a `--ui-mask-<name>` data URL, for CSS masks | `<link>` if you use it |
 | `ui-components.js` | optional: themed `confirm()`/`alert()`/`prompt()` dialogs and toasts, copy-to-clipboard, inline field validation, settings-row wiring, menu keyboard and placement, roving focus, icon and emoji helpers, translatable words | `<script defer>` anywhere |
 | `icons.svg` | 107 outline icons, one `<symbol>` each, drawn in the text colour | `<svg class="ui-icon"><use href=".../icons.svg#settings"/></svg>` |
 | `icons.json`, `icons-LICENSE.txt` | the icon names, labels, and the emoji and Material Icons names each replaces; the license (MIT-0: no conditions) | not loaded; it may stay here, but nothing requires it |
-| `locales/<lang>.json` for en, ar, de, es, fr, ja, pt, zh | the words `ui-components.js` puts on the page, per language | `UIComponents.loadLocale('ja')` or `data-locale="auto"` on its script tag |
+| `locales/<lang>.json` for en, ar, de, es, fr, ja, pt, zh | the words `ui-components.js` puts on the page, per language | by itself, from `<html lang>`; `UIComponents.loadLocale('ja')` to choose |
 | `adapters/quasar.js`, `adapters/quasar.css` | NiceGUI / Quasar apps only | JS right after `ui-theme.js`, CSS right after `ui-theme.css` |
 | `adapters/tailwind.css` | Tailwind CSS v4 apps: `bg-surface-2`, `text-fg`, ... | `@import` it after `tailwindcss` |
 | `adapters/tailwind-v3.preset.js` | Tailwind CSS v3: the same names as a preset | `presets: [require(...)]` in `tailwind.config.js` |
 | `ui-theme.d.ts` | TypeScript declarations for `window.UITheme` and `window.UIComponents` | `include` it in `tsconfig.json` |
 | `themes.json` | the theme list, for server-side code | not loaded by pages |
-| `update.py` | installs and updates this folder | `python ui-theme/update.py` |
+| `update.py` | installs, updates and checks this folder | `python ui-theme/update.py` (`--verify`: is this copy whole?) |
 | `VERSION`, `files.json` | version and file checksums | not loaded |
 
 ## Wire it into a page

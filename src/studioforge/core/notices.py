@@ -376,7 +376,7 @@ class NoticeService:
                 info.model_id,
                 f"{info.model_id} is down and is not being restarted: "
                 f"{self._reason(info.last_error)}",
-                "Read its log (Advanced > Logs & metrics), fix the cause, then load it again.",
+                "Read its log (Settings > Notices and logs), fix the cause, then load it again.",
             )
             for info in self.state.supervisor.list()
             if info.state == "failed"
@@ -462,8 +462,8 @@ class NoticeService:
                     levels[stage],
                     record.name,
                     f"The API key '{record.name}' {verb} on {when:%Y-%m-%d %H:%M} UTC.",
-                    f"Renew it (`studioforge keys renew {record.id}` or Accounts & keys), or "
-                    "revoke it if nothing uses it.",
+                    f"Renew it (`studioforge keys renew {record.id}` or Settings > Accounts "
+                    "and keys), or revoke it if nothing uses it.",
                     # The key's own notice_url already hears of this; not twice to one place.
                     webhook=not (record.notice_url and record.notice_url == webhook),
                 )

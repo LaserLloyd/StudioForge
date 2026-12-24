@@ -1,13 +1,11 @@
 """Status: what a person checks first, and nothing to configure.
 
-Health and boot phase, every GPU with what is on it, the loaded models with busy or idle
-and tok/s, active requests, the engine, the version and build, uptime. The only actions are
-Unload (a model), Open in Models and Open logs. Every setting that used to sit on the
-Overview lives under Advanced; the loaded-model pin/reload controls moved to the Models
-drawer and the restart/unload-everything buttons to Advanced > Watchdog & recovery.
+Is it working, what is loaded, what is on each graphics card. The only actions are Unload
+(a model), Open in Models and Open logs; every setting lives under Settings. Exact figures
+stay one drop-down away.
 
-The numbers come from the same places as before (the supervisor, the probe, the lease book,
-``BootStatus``); the words come from :mod:`studioforge.gui.status_view`.
+The numbers come from the supervisor, the probe, the reservations and ``BootStatus``; the
+words come from :mod:`studioforge.gui.status_view`.
 """
 
 from __future__ import annotations
@@ -24,7 +22,7 @@ from studioforge.gui import nav
 from studioforge.gui import state as st
 from studioforge.gui import status_view as sv
 from studioforge.gui.tabs import GuiContext, element_alive, engines, panel_guard
-from studioforge.gui.tabs.widgets import copy_button
+from studioforge.gui.tabs import native as n
 
 #: What a Status button calls to move to another place in the panel. The shell
 #: (``app.py``) supplies the real one; tests and direct calls get a no-op.
@@ -38,17 +36,17 @@ def _noop(_location: nav.Location) -> None:
 def render(ctx: GuiContext, go: Go = _noop) -> None:
     from studioforge.gui.tabs import notices_panel, overview
 
-    with ui.column().classes("w-full gap-4 p-2"):
+    with n.Tag("div", cls="sf-groups"):
         with panel_guard("The setup banner"):
             overview._setup_banner(ctx)
         with panel_guard("The health summary"):
             _health_card(ctx, go)
         with panel_guard("The notices"):
             notices_panel.render(ctx)
-        with panel_guard("The GPU cards"):
-            _gpu_section(ctx)
         with panel_guard("The loaded models"):
             _loaded_section(ctx, go)
+        with panel_guard("The graphics cards"):
+            _gpu_section(ctx)
 
 
 # ---------------------------------------------------------------------------
@@ -122,109 +120,67 @@ def uptime_text(ctx: GuiContext) -> str:
 # ---------------------------------------------------------------------------
 
 
+#: The health word -> the theme's icon and tone. The word always says it; colour repeats it.
+_HEALTH_LOOK = {
+    "positive": ("circle-check", "good"),
+    "warning": ("triangle-alert", "warn"),
+    "negative": ("circle-x", "bad"),
+}
+
+
 def _health_card(ctx: GuiContext, go: Go) -> None:
     from studioforge.gui.tabs.overview import base_urls
 
-    with ui.card().classes("w-full"):
-        with ui.row().classes("w-full items-center gap-3 flex-wrap"):
-            chip = ui.badge("", color="grey").classes("text-sm").props('role="status"')
-            detail = ui.label("").classes("text-sm opacity-80 grow").props('aria-live="polite"')
-            ui.button(
+    with n.Tag("section", cls="sf-box sf-health", aria_label="Is it working"):
+        with n.Tag("div", cls="sf-row"):
+            mark = n.markup("", tag="span", cls="sf-health__icon")
+            with n.Tag("div", cls="sf-row__text", role="status"):
+                headline = n.Tag("h1", cls="sf-health__word")
+                detail = n.Tag("p", cls="sf-health__detail")
+            n.button(
                 "Open logs",
-                icon="article",
-                on_click=lambda: go(nav.Location(nav.ADVANCED, page="logs")),
-            ).props("flat dense no-caps").tooltip("Advanced > Logs & metrics")
-        facts = ui.row().classes("w-full gap-x-8 gap-y-1 flex-wrap")
-        with ui.row().classes("w-full items-center gap-2 no-wrap"):
-            ui.label("Base URL").classes("text-xs opacity-70 shrink-0")
+                lambda: go(nav.Location(nav.SETTINGS, page="notices", setting="panel-logs")),
+                icon="file-text",
+                variant="ghost",
+            )
+        with n.Tag("div", cls="sf-row sf-health__address"):
+            n.Tag("span", "Address for your programs", cls="sf-note")
             url = base_urls(ctx)[0]["url"]
-            ui.label(url).classes("font-mono text-sm truncate")
-            copy_button(url, label=f"Copy {url}", what="Copied the base URL")
+            n.copy_field(url, label="Address for your programs")
+        with n.fold("Details"):
+            facts = n.facts()
 
     def paint() -> None:
         if not element_alive(facts):
             return
         instances = _instances(ctx)
         gpus = _gpus(ctx)
+        boot = _boot(ctx)
         health = sv.health_chip(
-            _boot(ctx),
+            boot,
             draining=bool(getattr(ctx.manager, "draining", False)),
             instances=instances,
             gpus_seen=bool(gpus) or ctx.probe is None,
             manager_present=ctx.manager is not None,
         )
-        chip.set_text(health.label)
-        chip.props(f"color={health.colour}")
-        detail.set_text(health.detail)
-        boot = _boot(ctx) or {}
-        facts.clear()
-        with facts:
-            for label, value in (
-                ("Boot", _boot_text(boot)),
-                ("Loaded", st.loaded_count_text(instances)),
-                ("Active requests", str(sv.total_active_requests(instances))),
+        icon, tone = _HEALTH_LOOK.get(health.colour, _HEALTH_LOOK["warning"])
+        mark.set_content(n.icon_html(icon, cls=f"sf-{tone}"))
+        headline.set_text(health.label)
+        detail.set_text(sv.health_sentence(health, instances))
+        n.fill_facts(
+            facts,
+            (
+                ("Start-up", _boot_text(boot or {})),
+                ("Models", st.loaded_count_text(instances)),
+                ("Requests running now", str(sv.total_active_requests(instances))),
                 ("Engine", _engine_tag(ctx)),
-                ("Version", f"v{__version__} · build {_build()}"),
-                ("Uptime", uptime_text(ctx)),
-            ):
-                with ui.column().classes("gap-0"):
-                    ui.label(label).classes("text-xs opacity-60")
-                    ui.label(value).classes("text-sm font-mono")
+                ("Version", f"{__version__}, build {_build()}"),
+                ("Running for", uptime_text(ctx)),
+            ),
+        )
 
     paint()
     ui.timer(max(2.0, ctx.refresh_interval), paint)
-
-
-# ---------------------------------------------------------------------------
-# GPUs
-# ---------------------------------------------------------------------------
-
-
-def _gpu_section(ctx: GuiContext) -> None:
-    ui.label("GPUs").classes("text-lg font-medium")
-    ram = ui.label("").classes("text-xs opacity-70")
-    container = ui.row().classes("w-full gap-3 flex-wrap")
-
-    def refresh() -> None:
-        if not element_alive(container):
-            return
-        gpus = _gpus(ctx)
-        instances = _instances(ctx)
-        leases = _leases(ctx)
-        try:
-            from studioforge.core.gpu import system_ram
-
-            total, used = system_ram()
-        except Exception:  # noqa: BLE001
-            total, used = (0, 0)
-        ram.set_text(st.ram_text(total, used))
-        container.clear()
-        with container:
-            if not gpus:
-                backend = getattr(ctx.probe, "backend", "unknown")
-                ui.label(
-                    f"No GPUs reported (probe backend: {backend}). The gateway still runs, "
-                    "but the planner cannot place models."
-                ).classes("text-sm opacity-70")
-                return
-            for gpu in gpus:
-                with ui.card().classes("min-w-[16rem] grow"):
-                    ui.label(st.gpu_headline(gpu)).classes("font-medium text-sm")
-                    bar = ui.linear_progress(
-                        value=st.vram_fraction(gpu), show_value=False, size="14px"
-                    ).props("rounded")
-                    bar.props(
-                        f'aria-label="GPU{gpu.index} memory used: '
-                        f'{round(st.vram_fraction(gpu) * 100)} percent"'
-                    )
-                    for line in st.gpu_detail_lines(gpu):
-                        ui.label(line).classes("text-xs opacity-80 font-mono")
-                    ui.separator()
-                    for line in sv.gpu_occupant_lines(gpu, instances, leases):
-                        ui.label(line).classes("text-xs font-mono truncate")
-
-    refresh()
-    ui.timer(ctx.refresh_interval, refresh)
 
 
 # ---------------------------------------------------------------------------
@@ -232,32 +188,125 @@ def _gpu_section(ctx: GuiContext) -> None:
 # ---------------------------------------------------------------------------
 
 
+class _Row:
+    """One loaded model. Drawn once and then kept up to date in place.
+
+    Drawing the list again on every refresh would close an open drop-down and take the
+    keyboard away from whoever is on a button, every few seconds.
+    """
+
+    def __init__(self, ctx: GuiContext, model_id: str, refresh: Any, go: Go) -> None:
+        from studioforge.gui.tabs import dashboard
+
+        self.ctx = ctx
+        with n.Tag("div", cls="sf-model"):
+            with n.Tag("div", cls="sf-row"):
+                self.mark = n.markup("", tag="span", cls="sf-ico")
+                with n.Tag("div", cls="sf-row__text"):
+                    n.Tag("strong", model_id, cls="sf-model__name")
+                    self.line = n.note()
+                n.button(
+                    "Open in Models",
+                    lambda: go(nav.Location(nav.MODELS, model=model_id)),
+                    variant="ghost",
+                    label=f"Open {model_id} in Models",
+                )
+                n.button(
+                    "Unload",
+                    lambda: dashboard._unload_one(ctx, model_id, refresh),
+                    label=f"Unload {model_id}",
+                    title="Frees its memory. It loads again when a program asks for it.",
+                )
+            self.error = n.note(cls="sf-bad sf-pre")
+            self.engine = n.note(cls="sf-warn")
+            with n.fold("Details"):
+                self.facts = n.facts()
+                self.slots = n.note(cls="sf-mono sf-pre")
+
+    def update(
+        self,
+        instance: Any,
+        introspection: dict[str, Any] | None,
+        pinned: bool,
+        active_engine: str | None,
+    ) -> None:
+        word, _colour = sv.busy_label(instance)
+        icon, tone = {
+            "Loading": ("refresh-cw", ""),
+            "Failed": ("circle-x", "sf-bad"),
+            "Busy": ("activity", "sf-good"),
+        }.get(word, ("circle-check", "sf-good"))
+        self.mark.set_content(n.icon_html(icon, cls=tone))
+        self.line.set_text(sv.loaded_sentence(instance, introspection, pinned=pinned))
+        self.error.set_text(
+            short_failure_text(instance.last_error)[:900] if instance.last_error else ""
+        )
+        drift = engines.running_engine_badge(self.ctx, instance, active_engine)
+        self.engine.set_text(drift[2] if drift else "")
+        facts = [
+            ("Graphics cards", st.device_text(instance)),
+            ("Context", _ctx_text(instance, introspection)),
+            ("Requests at once", _slots_text(instance, introspection)),
+            (
+                "Requests",
+                f"{instance.active_requests} running, {instance.total_requests} in total",
+            ),
+            ("Speed", sv.speed_text(instance) or "Not measured yet"),
+            ("Written so far", st.count_of(st.tokens_generated(introspection), "token")),
+            ("Accepts", st.modalities_text(introspection)),
+            ("Unloads when idle", st.instance_ttl_text(instance, pinned=pinned)),
+            ("Priority", st.priority_label(instance.priority)),
+            ("Port", str(instance.port) if instance.port is not None else st.UNKNOWN),
+            ("Engine", _build_text(instance, introspection)),
+        ]
+        if st.is_speculative(introspection):
+            facts.append(("Draft model", "In use (speculative decoding)"))
+        slower = st.fp4_plan_note(instance)
+        if slower:
+            # Informative, never alarming (D9): the model runs correctly here.
+            facts.append(("Prompt reading", f"{slower}. Writing speed is not affected"))
+        n.fill_facts(self.facts, facts)
+        self.slots.set_text(
+            "\n".join(st.slot_line(slot) for slot in st.activity_slot_rows(introspection) or [])
+        )
+
+
 def _loaded_section(ctx: GuiContext, go: Go) -> None:
     from studioforge.gui.tabs import dashboard
 
     in_flight = {"busy": False}
-    ui.label("Loaded models").classes("text-lg font-medium")
-    stale = ui.label("").classes("text-xs text-warning").props('aria-live="polite"')
-    container = ui.column().classes("w-full gap-2")
+    shown: dict[str, _Row] = {}
+    drawn: dict[str, Any] = {"ids": None}
+    with n.Tag("section", cls="ui-settings-group"):
+        n.Tag("h2", "Loaded models", cls="ui-settings-group__title")
+        stale = n.note(cls="sf-warn").props('aria-live="polite"')
+        container = n.Tag("div", cls="sf-box sf-models")
 
     def paint(entries: list[Any]) -> None:
-        container.clear()
-        with container:
-            if not entries:
-                with ui.row().classes("items-center gap-2"):
-                    ui.label("Nothing loaded. A model loads on first use, or from Models.").classes(
-                        "text-sm opacity-70"
-                    )
-                    ui.button(
-                        "Open Models",
-                        icon="view_list",
-                        on_click=lambda: go(nav.Location(nav.MODELS)),
-                    ).props("flat dense no-caps")
-                return
-            # Once per repaint, not once per card: ``active()`` reads disk.
-            active_engine = dashboard._active_engine_tag(ctx)
-            for instance, introspection, pinned in entries:
-                _loaded_row(ctx, instance, introspection, pinned, refresh, go, active_engine)
+        ids = [str(instance.model_id) for instance, _, _ in entries]
+        if ids != drawn["ids"]:
+            drawn["ids"] = ids
+            shown.clear()
+            container.clear()
+            with container:
+                if not ids:
+                    with n.Tag("div", cls="sf-row"):
+                        with n.Tag("div", cls="sf-row__text"):
+                            n.Tag("strong", "Nothing is loaded")
+                            n.note("A model loads when a program first asks for it.")
+                        n.button(
+                            "Open Models",
+                            lambda: go(nav.Location(nav.MODELS)),
+                            variant="primary",
+                        )
+                for model_id in ids:
+                    shown[model_id] = _Row(ctx, model_id, refresh, go)
+        if not entries:
+            return
+        # Once per repaint, not once per row: ``active()`` reads disk.
+        active_engine = dashboard._active_engine_tag(ctx)
+        for instance, introspection, pinned in entries:
+            shown[str(instance.model_id)].update(instance, introspection, pinned, active_engine)
 
     async def refresh() -> None:
         if not element_alive(container) or in_flight["busy"]:
@@ -290,81 +339,80 @@ def _is_pinned(ctx: GuiContext, instance: Any) -> bool:
         return False
 
 
-def _loaded_row(
-    ctx: GuiContext,
-    instance: Any,
-    introspection: dict[str, Any] | None,
-    pinned: bool,
-    refresh: Any,
-    go: Go,
-    active_engine: str | None = None,
-) -> None:
-    from studioforge.gui.tabs import dashboard
+# ---------------------------------------------------------------------------
+# Graphics cards
+# ---------------------------------------------------------------------------
 
-    label, colour = sv.busy_label(instance)
-    with ui.card().classes("w-full"), ui.column().classes("w-full gap-1"):
-        with ui.row().classes("w-full items-center gap-2 no-wrap"):
-            ui.label(instance.model_id).classes("font-medium text-sm grow truncate")
-            fp4_note = st.fp4_plan_note(instance)
-            if fp4_note:
-                # Informative, never alarming (D9): the model runs correctly here.
-                ui.badge("slower prefill", color="info").classes("text-xs").tooltip(
-                    f"{fp4_note}. Generation speed is unaffected; only prompt processing is "
-                    "slower than a Blackwell card would be."
-                )
-            if st.is_speculative(introspection):
-                ui.badge("draft", color="accent").classes("text-xs").tooltip(
-                    "Speculative decoding is armed on this instance"
-                )
-            if pinned:
-                ui.badge("pinned", color="accent").classes("text-xs")
-            tier_badge = st.priority_badge_label(instance.priority)
-            if tier_badge:
-                ui.badge(tier_badge, color="secondary").classes("text-xs").tooltip(
-                    st.priority_tooltip(instance.priority)
-                )
-            drift = engines.running_engine_badge(ctx, instance, active_engine)
-            if drift:
-                ui.badge(drift[0], color=drift[1]).classes("text-xs").tooltip(drift[2])
-            ui.badge(label, color=colour).classes("text-xs")
-            speed = getattr(instance, "last_tokens_per_second", None)
-            ui.label(f"{speed} tok/s" if speed else "— tok/s").classes("text-xs font-mono")
-            ui.button(
-                "Open in Models",
-                icon="open_in_new",
-                on_click=lambda model_id=instance.model_id: go(
-                    nav.Location(nav.MODELS, model=model_id)
-                ),
-            ).props("flat dense no-caps")
-            ui.button(
-                "Unload",
-                icon="stop_circle",
-                on_click=lambda model_id=instance.model_id: dashboard._unload_one(
-                    ctx, model_id, refresh
-                ),
-            ).props("flat dense no-caps color=negative").tooltip(
-                "Unload this model and free its VRAM. It reloads on its next request."
+
+class _Card:
+    """One graphics card, kept up to date in place."""
+
+    def __init__(self, gpu: Any) -> None:
+        with n.Tag("div", cls="sf-box sf-gpu"):
+            with n.Tag("div"):
+                n.Tag("strong", str(gpu.name), cls="sf-gpu__name")
+                self.sub = n.note()
+            self.bar = n.Tag("progress", cls="ui-progress", max=100, value=0)
+            self.free = n.Tag("p", cls="sf-gpu__free")
+            self.what = n.note(cls="sf-pre")
+
+    def update(self, gpu: Any, instances: list[Any], leases: list[Any]) -> None:
+        percent = round(st.vram_fraction(gpu) * 100)
+        self.bar.attr("value", str(percent))
+        self.bar.attr("aria-label", f"Card {gpu.index} memory used: {percent} percent")
+        self.free.set_text(sv.gpu_memory_text(gpu))
+        self.sub.set_text(sv.gpu_quiet_line(gpu))
+        self.what.set_text("\n".join(sv.gpu_occupant_lines(gpu, instances, leases)))
+
+
+def _gpu_section(ctx: GuiContext) -> None:
+    cards: dict[int, _Card] = {}
+    drawn: dict[str, Any] = {"cards": None}
+    with n.Tag("section", cls="ui-settings-group"):
+        n.Tag("h2", "Graphics cards", cls="ui-settings-group__title")
+        empty = n.note()
+        container = n.Tag("div", cls="sf-gpus")
+        with n.fold("Exact figures"):
+            figures = n.note(cls="sf-mono sf-pre")
+
+    def refresh() -> None:
+        if not element_alive(container):
+            return
+        gpus = _gpus(ctx)
+        instances = _instances(ctx)
+        leases = _leases(ctx)
+        try:
+            from studioforge.core.gpu import system_ram
+
+            total, used = system_ram()
+        except Exception:  # noqa: BLE001
+            total, used = (0, 0)
+        backend = getattr(ctx.probe, "backend", "unknown")
+        empty.set_text(
+            ""
+            if gpus
+            else f"No graphics card found (asked {backend}). The server still answers, but it "
+            "cannot load a model."
+        )
+        names = [(int(gpu.index), str(gpu.name)) for gpu in gpus]
+        if names != drawn["cards"]:
+            drawn["cards"] = names
+            cards.clear()
+            container.clear()
+            with container:
+                for gpu in gpus:
+                    cards[int(gpu.index)] = _Card(gpu)
+        for gpu in gpus:
+            cards[int(gpu.index)].update(gpu, instances, leases)
+        figures.set_text(
+            "\n".join(
+                [f"{st.gpu_headline(gpu)}: {'; '.join(st.gpu_detail_lines(gpu))}" for gpu in gpus]
+                + [st.ram_text(total, used)]
             )
-        ui.label(
-            f"port {instance.port if instance.port is not None else st.UNKNOWN}"
-            f" · ctx {_ctx_text(instance, introspection)}"
-            f" · {_slots_text(instance, introspection)}"
-            f" · {st.device_text(instance)}"
-            f" · TTL {st.instance_ttl_text(instance, pinned=pinned)}"
-            f" · tier {st.priority_label(instance.priority)}"
-        ).classes("text-xs font-mono opacity-80")
-        ui.label(
-            f"active requests {instance.active_requests} · total {instance.total_requests}"
-            f" · generated {st.tokens_generated(introspection)} tokens"
-            f" · modalities {st.modalities_text(introspection)}"
-            f" · build {_build_text(instance, introspection)}"
-        ).classes("text-xs font-mono opacity-60")
-        for slot in st.activity_slot_rows(introspection) or []:
-            ui.label(st.slot_line(slot)).classes("text-xs font-mono opacity-70 pl-2")
-        if instance.last_error:
-            ui.label(short_failure_text(instance.last_error)[:900]).classes(
-                "text-xs text-negative whitespace-pre-wrap"
-            )
+        )
+
+    refresh()
+    ui.timer(ctx.refresh_interval, refresh)
 
 
 def _ctx_text(instance: Any, introspection: dict[str, Any] | None) -> str:
@@ -372,15 +420,15 @@ def _ctx_text(instance: Any, introspection: dict[str, Any] | None) -> str:
     actual = st.actual_ctx_text(introspection)
     plan = getattr(instance, "plan", None)
     if actual == st.UNKNOWN and plan is not None and getattr(plan, "ctx_size", None):
-        return f"{plan.ctx_size} (planned)"
-    return actual
+        return f"{int(plan.ctx_size):,} tokens (planned)"
+    return f"{int(actual):,} tokens" if actual.isdigit() else actual
 
 
 def _slots_text(instance: Any, introspection: dict[str, Any] | None) -> str:
     text = st.activity_slots_text(introspection)
     plan = getattr(instance, "plan", None)
     if introspection is None and plan is not None and getattr(plan, "parallel", None):
-        return f"{plan.parallel} slot(s)"
+        return str(plan.parallel)
     return text
 
 

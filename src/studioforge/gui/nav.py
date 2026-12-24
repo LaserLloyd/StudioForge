@@ -1,12 +1,13 @@
-"""The panel's navigation: four tabs, one Advanced sub-navigation, and every old name.
+"""The panel's navigation: four tabs, one Settings section list, and every old name.
 
 This module is pure data and pure functions (no NiceGUI), so the link grammar can be
 tested without rendering a page. ``app.py`` builds the shell from it; ``docs/panel.md``
 documents it.
 
-The 2.0.x panel had eleven top-level sections (and, before that, seven tabs). Both name
-sets are still accepted in links: :func:`resolve_location` maps any of them to its new
-place, and :func:`needs_redirect` says whether the address bar should be rewritten to the
+Three generations of names are still accepted in links: the seven tabs of 2.0, the
+eleven sections of 2.0.x, and the twelve pages of the "Advanced" tab that Settings
+replaced. :func:`resolve_location` maps any of them to its new place, and
+:func:`needs_redirect` says whether the address bar should be rewritten to the
 canonical form.
 """
 
@@ -20,9 +21,9 @@ from urllib.parse import quote, urlencode
 #: The top line, exactly four entries, in this order.
 STATUS: Final = "Status"
 MODELS: Final = "Models"
-TEST_CHAT: Final = "Test Chat"
-ADVANCED: Final = "Advanced"
-TOP_TABS: Final[tuple[str, ...]] = (STATUS, MODELS, TEST_CHAT, ADVANCED)
+TEST_CHAT: Final = "Test chat"
+SETTINGS: Final = "Settings"
+TOP_TABS: Final[tuple[str, ...]] = (STATUS, MODELS, TEST_CHAT, SETTINGS)
 
 #: Models page filter chips.
 FILTER_ALL: Final = "all"
@@ -32,109 +33,146 @@ MODEL_FILTERS: Final[tuple[str, ...]] = (FILTER_ALL, FILTER_LOADED, FILTER_DOWNL
 
 
 @dataclass(frozen=True)
-class AdvancedPage:
-    """One entry of the Advanced sub-navigation."""
+class SettingsSection:
+    """One entry of the Settings section list."""
 
     slug: str
     label: str
+    #: A name in the ThemeForge icon sprite (``theme/icons.svg``).
     icon: str
+    #: The few words under the name in the section list.
+    hint: str
+    #: The sentence under the section's heading.
     summary: str
 
 
-#: The Advanced sub-navigation, top to bottom. ``slug`` is the ``?page=`` value.
-ADVANCED_PAGES: Final[tuple[AdvancedPage, ...]] = (
-    AdvancedPage(
-        "serving",
-        "Serving & network",
-        "lan",
-        "Port, bind addresses, HTTPS, idle unloading, browser access and credentials.",
+#: The Settings section list, top to bottom, by what somebody came to do. ``slug`` is
+#: the ``?page=`` value.
+SETTINGS_SECTIONS: Final[tuple[SettingsSection, ...]] = (
+    SettingsSection(
+        "connect",
+        "Connect apps",
+        "link",
+        "Addresses, OpenClaw, agents",
+        "The address and the ready-made settings for the programs that use this server.",
     ),
-    AdvancedPage(
-        "placement",
-        "GPUs & placement",
-        "developer_board",
-        "What the planner may use, who holds VRAM, standing leases and registered tenants.",
+    SettingsSection(
+        "network",
+        "Network and access",
+        "globe",
+        "Port, HTTPS, who can reach it",
+        "Where this server listens, and who may reach it.",
     ),
-    AdvancedPage(
+    SettingsSection(
         "accounts",
-        "Accounts & keys",
-        "vpn_key",
-        "Owner accounts, API keys and the audit log.",
+        "Accounts and keys",
+        "key",
+        "Sign-in, API keys, history",
+        "Who can sign in, and the keys your programs use.",
     ),
-    AdvancedPage(
+    SettingsSection(
+        "models",
+        "Models and memory",
+        "database",
+        "Folders, defaults, unloading",
+        "Where your models are, and how they load when nobody says otherwise.",
+    ),
+    SettingsSection(
+        "gpus",
+        "Graphics cards",
+        "cpu",
+        "Which cards, memory kept free",
+        "Which cards models may use, and how much memory to leave alone.",
+    ),
+    SettingsSection(
         "engines",
         "Engines",
-        "memory",
-        "Which llama.cpp build serves, installs, smoke tests and what each build can run.",
+        "zap",
+        "The program that runs models",
+        "llama.cpp, the program that runs the models: its builds and how they run.",
     ),
-    AdvancedPage(
-        "watchdog",
-        "Watchdog & recovery",
-        "health_and_safety",
-        "The recovery sidecar's settings, plus restart and unload-everything controls.",
+    SettingsSection(
+        "downloads",
+        "Downloads",
+        "download",
+        "Hugging Face, disk space",
+        "How new models are fetched. Nothing is sent out.",
     ),
-    AdvancedPage(
-        "catalog",
-        "Catalog & downloads",
-        "folder_open",
-        "Where models live, defaults for every load, and Hugging Face download settings.",
+    SettingsSection(
+        "notices",
+        "Notices and logs",
+        "bell",
+        "Alerts, live log, usage",
+        "What this server tells you about, and what it writes down.",
     ),
-    AdvancedPage(
-        "integrations",
-        "Integrations",
-        "link",
-        "Copy-paste connection snippets, OpenClaw, MCP and the lmstudio:// handler.",
+    SettingsSection(
+        "recovery",
+        "Start-up and recovery",
+        "life-buoy",
+        "Autostart, restart, watchdog",
+        "Starting by itself, and what to do when something is stuck.",
     ),
-    AdvancedPage(
-        "peers",
-        "Peers",
-        "hub",
-        "Other StudioForge machines. Arrives with multi-host support.",
+    SettingsSection(
+        "appearance",
+        "Appearance",
+        "palette",
+        "Theme, language",
+        "How this panel looks. It changes at once, on this device only.",
     ),
-    AdvancedPage(
-        "logs",
-        "Logs & metrics",
-        "article",
-        "The live log and the Prometheus text.",
-    ),
-    AdvancedPage(
-        "config",
-        "Config",
-        "tune",
-        "Every setting, rendered from the settings schema, and the raw configuration.",
-    ),
-    AdvancedPage(
-        "diagnostics",
-        "Diagnostics",
-        "troubleshoot",
-        "Readiness checklist, health, doctor checks and the support bundle.",
-    ),
-    AdvancedPage(
+    SettingsSection(
         "about",
-        "About & updates",
+        "About and updates",
         "info",
-        "Version, build and uptime; check for updates, install, roll back.",
+        "Version, backup, checks",
+        "This version, updates, a backup of your settings, and checks when something is wrong.",
+    ),
+    SettingsSection(
+        "all",
+        "All settings",
+        "list",
+        "Every setting by its config name",
+        "Every setting, with the name it has in config.yaml and the developer's own note.",
     ),
 )
 
-ADVANCED_SLUGS: Final[tuple[str, ...]] = tuple(page.slug for page in ADVANCED_PAGES)
-DEFAULT_ADVANCED_PAGE: Final = ADVANCED_PAGES[0].slug
-#: Where an old ``?section=Advanced`` (the 2.0.x page of every setting) lands.
-LEGACY_ADVANCED_PAGE: Final = "config"
+SETTINGS_SLUGS: Final[tuple[str, ...]] = tuple(item.slug for item in SETTINGS_SECTIONS)
+DEFAULT_SETTINGS_SECTION: Final = SETTINGS_SECTIONS[0].slug
+#: Where a bare ``?section=Advanced`` (the 2.0.x page of every setting) lands.
+ALL_SETTINGS: Final = "all"
 
-_PAGE_BY_SLUG: Final[Mapping[str, AdvancedPage]] = {page.slug: page for page in ADVANCED_PAGES}
+_SECTION_BY_SLUG: Final[Mapping[str, SettingsSection]] = {
+    item.slug: item for item in SETTINGS_SECTIONS
+}
+
+#: The twelve pages of the former Advanced tab, and the section each one's content is in.
+#: ``?section=Advanced&page=<old>`` still opens the right place.
+OLD_ADVANCED_PAGES: Final[Mapping[str, str]] = {
+    "serving": "network",
+    "placement": "gpus",
+    "accounts": "accounts",
+    "engines": "engines",
+    "watchdog": "recovery",
+    "catalog": "models",
+    "integrations": "connect",
+    "peers": "about",
+    "logs": "notices",
+    "config": "all",
+    "diagnostics": "about",
+    "about": "about",
+}
 
 
-def advanced_page(slug: str) -> AdvancedPage | None:
-    return _PAGE_BY_SLUG.get(slug)
+def settings_section(slug: str) -> SettingsSection | None:
+    return _SECTION_BY_SLUG.get(slug)
 
 
 @dataclass(frozen=True)
 class Location:
-    """Where the panel opens: a tab, plus the page or filter inside it."""
+    """Where the panel opens: a tab, plus the section or filter inside it."""
 
     tab: str = STATUS
-    page: str | None = None  # Advanced only
+    page: str | None = None  # Settings only: the section
+    setting: str | None = None  # Settings only: the setting (or panel) to show and focus
     filter: str | None = None  # Models only
     q: str = ""  # Models search text
     model: str | None = None  # Models: open this model's drawer
@@ -144,43 +182,43 @@ class Location:
     def __post_init__(self) -> None:
         if self.tab not in TOP_TABS:
             raise ValueError(f"unknown tab {self.tab!r}")
-        if self.page is not None and self.page not in ADVANCED_SLUGS:
-            raise ValueError(f"unknown Advanced page {self.page!r}")
+        if self.page is not None and self.page not in SETTINGS_SLUGS:
+            raise ValueError(f"unknown Settings section {self.page!r}")
 
 
-#: Every name the 2.0.x panel accepted, lower-cased, and where it goes now.
-#: ``(tab, advanced page, models filter)``; the first two keep their meaning, the
-#: third is the Models chip the old place maps to.
+#: Every name an older panel accepted, lower-cased, and where it goes now.
+#: ``(tab, settings section, models filter)``; the last is the Models chip the old place
+#: maps to.
 #:
-#: Two generations are covered. The seven 2.0 tabs (``?tab=``) are the keys of
-#: ``gui.state.DEEP_LINK_TABS``; the eleven 2.0.x sections (``?section=``) are
-#: ``TAB_NAMES`` of the previous ``app.py``.
+#: Two generations are covered here. The seven 2.0 tabs (``?tab=``) are the keys of
+#: ``gui.state.DEEP_LINK_TABS``; the eleven 2.0.x sections (``?section=``) came after.
+#: The third, "Advanced", is :data:`OLD_ADVANCED_PAGES`.
 LEGACY_ROUTES: Final[Mapping[str, tuple[str, str | None, str | None]]] = {
     # --- the eleven sections of 2.0.x ----------------------------------------
     "overview": (STATUS, None, None),
-    "serving": (ADVANCED, "serving", None),
-    "engines": (ADVANCED, "engines", None),
-    "placement": (ADVANCED, "placement", None),
-    "integrations": (ADVANCED, "integrations", None),
-    "users & keys": (ADVANCED, "accounts", None),
-    "users": (ADVANCED, "accounts", None),
-    "users-keys": (ADVANCED, "accounts", None),
-    "keys": (ADVANCED, "accounts", None),
-    "updates": (ADVANCED, "about", None),
-    "logs & metrics": (ADVANCED, "logs", None),
-    "logs-metrics": (ADVANCED, "logs", None),
-    "metrics": (ADVANCED, "logs", None),
-    "diagnostics": (ADVANCED, "diagnostics", None),
+    "serving": (SETTINGS, "network", None),
+    "engines": (SETTINGS, "engines", None),
+    "placement": (SETTINGS, "gpus", None),
+    "integrations": (SETTINGS, "connect", None),
+    "users & keys": (SETTINGS, "accounts", None),
+    "users": (SETTINGS, "accounts", None),
+    "users-keys": (SETTINGS, "accounts", None),
+    "keys": (SETTINGS, "accounts", None),
+    "updates": (SETTINGS, "about", None),
+    "logs & metrics": (SETTINGS, "notices", None),
+    "logs-metrics": (SETTINGS, "notices", None),
+    "metrics": (SETTINGS, "notices", None),
+    "diagnostics": (SETTINGS, "about", None),
     # --- the seven tabs of 2.0 (state.DEEP_LINK_TABS) ------------------------
     "dashboard": (STATUS, None, None),
     "setup": (STATUS, None, None),
     "download": (MODELS, None, FILTER_DOWNLOADS),
     "downloads": (MODELS, None, FILTER_DOWNLOADS),
     "chat": (TEST_CHAT, None, None),
-    "server": (ADVANCED, "integrations", None),
-    "settings": (ADVANCED, "integrations", None),
-    "logs": (ADVANCED, "logs", None),
-    "log": (ADVANCED, "logs", None),
+    "server": (SETTINGS, "connect", None),
+    "settings": (SETTINGS, "connect", None),
+    "logs": (SETTINGS, "notices", None),
+    "log": (SETTINGS, "notices", None),
     "model": (MODELS, None, None),
 }
 
@@ -191,11 +229,12 @@ _TAB_ALIASES: Final[Mapping[str, str]] = {
     "test chat": TEST_CHAT,
     "test-chat": TEST_CHAT,
     "testchat": TEST_CHAT,
-    "advanced": ADVANCED,
+    "settings": SETTINGS,
+    "advanced": SETTINGS,
 }
 
 #: Query keys the canonical URL keeps.
-_PASSTHROUGH: Final[tuple[str, ...]] = ("q", "model", "repo", "quant")
+_PASSTHROUGH: Final[tuple[str, ...]] = ("q", "model", "repo", "quant", "setting")
 
 
 def _clean(value: Any) -> str:
@@ -224,7 +263,6 @@ def resolve_location(query: Mapping[str, Any] | None) -> Location:
     repo = _clean(query.get("repo") or query.get("model_repo")) or None
     quant = _clean(query.get("quant")) or None
 
-    had_page = page is not None
     tab: str | None = _TAB_ALIASES.get(name)
     legacy = LEGACY_ROUTES.get(name)
     if tab is None and legacy is not None:
@@ -234,18 +272,23 @@ def resolve_location(query: Mapping[str, Any] | None) -> Location:
     if tab is None:
         # No (known) name: a bare repo/model link still means "the Models page".
         tab = MODELS if (repo or model) else STATUS
-    if tab == ADVANCED:
-        if page not in ADVANCED_SLUGS:
+    if tab == SETTINGS:
+        if name == "advanced":
             # In 2.0.x "Advanced" was the page of every setting, and the only way to reach
-            # it was ``?section=Advanced``. The app itself always writes a ``page`` now, so
-            # a link without one is an old link: it keeps its meaning (Config) and is
-            # redirected to the canonical form. The top tab itself opens its first page.
-            page = (
-                LEGACY_ADVANCED_PAGE
-                if name == "advanced" and not had_page
-                else DEFAULT_ADVANCED_PAGE
-            )
-        return Location(tab=tab, page=page)
+            # it was ``?section=Advanced``: a link without a page keeps that meaning. With
+            # one, it is a link to a page of the former Advanced tab.
+            page = OLD_ADVANCED_PAGES.get(page, page) if page else ALL_SETTINGS
+        if page and page not in SETTINGS_SLUGS:
+            page = OLD_ADVANCED_PAGES.get(page, DEFAULT_SETTINGS_SECTION)
+        # No page stays none: a phone opens on the section list, a wide screen on the first.
+        setting = _clean(query.get("setting")) or None
+        if setting and not setting.startswith(("set-", "panel-")):
+            # A config key ("mcp.pin") is what a person or a script can write.
+            from studioforge.gui.settings_map import home
+
+            place = home(setting.lower())
+            page, setting = place if place else (page, None)
+        return Location(tab=tab, page=page, setting=setting)
     if tab == MODELS:
         flt = flt if flt in MODEL_FILTERS else None
         if repo and not flt:
@@ -262,8 +305,10 @@ def canonical_query(location: Location) -> dict[str, str]:
     if location.tab == STATUS:
         return out
     out["section"] = location.tab
-    if location.tab == ADVANCED and location.page:
+    if location.tab == SETTINGS and location.page:
         out["page"] = location.page
+        if location.setting:
+            out["setting"] = location.setting
     if location.tab == MODELS:
         if location.filter and location.filter != FILTER_ALL:
             out["filter"] = location.filter
@@ -287,8 +332,8 @@ def canonical_url(location: Location) -> str:
 def needs_redirect(query: Mapping[str, Any] | None) -> bool:
     """Whether ``query`` uses an old name, so ``/`` should answer with a redirect.
 
-    A canonical link (``?section=Models``, ``?section=Advanced&page=logs``) and a bare
-    ``/`` are served as they are. Anything the 2.0.x panel accepted that is not
+    A canonical link (``?section=Models``, ``?section=Settings&page=notices``) and a bare
+    ``/`` are served as they are. Anything an older panel accepted that is not
     canonical today is redirected so the address bar, bookmarks and copied links settle
     on the new form.
     """
@@ -296,7 +341,7 @@ def needs_redirect(query: Mapping[str, Any] | None) -> bool:
         return False
     if "tab" in query or "model_repo" in query:
         return True  # the 2.0 grammar: the canonical form carries neither
-    if not any(key in query for key in ("section", "page", "filter", "repo", "model")):
+    if not any(key in query for key in ("section", "page", "setting", "filter", "repo", "model")):
         return False
     wanted = canonical_query(resolve_location(query))
     got = {
@@ -307,33 +352,36 @@ def needs_redirect(query: Mapping[str, Any] | None) -> bool:
     return got != wanted
 
 
-def section_url(tab: str, page: str | None = None) -> str:
-    """A relative link to a tab (and Advanced page) for in-panel ``ui.link`` calls."""
-    return canonical_url(Location(tab=tab, page=page if tab == ADVANCED else None))
+def section_url(tab: str, page: str | None = None, setting: str | None = None) -> str:
+    """A relative link to a tab (and Settings section) for in-panel links."""
+    if tab != SETTINGS:
+        return canonical_url(Location(tab=tab))
+    return canonical_url(Location(tab=tab, page=page or DEFAULT_SETTINGS_SECTION, setting=setting))
 
 
 __all__ = [
-    "ADVANCED",
-    "ADVANCED_PAGES",
-    "ADVANCED_SLUGS",
-    "DEFAULT_ADVANCED_PAGE",
-    "LEGACY_ADVANCED_PAGE",
+    "ALL_SETTINGS",
+    "DEFAULT_SETTINGS_SECTION",
     "FILTER_ALL",
     "FILTER_DOWNLOADS",
     "FILTER_LOADED",
     "LEGACY_ROUTES",
     "MODELS",
     "MODEL_FILTERS",
+    "OLD_ADVANCED_PAGES",
+    "SETTINGS",
+    "SETTINGS_SECTIONS",
+    "SETTINGS_SLUGS",
     "STATUS",
     "TEST_CHAT",
     "TOP_TABS",
-    "AdvancedPage",
     "Location",
-    "advanced_page",
+    "SettingsSection",
     "canonical_query",
     "canonical_url",
     "needs_redirect",
     "old_names",
     "resolve_location",
     "section_url",
+    "settings_section",
 ]

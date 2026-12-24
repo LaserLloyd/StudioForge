@@ -30,6 +30,8 @@ from studioforge.gui.tabs import (
     single_flight,
     viewer_may_change_box,
 )
+from studioforge.gui.tabs import native as n
+from studioforge.gui.tabs.widgets import confirm
 from studioforge.logging import get_logger
 
 log = get_logger(__name__)
@@ -125,7 +127,7 @@ def _safe_ram() -> tuple[int, int]:
 def render(ctx: GuiContext) -> None:
     with ui.column().classes("w-full gap-4 p-2"):
         _gpu_panel(ctx)
-        _vram_holders_panel(ctx)
+        holders_list(ctx)
         _leases_panel(ctx)
         _tenants_panel(ctx)
         _loaded_panel(ctx)
@@ -135,7 +137,7 @@ def render(ctx: GuiContext) -> None:
 def overview_panels(ctx: GuiContext) -> None:
     """What the GPUs and the loaded models are doing now (the Overview page)."""
     _gpu_panel(ctx)
-    _vram_holders_panel(ctx)
+    holders_list(ctx)
     _loaded_panel(ctx)
 
 
@@ -187,7 +189,7 @@ def _gpu_panel(ctx: GuiContext) -> None:
 # ---------------------------------------------------------------------------
 
 
-def _vram_holders_panel(ctx: GuiContext) -> None:
+def holders_list(ctx: GuiContext) -> None:
     """ "Who has my VRAM", including the answers that are not us.
 
     The GPU gauges above show that memory is gone; this shows who took it. It
@@ -201,20 +203,16 @@ def _vram_holders_panel(ctx: GuiContext) -> None:
     which for llama.cpp is all of them: a 30 GiB model on two 5090s read as
     ``CUDA0,1,2,3`` and looked like it was touching the 3090s as well.
 
-    Reclaim is offered for orphans only (parent dead: pure leak). A holder that
+    "Free this memory" is offered for orphans only (parent dead: pure leak). A holder that
     belongs to a live foreign process is named, not killed -- something is
     still using it.
     """
     in_flight = {"busy": False}
-
-    with ui.row().classes("w-full items-center gap-2"):
-        ui.label("VRAM holders").classes("text-lg font-medium")
-        ui.space()
-        note = ui.label("").classes("text-xs opacity-70")
-    container = ui.column().classes("w-full gap-1")
+    note = n.Tag("p", cls="sf-note")
+    container = n.Tag("div", cls="sf-rows")
 
     async def refresh() -> None:
-        if in_flight["busy"]:
+        if in_flight["busy"] or not element_alive(container):
             return
         in_flight["busy"] = True
         try:
@@ -226,27 +224,29 @@ def _vram_holders_panel(ctx: GuiContext) -> None:
             return
         finally:
             in_flight["busy"] = False
-
+        if not element_alive(container):
+            return
         note.set_text(st.vram_holders_note(view))
         container.clear()
         with container:
             for holder in view.get("holders") or []:
-                with ui.row().classes("w-full items-center gap-2 no-wrap"):
-                    # The row truncates, and the tail of it (alias, or the exe
-                    # directory of another install) is exactly what an operator
-                    # needs to go and stop the thing. Hover gives it back.
-                    ui.label(st.vram_holder_line(holder)).classes(
-                        "text-xs font-mono opacity-80 grow truncate"
-                    ).tooltip(st.vram_holder_tooltip(holder))
+                with n.Tag("div", cls="sf-row"):
+                    # The whole line, alias and directory included, is in the tooltip: it is
+                    # what somebody needs to go and stop the program.
+                    n.Tag(
+                        "span",
+                        st.vram_holder_line(holder),
+                        cls="sf-row__text sf-mono",
+                        title=st.vram_holder_tooltip(holder),
+                    )
                     if st.vram_holder_is_reclaimable(holder):
-                        ui.button(
-                            "Reclaim",
-                            icon="cleaning_services",
-                            on_click=lambda: _reclaim_orphans(ctx, refresh),
-                        ).props("outline dense color=negative").tooltip(
-                            "Kill every orphaned llama-server (parent process gone) and "
-                            "free its VRAM. Holders belonging to a live process are "
-                            "never touched."
+                        n.button(
+                            "Free this memory",
+                            lambda: _reclaim_orphans(ctx, refresh),
+                            variant="danger",
+                            title="Stops every llama-server whose own server is gone, and frees "
+                            "its memory. Programs that belong to something still running are "
+                            "never touched.",
                         )
 
     ui.timer(max(2.0, ctx.refresh_interval), refresh)
@@ -254,20 +254,21 @@ def _vram_holders_panel(ctx: GuiContext) -> None:
 
 
 async def _reclaim_orphans(ctx: GuiContext, refresh: Any) -> None:
-    # The Reclaim button sits in a row the holders timer rebuilds (D69 §17).
+    # The button sits in a row the holders timer rebuilds (D69 §17).
     page = _Page.capture()
     with page:
-        with busy(message="Reclaiming leaked VRAM…"):
+        with busy(message="Freeing the memory…"):
             try:
                 require_local_admin(ctx, "reclaim VRAM")
                 from studioforge.api.mgmt_routes import vram_reclaim
 
                 payload = await vram_reclaim(api_request(ctx), dry_run=False)
             except Exception as exc:  # noqa: BLE001
-                page.error(exc, what="reclaim VRAM")
+                page.error(exc, what="freeing the memory")
                 return
         page.notify(
-            f"killed {payload.get('killed', 0)} of {payload.get('orphans_found', 0)} orphan(s)",
+            f"Stopped {payload.get('killed', 0)} of "
+            f"{st.count_of(payload.get('orphans_found', 0), 'leftover engine')}",
             type="positive",
         )
     await refresh()
@@ -308,9 +309,9 @@ async def _loaded_state(ctx: GuiContext) -> list[tuple[Any, dict[str, Any] | Non
 
 def _leases_panel(ctx: GuiContext) -> None:
     """Standing GPU leases: which cards are held, by whom, and for how long."""
-    ui.label("GPU leases").classes("text-lg font-medium")
-    note = ui.label("").classes("text-xs opacity-70")
-    container = ui.column().classes("w-full gap-1")
+    n.Tag("strong", "Reserved cards")
+    note = n.note()
+    container = n.Tag("div", cls="sf-rows")
 
     def refresh() -> None:
         manager = ctx.manager
@@ -326,16 +327,12 @@ def _leases_panel(ctx: GuiContext) -> None:
             container.clear()
             with container:
                 for lease in leases:
-                    with ui.row().classes("w-full items-center gap-2 no-wrap"):
-                        ui.label(st.lease_line(lease)).classes("text-xs font-mono grow truncate")
-                        ui.button(
-                            icon="lock_open",
-                            on_click=lambda lease_id=lease.id: _release_lease(
-                                ctx, lease_id, refresh
-                            ),
-                        ).props("flat dense").tooltip(
-                            "Release this lease now. The model stays loaded; the cards simply "
-                            "stop being reserved for it."
+                    with n.Tag("div", cls="sf-row"):
+                        n.Tag("span", st.lease_line(lease), cls="sf-row__text sf-note")
+                        n.button(
+                            "Release",
+                            lambda lease_id=lease.id: _release_lease(ctx, lease_id, refresh),
+                            title="Stops reserving the cards now. The model stays loaded.",
                         )
         except Exception as exc:  # noqa: BLE001 - a book that will not answer is a stale note
             note.set_text(st.poll_failure_note(exc))
@@ -378,9 +375,9 @@ def _tenants_panel(ctx: GuiContext) -> None:
     ``module`` row gets a Warm button that relays one POST to the module's own
     endpoint behind the same confirmation the other box-changing buttons use.
     """
-    ui.label("Tenants").classes("text-lg font-medium")
-    note = ui.label("").classes("text-xs opacity-70")
-    container = ui.column().classes("w-full gap-1")
+    n.Tag("strong", "Programs that share the cards")
+    note = n.note()
+    container = n.Tag("div", cls="sf-rows")
 
     def refresh() -> None:
         if not element_alive(container):
@@ -394,31 +391,27 @@ def _tenants_panel(ctx: GuiContext) -> None:
         container.clear()
         with container:
             for row in rows:
-                with ui.row().classes("w-full items-center gap-2 no-wrap"):
-                    ui.label(str(row.get("name"))).classes("font-medium text-sm")
-                    label, colour = st.tenant_health_badge(row)
-                    ui.badge(label, color=colour).classes("text-xs")
+                label, colour = st.tenant_health_badge(row)
+                kind = {"positive": "success", "warning": "warning", "negative": "danger"}
+                with n.Tag("div", cls="sf-row"):
+                    with n.Tag("div", cls="sf-row__text", title=str(row.get("notes") or "")):
+                        n.Tag("strong", str(row.get("name")))
+                        n.note(st.tenant_line(row))
+                    n.Tag("span", label, cls=f"ui-badge ui-badge--{kind.get(colour, 'neutral')}")
                     if row.get("registered"):
-                        ui.badge("registered", color="accent").classes("text-xs").tooltip(
-                            "This tenant announced itself over POST /api/tenants/register"
+                        n.Tag(
+                            "span",
+                            "Announced itself",
+                            cls="ui-badge ui-badge--neutral",
+                            title="This program registered over POST /api/tenants/register",
                         )
-                    ui.label(st.tenant_line(row)).classes(
-                        "text-xs font-mono opacity-80 grow truncate"
-                    ).tooltip(str(row.get("notes") or ""))
                     if row.get("kind") == "module" and row.get("warm_registered"):
-                        admin_control(
-                            ui.button(
-                                "Warm",
-                                icon="local_fire_department",
-                                on_click=lambda row=row: _warm_tenant_dialog(ctx, row, refresh),
-                            ).props("outline dense"),
-                            may_change=viewer_may_change_box(ctx),
-                            what="warm a module",
-                            tooltip=(
-                                "Ask this module to load its models now, through its own warm "
-                                "endpoint. StudioForge never starts the module itself."
-                            ),
-                        )
+                        n.button(
+                            "Warm up",
+                            lambda row=row: _warm_tenant_dialog(ctx, row, refresh),
+                            title="Asks this program to load its models now. StudioForge never "
+                            "starts the program itself.",
+                        ).set_enabled(viewer_may_change_box(ctx))
 
     refresh()
     ui.timer(max(2.0, ctx.refresh_interval), refresh)
@@ -427,8 +420,8 @@ def _tenants_panel(ctx: GuiContext) -> None:
 def _warm_tenant_dialog(ctx: GuiContext, row: dict[str, Any], refresh: Any) -> None:
     """Confirm, then relay one warm request to the module (D77); never launch (D79)."""
     name = str(row.get("name"))
-    with ui.dialog() as dialog, ui.card().classes("min-w-[28rem]"):
-        ui.label(f"Warm {name}?").classes("font-medium")
+    with ui.dialog() as dialog, ui.card().classes("min-w-[min(28rem,95vw)]"):
+        ui.label(f"Warm up {name}?").classes("font-medium")
         ui.label(st.tenant_warm_prompt(row)).classes("text-sm whitespace-pre-wrap opacity-80")
 
         async def confirm() -> None:
@@ -455,7 +448,7 @@ def _warm_tenant_dialog(ctx: GuiContext, row: dict[str, Any], refresh: Any) -> N
 
         with ui.row().classes("justify-end gap-2 w-full"):
             ui.button("Cancel", on_click=dialog.close).props("flat")
-            ui.button("Warm", on_click=confirm).props("color=primary")
+            ui.button("Warm up", on_click=confirm).props("color=primary")
     dialog.open()
 
 
@@ -736,7 +729,7 @@ async def _restart_model(ctx: GuiContext, model_id: str, refresh: Any) -> None:
 
 def _unload_all_dialog(ctx: GuiContext, loaded_ids: list[str], refresh: Any) -> None:
     """Confirm first: this drops every resident model, pinned ones included."""
-    with ui.dialog() as dialog, ui.card().classes("min-w-[28rem]"):
+    with ui.dialog() as dialog, ui.card().classes("min-w-[min(28rem,95vw)]"):
         ui.label("Unload all models?").classes("font-medium")
         ui.label(st.unload_all_prompt(loaded_ids)).classes("text-sm whitespace-pre-wrap opacity-80")
 
@@ -757,13 +750,21 @@ def _unload_all_dialog(ctx: GuiContext, loaded_ids: list[str], refresh: Any) -> 
                     except Exception as exc:  # noqa: BLE001
                         page.error(exc, what="unload all")
                         return
-                page.notify(f"unloaded {len(unloaded)} model(s)", type="positive")
+                page.notify(f"unloaded {st.count_of(len(unloaded), 'model')}", type="positive")
                 await refresh()
 
         with ui.row().classes("justify-end gap-2 w-full"):
             ui.button("Cancel", on_click=dialog.close).props("flat")
             ui.button("Unload all", on_click=confirm).props("color=negative")
     dialog.open()
+
+
+async def restart_engines_dialog(ctx: GuiContext, refresh: Any) -> None:
+    """Ask first: every reply being written is cut off."""
+    if await confirm(
+        "Restart the engines?", st.RESTART_ENGINES_HELP, action="Restart engines", colour="primary"
+    ):
+        await _restart_engines(ctx, refresh)
 
 
 async def _restart_engines(ctx: GuiContext, refresh: Any) -> None:
@@ -804,7 +805,7 @@ def _restart_server_dialog(ctx: GuiContext, banner: Any) -> None:
     takes the gateway down, and every client talking to it sees a connection
     error. The dialog says so in those words.
     """
-    with ui.dialog() as dialog, ui.card().classes("min-w-[30rem]"):
+    with ui.dialog() as dialog, ui.card().classes("min-w-[min(30rem,95vw)]"):
         ui.label("Restart the StudioForge server?").classes("font-medium")
         ui.label(st.RESTART_SERVER_WARNING).classes("text-sm opacity-80")
 

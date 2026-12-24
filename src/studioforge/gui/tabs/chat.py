@@ -2,7 +2,7 @@
 
 On this rig the tab is used operationally: open it, see which model is loaded,
 poke it, read the numbers -- or pick a model, load it and test it. So the picker
-defaults to "(Loaded model)", the card above the conversation says what that is
+defaults to "The loaded model", the card above the conversation says what that is
 and how it was launched, and every reply carries its load time, time to first
 token, prefill and decode rates and overall throughput.
 
@@ -53,6 +53,7 @@ from studioforge.gui.tabs import (
     single_flight,
     viewer_may_change_box,
 )
+from studioforge.gui.tabs import native as n
 
 #: Guard against a paste of a 40 MP screenshot filling the socket buffer.
 MAX_IMAGE_BYTES = 20 * 1024 * 1024
@@ -63,11 +64,11 @@ MAX_IMAGE_BYTES = 20 * 1024 * 1024
 _REPAINT_S = 0.1
 
 _STATE_BADGES: dict[str, tuple[str, str]] = {
-    "ready": ("Loaded", "positive"),
-    "loading": ("Loading…", "warning"),
-    "failed": ("Failed", "negative"),
-    "not_loaded": ("Not loaded", "grey"),
-    "none": ("No model", "grey"),
+    "ready": ("Loaded", "ui-badge--success"),
+    "loading": ("Loading…", "ui-badge--info"),
+    "failed": ("Did not load", "ui-badge--danger"),
+    "not_loaded": ("Not loaded", "ui-badge--neutral"),
+    "none": ("No model", "ui-badge--neutral"),
 }
 
 #: Client-side focus handler for the model picker (see where it is attached).
@@ -93,10 +94,7 @@ document.addEventListener('paste', (event) => {
 </script>
 """
 
-_EMPTY_HINT = (
-    "Send a message or pick a quick test. Every reply shows load time, time to first "
-    "token, prefill and decode speed, and overall tokens per second."
-)
+_EMPTY_HINT = "Every reply shows how long it took and how fast the model read and wrote."
 
 _STOP_FIRST = "Stop the reply first."
 
@@ -166,7 +164,7 @@ def render(  # noqa: C901, PLR0915 - one screen, one flow
     # the window taking whatever height is left.
     with ui.column().classes("w-full gap-2 sfc-root"):
         # --- what are we talking to? (one line; the rest behind Details) ------
-        with ui.card().classes("w-full gap-1 py-2 px-3 sfc-none"):
+        with n.Tag("div", cls="sf-stack sfc-none sfc-target"):
             with ui.row().classes("w-full items-center gap-2 flex-wrap"):
                 model = ui.select(
                     {st.LOADED_MODEL_CHOICE: st.LOADED_MODEL_LABEL},
@@ -176,24 +174,31 @@ def render(  # noqa: C901, PLR0915 - one screen, one flow
                 )
                 model.props("dense outlined options-dense").classes("grow min-w-[14rem]")
                 # NiceGUI fills the filter input with the selected label, so typing
-                # edited "(Loaded model) — <id>" in place instead of filtering.
+                # edited "The loaded model: <id>" in place instead of filtering.
                 # Selecting the text on focus makes the first keystroke replace it.
                 model.on("focus", js_handler=_SELECT_ALL_ON_FOCUS)
-                status_badge = ui.badge("", color="grey").classes("text-xs")
-                load_button = ui.button("Load", icon="play_arrow").props("outline dense no-caps")
+                status_badge = n.Tag("span", cls="ui-badge")
+                load_button = ui.button("Load", icon="play_arrow").props(
+                    "color=primary dense no-caps"
+                )
                 with load_button:
                     load_tip = ui.tooltip("")
-                unload_button = ui.button("Unload", icon="stop_circle").props("flat dense no-caps")
+                unload_button = ui.button("Unload", icon="stop_circle", color=None).props(
+                    "flat dense no-caps"
+                )
                 if open_drawer is not None:
                     options_button = ui.button(
-                        "Load options…", icon="tune", on_click=lambda: open_options()
+                        "Load options…",
+                        icon="tune",
+                        color=None,
+                        on_click=lambda: open_options(),
                     ).props("flat dense no-caps")
                     options_button.tooltip(
-                        "Open the model's details: pick GPUs, context and KV type with the "
-                        "planner's recommendation and a fit check before loading"
+                        "Choose graphics cards and conversation length, and check that it fits, "
+                        "before loading"
                     )
                 details_button = ui.button(
-                    "Details", icon="expand_more", on_click=lambda: toggle_details()
+                    "Details", icon="expand_more", color=None, on_click=lambda: toggle_details()
                 ).props("flat dense no-caps")
                 details_button.tooltip("Where and how the model runs")
             # Warnings stay out of the fold: they are why a Load is disabled.
@@ -209,7 +214,7 @@ def render(  # noqa: C901, PLR0915 - one screen, one flow
                 hidden_label = ui.label("").classes("text-xs opacity-60")
 
         # --- the conversation ----------------------------------------------
-        with ui.row().classes("w-full items-center gap-2 no-wrap sfc-none"):
+        with ui.row().classes("w-full items-center gap-2 no-wrap sfc-none sfc-tools"):
             ui.label("Conversation").classes("text-sm font-medium")
             count_label = ui.label("").classes("text-xs opacity-60 whitespace-nowrap")
             ctx_label = ui.label("").classes("sfc-ctx sfc-ctx-unknown")
@@ -218,18 +223,20 @@ def render(  # noqa: C901, PLR0915 - one screen, one flow
             ctx_label.set_visibility(False)
             ui.space()
             copy_all_button = ui.button(
-                "Copy all", icon="content_copy", on_click=lambda: copy_all()
-            ).props("flat dense no-caps")
+                "Copy all", icon="content_copy", color=None, on_click=lambda: copy_all()
+            ).props('flat dense no-caps aria-label="Copy all"')
             copy_all_button.tooltip("Copy the whole conversation as Markdown")
             curl_button = ui.button(
-                "Copy as curl", icon="terminal", on_click=lambda: copy_curl()
-            ).props("flat dense no-caps")
+                "Copy as curl", icon="terminal", color=None, on_click=lambda: copy_curl()
+            ).props('flat dense no-caps aria-label="Copy as curl"')
             curl_button.tooltip(
                 "Copy a curl command that repeats this request against the OpenAI-compatible "
                 "address (the API key is never included)"
             )
-            clear_button = ui.button("Clear all", icon="clear_all", on_click=lambda: clear())
-            clear_button.props("flat dense no-caps")
+            clear_button = ui.button(
+                "Clear all", icon="clear_all", color=None, on_click=lambda: clear()
+            )
+            clear_button.props('flat dense no-caps aria-label="Clear all"')
             clear_button.tooltip("Remove every message (nothing is saved)")
         with ui.element("div").classes("sfc-wrap"):
             window = ui.element("div").classes("sfc-window")
@@ -239,24 +246,23 @@ def render(  # noqa: C901, PLR0915 - one screen, one flow
 
         # --- composer ------------------------------------------------------
         thumbs = ui.row().classes("gap-2 flex-wrap sfc-none")
-        with ui.row().classes("w-full items-end gap-2 flex-wrap sfc-none"):
+        with ui.row().classes("w-full items-end gap-2 sfc-none sfc-compose"):
             # A hidden file input read in the browser and handed over through
             # the same event as a paste, so attaching costs no row of its own.
             file_input = ui.element("input").props('type=file accept="image/*" multiple')
             file_input.classes("sfc-file hidden")
-            attach_button = ui.button(icon="attach_file").props("flat dense round")
+            attach_button = ui.button(icon="attach_file", color=None).props("flat dense round")
             attach_button.on(
                 "click",
                 js_handler=f"() => document.getElementById('{file_input.html_id}').click()",
             )
             attach_button.tooltip("Attach an image (or paste one anywhere on the page)")
-            prompt = ui.textarea(
-                placeholder="Message… (Enter to send, Shift+Enter for a new line, "
-                "↑ to edit your last message)"
+            prompt = ui.textarea(placeholder="Write a message").tooltip(
+                "Enter sends, Shift+Enter starts a new line, ↑ edits your last message"
             )
-            prompt.props("dense outlined autogrow").classes("grow min-w-[14rem] sfc-composer")
+            prompt.props("dense outlined autogrow").classes("grow min-w-[8rem] sfc-composer")
             with ui.row().classes("items-center gap-1 no-wrap"):
-                quick_button = ui.button(icon="bolt").props("flat dense round")
+                quick_button = ui.button(icon="bolt", color=None).props("flat dense round")
                 quick_button.tooltip("Quick tests")
                 with quick_button, ui.menu():
                     for test in st.CHAT_QUICK_TESTS:
@@ -306,15 +312,21 @@ def render(  # noqa: C901, PLR0915 - one screen, one flow
                 keep_history = ui.switch("Send the conversation so far", value=True)
                 keep_history.props("dense")
                 ui.label(
-                    "Blank = the model's own recommendation (greyed out), then the "
-                    "engine's default. Requests go straight to the model's own "
-                    "llama-server at the chat tier (1), exactly as a client's would "
-                    "after the gateway."
+                    "Leave a field empty to use what the model recommends (shown in grey), or "
+                    "the engine's default."
                 ).classes("text-xs opacity-60")
 
     def show_empty_hint() -> None:
         with window:
-            view["hint"] = ui.label(_EMPTY_HINT).classes("text-sm opacity-60")
+            view["hint"] = n.Tag("div", cls="ui-empty sfc-empty")
+            with view["hint"]:
+                n.Tag("h1", "Try a model", cls="ui-empty__title")
+                n.Tag("p", _EMPTY_HINT, cls="ui-empty__desc")
+                with n.Tag("div", cls="ui-empty__actions"):
+                    for test in st.CHAT_QUICK_TESTS:
+                        chip = n.Tag("button", test.label, cls="ui-chip", type="button")
+                        chip._props["title"] = test.tooltip
+                        chip.on("click", lambda _event=None, key=test.key: send_quick(key))
 
     def drop_empty_hint() -> None:
         hint = view.pop("hint", None)
@@ -415,6 +427,8 @@ def render(  # noqa: C901, PLR0915 - one screen, one flow
             count_label.set_text(f"· {count} message{'' if count == 1 else 's'}" if count else "")
             clear_button.set_enabled(not active and count > 0)
             copy_all_button.set_enabled(count > 0)
+            for control in (clear_button, copy_all_button):
+                control.set_visibility(count > 0)
         refresh_context()
 
     def sampler_values() -> dict[str, Any]:
@@ -529,8 +543,8 @@ def render(  # noqa: C901, PLR0915 - one screen, one flow
         with facts_row:
             for label, value in st.chat_target_facts(record, instance, gpus_now()):
                 with ui.column().classes("gap-0"):
-                    ui.label(label).classes("text-[11px] uppercase tracking-wide opacity-60")
-                    ui.label(value).classes("text-sm font-mono")
+                    ui.label(label).classes("text-xs opacity-60")
+                    ui.label(value).classes("text-sm")
 
     def sync() -> None:
         """Repaint the target card from live state; runs on the GUI's poll cadence."""
@@ -550,9 +564,10 @@ def render(  # noqa: C901, PLR0915 - one screen, one flow
         record = next((r for r in records if r.id == pick.model_id), None)
         instance = serving_instance(record, instances)
 
-        text, colour = _STATE_BADGES.get(pick.state, ("", "grey"))
+        text, kind = _STATE_BADGES.get(pick.state, ("", ""))
         status_badge.set_text(text)
-        status_badge.props(f"color={colour}")
+        status_badge.classes(replace=f"ui-badge {kind}")
+        status_badge.set_visibility(bool(text))
         target_name.set_text(pick.model_id or "—")
         reason_label.set_text(pick.reason)
 
@@ -580,8 +595,8 @@ def render(  # noqa: C901, PLR0915 - one screen, one flow
 
         if pick.follows_loaded and pick.other_loaded:
             others_label.set_text(
-                f"Also loaded: {', '.join(pick.other_loaded)}. (Loaded model) follows the "
-                "one loaded most recently; pick one below to pin the choice."
+                f'Also loaded: {", ".join(pick.other_loaded)}. "The loaded model" is '
+                "the one loaded last; pick a name in the list to stay with that one."
             )
         elif not pick.follows_loaded and pick.loaded_id and pick.loaded_id != pick.model_id:
             others_label.set_text(f"Currently loaded: {pick.loaded_id}")
@@ -623,7 +638,7 @@ def render(  # noqa: C901, PLR0915 - one screen, one flow
         unload_button.set_visibility(pick.state == "ready")
         if can_target and not active and pick.state in ("not_loaded", "failed"):
             load_button.enable()
-            load_tip.set_text("Load it now at the chat tier, without sending anything.")
+            load_tip.set_text("Load it now, without sending anything.")
         else:
             load_button.disable()
             load_tip.set_text(
@@ -640,6 +655,7 @@ def render(  # noqa: C901, PLR0915 - one screen, one flow
                 control.enable()
             else:
                 control.disable()
+        stop_button.set_visibility(active)
         if active:
             stop_button.enable()
         else:
@@ -664,10 +680,10 @@ def render(  # noqa: C901, PLR0915 - one screen, one flow
 
     def add_image(data_url: str, name: str) -> None:
         if st.vision_attach_reason(target_record()) is not None:
-            ui.notify("this model cannot accept images", type="warning")
+            ui.notify("This model cannot read images.", type="warning")
             return
         if len(data_url) > MAX_IMAGE_BYTES * 2:  # base64 is ~4/3 of the bytes
-            ui.notify("image too large", type="negative")
+            ui.notify("That picture is too large.", type="negative")
             return
         images.append({"name": name, "url": data_url})
         _render_thumbs(thumbs, images)
@@ -685,7 +701,7 @@ def render(  # noqa: C901, PLR0915 - one screen, one flow
     ui.on("sf_paste_image", on_paste)
     model.on_value_change(lambda _: sync())
     sync()
-    # Same cadence as the rest of the panel: "(Loaded model)" must follow loads
+    # Same cadence as the rest of the panel: "The loaded model" must follow loads
     # and unloads made anywhere else, including by other clients.
     ui.timer(ctx.refresh_interval, sync)
 
@@ -1189,7 +1205,7 @@ def _copy_text(text: str) -> None:
 def _unloadable_check(ctx: GuiContext) -> Callable[[Any], str | None] | None:
     """Why a model cannot be loaded at all, when the server can say (D66).
 
-    Used to keep ``(Loaded model)`` from defaulting to a download the engine
+    Used to keep ``The loaded model`` from defaulting to a download the engine
     cannot run, and to explain a disabled Load button instead of letting it
     fail. ``None`` when this build has no such check.
     """

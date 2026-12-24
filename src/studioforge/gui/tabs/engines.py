@@ -37,6 +37,7 @@ from studioforge.gui.tabs import (
     single_flight,
     viewer_may_change_box,
 )
+from studioforge.gui.tabs import native as n
 from studioforge.logging import get_logger
 
 log = get_logger(__name__)
@@ -55,6 +56,14 @@ HEALTH_COLOURS: Final[Mapping[str, str]] = {
     "warning": "warning",
     "failed": "negative",
     "unknown": "grey",
+}
+
+#: The same, as the list says it: the word and its badge.
+HEALTH_WORDS: Final[Mapping[str, tuple[str, str]]] = {
+    "ok": ("Works", "ui-badge--success"),
+    "warning": ("Check it", "ui-badge--warning"),
+    "failed": ("Failed its check", "ui-badge--danger"),
+    "unknown": ("Not checked", ""),
 }
 
 LIST_POLL_S: Final = 5.0
@@ -334,27 +343,22 @@ def library_panel(ctx: GuiContext) -> Callable[[], Awaitable[None]] | None:
         return None
     seen: dict[str, Any] = {"signature": None, "busy": False, "unfolded": False}
     may_change = viewer_may_change_box(ctx)
-    with ui.card().classes("w-full"):
-        with ui.row().classes("w-full items-center gap-2 flex-wrap"):
-            ui.label("Installed engines").classes("text-lg font-medium grow")
-            back = ui.button(
-                "Back to previous", icon="undo", on_click=lambda: _go_back(ctx, refresh)
-            ).props("outline dense no-caps")
-            clean = ui.button(
-                "Clean up old engines",
-                icon="cleaning_services",
-                on_click=lambda: _cleanup_dialog(ctx, refresh),
-            ).props("outline dense no-caps")
-            add = ui.button(
-                "Add custom engine", icon="add", on_click=lambda: _add_dialog(ctx, refresh)
-            ).props("outline dense no-caps")
-        ui.label(
-            "Several llama.cpp builds can live side by side. Every model uses the default one, "
-            "unless you choose another in the model's details or a rule below says so. "
-            "Installing or adding an engine changes no model by itself."
-        ).classes("text-xs opacity-70")
+    with n.box():
         if not may_change:
             remote_viewer_banner()
+        stale = ui.label("").classes("text-xs text-warning")
+        stale.bind_visibility_from(stale, "text", backward=bool)
+        body = n.Tag("div", cls="sf-rows")
+        with body:
+            ui.spinner(size="sm")
+        ruled = n.Tag("p", cls="sf-note")
+        ruled.set_visibility(False)
+        with n.actions():
+            add = n.button("Add custom engine", lambda: _add_dialog(ctx, refresh), icon="plus")
+            back = n.button("Back to previous", lambda: _go_back(ctx, refresh), icon="undo-2")
+            clean = n.button(
+                "Clean up old engines", lambda: _cleanup_dialog(ctx, refresh), variant="ghost"
+            )
         admin_control(
             add,
             may_change=may_change,
@@ -374,12 +378,8 @@ def library_panel(ctx: GuiContext) -> Callable[[], Awaitable[None]] | None:
             tooltip="Shows what would go and how much space it frees before anything is removed",
         )
         back.set_visibility(False)
-        stale = ui.label("").classes("text-xs text-warning")
-        body = ui.column().classes("w-full gap-2")
-        with body:
-            ui.spinner(size="sm")
-    with ui.card().classes("w-full"):
-        rules_box = ui.column().classes("w-full gap-2")
+    with n.fold("Rules", names="Another engine for some models"):
+        rules_box = n.Tag("div", cls="sf-stack")
 
     async def refresh(*, force: bool = True) -> None:
         if seen["busy"] or not element_alive(body):
@@ -402,6 +402,9 @@ def library_panel(ctx: GuiContext) -> Callable[[], Awaitable[None]] | None:
         rules_changed = seen["signature"] is None or overview["rules"] != seen.get("rules")
         seen.update(signature=signature, rules=overview["rules"])
         back.set_visibility(bool(overview.get("previous_default")))
+        count = len(overview["rules"])
+        ruled.set_text(f"{st.count_of(count, 'rule')} below: some models use another engine.")
+        ruled.set_visibility(count > 0)
         body.clear()
         with body, panel_guard("Installed engines"):
             _engine_rows(ctx, overview, refresh, seen, may_change=may_change)
@@ -435,9 +438,8 @@ def _engine_rows(
 
     def draw(group: Sequence[Mapping[str, Any]]) -> None:
         for row in group:
-            with ui.column().classes("w-full gap-1 border-b border-white/10 pb-2"):
-                before = row.get("tag") == overview.get("previous_default")
-                _engine_row(ctx, row, refresh, may_change=may_change, previous=before)
+            before = row.get("tag") == overview.get("previous_default")
+            _engine_row(ctx, row, refresh, may_change=may_change, previous=before)
 
     draw(shown)
     if folded:
@@ -456,69 +458,61 @@ def _engine_row(
     tag = str(row["tag"])
     health = row.get("health") or {}
     state = str(health.get("state") or "unknown")
-    # Two groups, so that on a narrow page the buttons go to the next line together.
-    with ui.row().classes("w-full items-center gap-x-2 gap-y-1 flex-wrap"):
-        with ui.row().classes("items-center gap-2 flex-wrap grow"):
-            ui.label(short_name(row)).classes("text-sm font-medium")
-            ui.label(tag).classes("text-xs font-mono opacity-80")
-            if row.get("version") and row["version"] != tag:
-                ui.label(str(row["version"])).classes("text-xs font-mono opacity-80")
-            if row.get("is_default"):
-                ui.badge("default", color="primary").classes("text-xs")
-            elif previous:
-                was = ui.badge("previous default", color="blue-grey")
-                was.props("outline").classes("text-xs")
-            label, meaning = SOURCE_LABELS.get(
-                str(row.get("source")), (str(row.get("source")), "Where it came from.")
+    source, meaning = SOURCE_LABELS.get(
+        str(row.get("source")), (str(row.get("source")), "Where it came from.")
+    )
+    version = str(row.get("version") or "")
+    about = [tag, version if version != tag else "", source, str(row.get("backend") or "")]
+    with n.Tag("div", cls="sf-row"):
+        with n.Tag("div", cls="sf-row__text"):
+            with n.Tag("div", cls="sf-engine__name"):
+                n.Tag("strong", short_name(row))
+                if row.get("is_default"):
+                    n.Tag("span", "Default", cls="ui-badge ui-badge--accent")
+                elif previous:
+                    n.Tag("span", "Default before", cls="ui-badge")
+                word, kind = HEALTH_WORDS.get(state, (state, ""))
+                n.Tag(
+                    "span",
+                    word,
+                    cls=f"ui-badge {kind}".strip(),
+                    title=str(health.get("summary") or "Not checked yet"),
+                )
+            n.Tag(
+                "p",
+                " · ".join(part for part in about if part),
+                cls="sf-note sf-mono",
+                title=f"{meaning} {row.get('origin') or ''}".strip(),
             )
-            ui.badge(label, color="blue-grey").classes("text-xs").tooltip(
-                f"{meaning} {row['origin']}" if row.get("origin") else meaning
-            )
-            if row.get("backend"):
-                ui.badge(str(row["backend"]), color="blue-grey").props("outline").classes("text-xs")
-            ui.badge(
-                {"unknown": "not checked"}.get(state, state),
-                color=HEALTH_COLOURS.get(state, "grey"),
-            ).classes("text-xs").tooltip(str(health.get("summary") or "not checked yet"))
-        with ui.row().classes("items-center gap-1 flex-wrap ml-auto"):
+            if state in ("warning", "failed"):
+                ui.label(str(health.get("summary"))).classes(
+                    "text-xs " + ("text-negative" if state == "failed" else "text-warning")
+                )
+            n.note(f"Used by: {used_by_text(row)}")
+            if row.get("notes"):
+                n.note(str(row["notes"]))
+        with n.actions():
             if not row.get("is_default"):
                 admin_control(
-                    ui.button(
-                        "Make default",
-                        icon="star",
-                        on_click=lambda: _ask_default(ctx, tag, refresh),
-                    ).props("flat dense no-caps"),
+                    n.button("Make default", lambda: _ask_default(ctx, tag, refresh)),
                     may_change=may_change,
                     what="change the default engine",
                     tooltip="Every model without its own choice uses it from its next load",
                 )
             admin_control(
-                ui.button(
-                    "Check", icon="fact_check", on_click=lambda: check_engine(ctx, tag, refresh)
-                ).props("flat dense no-caps"),
+                n.button("Check", lambda: check_engine(ctx, tag, refresh), variant="ghost"),
                 may_change=may_change,
                 what="check an engine",
                 tooltip="Files unchanged, program runs, options present, GPUs seen; no model load",
             )
-            ui.button(
-                "Details", icon="info", on_click=lambda: _details_dialog(ctx, tag, refresh)
-            ).props("flat dense no-caps")
+            n.button("Details", lambda: _details_dialog(ctx, tag, refresh), variant="ghost")
             blocker = remove_blocker(row, ctx.config.engine.pinned_tag)
-            remove = ui.button(
-                "Remove", icon="delete", on_click=lambda: _ask_remove(ctx, row, refresh)
-            ).props("flat dense no-caps color=negative")
+            remove = n.button("Remove", lambda: _ask_remove(ctx, row, refresh), variant="ghost")
             if blocker and may_change:
                 remove.disable()
                 remove.tooltip(blocker)
             else:
                 admin_control(remove, may_change=may_change, what="remove an engine")
-    if state in ("warning", "failed"):
-        ui.label(str(health.get("summary"))).classes(
-            "text-xs " + ("text-negative" if state == "failed" else "text-warning")
-        )
-    ui.label(f"Used by: {used_by_text(row)}").classes("text-xs opacity-80 break-words")
-    if row.get("notes"):
-        ui.label(str(row["notes"])).classes("text-xs opacity-80 whitespace-pre-line")
 
 
 async def check_engine(
@@ -717,7 +711,7 @@ def _cleanup_dialog(ctx: GuiContext, refresh: Any) -> None:
         dialog.close()
         failed = result.get("failed") or []
         text = (
-            f"{len(result['removed'])} engine(s) removed, "
+            f"{st.count_of(len(result['removed']), 'engine')} removed, "
             f"{st.format_bytes(result['freed_bytes'])} freed"
         )
         if failed:
@@ -857,7 +851,7 @@ def _details_body(row: Mapping[str, Any]) -> None:
             ui.label(str(entry.get("text") or "")).classes("text-xs break-words")
     files = row.get("files") or {}
     if files:
-        with ui.expansion(f"Files ({len(files)}) with their sha256").classes("w-full"):
+        with n.fold(f"Files ({len(files)}) with their sha256"):
             for name, digest in sorted(files.items())[:200]:
                 ui.label(f"{digest}  {name}").classes("text-xs font-mono break-words opacity-80")
             if len(files) > 200:
@@ -1045,11 +1039,10 @@ class _Together:
 def _rules_section(
     ctx: GuiContext, overview: Mapping[str, Any], refresh: Any, *, may_change: bool
 ) -> None:
-    ui.label("Rules").classes("text-lg font-medium")
-    ui.label(
+    n.note(
         "A rule gives every matching model an engine, now and for models added later. The first "
         "match wins; an engine chosen in a model's details comes before any rule."
-    ).classes("text-xs opacity-70")
+    )
     rules = overview.get("rules") or []
     if not rules:
         ui.label("No rules.").classes("text-xs opacity-70")
@@ -1211,7 +1204,7 @@ def model_section(
     """The drawer's Engine section: the picker, why, what is wrong, and the fix as a button."""
     if ctx.engine_library is None:
         return
-    with ui.expansion("Engine", icon="memory", value=True).classes("w-full"):
+    with n.fold("Engine", open_=True):
         if st.shares_base_instance(record):
             ui.label(
                 f"This runs on {record.base_model_id}'s server, so it uses that model's engine. "
@@ -1309,7 +1302,7 @@ def model_section(
                 ui.button(
                     "Open Engines",
                     icon="open_in_new",
-                    on_click=lambda: go(nav.Location(nav.ADVANCED, page="engines")),
+                    on_click=lambda: go(nav.Location(nav.SETTINGS, page="engines")),
                 ).props("outline dense no-caps")
                 return
             admin_control(

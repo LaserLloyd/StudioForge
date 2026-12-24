@@ -81,7 +81,7 @@ SHOTS = [
     Shot("panel-model-drawer", "/?section=Models&model=Aster-32B-Q4_K_M", wait=6.0),
     Shot(
         "panel-test-chat",
-        "/?section=Test%20Chat",
+        "/?section=Test%20chat",
         wait=3.0,
         steps=[
             ("type", "textarea.sfc-composer, .sfc-composer textarea", "Explain in two lines why a model server plans VRAM before loading."),
@@ -90,7 +90,7 @@ SHOTS = [
         ],
     ),
     Shot("panel-downloads", "/?section=Models&filter=downloads", wait=4.0),
-    Shot("panel-advanced", "/?section=Advanced&page=integrations", wait=4.0),
+    Shot("panel-settings", "/?section=Settings&page=network", wait=4.0),
 ]
 
 

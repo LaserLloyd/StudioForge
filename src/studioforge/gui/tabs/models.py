@@ -38,6 +38,7 @@ from studioforge.gui.tabs import (
     run_blocking,
     viewer_may_change_box,
 )
+from studioforge.gui.tabs import native as n
 
 _KV_TYPES = ("", "f32", "f16", "bf16", "q8_0", "q5_1", "q5_0", "q4_1", "q4_0")
 _FLASH_ATTN = ("", "on", "off", "auto")
@@ -307,7 +308,7 @@ async def _scan(ctx: GuiContext, table: Any) -> None:
         problems.append(f"and {len(result.errors) - 5} more")
     if result.stale:
         problems.append(
-            f"{len(result.stale)} model(s) could not be reached or read this time and were kept "
+            f"{st.count_of(len(result.stale), 'model')} could not be read this time and stayed "
             "as they were"
         )
     ui.notify(
@@ -347,16 +348,16 @@ def _model_table(ctx: GuiContext, view: dict[str, Any]) -> Any:
             if not records:
                 if total:
                     ui.label(
-                        f"No match for '{view.get('needle')}' among {total} model(s)."
+                        f"No match for '{view.get('needle')}' among {st.count_of(total, 'model')}."
                     ).classes("text-sm opacity-70")
                 else:
                     ui.label(
-                        "No models found. Check models.dir under Advanced > Catalog & downloads, "
+                        "No models found. Check models.dir under Settings > Models and memory, "
                         "then Rescan."
                     ).classes("text-sm opacity-70")
                 return
             shown = f"{len(records)} of {total}" if len(records) != total else f"{total}"
-            ui.label(f"{shown} model(s)").classes("text-xs opacity-60")
+            ui.label(f"{st.count_of(shown, 'model')}").classes("text-xs opacity-60")
             arch = _arch_fields(ctx, records)
             with (
                 ui.column().classes("w-full gap-0 overflow-x-auto"),
@@ -455,8 +456,9 @@ def _serving_id(ctx: GuiContext, record: Any) -> str:
 
 
 def _copy_text(text: str, *, what: str = "copied") -> None:
-    ui.clipboard.write(text)
-    ui.notify(what, type="positive")
+    from studioforge.gui.tabs.widgets import copy_to_clipboard
+
+    copy_to_clipboard(text, what=what[:1].upper() + what[1:])
 
 
 def _model_row(
@@ -639,7 +641,7 @@ async def _test(ctx: GuiContext, record: Any) -> None:
         except Exception as exc:  # noqa: BLE001
             notify_error(exc, what="test")
             return
-    with ui.dialog() as dialog, ui.card().classes("min-w-[30rem]"):
+    with ui.dialog() as dialog, ui.card().classes("min-w-[min(30rem,95vw)]"):
         ui.label(f"Test — {record.id}").classes("font-medium")
         for line in st.test_result_lines(result):
             ui.label(line).classes("text-sm font-mono")
@@ -690,7 +692,7 @@ async def _draft_ab(ctx: GuiContext, record: Any) -> None:
         except Exception as exc:  # noqa: BLE001
             notify_error(exc, what="restore settings after A/B")
 
-    with ui.dialog() as dialog, ui.card().classes("min-w-[30rem]"):
+    with ui.dialog() as dialog, ui.card().classes("min-w-[min(30rem,95vw)]"):
         ui.label(f"Speculative decoding A/B — {record.id}").classes("font-medium")
         ui.label(f"draft model: {original.draft_model_id}").classes("text-xs opacity-70 font-mono")
         for line in st.ab_comparison_lines(with_draft, without_draft):
@@ -738,7 +740,7 @@ def _delete_dialog(ctx: GuiContext, record: Any, table: Any) -> None:
     copies = [r.id for r in records if r.is_virtual and r.base_model_id == record.id]
     drafts = _drafting_with(ctx, records, record)
     force: Any = None
-    with ui.dialog() as dialog, ui.card().classes("min-w-[26rem]"):
+    with ui.dialog() as dialog, ui.card().classes("min-w-[min(26rem,95vw)]"):
         ui.label(f"Delete {record.id}?").classes("font-medium")
         if holder is not None:
             # Same refusal the management API gives, in the same words.
@@ -766,7 +768,7 @@ def _delete_dialog(ctx: GuiContext, record: Any, table: Any) -> None:
             files = ui.checkbox("also delete the GGUF files from disk", value=False)
             if copies:
                 ui.label(
-                    f"{len(copies)} virtual model(s) built on it are removed too, and a rescan "
+                    f"{st.count_of(len(copies), 'virtual model')} built on it also go. A rescan "
                     f"does not bring them back: {', '.join(copies)}"
                 ).classes("text-xs text-warning")
             if drafts:
@@ -819,7 +821,7 @@ def _delete_dialog(ctx: GuiContext, record: Any, table: Any) -> None:
                         if body["removed"]
                         else f"{record.id} was not deleted: "
                     )
-                    + f"{len(failed)} path(s) could not be deleted: "
+                    + f"{st.count_of(len(failed), 'path')} could not be deleted: "
                     + "; ".join(f"{Path(f['path']).name} ({f['reason']})" for f in failed),
                     type="warning",
                     multi_line=True,
@@ -828,7 +830,7 @@ def _delete_dialog(ctx: GuiContext, record: Any, table: Any) -> None:
                 )
             else:
                 ui.notify(
-                    f"{record.id} removed ({len(body['removed'])} file(s) "
+                    f"{record.id} removed ({st.count_of(len(body['removed']), 'file')} "
                     f"{'deleted' if delete_files else 'left on disk'})"
                     + (
                         f". It is also at {body['other_copy']}: rescan to list that copy, with "
@@ -871,7 +873,7 @@ def _settings_dialog(ctx: GuiContext, record: Any, table: Any) -> None:  # noqa:
     drafts = st.plausible_draft_models(all_records, record)
     draft_options = [""] + [r.id for r in drafts]
 
-    with ui.dialog() as dialog, ui.card().classes("min-w-[46rem] max-w-[95vw]"):
+    with ui.dialog() as dialog, ui.card().classes("min-w-[min(46rem,95vw)] max-w-[95vw]"):
         ui.label(f"Settings — {record.id}").classes("font-medium")
         ui.label(
             f"{record.quant} · {st.format_gib(record.size_bytes)} · trained ctx "
@@ -966,7 +968,7 @@ def _settings_dialog(ctx: GuiContext, record: Any, table: Any) -> None:  # noqa:
         _render_attached(ctx, adapters_box, attached)
 
         # --- Tier 2: advanced -------------------------------------------
-        with ui.expansion("Advanced", icon="settings").classes("w-full"):
+        with n.fold("Advanced"):
             with ui.row().classes("w-full gap-3 flex-wrap"):
                 batch = _num("Batch size", form["batch_size"])
                 ubatch = _num("Ubatch size", form["ubatch_size"])
@@ -1044,7 +1046,7 @@ def _settings_dialog(ctx: GuiContext, record: Any, table: Any) -> None:  # noqa:
                 repeat_penalty = _num("repeat-penalty", form["repeat_penalty"], precision=None)
 
         # --- Tier 3: expert ---------------------------------------------
-        with ui.expansion("Expert", icon="warning").classes("w-full"):
+        with n.fold("Expert"):
             ui.label(
                 "Passed straight to llama-server, after our own flags so a deliberate "
                 "override wins. Validated against this engine's --help when you save."
@@ -1229,11 +1231,11 @@ def _render_placements(ctx: GuiContext, record: Any, card: Any, dialog: Any, tab
         entries = profiles.get("modes") or profiles.get("profiles") or []
         for index, line in enumerate(lines):
             entry = entries[index] if index < len(entries) else {}
-            with ui.row().classes("w-full items-center gap-2 flex-nowrap"):
+            with ui.row().classes("w-full items-center gap-2 flex-wrap"):
                 ui.badge(line.label, color="primary" if index == 0 else "secondary").classes(
                     "text-xs shrink-0"
                 )
-                ui.label(line.summary).classes("text-xs font-mono flex-1 min-w-0")
+                ui.label(line.summary).classes("text-xs font-mono grow basis-60 min-w-0")
                 slots = st.parallel_summary(entry)
                 if slots:
                     ui.label(slots).classes("text-xs opacity-70 shrink-0")
@@ -1351,7 +1353,7 @@ async def _measure_parallel(
 
 def _show_parallel_report(report: Mapping[str, Any], label: str) -> None:
     """The measured curve, as a dialog the user can read and dismiss."""
-    with ui.dialog() as dialog, ui.card().classes("min-w-[28rem]"):
+    with ui.dialog() as dialog, ui.card().classes("min-w-[min(28rem,95vw)]"):
         ui.label(f"Parallel slots on {label}").classes("text-sm font-medium")
         ui.label(
             f"{report.get('ctx_per_slot')} ctx/slot · {report.get('kv_cache_type')} KV · "
@@ -1372,7 +1374,7 @@ async def _load_placement(ctx: GuiContext, line: Any, dialog: Any, table: Any) -
     """Load one placement, confirming first when it would stop something else."""
     if line.would_evict:
         confirmed = await _confirm(
-            f"Loading {line.label} needs {len(line.would_evict)} model(s) unloaded: "
+            f"Loading {line.label} needs {st.count_of(len(line.would_evict), 'model')} unloaded: "
             f"{', '.join(line.would_evict)}. Continue?"
         )
         if not confirmed:
@@ -1496,9 +1498,7 @@ def _render_attached(
 
 
 def _adapters_panel(ctx: GuiContext, table: Any) -> None:
-    with ui.expansion("LoRA adapters, virtual models and personas", icon="extension").classes(
-        "w-full"
-    ):
+    with n.fold("Personas, variants and adapters"):
         ui.label(
             "A virtual model is a base under its own name, optionally carrying LoRA adapters "
             "and/or a persona (a system prompt plus sampler defaults, applied per request). "
@@ -1565,7 +1565,7 @@ def _persona_dialog(  # noqa: C901
     preset_form = st.form_from_preset(record.preset if editing else None)
     has_overrides = editing and st.has_launch_overrides(record.settings)
 
-    with ui.dialog() as dialog, ui.card().classes("min-w-[38rem] max-w-[95vw]"):
+    with ui.dialog() as dialog, ui.card().classes("min-w-[min(38rem,95vw)] max-w-[95vw]"):
         ui.label(f"Edit {record.id}" if editing else "New virtual model / persona").classes(
             "font-medium"
         )

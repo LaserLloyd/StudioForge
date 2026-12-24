@@ -48,8 +48,8 @@ from studioforge.core.engine import (
     EngineManager,
     describe_stable_channel,
 )
+from studioforge.gui import settings_map as smap
 from studioforge.gui import state as st
-from studioforge.gui.tabs import setup as setup_tab
 from tests.unit.test_engine import (
     MIXED_GPUS,
     StubProbe,
@@ -497,9 +497,10 @@ def test_update_channel_ships_as_stable_and_accepts_only_the_two_channels(
         Config(data_dir=tmp_path, engine={"update_channel": "nightly"})
 
 
-def test_the_setup_tab_promotes_the_channel_into_the_engine_card() -> None:
-    """Promoted out of Advanced next to Check for update, with a one-liner."""
-    assert "engine.update_channel" in setup_tab.COVERED_KEYS
+def test_the_channel_is_a_setting_beside_the_engines() -> None:
+    """In the open next to Check for update, not under a drop-down."""
+    [group] = [g for _s, g, row in smap.rows("engines") if row.key == "engine.update_channel"]
+    assert not group.more
     assert "vX.Y.Z" in st.CONFIG_FIELD_HELP["engine.update_channel"]
 
 

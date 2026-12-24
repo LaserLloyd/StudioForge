@@ -49,7 +49,7 @@
       "id": "audit.read",
       "mcp": null,
       "notes": "Filters: actor, action, result, surface, peer, text, since, until. The file itself is logs/audit.jsonl.",
-      "panel": "Advanced > Accounts & keys: audit log",
+      "panel": "Settings > Accounts and keys: audit log",
       "sfctl": null
     },
     {
@@ -62,7 +62,7 @@
       "id": "auth.lockout_clear",
       "mcp": null,
       "notes": "",
-      "panel": "Advanced > Accounts & keys: Let it try again",
+      "panel": "Settings > Accounts and keys: Let it try again",
       "sfctl": null
     },
     {
@@ -75,7 +75,7 @@
       "id": "auth.lockouts",
       "mcp": null,
       "notes": "Shown only while an address is locked out. The watchdog keeps its own.",
-      "panel": "Advanced > Accounts & keys: Locked out",
+      "panel": "Settings > Accounts and keys: Locked out",
       "sfctl": null
     },
     {
@@ -88,7 +88,7 @@
       "id": "auth.status",
       "mcp": null,
       "notes": "`studioforge doctor` reports the same posture as findings.",
-      "panel": "Advanced > Accounts & keys: security posture",
+      "panel": "Settings > Accounts and keys: security posture",
       "sfctl": null
     },
     {
@@ -114,7 +114,7 @@
       "id": "backup.create",
       "mcp": null,
       "notes": "Deliberately not an MCP tool: what bounds an agent is in these settings.",
-      "panel": "Advanced > Config: Download a backup",
+      "panel": "Settings > About and updates: Download a backup",
       "sfctl": null
     },
     {
@@ -127,7 +127,7 @@
       "id": "backup.inspect",
       "mcp": null,
       "notes": "",
-      "panel": "Advanced > Config: Restore from a backup",
+      "panel": "Settings > About and updates: Restore from a backup",
       "sfctl": null
     },
     {
@@ -140,7 +140,7 @@
       "id": "backup.restore",
       "mcp": null,
       "notes": "",
-      "panel": "Advanced > Config: Restore from a backup",
+      "panel": "Settings > About and updates: Restore from a backup",
       "sfctl": null
     },
     {
@@ -302,7 +302,7 @@
         "tool": "get_config"
       },
       "notes": "",
-      "panel": "Advanced > Serving & network: settings",
+      "panel": "Settings > All settings",
       "sfctl": "config get"
     },
     {
@@ -331,7 +331,7 @@
         "tool": "set_config"
       },
       "notes": "",
-      "panel": "Advanced > Serving & network: Save",
+      "panel": "Settings > Network and access: Save",
       "sfctl": "config set"
     },
     {
@@ -354,7 +354,7 @@
       "id": "doctor.run",
       "mcp": null,
       "notes": "",
-      "panel": "Advanced > Diagnostics: Run checks",
+      "panel": "Settings > About and updates: Run checks",
       "sfctl": null
     },
     {
@@ -454,7 +454,7 @@
         "tool": "update_engine"
       },
       "notes": "",
-      "panel": "Advanced > Engines: Make default",
+      "panel": "Settings > Engines: Make default",
       "sfctl": null
     },
     {
@@ -470,7 +470,7 @@
         "tool": "update_engine"
       },
       "notes": "",
-      "panel": "Advanced > Engines: Install",
+      "panel": "Settings > Engines: Install",
       "sfctl": "engine install"
     },
     {
@@ -483,7 +483,7 @@
       "id": "engine.list",
       "mcp": null,
       "notes": "`sfctl update --engine TAG --check` prints the engine block but is not a dedicated command.",
-      "panel": "Advanced > Engines: installed builds",
+      "panel": "Settings > Engines: Installed engines",
       "sfctl": null
     },
     {
@@ -535,7 +535,7 @@
       "id": "engines.add",
       "mcp": null,
       "notes": "",
-      "panel": "Advanced > Engines: Add custom engine",
+      "panel": "Settings > Engines: Add custom engine",
       "sfctl": "engine add"
     },
     {
@@ -548,7 +548,7 @@
       "id": "engines.check",
       "mcp": null,
       "notes": "",
-      "panel": "Advanced > Engines: Check",
+      "panel": "Settings > Engines: Check",
       "sfctl": "engine check"
     },
     {
@@ -561,7 +561,7 @@
       "id": "engines.describe",
       "mcp": null,
       "notes": "",
-      "panel": "Advanced > Engines: Details",
+      "panel": "Settings > Engines: Details",
       "sfctl": "engine edit"
     },
     {
@@ -574,7 +574,7 @@
       "id": "engines.get",
       "mcp": null,
       "notes": "",
-      "panel": "Advanced > Engines: Details",
+      "panel": "Settings > Engines: Details",
       "sfctl": "engine show"
     },
     {
@@ -587,7 +587,7 @@
       "id": "engines.list",
       "mcp": null,
       "notes": "",
-      "panel": "Advanced > Engines: installed engines",
+      "panel": "Settings > Engines: Installed engines",
       "sfctl": "engine list"
     },
     {
@@ -600,7 +600,7 @@
       "id": "engines.prune",
       "mcp": null,
       "notes": "",
-      "panel": "Advanced > Engines: Clean up old engines",
+      "panel": "Settings > Engines: Clean up old engines",
       "sfctl": "engine prune"
     },
     {
@@ -613,7 +613,7 @@
       "id": "engines.remove",
       "mcp": null,
       "notes": "",
-      "panel": "Advanced > Engines: Remove",
+      "panel": "Settings > Engines: Remove",
       "sfctl": "engine remove"
     },
     {
@@ -626,7 +626,7 @@
       "id": "engines.rollback",
       "mcp": null,
       "notes": "",
-      "panel": "Advanced > Engines: Back to previous",
+      "panel": "Settings > Engines: Back to previous",
       "sfctl": "engine rollback"
     },
     {
@@ -639,7 +639,7 @@
       "id": "engines.rules_add",
       "mcp": null,
       "notes": "",
-      "panel": "Advanced > Engines: Rules",
+      "panel": "Settings > Engines: Rules",
       "sfctl": "engine rules add"
     },
     {
@@ -652,7 +652,7 @@
       "id": "engines.rules_list",
       "mcp": null,
       "notes": "",
-      "panel": "Advanced > Engines: Rules",
+      "panel": "Settings > Engines: Rules",
       "sfctl": "engine rules list"
     },
     {
@@ -665,7 +665,7 @@
       "id": "engines.rules_remove",
       "mcp": null,
       "notes": "",
-      "panel": "Advanced > Engines: Rules",
+      "panel": "Settings > Engines: Rules",
       "sfctl": "engine rules remove"
     },
     {
@@ -678,7 +678,7 @@
       "id": "engines.set_default",
       "mcp": null,
       "notes": "",
-      "panel": "Advanced > Engines: Make default",
+      "panel": "Settings > Engines: Make default",
       "sfctl": "engine default"
     },
     {
@@ -736,7 +736,7 @@
         "tool": "health"
       },
       "notes": "`sfctl recover` with no flags prints the watchdog's health diagnosis.",
-      "panel": "Advanced > Diagnostics: Run checks",
+      "panel": "Settings > About and updates: Run checks",
       "sfctl": "recover"
     },
     {
@@ -781,7 +781,7 @@
       "id": "inference.chat",
       "mcp": null,
       "notes": "",
-      "panel": "Test Chat tab",
+      "panel": "Test chat tab",
       "sfctl": "chat"
     },
     {
@@ -898,7 +898,7 @@
       "id": "keys.create",
       "mcp": null,
       "notes": "",
-      "panel": "Advanced > Accounts & keys: Create key",
+      "panel": "Settings > Accounts and keys: Create key",
       "sfctl": "keys create"
     },
     {
@@ -911,7 +911,7 @@
       "id": "keys.list",
       "mcp": null,
       "notes": "Deliberately not an MCP tool: an agent must not manage the keys that bound it.",
-      "panel": "Advanced > Accounts & keys: keys table",
+      "panel": "Settings > Accounts and keys: keys table",
       "sfctl": "keys list"
     },
     {
@@ -924,7 +924,7 @@
       "id": "keys.renew",
       "mcp": null,
       "notes": "Works for a lapsed key, not for a revoked one (D101).",
-      "panel": "Advanced > Accounts & keys: Renew",
+      "panel": "Settings > Accounts and keys: Renew",
       "sfctl": "keys renew"
     },
     {
@@ -937,7 +937,7 @@
       "id": "keys.revoke",
       "mcp": null,
       "notes": "",
-      "panel": "Advanced > Accounts & keys: Revoke",
+      "panel": "Settings > Accounts and keys: Revoke",
       "sfctl": "keys revoke"
     },
     {
@@ -950,7 +950,7 @@
       "id": "keys.rotate",
       "mcp": null,
       "notes": "The key keeps its id, scope and leases (D101).",
-      "panel": "Advanced > Accounts & keys: Rotate",
+      "panel": "Settings > Accounts and keys: Rotate",
       "sfctl": "keys rotate"
     },
     {
@@ -963,7 +963,7 @@
       "id": "keys.update",
       "mcp": null,
       "notes": "",
-      "panel": "Advanced > Accounts & keys: Edit",
+      "panel": "Settings > Accounts and keys: Edit",
       "sfctl": "keys update"
     },
     {
@@ -995,7 +995,7 @@
         "tool": "gpu_leases"
       },
       "notes": "",
-      "panel": "Advanced > GPUs & placement: GPU leases",
+      "panel": "Settings > Graphics cards: GPU leases",
       "sfctl": "leases list"
     },
     {
@@ -1011,7 +1011,7 @@
         "tool": "release_gpus"
       },
       "notes": "",
-      "panel": "Advanced > GPUs & placement: Release lease",
+      "panel": "Settings > Graphics cards: Release lease",
       "sfctl": "leases release"
     },
     {
@@ -1085,7 +1085,7 @@
         "tool": "tail_logs"
       },
       "notes": "",
-      "panel": "Advanced > Logs & metrics: Refresh",
+      "panel": "Settings > Notices and logs: Refresh",
       "sfctl": "logs"
     },
     {
@@ -1114,7 +1114,7 @@
       "id": "metrics.get",
       "mcp": null,
       "notes": "",
-      "panel": "Advanced > Logs & metrics: Metrics",
+      "panel": "Settings > Notices and logs: Metrics",
       "sfctl": null
     },
     {
@@ -1560,7 +1560,7 @@
       "id": "models.unload_all",
       "mcp": null,
       "notes": "",
-      "panel": "Advanced > Watchdog & recovery: Unload all models",
+      "panel": "Settings > Start-up and recovery: Unload all models",
       "sfctl": null
     },
     {
@@ -1994,7 +1994,7 @@
         "tool": "reclaim_orphan_engines"
       },
       "notes": "",
-      "panel": "Advanced > GPUs & placement: Reclaim",
+      "panel": "Settings > Graphics cards: Free this memory",
       "sfctl": null
     },
     {
@@ -2085,7 +2085,7 @@
       "id": "secrets.list",
       "mcp": null,
       "notes": "hf.token, server.api_key, mcp.pin, cli.key, github.token. Never a value.",
-      "panel": "Advanced > Accounts & keys: Secrets this server holds",
+      "panel": "Settings > Accounts and keys: Secrets this server holds",
       "sfctl": null
     },
     {
@@ -2098,7 +2098,7 @@
       "id": "secrets.remove",
       "mcp": null,
       "notes": "",
-      "panel": "Advanced > Accounts & keys: Remove",
+      "panel": "Settings > Accounts and keys: Remove",
       "sfctl": null
     },
     {
@@ -2111,7 +2111,7 @@
       "id": "secrets.set",
       "mcp": null,
       "notes": "",
-      "panel": "Advanced > Accounts & keys: Set / Replace",
+      "panel": "Settings > Accounts and keys: Set / Replace",
       "sfctl": null
     },
     {
@@ -2124,7 +2124,7 @@
       "id": "secrets.test",
       "mcp": null,
       "notes": "",
-      "panel": "Advanced > Accounts & keys: Test",
+      "panel": "Settings > Accounts and keys: Test",
       "sfctl": null
     },
     {
@@ -2140,7 +2140,7 @@
         "tool": "restart_server"
       },
       "notes": "",
-      "panel": "Advanced > Watchdog & recovery: Restart server",
+      "panel": "Settings > Start-up and recovery: Restart server",
       "sfctl": "recover --restart"
     },
     {
@@ -2202,7 +2202,7 @@
       "id": "support_bundle.create",
       "mcp": null,
       "notes": "",
-      "panel": "Advanced > Diagnostics: Download support bundle",
+      "panel": "Settings > About and updates: Download support bundle",
       "sfctl": null
     },
     {
@@ -2244,7 +2244,7 @@
         "tool": "gpu_tenants"
       },
       "notes": "",
-      "panel": "Advanced > GPUs & placement: tenants",
+      "panel": "Settings > Graphics cards: tenants",
       "sfctl": "tenants list"
     },
     {
@@ -2283,7 +2283,7 @@
       "id": "update.apply",
       "mcp": null,
       "notes": "",
-      "panel": "Advanced > About & updates: Install",
+      "panel": "Settings > About and updates: Install",
       "sfctl": "update"
     },
     {
@@ -2299,7 +2299,7 @@
         "tool": "check_updates"
       },
       "notes": "The panel's `Check for engine update` checks llama.cpp builds, not the app.",
-      "panel": "Advanced > About & updates: Check for updates",
+      "panel": "Settings > About and updates: Check for updates",
       "sfctl": "update --check"
     },
     {
@@ -2328,7 +2328,7 @@
         "tool": "rollback_update"
       },
       "notes": "",
-      "panel": "Advanced > About & updates: Roll back",
+      "panel": "Settings > About and updates: Roll back",
       "sfctl": null
     },
     {
@@ -2341,7 +2341,7 @@
       "id": "usage.get",
       "mcp": null,
       "notes": "Deliberately not an MCP tool: who used what is the operator's to read.",
-      "panel": "Advanced > Accounts & keys: Usage by key",
+      "panel": "Settings > Accounts and keys: Usage by key",
       "sfctl": "usage"
     },
     {
@@ -2354,7 +2354,7 @@
       "id": "users.create",
       "mcp": null,
       "notes": "",
-      "panel": "Advanced > Accounts & keys: Create account",
+      "panel": "Settings > Accounts and keys: Create account",
       "sfctl": null
     },
     {
@@ -2367,7 +2367,7 @@
       "id": "users.list",
       "mcp": null,
       "notes": "",
-      "panel": "Advanced > Accounts & keys: accounts table",
+      "panel": "Settings > Accounts and keys: accounts table",
       "sfctl": null
     },
     {
@@ -2380,7 +2380,7 @@
       "id": "users.password",
       "mcp": null,
       "notes": "",
-      "panel": "Advanced > Accounts & keys: Change password",
+      "panel": "Settings > Accounts and keys: Change password",
       "sfctl": null
     },
     {
@@ -2432,7 +2432,7 @@
       "id": "vram.holders",
       "mcp": null,
       "notes": "",
-      "panel": "Advanced > GPUs & placement: GPU leases",
+      "panel": "Settings > Graphics cards: GPU leases",
       "sfctl": null
     }
   ],

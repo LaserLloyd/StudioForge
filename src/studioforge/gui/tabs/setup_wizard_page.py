@@ -32,6 +32,7 @@ from typing import Any
 from nicegui import ui
 
 from studioforge.core.integrations import build_snippets
+from studioforge.gui import state as st
 from studioforge.gui.tabs import (
     GuiContext,
     api_request,
@@ -460,7 +461,7 @@ def _nav(stepper: Any, *, back: bool = True, last: bool = False) -> None:
             ui.button("Skip", on_click=stepper.next).props("flat").tooltip(
                 "Leave this step for later"
             )
-            ui.button("Next", icon="arrow_forward", on_click=stepper.next).props("color=primary")
+            ui.button("Next", icon="arrow_forward", on_click=stepper.next).props("outline")
 
 
 class WizardPage:
@@ -640,7 +641,7 @@ class WizardPage:
                     ui.label("No model library was found on this computer.").classes("text-xs")
                     return
                 options = {
-                    str(f["path"]): f"{f['path']} · {f.get('models', '?')} model file(s)"
+                    str(f["path"]): f"{f['path']} · {st.count_of(f.get('models'), 'model file')}"
                     f" ({'current' if f.get('source') == 'configured' else f.get('source')})"
                     for f in found
                 }
@@ -793,7 +794,7 @@ class WizardPage:
                 ):
                     code_block(title, snippets[name])
                 ui.label(
-                    "Replace the key placeholder with a key from Advanced > Accounts & keys "
+                    "Replace the key placeholder with a key from Settings > Accounts and keys "
                     "once you require sign-in."
                 ).classes("text-xs opacity-70")
 

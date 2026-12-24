@@ -17,5 +17,20 @@
   "close": "閉じる",
   "dismiss": "消す",
   "clear": "クリア",
-  "notifications": "通知"
+  "notifications": "通知",
+  "code": "コード",
+  "table": "表",
+  "theme": "テーマ",
+  "matchSystem": "システムに合わせる",
+  "themesCore": "標準",
+  "themesOptIn": "追加",
+  "back": "戻る",
+  "save": "変更を保存",
+  "discard": "変更を破棄",
+  "saving": "保存中…",
+  "saved": "保存しました",
+  "notSaved": "保存できませんでした。もう一度お試しください。",
+  "unsaved": "未保存の変更: {count}件",
+  "settingsFound": "見つかった設定: {count}件",
+  "settingsNone": "「{query}」に一致する設定はありません。"
 }

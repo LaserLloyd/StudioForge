@@ -31,6 +31,8 @@ from studioforge.gui.tabs import (
     run_blocking,
     viewer_may_change_box,
 )
+from studioforge.gui.tabs import native as n
+from studioforge.gui.tabs.widgets import copy_to_clipboard
 
 SERVER_SOURCE = "StudioForge server"
 #: Failures listed above the server's own log.
@@ -69,49 +71,48 @@ def metrics_panel(ctx: GuiContext) -> None:
     from studioforge.gui.tabs.overview import server_root
 
     scrape = f"{server_root(ctx)}/metrics"
-    with ui.expansion("Metrics (Prometheus text)", icon="query_stats").classes("w-full") as panel:
-        ui.label(
-            "Point Prometheus (or any scraper) at this address. It needs a read key when sign-in "
-            "is required."
-        ).classes("text-xs opacity-70")
-        ui.label(scrape).classes("font-mono text-xs")
-        body = ui.label("").classes(
-            "w-full font-mono text-xs whitespace-pre-wrap sf-well p-2 rounded "
-            "overflow-auto max-h-[40vh]"
-        )
-        holder = {"text": ""}
-
-        async def refresh() -> None:
-            try:
-                holder["text"] = await _metrics_text(ctx)
-            except Exception as exc:  # noqa: BLE001 - the panel reports, never crashes
-                holder["text"] = ""
-                body.set_text(f"Metrics are unavailable: {exc}")
-                return
-            body.set_text(holder["text"] or "(no metrics yet)")
-
-        def copy_metrics() -> None:
-            ui.clipboard.write(holder["text"])
-            ui.notify("Copied metrics")
-
-        with ui.row().classes("items-center gap-2"):
-            ui.button("Refresh", icon="refresh", on_click=refresh).props("outline dense")
-            ui.button(icon="content_copy", on_click=copy_metrics).props(
-                'flat dense aria-label="Copy metrics"'
+    details = n.Tag("details", cls="ui-details")
+    with details:
+        n.markup("Show the numbers", tag="summary")
+        with n.Tag("div", cls="ui-details__body sf-stack"):
+            n.note(
+                "Point Prometheus, or any program that reads its format, at this address. It "
+                "needs a key that can look, when sign-in is required."
             )
-        # Read when opened, not on every page load: building the text asks each
-        # loaded model for its own counters.
-        panel.on_value_change(lambda event: refresh() if event.value else None)
+            n.note(scrape, cls="sf-mono")
+            body = ui.label("").classes("sf-log")
+            holder = {"text": ""}
+
+            async def refresh() -> None:
+                try:
+                    holder["text"] = await _metrics_text(ctx)
+                except Exception as exc:  # noqa: BLE001 - the panel reports, never crashes
+                    holder["text"] = ""
+                    body.set_text(f"The numbers are not available: {exc}")
+                    return
+                body.set_text(holder["text"] or "Nothing counted yet.")
+
+            with n.actions():
+                n.button("Read again", refresh, icon="refresh-cw")
+                n.button("Copy", lambda: copy_to_clipboard(holder["text"]), icon="copy")
+
+    async def toggled(event: Any) -> None:
+        if event.args:
+            await refresh()
+
+    # Read when opened, not on every page load: building the text asks each
+    # loaded model for its own counters.
+    details.on("toggle", toggled, js_handler="(e) => emit(e.target.open)")
 
 
 def render(ctx: GuiContext) -> None:
     if not viewer_may_change_box(ctx):
-        with ui.column().classes("w-full gap-2 p-2"):
-            ui.label("Logs are not shown to a remote viewer").classes("text-base")
-            ui.label(
+        with n.box():
+            n.Tag("strong", "Logs are not shown to a remote viewer")
+            n.note(
                 "The server log and each model's llama-server output carry absolute "
                 "paths and this box's layout, so " + REMOTE_VIEWER_NOTE
-            ).classes("text-sm opacity-70 max-w-3xl")
+            )
         return
 
     model_ids: list[str] = []
@@ -121,28 +122,25 @@ def render(ctx: GuiContext) -> None:
     except Exception:  # noqa: BLE001
         model_ids = []
 
-    with ui.column().classes("w-full gap-2 p-2"):
-        with ui.row().classes("w-full items-center gap-2 flex-wrap"):
+    with n.box():
+        with n.Tag("div", cls="sf-row"):
             source = ui.select(
-                [SERVER_SOURCE, *model_ids], value=SERVER_SOURCE, label="Source", with_input=True
+                [SERVER_SOURCE, *model_ids], value=SERVER_SOURCE, label="From", with_input=True
             )
-            source.props("dense outlined").classes("w-96")
-            level = ui.select(list(LEVELS), value="INFO", label="Level")
-            level.props("dense outlined").classes("w-32")
+            source.props("dense outlined").classes("sf-grow")
+            level = ui.select(list(LEVELS), value="INFO", label="At least")
+            level.props("dense outlined").classes("w-28")
             count = ui.select(list(LINE_CHOICES), value=200, label="Lines")
-            count.props("dense outlined").classes("w-28")
+            count.props("dense outlined").classes("w-24")
             follow = ui.checkbox("Follow", value=True)
-            ui.button("Refresh", icon="refresh", on_click=lambda: refresh()).props("outline dense")
-        path_label = ui.label("").classes("text-xs font-mono opacity-60")
-        stale = ui.label("").classes("text-xs text-warning")
-        with ui.column().classes("w-full gap-1 sf-well p-2 rounded") as failure_box:
-            failure_title = ui.label("").classes("text-sm font-medium")
-            failure_body = ui.label("").classes("text-xs whitespace-pre-wrap")
+            n.button("Refresh", lambda: refresh(), icon="refresh-cw")
+        stale = n.note(cls="sf-warn")
+        with n.Tag("div", cls="ui-callout ui-callout--warning") as failure_box, n.Tag("div"):
+            failure_title = n.Tag("strong", cls="ui-callout__title")
+            failure_body = n.Tag("p", cls="sf-pre")
         failure_box.set_visibility(False)
-        body = ui.label("").classes(
-            "w-full font-mono text-xs whitespace-pre-wrap sf-well "
-            "p-2 rounded overflow-auto max-h-[60vh]"
-        )
+        body = ui.label("").classes("sf-log")
+        path_label = n.note(cls="sf-mono")
 
     async def refresh() -> None:
         # Driven by the Follow timer, so a panel_guard card would stack one per
@@ -187,8 +185,10 @@ def render(ctx: GuiContext) -> None:
 
             wanted = None if level.value == "ALL" else str(level.value)
             entries = RING_BUFFER.tail(lines, wanted)
-            path_label.set_text(f"in-memory ring buffer · {len(entries)} line(s)")
-            body.set_text("\n".join(st.log_line_text(entry) for entry in entries) or "(empty)")
+            path_label.set_text(f"{st.count_of(len(entries), 'line')}, kept in memory")
+            body.set_text(
+                "\n".join(st.log_line_text(entry) for entry in entries) or "Nothing written yet."
+            )
             return
         model_id = str(source.value)
         supervisor = ctx.supervisor

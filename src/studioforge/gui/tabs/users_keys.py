@@ -1,4 +1,4 @@
-"""Users & Keys: who may use this server, and with what.
+"""Settings > Accounts and keys: who may use this server, and with what.
 
 The panel's face of :class:`studioforge.core.accounts.AccountStore` and the
 ``/api/keys`` and ``/api/users`` routes: the sign-in posture, the owner and
@@ -28,6 +28,7 @@ from studioforge.api.auth import GUARD, _matches, auth_enforced, remote_services
 from studioforge.auditlog import AuditFilter, parse_when
 from studioforge.authkeys import RESERVED_KEY_NAMES, SCOPE_ADDS, iso_time, scopes_of
 from studioforge.errors import AuthError, StudioForgeError
+from studioforge.gui import state as st
 from studioforge.gui.tabs import (
     GuiContext,
     api_request,
@@ -44,6 +45,7 @@ from studioforge.gui.tabs import (
     viewer_label,
     viewer_may_change_box,
 )
+from studioforge.gui.tabs import native as n
 from studioforge.gui.tabs.widgets import (
     DASH,
     confirm,
@@ -211,11 +213,11 @@ def posture_lines(posture: dict[str, Any]) -> list[tuple[str, str, str]]:
             "person" if owner else "person_off",
             "positive" if owner else "warning",
             f"Owner account: {'created' if owner else 'none yet'} "
-            f"({posture.get('accounts', 0)} account(s)).",
+            f"({st.count_of(posture.get('accounts', 0), 'account')}).",
         )
     )
     scopes = posture.get("keys_by_scope") or {}
-    by_scope = ", ".join(f"{n} {s}" for s, n in scopes.items() if n) or "none"
+    by_scope = ", ".join(f"{count} {s}" for s, count in scopes.items() if count) or "none"
     lines.append(
         (
             "vpn_key",
@@ -489,15 +491,15 @@ async def change_password(
 
 
 def audit_rows(
-    ctx: GuiContext, n: int = AUDIT_ROWS, *, text: str = "", result: str = "", period: str = ""
+    ctx: GuiContext, count: int = AUDIT_ROWS, *, text: str = "", result: str = "", period: str = ""
 ) -> list[dict[str, Any]]:
-    """The newest ``n`` audit entries that match, newest first."""
+    """The newest ``count`` audit entries that match, newest first."""
     audit = getattr(ctx.api_state, "audit", None)
     if audit is None:
         return []
     try:
         where = AuditFilter(text=text or None, result=result or None, since=parse_when(period))
-        return list(reversed(audit.search(where, n)))
+        return list(reversed(audit.search(where, count)))
     except Exception as exc:  # noqa: BLE001
         log.debug("could not read the audit log", error=str(exc))
         return []
@@ -508,45 +510,54 @@ def audit_rows(
 # ---------------------------------------------------------------------------
 
 
+#: The icons and colours of :func:`posture_lines`, as the theme's own.
+_POSTURE_ICONS = {
+    "lock": "lock",
+    "lock_open": "lock-open",
+    "person": "user",
+    "person_off": "user",
+    "vpn_key": "key",
+    "key": "shield",
+    "history": "history",
+    "public": "globe",
+}
+_KINDS = {"positive": "good", "warning": "warn", "negative": "bad"}
+
+
 def posture_card(ctx: GuiContext) -> None:
-    with ui.card().classes("w-full"):
-        ui.label("Who can use this server").classes("text-lg font-medium")
+    from studioforge.api.auth import panel_sign_in_required
+    from studioforge.gui.shell import LOGOUT_PATH
+
+    with n.group("Who can use this server"):
         for icon, colour, text in posture_lines(auth_posture(ctx)):
-            with ui.row().classes("w-full items-start gap-2 no-wrap"):
-                ui.icon(icon, color=colour, size="1.1rem").props('aria-hidden="true"')
-                ui.label(text).classes("text-sm")
-        ui.label(f"You are signed in as: {viewer_label(ctx)}").classes("text-xs opacity-70")
+            n.line(_POSTURE_ICONS.get(icon, "info"), _KINDS.get(colour, ""), text)
+        with n.Tag("div", cls="sf-row"):
+            n.Tag("span", f"You are signed in as: {viewer_label(ctx)}", cls="sf-row__text sf-note")
+            if panel_sign_in_required(ctx.config, getattr(ctx.api_state, "accounts", None)):
+                n.Tag("a", "Sign out", cls="ui-btn ui-btn--sm", href=LOGOUT_PATH)
 
 
 def _accounts_card(ctx: GuiContext, refresh: Any) -> None:
     rows = account_rows(ctx)
-    with ui.card().classes("w-full"):
-        ui.label("Accounts").classes("text-lg font-medium")
-        ui.label(
-            "The first account is the owner. Accounts sign in to this panel with a username and "
-            "password."
-        ).classes("text-xs opacity-70")
-        if rows:
-            ui.table(
-                columns=[
-                    {"name": "username", "label": "Username", "field": "username", "align": "left"},
-                    {"name": "role", "label": "Role", "field": "role", "align": "left"},
-                    {"name": "created", "label": "Created", "field": "created", "align": "left"},
-                    {
-                        "name": "last_login",
-                        "label": "Last sign-in",
-                        "field": "last_login",
-                        "align": "left",
-                    },
-                    {"name": "state", "label": "State", "field": "state", "align": "left"},
-                ],
-                rows=rows,
-                row_key="username",
-            ).props("dense flat").classes("w-full")
-        else:
-            ui.label("No accounts yet.").classes("text-sm opacity-70")
+    with n.group(
+        "Accounts",
+        "An account signs in to this panel with a name and a password. The first one is the owner.",
+    ):
+        for row in rows:
+            with n.Tag("div", cls="sf-row"):
+                n.markup(n.icon_html("user"), tag="span", cls="sf-ico")
+                with n.Tag("div", cls="sf-row__text"):
+                    n.Tag("strong", row["username"])
+                    n.note(
+                        f"{str(row['role']).capitalize()} · last sign-in {row['last_login']} · "
+                        f"made {row['created']}"
+                    )
+                if row["state"] != "active":
+                    n.Tag("span", "Disabled", cls="ui-badge ui-badge--warning")
+        if not rows:
+            n.note("No accounts yet. Until there is one, keys are the only way to sign in.")
 
-        with ui.expansion("Create an account", icon="person_add").classes("w-full"):
+        with n.fold("Create an account", open_=not rows):
             username = ui.input("Username").props('dense outlined autocomplete="off"')
             password = ui.input("Password", password=True, password_toggle_button=True).props(
                 'dense outlined autocomplete="new-password"'
@@ -568,12 +579,11 @@ def _accounts_card(ctx: GuiContext, refresh: Any) -> None:
 
             for field in (username, password, again):
                 field.on("keydown.enter", make)
-            ui.button("Create account", icon="person_add", on_click=make).props(
-                "color=primary dense"
-            )
+            with n.actions():
+                n.button("Create account", make, variant="primary")
 
         if rows:
-            with ui.expansion("Change a password", icon="password").classes("w-full"):
+            with n.fold("Change a password"):
                 who = ui.select(
                     [row["username"] for row in rows], value=rows[0]["username"], label="Account"
                 ).props("dense outlined")
@@ -600,179 +610,132 @@ def _accounts_card(ctx: GuiContext, refresh: Any) -> None:
 
                 for field in (new, repeat):
                     field.on("keydown.enter", change)
-                ui.button("Change password", icon="password", on_click=change).props(
-                    "color=primary dense"
-                )
+                with n.actions():
+                    n.button("Change password", change, variant="primary")
+
+
+#: What a scope lets a program do, in the few words the list of keys has room for.
+SCOPE_WORDS = {
+    "read": "Can look",
+    "inference": "Can use models",
+    "models": "Can download models",
+    "admin": "Can change everything",
+}
 
 
 def _keys_card(ctx: GuiContext, refresh: Any) -> None:
     rows = key_rows(ctx)
-    with ui.card().classes("w-full"):
-        ui.label("API keys").classes("text-lg font-medium")
-        ui.label(
-            "A key lets a program use the server without a password. Give each program its own "
-            "key with the smallest scope that works, so you can revoke one without touching the "
-            "others."
-        ).classes("text-xs opacity-70")
-        if rows:
-            table = (
-                ui.table(
-                    columns=[
-                        {"name": "name", "label": "Name", "field": "name", "align": "left"},
-                        {"name": "scope", "label": "Scope", "field": "scope", "align": "left"},
-                        {
-                            "name": "prefix",
-                            "label": "Starts with",
-                            "field": "prefix",
-                            "align": "left",
-                        },
-                        {
-                            "name": "created",
-                            "label": "Created",
-                            "field": "created",
-                            "align": "left",
-                        },
-                        {
-                            "name": "last_used",
-                            "label": "Last used",
-                            "field": "last_used",
-                            "align": "left",
-                        },
-                        {
-                            "name": "expires",
-                            "label": "Expires",
-                            "field": "expires",
-                            "align": "left",
-                        },
-                        *(
-                            [
-                                {
-                                    "name": "policy",
-                                    "label": "Counts as",
-                                    "field": "policy",
-                                    "align": "left",
-                                    "style": "white-space: normal; min-width: 12rem",
-                                }
-                            ]
-                            if policy_shown(ctx)
-                            else []
-                        ),
-                        {"name": "notes", "label": "Check", "field": "notes", "align": "left"},
-                        {"name": "rpm", "label": "Requests/min", "field": "rpm", "align": "left"},
-                        {"name": "state", "label": "State", "field": "state", "align": "left"},
-                        {"name": "actions", "label": "", "field": "id", "align": "right"},
-                    ],
-                    rows=rows,
-                    row_key="id",
-                )
-                .props("dense flat")
-                .classes("w-full")
-            )
-            table.add_slot(
-                "body-cell-scope",
-                """
-                <q-td :props="props" style="white-space: normal; min-width: 10rem">
-                  <div>{{ props.row.scope }}</div>
-                  <div class="text-xs opacity-70">{{ props.row.may }}</div>
-                </q-td>
-                """,
-            )
-            table.add_slot(
-                "body-cell-notes",
-                """
-                <q-td :props="props" style="white-space: normal; min-width: 12rem">
-                  <div class="text-warning">{{ props.row.notes }}</div>
-                  <div v-if="props.row.old_until">
-                    Old secret works until {{ props.row.old_until }}
-                  </div>
-                </q-td>
-                """,
-            )
-            table.add_slot(
-                "body-cell-actions",
-                """
-                <q-td :props="props">
-                  <q-btn v-if="props.row.state !== 'revoked'" flat dense
-                         label="Test" :aria-label="'Test key ' + props.row.name"
-                         @click="() => $parent.$emit('test', props.row.id)" />
-                  <q-btn v-if="props.row.renewable && props.row.state !== 'revoked'
-                               && !props.row.managed"
-                         flat dense
-                         :color="props.row.state === 'expired' ? 'primary' : undefined"
-                         label="Renew" :aria-label="'Renew key ' + props.row.name"
-                         @click="() => $parent.$emit('renew', props.row.id)" />
-                  <q-btn v-if="props.row.state !== 'revoked' && !props.row.managed" flat dense
-                         label="Edit" :aria-label="'Edit key ' + props.row.name"
-                         @click="() => $parent.$emit('edit', props.row.id)" />
-                  <q-btn v-if="props.row.state === 'active' && !props.row.managed" flat dense
-                         label="Rotate" :aria-label="'New secret for key ' + props.row.name"
-                         @click="() => $parent.$emit('rotate', props.row.id)" />
-                """
-                + (
-                    """
-                  <q-btn v-if="props.row.state === 'active'" flat dense
-                         label="Priority" :aria-label="'Priority of key ' + props.row.name"
-                         @click="() => $parent.$emit('policy', props.row.id)" />
-                """
-                    if policy_shown(ctx)
-                    else ""
-                )
-                + """
-                  <q-btn v-if="props.row.state !== 'revoked'" flat dense color="negative"
-                         label="Revoke" :aria-label="'Revoke key ' + props.row.name"
-                         @click="() => $parent.$emit('revoke', props.row.id)" />
-                </q-td>
-                """,
-            )
-
-            async def ask_revoke(event: Any) -> None:
-                key_id = str(event.args)
-                row = next((r for r in rows if r["id"] == key_id), None)
-                if row is None:
-                    return
-                own = viewer_actor() == f"key:{key_id}"
-                body = (
-                    f"Anything using the key '{row['name']}' stops working immediately. This "
-                    "cannot be undone; you would make a new key."
-                )
-                if own:
-                    body += " You are signed in with this key, so you will be signed out."
-                if not await confirm(f"Revoke '{row['name']}'?", body, action="Revoke key"):
-                    return
-                try:
-                    await revoke_key(ctx, key_id)
-                except Exception as exc:  # noqa: BLE001
-                    notify_error(exc, what="revoke key")
-                    return
-                ui.notify(f"Key '{row['name']}' revoked.", type="positive")
-                refresh()
-
-            def open_for(event: Any, dialog: Any) -> None:
-                row = next((r for r in rows if r["id"] == str(event.args)), None)
-                if row is not None:
-                    dialog(ctx, row, refresh)
-
-            table.on("revoke", ask_revoke)
-            table.on("rotate", lambda event: open_for(event, rotate_key_dialog))
-            table.on("renew", lambda event: open_for(event, renew_key_dialog))
-            table.on("edit", lambda event: open_for(event, edit_key_dialog))
-            table.on("policy", lambda event: open_for(event, key_policy_panel.policy_dialog))
-            table.on(
-                "test",
-                lambda event: ui.notify(
-                    test_row(ctx, str(event.args)), multi_line=True, close_button=True, timeout=0
-                ),
-            )
-        else:
-            ui.label("No keys yet.").classes("text-sm opacity-70")
-
+    with n.group(
+        "API keys",
+        "A key lets a program in without a password. Give each program its own, so you can take "
+        "one away without touching the others.",
+    ):
+        in_use = [row for row in rows if row["state"] != "revoked"]
+        for row in in_use:
+            _key_item(ctx, row, refresh)
+        if not rows:
+            n.note("No keys yet.")
+        gone = [row for row in rows if row["state"] == "revoked"]
+        if gone:
+            with n.fold(f"Revoked ({len(gone)})"):
+                for row in gone:
+                    _key_item(ctx, row, refresh)
         create_key_form(ctx, refresh)
         _check_token_form(ctx)
 
 
+def _key_item(ctx: GuiContext, row: dict[str, Any], refresh: Any) -> None:
+    """One key: its name, what it may do and when it was used; the rest when it is opened."""
+    state, name = row["state"], row["name"]
+    used = "never used" if row["last_used"] == "never" else f"last used {row['last_used']}"
+    with n.Tag("details", cls="sf-item"):
+        with n.Tag("summary"):
+            n.markup(n.icon_html("key"), tag="span", cls="sf-ico")
+            with n.Tag("div", cls="sf-row__text"):
+                n.Tag("strong", name)
+                n.note(f"{SCOPE_WORDS.get(row['scope'], row['scope'])} · {used}")
+                if row["notes"]:
+                    n.note(row["notes"], cls="sf-warn")
+                if row["old_until"]:
+                    n.note(f"Its old secret works until {row['old_until']}.")
+            if state != "active":
+                kind = "danger" if state == "expired" else "neutral"
+                n.Tag("span", state.capitalize(), cls=f"ui-badge ui-badge--{kind}")
+        with n.Tag("div", cls="sf-item__body sf-stack"):
+            facts = [
+                ("Scope", f"{row['scope']}: {row['may']}"),
+                ("Starts with", row["prefix"]),
+                ("Made", row["created"]),
+                ("Expires", row["expires"]),
+                ("Requests a minute", str(row["rpm"])),
+            ]
+            if row["policy"]:
+                facts.append(("Counts as", row["policy"]))
+            with n.Tag("dl", cls="sf-facts"):
+                for label, value in facts:
+                    n.Tag("dt", label)
+                    with n.Tag("dd"):
+                        n.Tag("span", str(value))
+            if state != "revoked":
+                _key_actions(ctx, row, refresh)
+
+
+def _key_actions(ctx: GuiContext, row: dict[str, Any], refresh: Any) -> None:
+    state, name = row["state"], row["name"]
+    verdict = n.note()
+    verdict._props["role"] = "status"
+
+    async def ask_revoke() -> None:
+        body = (
+            f"Anything using the key '{name}' stops working immediately. This cannot be undone; "
+            "you would make a new key."
+        )
+        if viewer_actor() == f"key:{row['id']}":
+            body += " You are signed in with this key, so you will be signed out."
+        if not await confirm(f"Revoke '{name}'?", body, action="Revoke key"):
+            return
+        try:
+            await revoke_key(ctx, row["id"])
+        except Exception as exc:  # noqa: BLE001
+            notify_error(exc, what="revoke key")
+            return
+        ui.notify(f"Key '{name}' revoked.", type="positive")
+        refresh()
+
+    # Two keys belong to the server itself: they can be tested and revoked, nothing else.
+    own = not row["managed"]
+    with n.actions():
+        if own and row["renewable"]:
+            n.button(
+                "Renew",
+                lambda: renew_key_dialog(ctx, row, refresh),
+                variant="primary" if state == "expired" else "",
+                label=f"Renew key {name}",
+            )
+        if own:
+            n.button("Edit", lambda: edit_key_dialog(ctx, row, refresh), label=f"Edit key {name}")
+        if own and state == "active":
+            n.button(
+                "New secret",
+                lambda: rotate_key_dialog(ctx, row, refresh),
+                label=f"New secret for key {name}",
+                title="Rotate: the key stays, its secret changes",
+            )
+        if state == "active" and policy_shown(ctx):
+            n.button(
+                "Priority",
+                lambda: key_policy_panel.policy_dialog(ctx, row, refresh),
+                label=f"Priority of key {name}",
+            )
+        n.button(
+            "Test", lambda: verdict.set_text(test_row(ctx, row["id"])), label=f"Test key {name}"
+        )
+        n.button("Revoke", ask_revoke, variant="danger", label=f"Revoke key {name}")
+
+
 def _check_token_form(ctx: GuiContext) -> None:
     """Paste a key you found somewhere: does it work here, and which one is it?"""
-    with ui.expansion("Test a key", icon="fact_check").classes("w-full"):
+    with n.fold("Test a key"):
         field = ui.input("Paste the key", password=True).props('dense outlined autocomplete="off"')
         verdict = ui.label("").classes("text-sm")
 
@@ -791,12 +754,13 @@ def _check_token_form(ctx: GuiContext) -> None:
             )
 
         field.on("keydown.enter", check)
-        ui.button("Test this key", icon="fact_check", on_click=check).props("outline dense")
+        with n.actions():
+            n.button("Test this key", check)
 
 
 def rotate_key_dialog(ctx: GuiContext, row: dict[str, Any], refresh: Any) -> None:
     """Ask how long the old secret should live, then show the new one once."""
-    with ui.dialog() as dialog, ui.card().classes("min-w-[24rem] max-w-[34rem]"):
+    with ui.dialog() as dialog, ui.card().classes("min-w-[min(24rem,95vw)] max-w-[34rem]"):
         ui.label(f"New secret for '{row['name']}'").classes("font-medium")
         ui.label(
             "The key stays the same: its name, scope and leases do not change. Give the new "
@@ -844,7 +808,7 @@ def rotate_key_dialog(ctx: GuiContext, row: dict[str, Any], refresh: Any) -> Non
 
 def renew_key_dialog(ctx: GuiContext, row: dict[str, Any], refresh: Any) -> None:
     """Ask for how long, then extend the key's life."""
-    with ui.dialog() as dialog, ui.card().classes("min-w-[22rem] max-w-[32rem]"):
+    with ui.dialog() as dialog, ui.card().classes("min-w-[min(22rem,95vw)] max-w-[32rem]"):
         ui.label(f"Renew '{row['name']}'").classes("font-medium")
         lapsed = row["state"] == "expired"
         ui.label(
@@ -875,7 +839,7 @@ def renew_key_dialog(ctx: GuiContext, row: dict[str, Any], refresh: Any) -> None
 
 def edit_key_dialog(ctx: GuiContext, row: dict[str, Any], refresh: Any) -> None:
     """Rename a key, change its expiry or its limit, or stop a rotated key's old secret."""
-    with ui.dialog() as dialog, ui.card().classes("min-w-[24rem] max-w-[34rem]"):
+    with ui.dialog() as dialog, ui.card().classes("min-w-[min(24rem,95vw)] max-w-[34rem]"):
         ui.label(f"Edit '{row['name']}'").classes("font-medium")
         name = ui.input("Key name", value=row["name"]).props('dense outlined autocomplete="off"')
         expiry = ui.select(
@@ -943,12 +907,11 @@ def _lockouts_card(ctx: GuiContext, refresh: Any) -> None:
     locked = GUARD.locked()
     if not locked:
         return
-    with ui.card().classes("w-full"):
-        ui.label("Locked out").classes("text-lg font-medium")
-        ui.label(
-            "These addresses sent a wrong key or password too often. Until the wait ends, only "
-            "programs there with a valid key get in; look for the one with an old key."
-        ).classes("text-xs opacity-70")
+    with n.group(
+        "Locked out",
+        "These addresses sent a wrong key or password too often. Until the wait ends, only "
+        "programs there with a valid key get in; look for the one with an old key.",
+    ):
         for item in locked:
             address = str(item["address"])
 
@@ -961,23 +924,25 @@ def _lockouts_card(ctx: GuiContext, refresh: Any) -> None:
                 ui.notify(f"{address} may try again now.", type="positive")
                 refresh()
 
-            with ui.row().classes("w-full items-center gap-2"):
-                ui.icon("block", color="warning").props('aria-hidden="true"')
-                ui.label(
+            with n.Tag("div", cls="sf-row"):
+                n.markup(n.icon_html("shield-alert"), tag="span", cls="sf-ico sf-warn")
+                n.Tag(
+                    "span",
                     f"{address}: {item['failures']} wrong attempts, "
-                    f"{item['retry_after_s']} seconds left"
-                ).classes("text-sm grow")
-                ui.button("Let it try again", on_click=clear).props(
-                    f'flat dense aria-label="Let {address} try again"'
+                    f"{item['retry_after_s']} seconds left",
+                    cls="sf-row__text",
                 )
+                n.button("Let it try again", clear, label=f"Let {address} try again")
 
 
 def create_key_form(ctx: GuiContext, refresh: Any, *, default_scope: str = "inference") -> None:
     """Name, scope, optional expiry and rate limit; the token appears once, in a dialog."""
-    with ui.expansion("Create a key", icon="add").classes("w-full"):
+    with n.fold("Create a key"):
         name = ui.input("Key name (what will use it)").props('dense outlined autocomplete="off"')
         scope = ui.select(
-            {s: f"{s} — {SCOPE_HELP[s]}" for s in SCOPES}, value=default_scope, label="Scope"
+            {s: f"{s}: {SCOPE_HELP[s]}" for s in SCOPES},
+            value=default_scope,
+            label="What it may do",
         ).props("dense outlined")
         expiry = ui.number("Expires after (days, empty = never)", min=0, precision=0).props(
             "dense outlined clearable"
@@ -1007,11 +972,12 @@ def create_key_form(ctx: GuiContext, refresh: Any, *, default_scope: str = "infe
             refresh()
 
         name.on("keydown.enter", make)
-        ui.button("Create key", icon="vpn_key", on_click=make).props("color=primary dense")
+        with n.actions():
+            n.button("Create key", make, variant="primary")
 
 
 def _audit_card(ctx: GuiContext) -> None:
-    with ui.expansion("Audit log", icon="history").classes("w-full"):
+    with n.fold("History: who changed what", names="Audit log"):
         ui.label(
             "Every change made through the API, the agent tools, the command line and this panel, "
             "and every refused attempt, newest first. Secrets are never recorded."
@@ -1024,7 +990,7 @@ def _audit_card(ctx: GuiContext) -> None:
                 "dense outlined"
             )
             period = ui.select(dict(AUDIT_PERIODS), value="", label="When").props("dense outlined")
-            find = ui.button("Show", icon="search").props("outline dense")
+            n.button("Show", lambda: show(), icon="search", small=False)
         holder = ui.column().classes("w-full")
 
         async def show() -> None:
@@ -1047,7 +1013,6 @@ def _audit_card(ctx: GuiContext) -> None:
         text.on("keydown.enter", show)
         result.on_value_change(show)
         period.on_value_change(show)
-        find.on_click(show)
         draw(audit_rows(ctx))
 
 
@@ -1057,7 +1022,7 @@ def _audit_table(rows: list[dict[str, Any]]) -> None:
         return
     table_rows = [
         {
-            "n": index,
+            "row": index,
             "ts": str(r.get("ts", "")),
             "actor": str(r.get("actor", "")),
             "action": str(r.get("action", "")),
@@ -1082,7 +1047,7 @@ def _audit_table(rows: list[dict[str, Any]]) -> None:
             )
         ],
         rows=table_rows,
-        row_key="n",
+        row_key="row",
     ).props("dense flat wrap-cells").classes("w-full")
     if len(rows) >= AUDIT_ROWS:
         ui.label(
@@ -1091,7 +1056,7 @@ def _audit_table(rows: list[dict[str, Any]]) -> None:
 
 
 def render(ctx: GuiContext) -> None:
-    holder = ui.column().classes("w-full gap-4 p-2")
+    holder = n.Tag("div", cls="sf-groups")
 
     def draw() -> None:
         holder.clear()

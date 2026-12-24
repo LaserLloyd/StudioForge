@@ -393,7 +393,7 @@ update:
   channel: stable
   health_check_timeout_s: 60.0
 # Per-key usage totals (requests, tokens, errors per key, model and UTC day),
-# read with `sfctl usage` or Advanced > Accounts & keys. Counts only: no prompt
+# read with `sfctl usage` or Settings > Accounts and keys. Counts only: no prompt
 # or reply text and no key secret is stored.
 usage:
   # Count requests and tokens. Off records nothing new.

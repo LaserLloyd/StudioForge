@@ -13,15 +13,9 @@ so the text says which key to paste where.
 
 from __future__ import annotations
 
-from typing import Any
-
-from nicegui import ui
-
-from studioforge.core.integrations import KEY_PLACEHOLDER, build_snippets
-from studioforge.gui.tabs import GuiContext, panel_guard
+from studioforge.core.integrations import build_snippets
+from studioforge.gui.tabs import GuiContext
 from studioforge.gui.tabs.overview import server_root
-from studioforge.gui.tabs.users_keys import create_key_form
-from studioforge.gui.tabs.widgets import code_block
 from studioforge.logging import get_logger
 
 log = get_logger(__name__)
@@ -79,66 +73,3 @@ def snippet_set(ctx: GuiContext, choice: str | None, model: str | None) -> dict[
         mcp_url=f"{base}{mcp_path}",
         model=model or "<model-id>",
     )
-
-
-def render(ctx: GuiContext) -> None:
-    from studioforge.gui.tabs import server
-
-    with ui.column().classes("w-full gap-4 p-2"):
-        with panel_guard("Connect your programs"):
-            _snippets_card(ctx)
-        server.integration_panels(ctx)
-
-
-def _snippets_card(ctx: GuiContext) -> None:
-    holder = ui.column().classes("w-full gap-3")
-    state: dict[str, Any] = {"key": ANY_KEY, "model": None}
-
-    def draw() -> None:
-        holder.clear()
-        models = library_model_ids(ctx)
-
-        def set_state(**changes: Any) -> None:
-            state.update(changes)
-            draw()
-
-        keys = key_choices(ctx)
-        if state["key"] not in {ANY_KEY, *keys}:
-            state["key"] = ANY_KEY
-        if models and state["model"] not in models:
-            state["model"] = models[0]
-        with holder:
-            ui.label("Connect your programs").classes("text-lg font-medium")
-            ui.label(
-                "Copy the block for the program you are setting up. Replace the key placeholder "
-                "with a key from the list below, or make a new one."
-            ).classes("text-xs opacity-70")
-            with ui.row().classes("w-full items-center gap-3 flex-wrap"):
-                picker = ui.select(
-                    [ANY_KEY, *keys], value=state["key"], label="Which key will it use?"
-                ).props("dense outlined")
-                picker.classes("w-72")
-                picker.on_value_change(lambda e: set_state(key=e.value))
-                if models:
-                    chooser = ui.select(models, value=state["model"], label="Example model").props(
-                        "dense outlined"
-                    )
-                    chooser.classes("w-72")
-                    chooser.on_value_change(lambda e: set_state(model=e.value))
-            snippets = snippet_set(ctx, state["key"], state["model"])
-            code_block(
-                "Base URL",
-                snippets["base_url"],
-                note="Use this wherever a program asks for an OpenAI-compatible server address.",
-            )
-            for name, title in SNIPPET_TITLES:
-                code_block(title, snippets[name])
-            ui.label(snippets["mcp_note"]).classes("text-xs opacity-70")
-            if not keys:
-                ui.label(
-                    f"No keys exist yet, so the placeholder {KEY_PLACEHOLDER} is shown. While no "
-                    "sign-in is required, programs on this computer can use any text as the key."
-                ).classes("text-xs opacity-70")
-            create_key_form(ctx, draw)
-
-    draw()

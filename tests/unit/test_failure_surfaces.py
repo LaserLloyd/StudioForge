@@ -339,4 +339,4 @@ async def test_the_reprobe_button_really_looks_again(monkeypatch: pytest.MonkeyP
     monkeypatch.setattr(setup.ui, "notify", lambda text, **_kw: notes.append(text))
     assert await setup._reprobe_gpus(SimpleNamespace(probe=probe)) == 1  # type: ignore[arg-type]
     assert calls == ["shutdown", "list"]
-    assert notes == ["Found 1 GPU(s)"]
+    assert notes == ["Found 1 graphics card"]

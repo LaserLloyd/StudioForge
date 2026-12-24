@@ -1,7 +1,7 @@
 /* GENERATED component layer: ThemeForge 2.1.0, drop-in bundle (ui-theme/).
    https://github.com/LaserLloyd/ThemeForge . Do not edit this copy: update the whole
    folder (python ui-theme/update.py) and keep app styles in the app.
-   body sha256: d1dfb9ca4c81e27d */
+   body sha256: ea3e6fe2f2828b70 */
 /* ============================================================================
    components.css — the component layer. Theme-agnostic.
    ----------------------------------------------------------------------------
@@ -42,8 +42,13 @@
 /* ---- Shared ----------------------------------------------------------------
    [hidden] wins over a component's own display (a .ui-btn is inline-flex, which
    would otherwise beat the browser's [hidden] rule). A focus ring for every
-   component, at zero specificity, for apps that do not load the base layer. */
+   component, at zero specificity, for apps that do not load the base layer; and for
+   the same apps, sizes that include padding and border (a full-width field would
+   otherwise stick out of its column). */
 
+:where([class^="ui-"], [class*=" ui-"]),
+:where([class^="ui-"], [class*=" ui-"])::before,
+:where([class^="ui-"], [class*=" ui-"])::after { box-sizing: border-box; }
 :where([class^="ui-"], [class*=" ui-"])[hidden]:not([hidden="until-found"]) { display: none !important; }
 :where([class^="ui-"], [class*=" ui-"]):focus-visible {
   outline: var(--focus-ring-width) solid var(--focus-ring);
@@ -51,11 +56,12 @@
 }
 
 /* The state layer: a component sets --ui-layer on hover and press; the fill is
-   drawn as a background image over its own background colour. */
-:where(.ui-btn, .ui-nav__item, .ui-menu__item, .ui-chip, .ui-item, .ui-tabbar__item,
-       .ui-reaction, .ui-segmented > button, .ui-details > summary, .ui-codeblock__button,
-       .ui-chip__remove, .ui-dialog__close, .ui-toast__close, .ui-search__clear,
-       .ui-attachment__remove, .ui-jump) {
+   drawn as a background image over its own background colour. The selectors weigh one
+   class, so a page reset (button { background: none }) does not take the feedback away. */
+.ui-btn, .ui-nav__item, .ui-menu__item, .ui-chip, .ui-item, .ui-tabbar__item,
+.ui-reaction, .ui-segmented > button, .ui-details > summary, .ui-codeblock__button,
+.ui-chip__remove, .ui-dialog__close, .ui-toast__close, .ui-search__clear,
+.ui-attachment__remove, .ui-jump {
   background-image: linear-gradient(var(--ui-layer, transparent), var(--ui-layer, transparent));
 }
 :where(.ui-btn, .ui-nav__item, .ui-menu__item, .ui-chip:is(button, a), .ui-item:is(a, button, [tabindex]),
@@ -338,7 +344,8 @@ html:has(.ui-app > .ui-app__header) { --scroll-pad-top: var(--header-h); }
 /* ---- Buttons ----------------------------------------------------------------
    <button class="ui-btn ui-btn--primary">Save</button>
    Variants: --primary, (secondary is the default: a tonal fill), --ghost,
-   --outline, --danger, --cta. Sizes: --sm, --lg. Shape: --icon (square),
+   --outline, --danger, --cta; --ghost and --danger together for a quiet
+   destructive action. Sizes: --sm, --lg. Shape: --icon (square),
    --block. Busy: aria-busy="true" adds a spinner. A press scales the button
    down a little (not under reduced motion). */
 
@@ -404,6 +411,10 @@ html:has(.ui-app > .ui-app__header) { --scroll-pad-top: var(--header-h); }
   font-weight: var(--fw-semibold);
 }
 .ui-btn--danger:hover { border-color: transparent; background-color: var(--danger); color: var(--on-danger); --ui-layer: transparent; }
+
+/* Quiet but destructive: ui-btn--ghost and ui-btn--danger together. */
+.ui-btn--ghost.ui-btn--danger { border-color: transparent; background-color: transparent; color: var(--danger-text); --state-layer: var(--danger-text); }
+.ui-btn--ghost.ui-btn--danger:hover { background-color: var(--danger-subtle); color: var(--danger-text); }
 
 .ui-btn--cta {
   height: auto;
@@ -956,7 +967,7 @@ html:has(.ui-app > .ui-app__header) { --scroll-pad-top: var(--header-h); }
   display: inline-grid;
   place-items: center;
   min-width: 20px;
-  height: 20px;
+  min-height: 20px;  /* not a height: at 200% text the figure needs more */
   padding-inline: 6px;
   border-radius: var(--radius-pill);
   background: var(--surface-4);
@@ -1262,6 +1273,12 @@ th.num .ui-table__sort { width: 100%; justify-content: flex-end; }
   .ui-skeleton { background: var(--surface-3); animation: none; }
 }
 html[data-motion="reduce"] .ui-skeleton { background: var(--surface-3); animation: none; }
+/* The base layer stops every loop under reduced motion; these three stop without it as well. */
+@media (prefers-reduced-motion: reduce) {
+  .ui-spinner, .ui-dot--live, .ui-btn[aria-busy="true"]::before { animation: none; }
+}
+html[data-motion="reduce"] :is(.ui-spinner, .ui-dot--live) { animation: none; }
+html[data-motion="reduce"] .ui-btn[aria-busy="true"]::before { animation: none; }
 
 /* ---- Code block --------------------------------------------------------------------------
    <figure class="ui-codeblock">
@@ -1374,6 +1391,7 @@ html[data-motion="reduce"] .ui-skeleton { background: var(--surface-3); animatio
               overlay var(--dur-base) allow-discrete,
               display var(--dur-base) allow-discrete;
 }
+.ui-dialog:where(dialog) { margin: auto; }  /* the browser's own centring, which a page reset (* { margin: 0 }) removes */
 .ui-dialog:where(dialog:not([open])) {
   opacity: 0;
   translate: 0 calc(8px * var(--motion-shift, 1));
@@ -1537,11 +1555,27 @@ dialog.ui-dialog:not([open])::backdrop { opacity: 0; }
    an inline top or left written after opening switches it off. */
 :where(.ui-menu, .ui-popover):where([popover][data-ui-anchored]:not([style*=" top:"], [style^="top:"], [style*=" left:"], [style^="left:"], [style*="inset"], [style*="position-area"])) {
   inset: auto;
-  margin: 6px 0;
   position-area: block-end span-inline-end;
   position-try-fallbacks: flip-block, flip-inline, flip-block flip-inline;
 }
+/* The gap weighs one class, so a page reset (* { margin: 0 }) does not close it. */
+.ui-menu:where([popover][data-ui-anchored]:not([style*=" top:"], [style^="top:"], [style*=" left:"], [style^="left:"], [style*="inset"], [style*="position-area"])),
+.ui-popover:where([popover][data-ui-anchored]:not([style*=" top:"], [style^="top:"], [style*=" left:"], [style^="left:"], [style*="inset"], [style*="position-area"])) { margin: 6px 0; }
 :where(.ui-menu, .ui-popover):where([popover][data-ui-placed]) { position-area: none; margin: 0; }
+/* Without ui-components.js (not used on the page, or it failed to load) the browser still
+   opens the menu; these put it under the button that did. anchor() falls back to the
+   top-left corner when nothing opened it, and any app rule for top or left wins. */
+:where(html:not([data-ui-js])) :where(.ui-menu, .ui-popover):where([popover]) {
+  position-anchor: auto;  /* the button; without it anchor() finds nothing here */
+  right: auto;
+  bottom: auto;
+  top: calc(anchor(bottom, -6px) + 6px);
+  left: anchor(left, 0px);
+}
+:where(html:not([data-ui-js])) :where(.ui-menu, .ui-popover):where([popover]:dir(rtl)) {
+  left: auto;
+  right: anchor(right, 0px);
+}
 .ui-menu__item {
   position: relative;
   display: flex;
@@ -1859,6 +1893,212 @@ dialog.ui-dialog:not([open])::backdrop { opacity: 0; }
   border-radius: var(--radius-pill);
   background: var(--selected);
   vertical-align: middle;
+}
+
+/* ---- Settings page -------------------------------------------------------------------------
+   A whole settings screen: a list of sections with a search field, one section at a time,
+   groups of rows inside it, rarely used rows folded away, and a bar for changes that need
+   saving. Give it a definite width; it lays itself out by its own width, not the window's, so
+   it also works in a dialog or beside a chat. Under 720px it shows the list first and then
+   one section with a Back button.
+
+   <div class="ui-settings-page">
+     <div class="ui-settings-page__side">
+       <h1 class="ui-settings-page__title">Settings</h1>
+       <div class="ui-search">…<input class="ui-input" type="search" placeholder="Search settings" aria-label="Search settings">…</div>
+       <nav class="ui-nav" aria-label="Settings">
+         <a class="ui-nav__item" href="#general"><svg class="ui-icon">…</svg>
+           <span class="ui-settings-page__name">General<span class="ui-settings-page__hint">Language, start-up</span></span></a>
+       </nav>
+     </div>
+     <div class="ui-settings-page__main">
+       <section class="ui-settings-pane" id="general">
+         <header class="ui-settings-pane__head">
+           <button class="ui-btn ui-btn--ghost ui-btn--icon ui-settings-pane__back" type="button">…</button>
+           <h2 class="ui-settings-pane__title">General</h2>
+           <p class="ui-settings-pane__desc">How the app starts and speaks.</p>
+         </header>
+         <div class="ui-settings-group">
+           <h3 class="ui-settings-group__title">Start-up</h3>
+           <div class="ui-settings"> rows </div>
+         </div>
+         <details class="ui-details ui-settings-more">
+           <summary>Advanced<span class="ui-settings-more__names">Port, log level</span></summary>
+           <div class="ui-settings"> rows </div>
+         </details>
+       </section>
+     </div>
+   </div>
+
+   ui-components.js runs the switching, the search and the Back button. Without it every
+   section is on the page, one under the other, and the list links to them. */
+
+.ui-settings-page {
+  container: ui-settings-page / inline-size;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: var(--space-5) var(--space-6);
+  width: 100%;
+}
+.ui-settings-page__side {
+  position: sticky;
+  top: var(--ui-settings-top, 0px);
+  flex: 0 0 var(--ui-settings-nav-w, 232px);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  min-width: 0;
+}
+.ui-settings-page__main {
+  flex: 1 1 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-7);
+  min-width: 0;
+  max-width: var(--ui-settings-w, 760px);
+}
+.ui-settings-page__title {
+  margin: 0;
+  color: var(--text-primary);
+  font-family: var(--font-display);
+  font-size: var(--fs-xl);
+  font-weight: var(--fw-semibold);
+  letter-spacing: var(--ls-tight);
+  line-height: var(--lh-snug);
+}
+.ui-settings-page__name { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+/* The hint is for the list on a narrow page, where there is room under the name. */
+.ui-settings-page__hint { display: none; }
+.ui-settings-page__none { margin: 0; color: var(--text-secondary); font-size: var(--fs-control); overflow-wrap: anywhere; }
+
+.ui-settings-pane { display: flex; flex-direction: column; gap: var(--space-5); min-width: 0; scroll-margin-top: var(--space-4); }
+.ui-settings-page[data-ui-ready]:not([data-searching]) .ui-settings-pane:not([data-current]) { display: none; }
+.ui-settings-pane__head { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-1) var(--space-2); align-items: center; }
+.ui-settings-pane__title {
+  margin: 0;
+  color: var(--text-primary);
+  font-size: var(--fs-xl);
+  font-weight: var(--fw-semibold);
+  letter-spacing: var(--ls-tight);
+  line-height: var(--lh-snug);
+  text-wrap: balance;
+}
+.ui-settings-pane__title:focus { outline: none; }
+.ui-settings-pane__desc {
+  margin: 0;
+  max-width: 62ch;
+  color: var(--text-secondary);
+  font-size: var(--fs-control);
+  line-height: var(--lh-snug);
+  text-wrap: pretty;
+}
+.ui-settings-pane__back { display: none; }
+
+.ui-settings-group { display: flex; flex-direction: column; gap: var(--space-2); min-width: 0; }
+.ui-settings-group__title { margin: 0; color: var(--text-primary); font-size: var(--fs-control); font-weight: var(--fw-semibold); }
+.ui-settings-group__desc { margin: 0; max-width: 62ch; color: var(--text-secondary); font-size: var(--fs-xs); line-height: var(--lh-snug); }
+
+/* Rarely used rows. The summary names what is inside, so nobody opens it to find out. */
+.ui-settings-more > summary { flex-wrap: wrap; padding-block: var(--space-2); }
+.ui-settings-more__names {
+  flex: 1 1 12rem;
+  color: var(--text-secondary);
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-regular);
+  overflow-wrap: anywhere;
+}
+.ui-settings-more[open] > summary { border-bottom: 1px solid var(--divider); }
+.ui-settings-more > .ui-settings { border: 0; background: none; }
+
+/* Changes in this section are not saved yet (saveBar puts it in the list). */
+.ui-settings-page__unsaved { flex: none; width: 8px; height: 8px; margin-inline-start: auto; border-radius: var(--radius-pill); background: var(--text-link); }
+
+/* Search: rows, groups and sections with no match step aside. */
+[data-searching] [data-ui-miss] { display: none; }
+[data-searching] .ui-nav__item[data-ui-miss] { display: flex; color: var(--text-tertiary); }
+
+/* What happened to a choice that saves as you make it: UIComponents.settingState(row, 'saved'). */
+.ui-setting__status {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  color: var(--text-secondary);
+  font-size: var(--fs-xs);
+}
+.ui-setting__status:empty { display: none; }
+/* Beside a menu or a field it goes in the row's own bottom space, so nothing changes size. */
+.ui-setting__control:has(> .ui-setting__status) { position: relative; }
+.ui-setting__control:not(:has(> :is(.ui-switch, .ui-check > .ui-switch))) > .ui-setting__status:not([data-state="error"]) {
+  position: absolute;
+  top: calc(100% + 1px);
+  inset-inline-start: 0;
+  line-height: 1;
+  white-space: nowrap;
+  pointer-events: none;
+}
+.ui-setting__status[data-state="saved"] { color: var(--success-text); }
+.ui-setting__status[data-state="error"] { flex-basis: 100%; color: var(--danger-text); font-weight: var(--fw-medium); }
+/* A switch keeps its place: the word comes and goes before it, and flipping it back is its reset. */
+.ui-setting__control:has(> :is(.ui-switch, .ui-check > .ui-switch)) > .ui-setting__status { order: -1; }
+.ui-settings-page .ui-setting__control:has(> :is(.ui-switch, .ui-check > .ui-switch)) > .ui-setting__reset { display: none; }
+
+/* Unsaved changes. Shown only while there are some; it stays in view at the bottom of the
+   page or dialog that scrolls. */
+.ui-savebar {
+  position: sticky;
+  bottom: calc(var(--space-3) + env(safe-area-inset-bottom));
+  z-index: var(--z-sticky);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+  margin-top: var(--space-5);
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-container);
+  background: var(--surface-3);
+  box-shadow: var(--shadow-2);
+}
+.ui-savebar__text { flex: 1 1 12rem; min-width: 0; color: var(--text-primary); font-size: var(--fs-control); overflow-wrap: anywhere; }
+/* A field the keyboard moves to stops above the bar, not behind it. */
+:has(> .ui-savebar:not([hidden])) > :not(.ui-savebar) :is(input, select, textarea, button, summary, a) { scroll-margin-bottom: var(--ui-savebar-room, 7rem); }
+.ui-savebar[data-state="error"] { border-color: var(--danger-border); }
+.ui-savebar[data-state="error"] .ui-savebar__text { color: var(--danger-text); font-weight: var(--fw-medium); }
+
+@container ui-settings-page (max-width: 719.98px) {
+  .ui-settings-page__side { position: static; flex: 1 1 100%; gap: var(--space-4); }
+  .ui-settings-page__main { flex: 1 1 100%; max-width: none; }
+  /* The list first, then the section it opens. On paper both, or the page prints no setting. */
+  @media not print {
+    .ui-settings-page[data-ui-ready][data-open]:not([data-searching]) > .ui-settings-page__side,
+    .ui-settings-page[data-ui-ready]:not([data-open], [data-searching]) > .ui-settings-page__main { display: none; }
+  }
+  .ui-settings-page[data-searching] .ui-settings-page__side > .ui-nav { display: none; }
+  .ui-settings-page__side > .ui-nav { gap: 0; border: 1px solid var(--border); border-radius: var(--radius-container); background: var(--surface-2); }
+  .ui-settings-page__side .ui-nav__item { min-height: 56px; padding: var(--space-2) var(--space-4); border-radius: 0; color: var(--text-primary); }
+  .ui-settings-page__side .ui-nav__item:first-child { border-start-start-radius: var(--radius-container); border-start-end-radius: var(--radius-container); }
+  .ui-settings-page__side .ui-nav__item:last-child { border-end-start-radius: var(--radius-container); border-end-end-radius: var(--radius-container); }
+  .ui-settings-page__side .ui-nav__item + .ui-nav__item { border-top: 1px solid var(--divider); }
+  .ui-settings-page__side .ui-nav__item[aria-current]:not([aria-current="false"]) { background-color: transparent; font-weight: inherit; }
+  .ui-settings-page__side .ui-nav__item[aria-current]:not([aria-current="false"])::before { content: none; }
+  .ui-settings-page__side .ui-nav__item::after {
+    content: "";
+    flex: none;
+    width: 7px;
+    height: 7px;
+    border-inline-end: 2px solid var(--text-tertiary);
+    border-top: 2px solid var(--text-tertiary);
+    transform: rotate(45deg);
+  }
+  .ui-settings-page__side .ui-nav__item:dir(rtl)::after { transform: rotate(-45deg); }
+  .ui-settings-page__hint { display: block; color: var(--text-secondary); font-size: var(--fs-xs); font-weight: var(--fw-regular); line-height: var(--lh-snug); }
+  [data-ui-ready]:not([data-searching]) .ui-settings-pane__head { grid-template-columns: auto minmax(0, 1fr); }
+  [data-ui-ready]:not([data-searching]) .ui-settings-pane__back { display: inline-flex; margin-inline-start: calc(-1 * var(--space-2)); }
+  [data-ui-ready]:not([data-searching]) .ui-settings-pane__desc { grid-column: 1 / -1; }
+  .ui-savebar > .ui-btn { flex: 1 1 auto; }
+  /* Controls take the whole line, so nothing is squeezed; a switch still sits at the end. */
+  .ui-setting__control:not(:has(> :is(.ui-switch, .ui-check > .ui-switch))) { flex: 1 1 100%; }
 }
 
 /* ---- Copy to clipboard ---------------------------------------------------------------------
@@ -2394,8 +2634,8 @@ html[data-motion="reduce"] .ui-typing > span { animation: none; }
   display: inline-grid;
   place-items: center;
   flex: none;
-  width: 32px;
-  height: 32px;
+  width: max(32px, 2.5 * var(--fs-xs));  /* grows with the reader's text size, so initials are never cut */
+  height: max(32px, 2.5 * var(--fs-xs));
   border-radius: var(--avatar-shape-person);
   background: var(--surface-4);
   outline: 1px solid var(--border);
@@ -2408,8 +2648,8 @@ html[data-motion="reduce"] .ui-typing > span { animation: none; }
   user-select: none;
 }
 .ui-avatar--assistant { border-radius: var(--avatar-shape-assistant); }
-.ui-avatar--sm { width: 24px; height: 24px; font-size: var(--fs-micro); }
-.ui-avatar--lg { width: 48px; height: 48px; font-size: var(--fs-md); }
+.ui-avatar--sm { width: max(24px, 2.1 * var(--fs-micro)); height: max(24px, 2.1 * var(--fs-micro)); font-size: var(--fs-micro); }
+.ui-avatar--lg { width: max(48px, 2.5 * var(--fs-md)); height: max(48px, 2.5 * var(--fs-md)); font-size: var(--fs-md); }
 
 /* ---- Chips ------------------------------------------------------------------------------------
    <span class="ui-chip">python <button class="ui-chip__remove" aria-label="Remove python"></button></span>
@@ -2582,6 +2822,18 @@ html[data-motion="reduce"] .ui-typing > span { animation: none; }
   box-shadow: inset 0 -1px 0 var(--border);
 }
 
+/* ---- When a script did not load -----------------------------------------------------------------
+   ui-components.js sets data-ui-js on <html>. Until it does (it is still loading, it failed, or
+   the page does not use it), the parts that only it can work or name are not shown: a button
+   that does nothing, with no name, is worse than none. A button the app names itself (text or
+   aria-label) stays, since the app may work it with a script of its own. The theme picker is
+   filled by ui-theme.js, so an empty one is hidden too. */
+
+:where(html:not([data-ui-js])) :is(.ui-copy__button, .ui-codeblock__button, .ui-setting__reset, .ui-search__clear,
+  .ui-settings-pane__back, .ui-dialog__close[type="button"]):empty:not([aria-label], [aria-labelledby], [title], [commandfor], [onclick]),
+:where(html:not([data-ui-js])) .ui-dialog .ui-dialog__handle:not([aria-label], [aria-labelledby]),
+select[data-ui-theme-picker]:empty { display: none; }
+
 /* ---- Media -------------------------------------------------------------------------------------
    Images and video opt in to the theme's media filter: none in most themes;
    Night Red turns them red. */
@@ -2612,7 +2864,7 @@ html[data-motion="reduce"] .ui-typing > span { animation: none; }
   .ui-app { display: block; min-height: 0; }
   .ui-app__header { position: static; }
   .ui-app__nav, .ui-toasts, .ui-menu, .ui-drawer, [data-ui-tooltip]::after,
-  .ui-setting__reset, .ui-copy__button, .ui-progress-row__cancel,
+  .ui-setting__reset, .ui-savebar, .ui-copy__button, .ui-progress-row__cancel,
   .ui-tabbar, .ui-composer, .ui-jump, .ui-banner .ui-btn { display: none !important; }
   .ui-card, .ui-table-wrap, .ui-callout, .ui-codeblock, .ui-bubble { break-inside: avoid; box-shadow: none; }
   .ui-table-wrap--scroll, .ui-thread { max-height: none; overflow: visible; }
@@ -2661,6 +2913,145 @@ html[data-motion="reduce"] .ui-typing > span { animation: none; }
   [data-ui-tooltip]::after { border: 1px solid CanvasText; }
 }
 
+/* ---- Plain controls (opt in) --------------------------------------------------------------------
+   class="ui-native" on <html> or on one panel draws every plain checkbox, radio and
+   role="switch" checkbox inside it like .ui-checkbox, .ui-radio and .ui-switch (the rules
+   are generated from those), gives scrollbars the theme's colours, and makes [hidden] win over
+   the app's own display rules. For markup you cannot give classes to: a form library,
+   rendered markdown, an add-on's settings page. A control with a ui- class is left alone. */
+
+.ui-native [hidden]:not([hidden="until-found"]) { display: none !important; }
+:where(.ui-native, .ui-native *) { scrollbar-width: thin; scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track); }
+
+.ui-native input[type="checkbox"]:where(:not([role="switch"], [class*="ui-"])),
+.ui-native input[type="radio"]:where(:not([class*="ui-"])) {
+  appearance: none;
+  -webkit-appearance: none;
+  position: relative;
+  flex: none;
+  display: inline-grid;
+  place-content: center;
+  width: 20px;
+  height: 20px;
+  margin: 0;
+  border: 2px solid var(--unselected-border);
+  border-radius: max(calc(var(--radius-control) / 2), 3px);
+  background: transparent;
+  cursor: pointer;
+  transition: background-color var(--dur-fast) var(--ease-standard), border-color var(--dur-fast) var(--ease-standard);
+}
+.ui-native input[type="radio"]:where(:not([class*="ui-"])) { border-radius: var(--radius-pill); }
+.ui-native input[type="checkbox"]:where(:not([role="switch"], [class*="ui-"]))::before,
+.ui-native input[type="radio"]:where(:not([class*="ui-"]))::before {
+  content: "";
+  width: 11px;
+  height: 11px;
+  background: var(--on-selected);
+  transform: scale(0);
+  transition: transform var(--dur-fast) var(--ease-spring-spatial);
+}
+.ui-native input[type="checkbox"]:where(:not([role="switch"], [class*="ui-"]))::before { clip-path: polygon(14% 44%, 0 65%, 50% 100%, 100% 16%, 80% 0, 43% 62%); }
+.ui-native input[type="radio"]:where(:not([class*="ui-"]))::before { width: 8px; height: 8px; border-radius: var(--radius-pill); }
+.ui-native input[type="checkbox"]:where(:not([role="switch"], [class*="ui-"])):checked,
+.ui-native input[type="checkbox"]:where(:not([role="switch"], [class*="ui-"])):indeterminate,
+.ui-native input[type="radio"]:where(:not([class*="ui-"])):checked {
+  border-color: var(--selected);
+  background: var(--selected);
+}
+.ui-native input[type="checkbox"]:where(:not([role="switch"], [class*="ui-"])):checked::before,
+.ui-native input[type="radio"]:where(:not([class*="ui-"])):checked::before { transform: scale(1); }
+.ui-native input[type="checkbox"]:where(:not([role="switch"], [class*="ui-"])):indeterminate::before { clip-path: inset(38% 0 38% 0); transform: scale(1); }
+.ui-native input[type="checkbox"]:where(:not([role="switch"], [class*="ui-"])):hover:not(:checked, :indeterminate, :disabled),
+.ui-native input[type="radio"]:where(:not([class*="ui-"])):hover:not(:checked, :disabled) { border-color: var(--text-secondary); }
+.ui-native input[type="checkbox"][role="switch"]:where(:not([class*="ui-"])) {
+  appearance: none;
+  -webkit-appearance: none;
+  position: relative;
+  flex: none;
+  width: var(--toggle-w);
+  height: var(--toggle-h);
+  margin: 0;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: transparent;
+  box-shadow: inset 0 0 0 2px var(--unselected-border);
+  cursor: pointer;
+  transition: background-color var(--dur-base) var(--ease-standard), box-shadow var(--dur-base) var(--ease-standard);
+}
+.ui-native input[type="checkbox"][role="switch"]:where(:not([class*="ui-"]))::before {
+  content: "";
+  position: absolute;
+  top: 3px;
+  inset-inline-start: 3px;
+  width: calc(var(--toggle-h) - 6px);
+  height: calc(var(--toggle-h) - 6px);
+  border-radius: var(--radius-pill);
+  background: var(--unselected-fg);
+  transform: scale(.62);
+  transition: transform var(--dur-slow) var(--ease-spring-spatial), background-color var(--dur-base) var(--ease-standard);
+}
+.ui-native input[type="checkbox"][role="switch"]:where(:not([class*="ui-"]))::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  inset-inline-end: 7px;
+  width: 7px;
+  height: 7px;
+  margin-top: -3.5px;
+  border: 2px solid var(--unselected-fg);
+  border-radius: var(--radius-pill);
+}
+.ui-native input[type="checkbox"][role="switch"]:where(:not([class*="ui-"])):checked {
+  background: var(--selected);
+  box-shadow: none;
+}
+.ui-native input[type="checkbox"][role="switch"]:where(:not([class*="ui-"])):checked::before {
+  background: var(--on-selected);
+  transform: translateX(calc(var(--toggle-w) - var(--toggle-h)));
+}
+.ui-native input[type="checkbox"][role="switch"]:where(:not([class*="ui-"])):checked:dir(rtl)::before { transform: translateX(calc(var(--toggle-h) - var(--toggle-w))); }
+.ui-native input[type="checkbox"][role="switch"]:where(:not([class*="ui-"])):checked::after {
+  inset-inline-end: auto;
+  inset-inline-start: 9px;
+  width: 2px;
+  height: 10px;
+  margin-top: -5px;
+  border: 0;
+  border-radius: 1px;
+  background: var(--on-selected);
+}
+.ui-native input[type="checkbox"]:where(:not([role="switch"], [class*="ui-"])):disabled,
+.ui-native input[type="radio"]:where(:not([class*="ui-"])):disabled {
+  border-style: dashed;
+  border-color: var(--text-disabled);
+  background: transparent;
+  cursor: not-allowed;
+}
+.ui-native input[type="checkbox"]:where(:not([role="switch"], [class*="ui-"])):disabled::before,
+.ui-native input[type="radio"]:where(:not([class*="ui-"])):disabled::before { background: var(--text-disabled); }
+.ui-native input[type="checkbox"][role="switch"]:where(:not([class*="ui-"])):disabled,
+.ui-native input[type="checkbox"][role="switch"]:where(:not([class*="ui-"])):disabled:checked {
+  background: transparent;
+  box-shadow: none;
+  outline: 2px dashed var(--text-disabled);
+  outline-offset: -2px;
+  cursor: not-allowed;
+}
+.ui-native input[type="checkbox"][role="switch"]:where(:not([class*="ui-"])):disabled::before { background: var(--text-disabled); }
+.ui-native input[type="checkbox"][role="switch"]:where(:not([class*="ui-"])):disabled::after { border-color: var(--text-disabled); }
+.ui-native input[type="checkbox"][role="switch"]:where(:not([class*="ui-"])):disabled:checked::after { background: var(--text-disabled); }
+@media (forced-colors: active) {
+  .ui-native input[type="checkbox"]:where(:not([role="switch"], [class*="ui-"])), .ui-native input[type="radio"]:where(:not([class*="ui-"])), .ui-native input[type="checkbox"][role="switch"]:where(:not([class*="ui-"])) { appearance: auto; -webkit-appearance: auto; box-shadow: none; }
+  .ui-native input[type="checkbox"]:where(:not([role="switch"], [class*="ui-"]))::before, .ui-native input[type="checkbox"]:where(:not([role="switch"], [class*="ui-"]))::after, .ui-native input[type="radio"]:where(:not([class*="ui-"]))::before, .ui-native input[type="radio"]:where(:not([class*="ui-"]))::after, .ui-native input[type="checkbox"][role="switch"]:where(:not([class*="ui-"]))::before, .ui-native input[type="checkbox"][role="switch"]:where(:not([class*="ui-"]))::after { content: none; }
+}
+
+/* Animations, as in ui-theme-base.css (generated), for pages without it. */
+@keyframes ui-pulse { 0%,100% { opacity:1; transform: scale(1); } 50% { opacity:.45; transform: scale(.86); } }
+@keyframes ui-shimmer { from { background-position: -140% 0; } to { background-position: 240% 0; } }
+@keyframes ui-shimmer-rtl { from { background-position: 240% 0; } to { background-position: -140% 0; } }
+@keyframes ui-spin { to { transform: rotate(360deg); } }
+@keyframes ui-typing { 0%,60%,100% { transform: translateY(0); opacity:.45; } 30% { transform: translateY(-4px); opacity:1; } }
+
 /* ---- Right-to-left icons (generated from src/icons/icons.json, "mirror") -------------------------
    Icons that point along the line of text flip on a right-to-left page; add
    .ui-icon--no-mirror to keep one as drawn. Zero specificity: any transform the app
@@ -2668,3 +3059,5 @@ html[data-motion="reduce"] .ui-typing > span { animation: none; }
    as in 2.0. The #ui-icon- names are the ids of a sprite inlined from another origin. */
 
 :where(svg.ui-icon:dir(rtl):not(.ui-icon--no-mirror):has(> :is(use[href$="#undo-2"], use[href$="#ui-icon-undo-2"], use[href$="#reply"], use[href$="#ui-icon-reply"], use[href$="#external-link"], use[href$="#ui-icon-external-link"], use[href$="#chevron-right"], use[href$="#ui-icon-chevron-right"], use[href$="#chevron-left"], use[href$="#ui-icon-chevron-left"], use[href$="#arrow-left"], use[href$="#ui-icon-arrow-left"], use[href$="#arrow-right"], use[href$="#ui-icon-arrow-right"], use[href$="#send"], use[href$="#ui-icon-send"], use[href$="#log-out"], use[href$="#ui-icon-log-out"]))) { transform: scaleX(-1); }
+
+:root { --ui-file-components: "2.1.0"; }

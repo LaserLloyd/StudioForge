@@ -38,8 +38,8 @@ def test_every_navigation_label_has_a_key() -> None:
     for name in nav.TOP_TABS:
         key = "tab." + name.lower().replace(" ", "_")
         assert en[key] == name
-    for page in nav.ADVANCED_PAGES:
-        assert en[f"adv.{page.slug}"] == page.label
+    for section in nav.SETTINGS_SECTIONS:
+        assert en[f"set.{section.slug}"] == section.label
 
 
 def test_python_uses_only_catalogued_keys() -> None:
@@ -47,7 +47,7 @@ def test_python_uses_only_catalogued_keys() -> None:
     used: set[str] = set()
     for path in GUI.rglob("*.py"):
         used |= set(re.findall(r'data-i18n(?:-aria)?=\\?"([\w.]+)"', path.read_text("utf-8")))
-    used |= {"lang.label", "theme.label", "link.setup", "link.signout"}
+    used |= {"link.signout"}
     assert used - set(en) == set()
 
 
@@ -138,9 +138,17 @@ def test_helper_text_is_not_dimmed_below_contrast_floor() -> None:
 
 def test_status_text_is_announced_and_forms_submit_on_enter() -> None:
     tabs = GUI / "tabs"
-    for name in ("status.py", "dashboard.py", "setup_wizard_page.py", "diagnostics.py"):
-        assert 'aria-live="polite"' in (tabs / name).read_text("utf-8"), name
-    assert 'aria-live="polite"' in (GUI / "app.py").read_text("utf-8")
+    announced = re.compile(r'aria-live="polite"|role="status"')  # a status role is polite
+    for name in (
+        "status.py",
+        "dashboard.py",
+        "setup_wizard_page.py",
+        "diagnostics.py",
+        "settings_form.py",
+        "settings_page.py",
+    ):
+        assert announced.search((tabs / name).read_text("utf-8")), name
+    assert announced.search((GUI / "shell.py").read_text("utf-8"))
     wizard = (tabs / "setup_wizard_page.py").read_text("utf-8")
     keys = (tabs / "users_keys.py").read_text("utf-8")
     assert wizard.count('"keydown.enter"') >= 3

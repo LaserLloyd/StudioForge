@@ -17,5 +17,20 @@
   "close": "Fechar",
   "dismiss": "Dispensar",
   "clear": "Limpar",
-  "notifications": "Notificações"
+  "notifications": "Notificações",
+  "code": "Código",
+  "table": "Tabela",
+  "theme": "Tema",
+  "matchSystem": "Igual ao sistema",
+  "themesCore": "Principais",
+  "themesOptIn": "Adicionais",
+  "back": "Voltar",
+  "save": "Salvar alterações",
+  "discard": "Descartar alterações",
+  "saving": "Salvando…",
+  "saved": "Salvo",
+  "notSaved": "Não foi salvo. Tente de novo.",
+  "unsaved": "Alterações não salvas: {count}",
+  "settingsFound": "Configurações encontradas: {count}",
+  "settingsNone": "Nenhuma configuração corresponde a “{query}”."
 }

@@ -17,5 +17,20 @@
   "close": "Close",
   "dismiss": "Dismiss",
   "clear": "Clear",
-  "notifications": "Notifications"
+  "notifications": "Notifications",
+  "code": "Code",
+  "table": "Table",
+  "theme": "Theme",
+  "matchSystem": "Match system",
+  "themesCore": "Core",
+  "themesOptIn": "Opt-in",
+  "back": "Back",
+  "save": "Save changes",
+  "discard": "Discard changes",
+  "saving": "Saving…",
+  "saved": "Saved",
+  "notSaved": "Not saved. Try again.",
+  "unsaved": "Unsaved changes: {count}",
+  "settingsFound": "Settings found: {count}",
+  "settingsNone": "No setting matches “{query}”."
 }

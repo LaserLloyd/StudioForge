@@ -29,8 +29,394 @@
   color: var(--warning-text);
 }
 
-/* Header theme picker: sizing only -- its colours come from the generic
-   .q-field rules in the adapter, which already read correctly on --surface-1. */
-.sf-theme-picker {
-  min-width: 9rem;
+/* ============================================================================
+   The frame: one slim header, the four tabs, one page under them.
+   ============================================================================ */
+
+:root { --sf-top-h: 52px; --scroll-pad-top: calc(var(--sf-top-h) + var(--space-3)); }
+html:has(.sf-top) { scroll-padding-top: calc(var(--sf-top-h) + var(--space-3)); }
+.nicegui-content:has(> .sf-top) { padding: 0; gap: 0; align-items: stretch; }
+/* Quasar gives h1 to h6 display sizes; inside these parts the theme's own apply. */
+.sf-main :where(h1, h2, h3, h4, p) { margin: 0; }
+
+.sf-skip {
+  position: absolute;
+  inset-inline-start: var(--space-3);
+  top: -4rem;
+  z-index: calc(var(--z-header) + 1);
+  padding: var(--space-2) var(--space-4);
+  border-radius: var(--radius-control);
+  background: var(--surface-3);
+  color: var(--text-link);
+}
+.sf-skip:focus { top: var(--space-2); }
+
+.sf-top {
+  position: sticky;
+  top: 0;
+  z-index: var(--z-header);
+  display: flex;
+  align-items: stretch;
+  gap: var(--space-5);
+  height: var(--sf-top-h);
+  padding-inline: max(var(--space-5), env(safe-area-inset-left)) max(var(--space-5), env(safe-area-inset-right));
+  background: var(--surface-1);
+  border-bottom: 1px solid var(--border);
+}
+.sf-brand {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  color: var(--text-primary);
+  font-family: var(--font-display);
+  font-size: var(--fs-md);
+  font-weight: var(--fw-semibold);
+  text-decoration: none;
+}
+.sf-brand .ui-icon { color: var(--text-link); }
+.sf-tabs { flex: 1 1 auto; min-width: 0; gap: var(--space-5); border: 0; }
+.sf-tabs .ui-tab { min-height: 100%; }
+.sf-tabs .ui-dot { flex: none; }
+.sf-top__status {
+  align-self: center;
+  color: var(--text-secondary);
+  font-size: var(--fs-xs);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.sf-signout { align-self: center; }
+
+.sf-main {
+  width: 100%;
+  max-width: 1240px;
+  margin-inline: auto;
+  padding: var(--space-5) max(var(--space-5), env(safe-area-inset-right)) var(--space-7) max(var(--space-5), env(safe-area-inset-left));
+}
+.sf-main:focus { outline: none; }
+.sf-tab[hidden] { display: none; }
+
+/* ============================================================================
+   Small parts used on every page.
+   ============================================================================ */
+
+.sf-contents { display: contents; }
+.sf-ico { display: inline-flex; flex: none; color: var(--text-secondary); }
+.ui-btn > .sf-ico { order: -1; color: inherit; }
+.sf-good { color: var(--success-text); }
+.sf-warn { color: var(--warning-text); }
+.sf-bad { color: var(--danger-text); }
+.sf-mono { font-family: var(--font-mono); font-size: var(--fs-xs); }
+.sf-pre { white-space: pre-wrap; }
+.sf-note {
+  margin: 0;
+  max-width: 68ch;
+  color: var(--text-secondary);
+  font-size: var(--fs-xs);
+  line-height: var(--lh-snug);
+  overflow-wrap: anywhere;
+}
+.sf-note:empty { display: none; }
+.sf-note.sf-bad { color: var(--danger-text); }
+.sf-note.sf-warn { color: var(--warning-text); }
+.sf-note.sf-pre:not(:empty) { max-width: none; }
+
+.sf-stack { display: flex; flex-direction: column; align-items: stretch; gap: var(--space-3); min-width: 0; }
+.sf-stack:empty { display: none; }
+.sf-box {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  min-width: 0;
+  padding: var(--space-4);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-container);
+  background: var(--surface-2);
+}
+/* A drop-down inside a frame needs no frame of its own. */
+.nicegui-column > .ui-details { width: 100%; }
+.sf-box > .ui-details, .sf-box > .sf-stack > .ui-details, .sf-box .sf-item__body > .ui-details { margin: 0; border: 0; border-top: 1px solid var(--divider); border-radius: 0; background: none; }
+.sf-box > .ui-details > summary, .sf-box > .sf-stack > .ui-details > summary { padding: var(--space-3) 0 0; min-height: 0; }
+.sf-box > .ui-details > .ui-details__body, .sf-box > .sf-stack > .ui-details > .ui-details__body { padding: var(--space-3) 0 0; }
+.q-stepper { background: var(--surface-2); color: var(--text-primary); border: 1px solid var(--border); border-radius: var(--radius-container); box-shadow: none; }
+.q-stepper .q-stepper__tab { color: var(--text-secondary); }
+.q-stepper .q-stepper__tab--active { color: var(--text-link); }
+.q-stepper .q-stepper__tab .q-stepper__dot { background: var(--surface-hover); color: var(--text-primary); }
+.q-stepper .q-stepper__tab--active .q-stepper__dot { background: var(--accent); color: var(--on-accent); }
+.q-stepper .q-stepper__dot * { color: inherit; }
+.q-stepper .q-field { inline-size: 100%; max-inline-size: 28rem; }
+.sf-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
+
+/* A line of a list: an icon, words that may be long, what can be done. */
+.sf-rows { display: flex; flex-direction: column; }
+.sf-rows > .sf-row + .sf-row, .sf-box > .sf-row + .sf-row { border-top: 1px solid var(--divider); padding-top: var(--space-3); }
+.sf-rows > .sf-row { padding-block: var(--space-3); }
+.sf-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-3); min-width: 0; }
+.sf-row__text { flex: 1 1 14rem; max-width: none; min-width: 0; overflow-wrap: anywhere; font-size: var(--fs-control); }
+
+.sf-grow { flex: 1 1 12rem; }
+.sf-log {
+  width: 100%;
+  max-height: 55vh;
+  overflow: auto;
+  padding: var(--space-3);
+  border-radius: var(--radius-control);
+  background: var(--surface-sunken);
+  font-family: var(--font-mono);
+  font-size: var(--fs-xs);
+  line-height: var(--lh-snug);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.sf-choices { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr)); gap: var(--space-3); }
+.sf-field { display: flex; flex-direction: column; gap: var(--space-1); font-size: var(--fs-control); font-weight: var(--fw-medium); }
+.sf-check { display: inline-flex; align-items: center; gap: var(--space-3); font-size: var(--fs-control); }
+.sf-folds { display: flex; flex-direction: column; gap: var(--space-2); }
+
+.sf-facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: var(--space-1) var(--space-5); margin: 0; align-items: center; }
+.sf-facts dt { color: var(--text-secondary); font-size: var(--fs-xs); }
+.sf-facts dd { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); margin: 0; min-height: 32px; min-width: 0; }
+.sf-facts dd > span { min-width: 0; overflow-wrap: anywhere; }
+
+/* An item that opens for its details: a key, a held secret. */
+.sf-item { min-width: 0; }
+.sf-item > summary { display: flex; align-items: center; gap: var(--space-3); padding: var(--space-2) var(--space-1); border-radius: var(--radius-control); cursor: pointer; list-style: none; }
+.sf-item > summary::-webkit-details-marker { display: none; }
+.sf-item > summary:hover { background: var(--surface-hover); }
+.sf-item > summary::after { content: ""; flex: none; width: 7px; height: 7px; margin-inline: var(--space-1); border: solid var(--text-secondary); border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); }
+.sf-item[open] > summary::after { transform: rotate(-135deg); }
+.sf-item__body { padding: var(--space-2) 0 var(--space-3) calc(var(--space-6) + var(--space-1)); }
+.sf-box > .sf-item + .sf-item { border-top: 1px solid var(--divider); padding-top: var(--space-2); }
+.sf-groups { display: flex; flex-direction: column; gap: var(--space-6); }
+
+.sf-copy { max-width: 34rem; }
+.sf-copy .ui-copy__value { overflow-x: auto; }
+
+/* ============================================================================
+   Status: one calm answer, what is loaded, one tile for each graphics card.
+   ============================================================================ */
+
+.sf-health__icon { flex: none; line-height: 0; }
+.sf-health__icon .ui-icon { width: 32px; height: 32px; }
+.sf-main .sf-health__word { font-family: var(--font-display); font-size: var(--fs-xl); font-weight: var(--fw-semibold); line-height: var(--lh-tight, 1.2); }
+.sf-health__detail { color: var(--text-secondary); font-size: var(--fs-control); }
+.sf-health__address { padding-top: var(--space-3); border-top: 1px solid var(--divider); }
+.sf-health__address .sf-copy { flex: 1 1 16rem; }
+.sf-models { gap: 0; }
+.sf-model { display: flex; flex-direction: column; gap: var(--space-2); }
+.sf-model + .sf-model { margin-top: var(--space-4); padding-top: var(--space-4); border-top: 1px solid var(--divider); }
+.sf-model__name { font-weight: var(--fw-semibold); }
+.sf-model > .ui-details { margin: 0; border: 0; background: none; }
+.sf-model > .ui-details > summary { min-height: 0; padding: 0; color: var(--text-secondary); font-size: var(--fs-xs); font-weight: var(--fw-regular, 400); }
+.sf-model > .ui-details > .ui-details__body { padding: var(--space-2) 0 0; }
+.sf-model .sf-facts dd { min-height: 26px; font-size: var(--fs-control); }
+.sf-row__text strong { color: var(--text-primary); font-weight: var(--fw-semibold); }
+.sf-gpus { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr)); gap: var(--space-3); }
+.sf-gpus:empty { display: none; }
+.sf-gpu__name { font-size: var(--fs-control); font-weight: var(--fw-semibold); }
+.sf-gpu__free { font-size: var(--fs-control); font-variant-numeric: tabular-nums; }
+.sf-engine__name { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); margin-bottom: 2px; }
+.sf-row__text > .sf-note { margin: 0; }
+.ui-callout > .sf-ico + .sf-row { flex: 1 1 auto; }
+
+/* ============================================================================
+   Models: one list, and a drawer with everything about one model.
+   ============================================================================ */
+
+.sf-chips { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-2); min-width: 0; }
+.sf-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-3); }
+.sf-toolbar__search { flex: 1 1 14rem; max-width: 24rem; }
+.sf-toolbar__end { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); margin-inline-start: auto; }
+.sf-table { gap: 0; padding-block: var(--space-2); }
+.sf-table__bar { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); min-height: 40px; }
+.sf-table__sort { flex: none; font-size: var(--fs-control); }
+.sf-table__sort .q-field__control, .sf-table__sort .q-field__native { background: none !important; color: var(--text-secondary); }
+.sfp-row {
+  display: grid;
+  grid-template-columns: minmax(14rem, 3fr) 5.5rem 5.5rem 6.5rem minmax(9rem, 1.6fr) minmax(9rem, 1.6fr);
+  column-gap: var(--space-3);
+  align-items: center;
+  width: 100%;
+}
+.sfp-row > * { min-width: 0; }
+.sfp-head { border-top: 1px solid var(--divider); padding-block: var(--space-1); color: var(--text-secondary); }
+.sfp-head .q-btn { margin-inline-start: calc(-1 * var(--space-2)); font-size: var(--fs-xs); }
+.sfp-head .opacity-60 { opacity: 1; padding-inline: 0; }
+.sfp-body { padding-block: var(--space-3); border-top: 1px solid var(--divider); cursor: pointer; }
+.sfp-body:hover { background: linear-gradient(var(--surface-hover), var(--surface-hover)) padding-box; box-shadow: 0 0 0 var(--space-2) transparent; }
+.sfp-body:focus-visible { outline: var(--focus-ring-width, 2px) solid var(--focus-ring, var(--accent)); outline-offset: 2px; border-radius: var(--radius-control); }
+.sfp-name { display: flex; flex-direction: column; gap: 1px; }
+.sfp-name > strong { font-weight: var(--fw-medium); font-size: var(--fs-control); }
+.sfp-txt { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sfp-fit { display: flex; align-items: center; gap: var(--space-2); }
+.sfp-state .sf-note { overflow-wrap: anywhere; }
+.sfp-narrow { display: none; }
+.sfp-bar { position: relative; height: 8px; border-radius: var(--radius-pill); background: var(--surface-4); overflow: hidden; }
+.sfp-bar > .sfp-used { position: absolute; inset-block: 0; inset-inline-start: 0; background: var(--text-tertiary); opacity: .55; }
+.sfp-bar > .sfp-add { position: absolute; inset-block: 0; background: var(--slider-color, var(--accent)); }
+.sfp-bar.sfp-over > .sfp-add { background: var(--danger); }
+.sfp-barrow { display: flex; flex-direction: column; gap: 3px; font-size: var(--fs-xs); }
+.sfp-barrow > div:first-child { display: flex; justify-content: space-between; gap: var(--space-2); color: var(--text-secondary); font-variant-numeric: tabular-nums; }
+.sfp-barrow[data-used] strong { color: var(--text-primary); font-weight: var(--fw-medium); }
+
+/* A panel with nothing to say takes no room. */
+.sf-panel:has(> .sf-panel__body > .sf-stack:only-child:empty) { display: none; }
+
+/* The drawer: its head and its Load button stay in view. */
+.q-dialog__inner:has(> .sf-drawer) { padding: 0 !important; }
+.q-dialog .q-card.sf-drawer { display: flex; flex-direction: column; flex-wrap: nowrap; width: min(42rem, 100vw); max-width: 100vw; height: 100dvh; max-height: 100dvh !important; padding: 0; gap: 0; border-radius: 0 !important; overflow: hidden; background: var(--surface-1); }
+.sf-drawer__body { flex: 1 1 auto; display: flex; flex-direction: column; gap: var(--space-4); width: 100%; min-height: 0; padding: 0 var(--space-5) var(--space-5); overflow: hidden auto; overscroll-behavior: contain; }
+.sf-drawer__body > * { flex: none; min-width: 0; }
+.sf-drawer__head { position: sticky; top: 0; z-index: 2; display: flex; align-items: flex-start; gap: var(--space-2); padding-block: var(--space-4) var(--space-2); background: var(--surface-1); }
+.sf-drawer__title { margin: 0; font-family: var(--font-display); font-size: var(--fs-lg); font-weight: var(--fw-semibold); line-height: var(--lh-snug); overflow-wrap: anywhere; }
+.sf-drawer__body :where(p, h3) { margin: 0; }
+.sf-drawer__state > .ui-details, .sf-drawer .sf-box > .sf-stack > .ui-details { margin: 0; }
+.sf-drawer__ctx { flex: 1 1 11rem; max-width: 15rem; }
+.sf-drawer__foot { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); width: 100%; padding: var(--space-3) var(--space-5) max(var(--space-3), env(safe-area-inset-bottom)); border-top: 1px solid var(--border); background: var(--surface-2); }
+.sf-drawer__foot:empty { display: none; }
+.sf-drawer__foot > .sf-note { flex: 1 1 100%; }
+.sf-drawer__foot > .ui-btn--primary { flex: 1 1 auto; justify-content: center; }
+
+/* ============================================================================
+   Quasar's controls in the theme's own shapes, so the parts NiceGUI draws and
+   the ui-* parts look like one app. Colours stay the adapter's.
+   ============================================================================ */
+
+.q-btn:not(.q-btn--round) { border-radius: var(--radius-control); text-transform: none; font-size: var(--fs-sm); font-weight: var(--fw-medium); letter-spacing: normal; }
+.q-btn--dense:not(.q-btn--round) { padding: 0 var(--space-3); min-height: 32px; }
+.q-btn--dense.q-btn--flat:not(.q-btn--round) { padding: 0 var(--space-2); }
+.q-btn .q-icon { font-size: 1.15rem; }
+.q-btn__content { flex-wrap: nowrap; }
+.sf-main .q-btn--flat { color: var(--text-secondary); }
+.sf-main .q-btn--flat:hover { color: var(--text-primary); }
+.q-btn--dense .on-left { margin-inline-end: 6px; }
+.q-btn--outline.text-primary { color: var(--text-primary) !important; }
+.q-btn--outline::before { border-color: var(--border-strong); }
+.q-btn--outline.text-negative::before { border-color: var(--danger-border); }
+.q-btn--outline .q-icon { color: var(--text-secondary); }
+.q-btn--outline.text-negative .q-icon { color: inherit; }
+.q-field--outlined .q-field__control { border-radius: var(--radius-control); }
+.q-field__label { font-size: var(--fs-control); }
+.q-expansion-item > .q-expansion-item__container > .q-item { min-height: 40px; padding-inline: var(--space-2); border-radius: var(--radius-control); }
+.q-expansion-item .q-item__section--avatar { min-width: 0; padding-inline-end: var(--space-3); }
+.q-table th { text-transform: none; letter-spacing: normal; font-size: var(--fs-xs); font-weight: var(--fw-medium); color: var(--text-secondary); }
+.q-table__middle { overflow-x: auto; }
+.q-uploader { width: 100%; max-width: 100%; border-radius: var(--radius-control); overflow: hidden; }
+.q-uploader__header { background: var(--surface-3); color: var(--text-primary); }
+.q-uploader__list { min-height: 0; }
+.q-badge { border-radius: var(--radius-pill); padding: 3px 8px; }
+.sf-main .text-lg { font-size: var(--fs-md); font-weight: var(--fw-semibold); line-height: var(--lh-snug); }
+
+/* ============================================================================
+   Settings. The page itself is ThemeForge's .ui-settings-page; these are the
+   parts this app adds to its rows and sections.
+   ============================================================================ */
+
+.ui-settings-page { --ui-settings-top: calc(var(--sf-top-h) + var(--space-5)); }
+.ui-settings-page__side { max-height: calc(100dvh - var(--ui-settings-top) - var(--space-4)); }
+.ui-details.ui-settings-more > summary { padding-block: var(--space-2); }
+.ui-settings-page__side > .ui-nav { overflow-y: auto; overscroll-behavior: contain; padding: 3px; margin: -3px; }
+
+.ui-setting__control > .sf-num { flex: 0 1 9rem; }
+.sf-unit { color: var(--text-secondary); font-size: var(--fs-xs); }
+.sf-secret { display: flex; flex: 1 1 100%; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-2); }
+.sf-secret__state { flex: 1 1 8rem; color: var(--text-secondary); font-size: var(--fs-xs); overflow-wrap: anywhere; }
+.sf-cardhead { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-1) var(--space-3); padding: var(--space-3) var(--space-4); border-bottom: 1px solid var(--divider); font-size: var(--fs-control); }
+
+/* The "Open" rows stand in for a live part while somebody searches. */
+.sf-jump { display: none; }
+[data-searching] .sf-jump:not([data-ui-miss]) { display: flex; border: 1px solid var(--border); border-radius: var(--radius-container); background: var(--surface-2); }
+[data-searching] .sf-panel > :not(.sf-jump) { display: none; }
+
+.sf-panel__body { display: flex; flex-direction: column; gap: var(--space-3); min-width: 0; }
+.sf-panel__body:empty { display: none; }
+.sf-panel:not(:has(> .ui-settings-group__title)):has(> .sf-panel__body:is(:empty, :has(> .sf-stack:only-child:empty))) { display: none; }
+/* Cards of the older parts, drawn as one of the page's own groups. */
+.sf-panel__body .q-card {
+  padding: var(--space-4);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-container);
+  background: var(--surface-2);
+  box-shadow: none;
+}
+.sf-panel__body .q-card .q-card { background: var(--surface-1); }
+
+.sf-restart { display: flex; flex-wrap: wrap; gap: var(--space-2) var(--space-4); align-items: center; margin-bottom: calc(-1 * var(--space-4)); }
+.sf-restart[hidden] { display: none; }
+.sf-restart__text { flex: 1 1 16rem; min-width: 0; }
+.sf-restart__text > span { display: block; }
+.sf-restart-note { margin: 0; color: var(--text-secondary); font-size: var(--fs-control); }
+.sf-restart-note:empty { display: none; }
+
+/* All settings: one line each; open one for the developer's note. */
+.sf-all { display: flex; flex-direction: column; gap: var(--space-3); }
+.sf-all__tools { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-4); }
+.sf-all__tools .ui-input { flex: 1 1 14rem; }
+.sf-all__count { color: var(--text-secondary); font-size: var(--fs-xs); }
+.sf-all__list { border: 1px solid var(--border); border-radius: var(--radius-container); background: var(--surface-2); }
+.sf-all__list[hidden], .sf-all__item[hidden] { display: none; }
+.sf-all__item + .sf-all__item { border-top: 1px solid var(--divider); }
+.sf-all__item > summary {
+  display: grid;
+  grid-template-columns: minmax(0, 1.2fr) minmax(0, 1.2fr) minmax(0, .8fr) 1rem;
+  gap: var(--space-1) var(--space-3);
+  align-items: baseline;
+  padding: var(--space-2) var(--space-4);
+  cursor: pointer;
+  list-style: none;
+  font-size: var(--fs-control);
+}
+.sf-all__item > summary::-webkit-details-marker { display: none; }
+.sf-all__item > summary::after { content: "▸"; color: var(--text-secondary); text-align: end; }
+.sf-all__item[open] > summary::after { content: "▾"; }
+.sf-all__item > summary:hover { background: var(--surface-hover); }
+.sf-all__key { font-family: var(--font-mono); font-size: var(--fs-xs); overflow-wrap: anywhere; }
+.sf-all__label { color: var(--text-secondary); font-size: var(--fs-xs); }
+.sf-all__value { font-family: var(--font-mono); font-size: var(--fs-xs); overflow-wrap: anywhere; }
+.sf-all__item[data-changed] .sf-all__value { font-weight: var(--fw-semibold); }
+.sf-all__body { padding: 0 var(--space-4) var(--space-4); }
+
+/* ============================================================================
+   Dialogs fit a phone, and so do the tables that are wider than one.
+   ============================================================================ */
+
+.q-dialog .q-card { max-height: 92dvh; }
+
+@media (max-width: 760px) {
+  .q-dialog__inner--minimized:not(:has(> .sf-drawer)) { padding: var(--space-2); }
+  .q-dialog .q-card:not(.sf-drawer) { width: 100%; min-width: 0 !important; max-width: 100% !important; }
+  .ui-settings-more__names { flex-basis: 100%; }
+  .ui-settings-page__side { max-height: none; }
+  .sf-top { gap: var(--space-2); padding-inline: max(var(--space-3), env(safe-area-inset-left)) max(var(--space-3), env(safe-area-inset-right)); }
+  .sf-brand__name, .sf-top__status, .sf-signout { display: none; }
+  .sf-brand { min-width: 32px; }
+  .sf-tabs { justify-content: space-between; gap: var(--space-2); }
+  .sf-tabs .ui-tab { padding-inline: var(--space-2); }
+  .sf-main { padding: var(--space-4) max(var(--space-4), env(safe-area-inset-right)) var(--space-7) max(var(--space-4), env(safe-area-inset-left)); }
+  .sf-facts { grid-template-columns: minmax(0, 1fr); gap: 0; }
+  .sf-toolbar__search { flex: 1 1 100%; max-width: none; }
+  .sf-toolbar__end { flex: 1 1 100%; margin: 0; }
+  .sf-toolbar__end > .ui-btn--primary { flex: 1 1 auto; justify-content: center; }
+  .sf-chips > .ui-chip { min-height: 40px; }
+  .sfp-row { grid-template-columns: minmax(0, 1fr) auto; }
+  .sfp-row.sfp-wide, .sfp-row > .sfp-wide { display: none; }
+  .sfp-narrow { display: block; }
+  .sfp-state { max-width: 9rem; text-align: end; }
+  .sfp-state .sf-chips { justify-content: flex-end; }
+  .sf-drawer__body, .sf-drawer__foot { padding-inline: var(--space-4); }
+  .sf-facts dt { padding-top: var(--space-2); }
+  .sf-all__item > summary { grid-template-columns: minmax(0, 1fr) 1rem; min-height: 44px; padding-block: var(--space-3); }
+  .sf-all__item > summary > * { grid-column: 1; }
+  .sf-all__item > summary::after { grid-column: 2; grid-row: 1 / span 3; align-self: center; }
+}
+
+/* Fingers: nothing to press is under 44px, and typing never zooms the page. */
+@media (pointer: coarse), (max-width: 760px) {
+  .sf-main :is(.ui-btn, .ui-input, .ui-select, .ui-copy__value, .ui-copy > :first-child, summary), .q-dialog .ui-btn { min-height: 44px; }
+  .sf-main .ui-btn--icon { min-width: 44px; }
+  .sf-main :is(.sf-box, .sf-stack, .sf-model) > .ui-details > summary { min-height: 44px; }
+  :is(.sf-main, .q-dialog) .q-field--dense :is(.q-field__control, .q-field__marginal) { min-height: 44px; }
+  :is(.sf-main, .q-dialog) .q-field--dense:not(.q-textarea) .q-field__native:is(input) { height: 44px; }
+  .sf-main .q-btn, .q-dialog .q-btn { min-height: 44px; min-width: 44px; }
+  .sf-main :is(input, select, textarea), .q-dialog :is(input, select, textarea) { font-size: max(16px, 1em); }
 }

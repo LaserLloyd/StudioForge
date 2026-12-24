@@ -1,4 +1,4 @@
-"""The "Usage" card on Accounts & keys: requests, tokens and errors per key (D102)."""
+"""Usage under Settings > Accounts and keys: requests, tokens and errors per key (D102)."""
 
 from __future__ import annotations
 
@@ -15,6 +15,7 @@ from studioforge.gui.tabs import (
     run_blocking,
     viewer_may_change_box,
 )
+from studioforge.gui.tabs import native as n
 
 #: Label -> days back (None: everything kept).
 PERIODS: dict[str, int | None] = {
@@ -87,9 +88,7 @@ def usage_table(ctx: GuiContext, period: str, grouping: str) -> dict[str, Any]:
 
 
 def usage_card(ctx: GuiContext) -> None:
-    with ui.card().classes("w-full"):
-        ui.label("Usage by key").classes("text-lg font-medium")
-        ui.label(USAGE_NOTE).classes("text-xs opacity-70")
+    with n.group("Usage", USAGE_NOTE):
         if not viewer_may_change_box(ctx):
             remote_viewer_banner()
             return
@@ -105,10 +104,10 @@ def usage_card(ctx: GuiContext) -> None:
             grouping = ui.select(list(GROUPINGS), value=DEFAULT_GROUPING, label="Group").props(
                 "dense outlined"
             )
-            refresh_button = ui.button("Refresh", icon="refresh").props("flat dense no-caps")
+            n.button("Refresh", lambda: refresh(), variant="ghost", icon="refresh-cw")
         summary = ui.label("").classes("text-sm").props('aria-live="polite"')
         table = ui.table(columns=[], rows=[], row_key="id", pagination=20).classes("w-full")
-        table.props("dense flat")
+        table.props("dense flat").set_visibility(False)
 
         async def refresh() -> None:
             try:
@@ -119,9 +118,9 @@ def usage_card(ctx: GuiContext) -> None:
             table.columns = data["columns"]
             table.rows = data["rows"]
             table.update()
+            table.set_visibility(bool(data["rows"]))
             summary.set_text(data["summary"])
 
         period.on_value_change(lambda _e: refresh())
         grouping.on_value_change(lambda _e: refresh())
-        refresh_button.on_click(refresh)
         ui.timer(0.1, refresh, once=True)

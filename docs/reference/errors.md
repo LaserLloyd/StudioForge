@@ -961,7 +961,7 @@
 
 **Message.** No API key was sent.
 
-**Fix.** Send the key as 'Authorization: Bearer <key>' (or 'X-API-Key'). Create one with `studioforge keys create`, or in the panel under Accounts & keys. Only GET /api/whoami tells a missing key from a wrong one; other routes answer invalid_api_key for both.
+**Fix.** Send the key as 'Authorization: Bearer <key>' (or 'X-API-Key'). Create one with `studioforge keys create`, or in the panel under Settings > Accounts and keys. Only GET /api/whoami tells a missing key from a wrong one; other routes answer invalid_api_key for both.
 
 ## model_benchmarking
 

@@ -6,9 +6,9 @@ Moved from the README: the remote-control command line and the MCP tool servers.
 
 `http://127.0.0.1:8080` has four tabs. **Status** shows health, every GPU and the loaded models.
 **Models** is the library, with a details drawer that pre-fills the planner's recommended load and
-draws the per-GPU fit before you press Load. **Test Chat** streams a reply with time to first token
-and tokens per second, and copies the request as `curl`. **Advanced** holds the rest: serving and
-network, accounts and keys, engines, watchdog, integrations, logs, config and diagnostics.
+draws the per-GPU fit before you press Load. **Test chat** streams a reply with time to first token
+and tokens per second, and copies the request as `curl`. **Settings** holds the rest, with a search over every setting: addresses
+for your programs, network and access, accounts and keys, graphics cards, engines, recovery, logs and updates.
 [`docs/panel.md`](panel.md) maps every control and has more screenshots.
 
 ## The companion: `sfctl`

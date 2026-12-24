@@ -158,6 +158,9 @@ def build_state(data_dir: Path) -> Any:
         def touch(self, model_id: str) -> None:
             return None
 
+        def projector_wanted_by(self, record: Any) -> None:
+            return None
+
         def scan(self, *, force: bool = False) -> Any:
             from types import SimpleNamespace
 

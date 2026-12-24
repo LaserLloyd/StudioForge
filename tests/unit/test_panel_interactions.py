@@ -28,6 +28,7 @@ from studioforge.core.accounts import AccountStore
 from studioforge.db import Database
 from studioforge.gui import tabs
 from studioforge.gui.tabs import users_keys
+from tests.unit.panel_driver import Settings, buttons, fire, press, tags, text_of
 from tests.unit.test_gui import _FakeState, make_record
 
 PASSWORD = "correct horse battery"
@@ -126,9 +127,8 @@ async def test_creating_a_key_shows_its_token_once_and_then_not_again(
 ) -> None:
     async with panel(ctx, users_keys.render) as user:
         await user.should_see("Who can use this server")
-        only(user, kind=ui.expansion, content="Create a key").open()
         user.find("Key name (what will use it)").type("robot")
-        user.find("Create key").click()
+        press(user, "Create key")
         await user.should_see("Key 'robot' created", retries=50)
         (token,) = labels_starting(user, "sf-i-")
         assert store.authenticate(token, count=False) is not None
@@ -147,8 +147,7 @@ async def test_a_missing_key_name_is_reported_not_created(
     ctx: tabs.GuiContext, store: AccountStore
 ) -> None:
     async with panel(ctx, users_keys.render) as user:
-        only(user, kind=ui.expansion, content="Create a key").open()
-        user.find("Create key").click()  # no name typed
+        press(user, "Create key")  # no name typed
         await user.should_see("not allowed")
     assert store.list_keys() == []
 
@@ -156,12 +155,12 @@ async def test_a_missing_key_name_is_reported_not_created(
 async def test_revoking_a_key_asks_first(ctx: tabs.GuiContext, store: AccountStore) -> None:
     record, token = store.create_key("old-bot", "read")
     async with panel(ctx, users_keys.render) as user:
-        user.find(kind=ui.table).trigger("revoke", args=record.id)
+        press(user, "Revoke", label="Revoke key old-bot")
         await user.should_see("Revoke 'old-bot'?")
         user.find("Cancel").click()
         assert store.find_key(record.id).revoked is False  # type: ignore[union-attr]
 
-        user.find(kind=ui.table).trigger("revoke", args=record.id)
+        press(user, "Revoke", label="Revoke key old-bot")
         await user.should_see("Revoke 'old-bot'?")
         user.find("Revoke key").click()
         await user.should_see("Key 'old-bot' revoked.", retries=50)
@@ -173,16 +172,15 @@ async def test_creating_an_account_checks_the_passwords(
     ctx: tabs.GuiContext, store: AccountStore
 ) -> None:
     async with panel(ctx, users_keys.render) as user:
-        only(user, kind=ui.expansion, content="Create an account").open()
         user.find("Username").type("alice")
         user.find("Password").type(PASSWORD)
         user.find("Type the password again").type("something else entirely")
-        user.find("Create account").click()
+        press(user, "Create account")
         await user.should_see("do not match", retries=100)
         assert not store.has_owner()
 
         only(user, content="Type the password again").set_value(PASSWORD)
-        user.find("Create account").click()
+        press(user, "Create account")
         await user.should_see("Account 'alice' created (owner).", retries=100)
     assert store.verify_password("alice", PASSWORD) is not None
 
@@ -251,9 +249,9 @@ async def test_check_install_and_roll_back_from_the_updates_page(
         user.find("Install and restart").click()
         await user.should_see("Update installed. The server is restarting.")
 
-        user.find("Roll back to the previous release").click()
+        user.find("Go back to the previous release").click()
         await user.should_see("Go back to the previous release?")
-        user.find("Roll back and restart").click()
+        user.find("Go back and restart").click()
         await user.should_see("Rolled back.")
     assert updater.calls == ["check", "install v10.0.0", "rollback"]
 
@@ -269,7 +267,7 @@ async def test_updates_page_with_no_source_disables_the_check(
 
     state.updater = _Unconfigured()  # type: ignore[attr-defined]
     async with panel(ctx, updates.render) as user:
-        await user.should_see("No update source is set")
+        await user.should_see("StudioForge does not look for new versions")
         assert not only(user, content="Check for updates").enabled
 
 
@@ -320,8 +318,8 @@ async def test_the_support_bundle_button_downloads_a_zip(
     report = _Report({"worst": "ok", "counts": {"ok": 1}, "findings": []})
     monkeypatch.setattr(diagnostics, "run_doctor", lambda cfg, **kw: report)
     async with panel(ctx, diagnostics.render) as user:
-        user.find("Download support bundle").click()
-        await user.should_see("Support bundle ready. Credentials were removed.")
+        user.find("Download a support file").click()
+        await user.should_see("Support file ready. Credentials were removed.")
     assert any(e["action"] == "panel.support_bundle" for e in state.audit.tail(5))  # type: ignore[attr-defined]
 
 
@@ -333,26 +331,29 @@ async def test_the_support_bundle_button_downloads_a_zip(
 async def test_saving_the_port_goes_through_the_settings_route(
     ctx: tabs.GuiContext, state: _FakeState, config: Config
 ) -> None:
-    from studioforge.gui.tabs import serving
-
-    async with panel(ctx, serving.listening_card) as user:
-        only(user, kind=ui.number, content="Server port").set_value(4321)
-        user.find("Save").click()
-        await user.should_see("saved: server.port")
-        await user.should_see("restart required")
+    settings = Settings("network")
+    async with panel(ctx, settings.builder) as user:
+        settings.type("server.port", "4321")
+        assert settings.bar_shown and "Port" in settings.bar_text
+        assert not config.config_path.exists() or "4321" not in config.config_path.read_text(
+            encoding="utf-8"
+        ), "typing writes nothing"
+        press(user, "Save")
+        await user.should_see("Saved, and used after the next restart")
+        assert settings.badge_shown("server.port") and not settings.bar_shown
     on_disk = yaml.safe_load(config.config_path.read_text(encoding="utf-8"))
     assert on_disk["server"]["port"] == 4321
     line = next(e for e in state.audit.tail(5) if e["action"] == "panel.config.set")  # type: ignore[attr-defined]
     assert line["target"] == "server.port" and "4321" not in str(line)
 
 
-async def test_the_https_card_saves_the_mode(ctx: tabs.GuiContext, config: Config) -> None:
-    from studioforge.gui.tabs import serving
-
-    async with panel(ctx, serving.tls_card) as user:
-        only(user, kind=ui.select, content="HTTPS mode").set_value("self_signed")
-        user.find("Save").click()
-        await user.should_see("saved: server.tls.mode")
+async def test_the_https_mode_waits_for_save(ctx: tabs.GuiContext, config: Config) -> None:
+    settings = Settings("network")
+    async with panel(ctx, settings.builder) as user:
+        settings.choose("server.tls.mode", "self_signed")
+        assert settings.bar_shown
+        press(user, "Save")
+        await user.should_see("Saved, and used after the next restart")
     on_disk = yaml.safe_load(config.config_path.read_text(encoding="utf-8"))
     assert on_disk["server"]["tls"]["mode"] == "self_signed"
 
@@ -488,32 +489,34 @@ async def test_the_lan_exposure_shows_the_admin_key_once(
 async def test_the_key_picker_renames_the_placeholder_in_every_snippet(
     ctx: tabs.GuiContext, store: AccountStore
 ) -> None:
-    from studioforge.gui.tabs import integrations
-
     store.create_key("dispatch", "inference")
-    async with panel(ctx, integrations.render) as user:
-        await user.should_see("<your-api-key>")
-        picker = only(user, kind=ui.select, content="Which key will it use?")
-        picker.set_value("dispatch")
-        await user.should_see("<paste-the-dispatch-key-here>")
-        assert "<your-api-key>" not in all_text(user).replace("No keys exist yet", "")
+
+    def snippets() -> str:
+        return "\n".join(
+            str(e.content) for e in user.client.elements.values() if isinstance(e, ui.html)
+        )
+
+    async with panel(ctx, Settings("connect").builder) as user:
+        assert "&lt;your-api-key&gt;" in snippets()
+        [picker] = [
+            e
+            for e in tags(user, "select")
+            if any(text_of(option) == "dispatch" for option in e.default_slot.children)
+        ]
+        fire(picker, "change", "dispatch")
+        assert "&lt;paste-the-dispatch-key-here&gt;" in snippets()
+        assert "&lt;your-api-key&gt;" not in snippets()
 
 
-async def test_a_key_made_on_the_integrations_page_appears_in_the_picker(
-    ctx: tabs.GuiContext, store: AccountStore
+async def test_connect_apps_leads_to_the_page_where_keys_are_made(
+    ctx: tabs.GuiContext, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from studioforge.gui.tabs import integrations
-
-    async with panel(ctx, integrations.render) as user:
-        only(user, kind=ui.expansion, content="Create a key").open()
-        user.find("Key name (what will use it)").type("claude-agent")
-        user.find("Create key").click()
-        await user.should_see("Key 'claude-agent' created")
-        (token,) = labels_starting(user, "sf-i-")
-        user.find("I have copied it").click()
-        assert token not in all_text(user)
-        picker = only(user, kind=ui.select, content="Which key will it use?")
-        assert "claude-agent" in picker.options
+    settings = Settings("connect")
+    async with panel(ctx, settings.builder) as user:
+        shown: list[str] = []
+        monkeypatch.setattr(settings.page, "show", shown.append)
+        press(user, "Make a key")
+    assert shown == ["panel-accounts"]
 
 
 async def test_the_metrics_block_reads_the_text_when_it_is_opened(
@@ -529,9 +532,10 @@ async def test_the_metrics_block_reads_the_text_when_it_is_opened(
 
     monkeypatch.setattr(logs, "_metrics_text", fake_text)
     async with panel(ctx, logs.metrics_panel) as user:
-        await user.should_see("Metrics (Prometheus text)")
+        await user.should_see("Show the numbers")
         assert reads == []  # nothing is asked of the models until it is opened
-        only(user, kind=ui.expansion, content="Metrics (Prometheus text)").open()
+        [block] = tags(user, "details")
+        fire(block, "toggle", True)
         await user.should_see("studioforge_up 1")
     assert reads == [1]
 
@@ -561,7 +565,7 @@ async def test_new_secret_and_edit_from_the_keys_table(
 ) -> None:
     record, old = store.create_key("bench", "inference")
     async with panel(ctx, users_keys.render) as user:
-        user.find(kind=ui.table).trigger("rotate", args=record.id)
+        press(user, "New secret", label="New secret for key bench")
         await user.should_see("New secret for 'bench'")
         user.find("Make a new secret").click()
         await user.should_see("The old secret keeps working until", retries=50)
@@ -571,7 +575,7 @@ async def test_new_secret_and_edit_from_the_keys_table(
         await user.should_see("bench")
 
         user.find("I have copied it").click()
-        user.find(kind=ui.table).trigger("edit", args=record.id)
+        press(user, "Edit", label="Edit key bench")
         await user.should_see("Edit 'bench'")
         next(
             e
@@ -621,7 +625,7 @@ async def test_renew_from_the_keys_table(
     record, _token = store.create_key("bench", "inference", expires_in_days=5)
     async with panel(ctx, users_keys.render) as user:
         assert "It expires in" in all_text(user), "the 14-day warning"
-        user.find(kind=ui.table).trigger("renew", args=record.id)
+        press(user, "Renew", label="Renew key bench")
         await user.should_see("Renew 'bench'")
         next(
             e
@@ -653,9 +657,8 @@ async def test_a_key_is_tested_from_its_row_and_a_pasted_one_from_the_form(
 ) -> None:
     record, token = store.create_key("bench", "inference")
     async with panel(ctx, users_keys.render) as user:
-        user.find(kind=ui.table).trigger("test", args=record.id)
+        press(user, "Test", label="Test key bench")
         await user.should_see("A client that sends this key gets in")
-        only(user, kind=ui.expansion, content="Test a key").open()
         field_labelled(user, ui.input, "Paste the key").set_value(token)
         user.find("Test this key").click()
         await user.should_see("It works. It is the key 'bench'")
@@ -672,15 +675,15 @@ async def test_priority_is_absent_without_a_policy_layer_and_editable_with_one(
 
     record, _token = store.create_key("bench", "inference")
     async with panel(ctx, users_keys.render) as user:
-        table = only(user, kind=ui.table)
-        assert "Counts as" not in str(table.props["columns"])
-        assert "'policy'" not in str(table.slots["body-cell-actions"].template)
+        assert "Counts as" not in all_text(user)
+        assert buttons(user, label="Edit key bench")
+        assert not buttons(user, label="Priority of key bench")
 
     hook = FakeHook()
     store.policy.install(hook)
     async with panel(ctx, users_keys.render) as user:
         assert "Counts as bench." in all_text(user)
-        user.find(kind=ui.table).trigger("policy", args=record.id)
+        press(user, "Priority", label="Priority of key bench")
         await user.should_see("Priority of 'bench'")
         await user.should_see("chat-app: normally 1, at best 1")
         field_labelled(user, ui.input, "Counts as this one when it does not say").set_value(
@@ -738,31 +741,19 @@ async def test_a_held_secret_is_set_tested_and_removed_in_the_panel(
         http=lambda: httpx.AsyncClient(transport=httpx.MockTransport(lambda _r: reply)),
     )
 
-    def press(label: str, aria: str | None) -> None:
-        """Click the one button with this label and accessible name."""
-        [button] = [
-            e
-            for e in user.client.elements.values()
-            if isinstance(e, ui.button)
-            and e.props.get("label") == label
-            and e.props.get("aria-label") == aria
-        ]
-        for listener in list(button._event_listeners.values()):
-            button._handle_event({"listener_id": listener.id, "args": {}})
-
     async with panel(ctx, users_keys.render) as user:
         await user.should_see("Secrets this server holds")
-        press("Set", "Set Hugging Face token")
+        press(user, "Set", label="Set Hugging Face token")
         await user.should_see("Set: Hugging Face token")
         field_labelled(user, ui.input, "New value").set_value(secret)
         user.find(kind=ui.button, content="Save").click()
         await user.should_see("Hugging Face token saved", retries=50)
         assert config.hf.token == secret and secret not in all_text(user)
-        press("Test", "Test Hugging Face token")
+        press(user, "Test", label="Test Hugging Face token")
         await user.should_see("It may read what your account may read")
-        press("Remove", "Remove Hugging Face token")
+        press(user, "Remove", label="Remove Hugging Face token")
         await user.should_see("Remove the Hugging Face token?")
-        press("Remove", None)
+        user.find(kind=ui.button, content="Remove").click()
         # Saving config.yaml sets its access rights, which takes a moment on Windows.
         await user.should_see("Hugging Face token removed.", retries=50)
     assert config.hf.token is None

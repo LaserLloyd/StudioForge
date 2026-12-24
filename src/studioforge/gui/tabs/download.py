@@ -23,12 +23,13 @@ import asyncio
 import contextlib
 from collections.abc import Mapping
 from pathlib import Path
-from typing import Any
+from typing import Any, Final
 
 from nicegui import ui
 
 from studioforge.gui import state as st
 from studioforge.gui.tabs import GuiContext, busy, notify_error, require_local_admin
+from studioforge.gui.tabs import native as n
 from studioforge.logging import get_logger
 
 log = get_logger(__name__)
@@ -111,7 +112,7 @@ def _deep_link_panel(ctx: GuiContext, params: Mapping[str, Any]) -> None:
 
     quant = params.get("quant")
     with ui.card().classes("w-full border-l-4 border-primary"):
-        ui.label("From HuggingFace").classes("text-xs uppercase opacity-60")
+        ui.label("From Hugging Face").classes("text-xs opacity-60")
         if not repo_id:
             _link_error_card(str(error))
             return
@@ -120,7 +121,7 @@ def _deep_link_panel(ctx: GuiContext, params: Mapping[str, Any]) -> None:
         body = ui.column().classes("w-full gap-1")
         with body:
             ui.spinner(size="sm")
-            ui.label(f"fetching {repo_id} from HuggingFace…").classes("text-xs opacity-60")
+            ui.label(f"Reading {repo_id} on Hugging Face…").classes("text-xs opacity-60")
 
         async def load() -> None:
             body.clear()
@@ -166,11 +167,11 @@ def _repo_error_card(ctx: GuiContext, repo_id: str, exc: BaseException, *, retry
         else:
             ui.label(
                 "This repository is gated. Accept its licence on huggingface.co, then set "
-                "hf.token under Advanced > Catalog & downloads and retry."
+                "your token under Settings > Downloads and try again."
             ).classes("text-xs text-warning")
     elif status == 404:
         ui.label(
-            "Check the owner/repo spelling — the link may point at a repository that has been "
+            "Check the spelling. The link may point at a repository that has been "
             "renamed or removed."
         ).classes("text-xs text-warning")
     else:
@@ -179,8 +180,10 @@ def _repo_error_card(ctx: GuiContext, repo_id: str, exc: BaseException, *, retry
         )
 
     with ui.row().classes("gap-2 items-center"):
-        ui.button("Retry", icon="refresh", on_click=retry).props("outline dense")
-        ui.link("open the model card", f"{HF_WEB_BASE}/{repo_id}", new_tab=True).classes("text-xs")
+        ui.button("Try again", icon="refresh", on_click=retry).props("outline dense")
+        ui.link("Open the model's page", f"{HF_WEB_BASE}/{repo_id}", new_tab=True).classes(
+            "text-xs"
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -235,12 +238,11 @@ _MTP_FILTER_LIMIT = 60
 
 _MTP_ONLY_TIP = (
     "Keep only repos whose name says MTP, or that already have a downloaded quant carrying "
-    "MTP heads. A name is a hint: open Quants to confirm it from each file's header."
+    "MTP heads. A name is a hint: open Versions to confirm it from each file's header."
 )
 
 
 def _search_panel(ctx: GuiContext) -> None:
-    ui.label("Find a model").classes("text-lg font-medium")
     with ui.row().classes("w-full items-end gap-2 flex-wrap"):
         query = ui.input(placeholder="e.g. qwen3 coder gguf").props("dense outlined clearable")
         query.classes("grow min-w-[16rem]")
@@ -255,7 +257,7 @@ def _search_panel(ctx: GuiContext) -> None:
         mtp_only = ui.checkbox("MTP only", value=False).props("dense")
         with mtp_only:
             ui.tooltip(_MTP_ONLY_TIP).classes("max-w-[24rem]")
-        button = ui.button("Search", icon="search").props("color=primary")
+        button = ui.button("Search", icon="search").props("outline")
     results = ui.column().classes("w-full gap-2")
 
     def _sort_value() -> str:
@@ -277,7 +279,7 @@ def _search_panel(ctx: GuiContext) -> None:
         # "Newly created" is the one sort that asks about birth rather than
         # activity, so its period has to be measured the same way.
         date_field = "created" if sort_value == _CREATED_SORT else "updated"
-        with busy(button, message="Searching HuggingFace…"):
+        with busy(button, message="Searching Hugging Face…"):
             try:
                 from studioforge.core.hf_search import HfSearch
 
@@ -296,11 +298,11 @@ def _search_panel(ctx: GuiContext) -> None:
             except Exception as exc:  # noqa: BLE001
                 notify_error(exc, what="HuggingFace search")
                 with results:
-                    ui.label(f"search failed: {exc}").classes("text-negative text-sm")
+                    ui.label(f"The search did not work: {exc}").classes("text-negative text-sm")
                 return
         with results:
             if not repos:
-                ui.label("No GGUF repos matched.").classes("text-sm opacity-70")
+                ui.label("Nothing matched. Try fewer or other words.").classes("text-sm opacity-70")
                 return
             if truncated:
                 # Saying so beats quietly presenting a partial window as the
@@ -375,7 +377,7 @@ def _repo_row(ctx: GuiContext, repo: Any, *, date_field: str = "updated", mtp: A
     age = _age_label(repo.created_days_ago if date_field == "created" else repo.updated_days_ago)
     summary = (
         f"{repo.publisher} · {repo.downloads:,} downloads · {repo.likes:,} likes"
-        f" · {len(repo.quant_variants)} quant(s)"
+        f" · {st.count_of(len(repo.quant_variants), 'version')}"
     )
     if age:
         # Appended only when HF sent a date, so an unknown one drops the whole
@@ -391,25 +393,24 @@ def _repo_row(ctx: GuiContext, repo: Any, *, date_field: str = "updated", mtp: A
                 "text-xs shrink-0"
             ).tooltip(chip.tooltip)
         if repo.needs_token:
-            ui.badge("gated", color="warning").classes("text-xs").tooltip(
-                "Accept the terms on HuggingFace and set hf.token under "
-                "Advanced > Catalog & downloads"
+            ui.badge("needs a token", color="warning").classes("text-xs").tooltip(
+                "Accept the terms on Hugging Face, then set your token under Settings > Downloads"
             )
-        ui.link("model card", f"{HF_WEB_BASE}/{repo.repo_id}", new_tab=True).classes("text-xs")
+        ui.link("Model page", f"{HF_WEB_BASE}/{repo.repo_id}", new_tab=True).classes("text-xs")
         ui.button(
-            "Quants", icon="expand_more", on_click=lambda r=repo: _quant_dialog(ctx, r)
+            "Versions", icon="expand_more", on_click=lambda r=repo: _quant_dialog(ctx, r)
         ).props("outline dense")
 
 
 def _quant_dialog(ctx: GuiContext, repo: Any) -> None:
     dialog = ui.dialog()
-    with dialog, ui.card().classes("min-w-[44rem] max-w-[95vw]"):
-        ui.label(f"{repo.repo_id} — pick a quant").classes("font-medium")
+    with dialog, ui.card().classes("w-[44rem] max-w-[95vw]"):
+        ui.label(f"{repo.repo_id}: pick a version").classes("font-medium")
         # The body scrolls, not the page: a 25-quant repo grouped by bit-width
         # is taller than a laptop screen, and the Close button must stay put.
         body = ui.column().classes("w-full gap-1 max-h-[75vh] overflow-y-auto")
         with body:
-            ui.label("loading file list…").classes("text-xs opacity-60")
+            ui.label("Reading the list of files…").classes("text-xs opacity-60")
         ui.button("Close", on_click=dialog.close).props("flat")
 
     async def populate() -> None:
@@ -466,12 +467,12 @@ def _quant_rows(ctx: GuiContext, full: Any, *, highlight: Any, on_picked: Any) -
     greyed-out button would not tell them that is all it takes.
     """
     ui.label(
-        "Fit is a weights-only estimate against free VRAM right now; it is replaced by the "
-        "planner's own answer as soon as the model header has been read."
+        "Whether it fits is a first estimate from the file size. The exact answer replaces it "
+        "once the model's header has been read."
     ).classes("text-xs opacity-70")
     options = full.logical_models()
     if not options:
-        ui.label("no loadable GGUF files in this repo").classes("text-xs opacity-60")
+        ui.label("There is no GGUF file here that can be loaded.").classes("text-xs opacity-60")
         return
 
     gpus = _gpus(ctx)
@@ -515,9 +516,9 @@ def _quant_rows(ctx: GuiContext, full: Any, *, highlight: Any, on_picked: Any) -
 
 
 def _shelf_heading(shelf: str, count: int) -> None:
-    """``4-BIT ── 5`` -- a quiet divider, not a card: the rows are the content."""
+    """``4-bit ── 5`` -- a quiet divider, not a card: the rows are the content."""
     with ui.row().classes("w-full items-center gap-2 no-wrap mt-2"):
-        ui.label(shelf).classes("text-xs font-medium uppercase tracking-wide opacity-60 shrink-0")
+        ui.label(shelf).classes("text-xs font-medium opacity-60 shrink-0")
         ui.separator().classes("grow")
         ui.label(str(count)).classes("text-xs opacity-50 shrink-0")
 
@@ -670,7 +671,7 @@ async def _fill_mtp_badges(ctx: GuiContext, cells: list[tuple[Any, Any, Any]]) -
 
 #: Placeholder while the remote header is in flight. Present from the first
 #: paint so the row does not jump when the real line lands.
-_HEADER_PENDING = "reading model header…"
+_HEADER_PENDING = "Reading the details…"
 
 
 async def _fill_context_lines(ctx: GuiContext, full: Any, cells: list[Any], geometry: Any) -> None:
@@ -707,7 +708,7 @@ async def _fill_context_lines(ctx: GuiContext, full: Any, cells: list[Any], geom
         idle = idle_planner(planner)
     except Exception as exc:  # noqa: BLE001 - a missing line must not kill the picker
         for _option, label, _tip, _badge in cells:
-            label.set_text(f"context unknown: {exc}")
+            label.set_text(f"Conversation length unknown: {exc}")
         return
 
     first: dict[str, Any] | None = None
@@ -724,7 +725,7 @@ async def _fill_context_lines(ctx: GuiContext, full: Any, cells: list[Any], geom
                 unavailable=arch.unavailable,
             )
         except Exception as exc:  # noqa: BLE001
-            label.set_text(f"context unknown: {exc}")
+            label.set_text(f"Conversation length unknown: {exc}")
             continue
         first = first or matrix
         label.set_text(context_line(matrix))
@@ -746,41 +747,41 @@ async def _fill_context_lines(ctx: GuiContext, full: Any, cells: list[Any], geom
 async def _enqueue(ctx: GuiContext, option: Any, on_picked: Any = None) -> None:
     downloader = ctx.downloader
     if downloader is None:
-        ui.notify("downloads are not available in this build", type="warning")
+        ui.notify("Downloads are not available in this build", type="warning")
         return
     try:
         # Same rule as POST /api/downloads (D32): writing to the library is a
         # box change.
         require_local_admin(ctx, "enqueue download", str(option.label))
-        group_id = await downloader.enqueue(option)
+        await downloader.enqueue(option)
     except Exception as exc:  # noqa: BLE001
         notify_error(exc, what="enqueue download")
         return
     if on_picked is not None:
         on_picked()
-    ui.notify(f"queued {option.label} ({group_id})", type="positive")
+    ui.notify(f"Added to the downloads: {option.label}", type="positive")
 
 
 #: Base classes for the disk line. The colour is appended rather than added
 #: separately so the whole string can be replaced on every poll.
-_DISK_CLASSES = "text-xs font-mono"
+_DISK_CLASSES = "text-xs"
 
 
 def _queue_panel(ctx: GuiContext) -> None:
-    ui.label("Downloads").classes("text-lg font-medium")
+    with n.group("Downloads", level="h2"):
+        _queue_body(ctx)
+
+
+def _queue_body(ctx: GuiContext) -> None:
     if ctx.downloader is None:
-        with ui.card().classes("w-full"):
-            ui.label("Downloads not available").classes("font-medium text-sm")
-            ui.label(
-                "The download subsystem is not wired into this server, so searching works but "
-                "nothing can be fetched. Everything else in the panel is unaffected."
-            ).classes("text-xs opacity-70")
+        n.Tag("strong", "Downloads are not available")
+        n.note("This server was started without them. Searching works, but nothing can be fetched.")
         return
 
     # Above the queue rather than beside a row, because it is a property of the
     # whole queue: what matters is whether everything in it still fits.
     disk = ui.label("").classes(_DISK_CLASSES)
-    show_finished = ui.checkbox("show finished", value=False)
+    show_finished = ui.checkbox("Show finished", value=False)
     stale = ui.label("").classes("text-xs text-warning")
     rows = ui.column().classes("w-full gap-2")
 
@@ -817,13 +818,13 @@ def _queue_panel(ctx: GuiContext) -> None:
             notes = _queue_notes(payloads)
             paint_disk()
         except Exception as exc:  # noqa: BLE001 - a poll must never kill the tab
-            stale.set_text(f"download list is stale: {exc}")
+            stale.set_text(f"This list may be out of date: {exc}")
             return
         stale.set_text("")
         rows.clear()
         with rows:
             if not groups:
-                ui.label("nothing queued").classes("text-xs opacity-60")
+                n.note("Nothing is downloading. Pick a model above to start.")
                 return
             for group in groups:
                 _download_row(ctx, group, note=notes.get(group.group_id))
@@ -855,26 +856,38 @@ def _queue_notes(payloads: list[dict[str, Any]]) -> dict[str, str]:
         retry_in = row.get("retry_in_s")
         attempt = int(row.get("attempt") or 0)
         if isinstance(retry_in, int | float) and row.get("next_retry_at") and attempt:
-            reason = str(row.get("last_error") or "transfer failed")
+            reason = str(row.get("last_error") or "the transfer failed")
             notes[group_id] = (
-                f"retrying in {max(0, round(float(retry_in)))}s "
-                f"(attempt {attempt}/{int(row.get('max_attempts') or 5)}): {reason[:160]}"
+                f"Trying again in {max(0, round(float(retry_in)))}s "
+                f"(try {attempt} of {int(row.get('max_attempts') or 5)}): {reason[:160]}"
             )
         elif row.get("status") == "failed":
             part = int(row.get("part_bytes") or 0)
             notes[group_id] = (
                 f"Resume continues from {st.format_bytes(part)}"
                 if part > 0
-                else "Resume will restart from the beginning (no partial file)"
+                else "Resume starts from the beginning: nothing was kept"
             )
     return notes
+
+
+#: A download's state in plain words, and its badge.
+_STATUS_BADGES: Final[Mapping[str, tuple[str, str]]] = {
+    "queued": ("Waiting", "ui-badge--neutral"),
+    "running": ("Downloading", "ui-badge--info"),
+    "paused": ("Paused", "ui-badge--warning"),
+    "failed": ("Stopped", "ui-badge--danger"),
+    "canceled": ("Cancelled", "ui-badge--neutral"),
+    "completed": ("Done", "ui-badge--success"),
+}
 
 
 def _download_row(ctx: GuiContext, group: st.DownloadGroupRow, *, note: str | None = None) -> None:
     with ui.card().classes("w-full"), ui.column().classes("w-full gap-1"):
         with ui.row().classes("w-full items-center gap-2 no-wrap"):
             ui.label(group.label).classes("text-sm grow truncate")
-            ui.badge(group.status, color=st.download_status_colour(group.status)).classes("text-xs")
+            words, kind = _STATUS_BADGES.get(group.status, (group.status, "ui-badge--neutral"))
+            n.Tag("span", words, cls=f"ui-badge {kind}")
             # Only the controls that can do something for this status: a
             # completed row gets none (see ``state.download_actions``).
             specs = {
@@ -887,9 +900,9 @@ def _download_row(ctx: GuiContext, group: st.DownloadGroupRow, *, note: str | No
                 ui.button(
                     icon=icon,
                     on_click=lambda a=action, g=group.group_id: _control(ctx, a, g),
-                ).props("flat dense").tooltip(tooltip)
-        ui.linear_progress(value=group.fraction, show_value=False, size="12px").props("rounded")
-        ui.label(group.detail).classes("text-xs font-mono opacity-70")
+                ).props(f'flat dense aria-label="{tooltip}"').tooltip(tooltip)
+        ui.linear_progress(value=group.fraction, show_value=False, size="6px").props("rounded")
+        ui.label(group.detail).classes("text-xs opacity-70")
         if note:
             ui.label(note).classes("text-xs text-warning whitespace-pre-wrap")
         if group.error:
@@ -906,4 +919,5 @@ async def _control(ctx: GuiContext, action: str, group_id: str) -> None:
     except Exception as exc:  # noqa: BLE001
         notify_error(exc, what=action)
         return
-    ui.notify(f"{action}: {group_id}", type="positive")
+    done = {"pause": "Paused", "resume": "Resumed", "cancel": "Canceled"}
+    ui.notify(done.get(action, action), type="positive")

@@ -24,6 +24,7 @@ from studioforge.gui.tabs import (
     run_blocking,
     viewer_may_change_box,
 )
+from studioforge.gui.tabs import native as n
 from studioforge.logging import get_logger
 
 log = get_logger(__name__)
@@ -93,7 +94,7 @@ def progress_text(job: Mapping[str, Any]) -> str:
 
 
 def files_section(ctx: GuiContext, record: Any, on_change: Callable[[], Any]) -> None:
-    with ui.expansion("Files & notes", icon="fact_check").classes("w-full"):
+    with n.fold("Files & notes"):
         with panel_guard("Tags and note"):
             _notes_form(ctx, record, on_change)
         with panel_guard("File check"):
@@ -257,12 +258,12 @@ def folder_line(row: Mapping[str, Any]) -> str:
     if not row.get("available"):
         return (
             f"{row.get('path')}: not available right now · "
-            f"{st.format_bytes(row.get('models_bytes') or 0)} in {row.get('model_count')} "
-            "model(s) when last seen"
+            f"{st.format_bytes(row.get('models_bytes') or 0)} in "
+            f"{st.count_of(row.get('model_count'), 'model')} when last seen"
         )
     parts = [
         f"{row.get('path')}: {st.format_bytes(row.get('models_bytes') or 0)} in "
-        f"{row.get('model_count')} model(s)"
+        f"{st.count_of(row.get('model_count'), 'model')}"
     ]
     for key, label in (
         ("adapters_bytes", "adapters"),

@@ -13,8 +13,10 @@ from nicegui import ui
 from studioforge.core.engine import EngineError
 from studioforge.core.engine_library import EngineRule
 from studioforge.gui import nav, tabs
-from studioforge.gui.tabs import advanced, engines, models_page
+from studioforge.gui.tabs import engines, models_page, setup
 from studioforge.types import InstanceInfo, LoadPlan
+from tests.unit import panel_driver as driver
+from tests.unit.panel_driver import Settings
 from tests.unit.test_arch_probe import make_engine
 from tests.unit.test_model_files import record_for
 from tests.unit.test_panel_interactions import all_text, only, panel
@@ -30,7 +32,7 @@ def ctx(state: Any) -> tabs.GuiContext:  # noqa: F811
 
 
 def engines_page(ctx: tabs.GuiContext) -> None:
-    advanced.engines_page(ctx)
+    Settings("engines").builder(ctx)
 
 
 def model_page(ctx: tabs.GuiContext) -> None:
@@ -39,7 +41,7 @@ def model_page(ctx: tabs.GuiContext) -> None:
 
 def buttons(user: Any, label: str) -> list[Any]:
     return sorted(
-        (e for e in user.client.elements.values() if isinstance(e, ui.button) and e.text == label),
+        driver.buttons(user, label),
         key=lambda e: e.id,
     )
 
@@ -129,7 +131,7 @@ def test_the_suggestion_drops_the_shell_commands() -> None:
 
 
 # ---------------------------------------------------------------------------
-# Advanced > Engines
+# Settings > Engines
 # ---------------------------------------------------------------------------
 
 
@@ -137,12 +139,12 @@ async def test_the_list_shows_each_engine_once_with_its_state(ctx: tabs.GuiConte
     async with panel(ctx, engines_page) as user:
         await user.should_see("Acme fork", retries=100)
         text = all_text(user)
-        assert "Installed engines" in text and "not checked" in text
+        assert "Not checked" in text
         assert "Used by: every model without its own choice" in text
         assert len(buttons(user, "Details")) == 3 and len(buttons(user, "Make default")) == 2
         assert "activate + reload" not in text, "one list, not three"
         assert "Check for update" in text and "List releases" in text, "the old controls stay"
-        assert len(buttons(user, "Install")) == 1, "one place to install, not two"
+        assert len(buttons(user, "Install this build")) == 1, "one place to install, not two"
         blocked = [b for b in buttons(user, "Remove") if not b.enabled]
         assert len(blocked) == 1, "the default cannot be removed"
 
@@ -180,7 +182,7 @@ async def test_clean_up_lists_first_and_removes_only_after_the_question(
         await user.should_see("17 engines would be removed", retries=100)
         assert len(ctx.engine_manager.installed()) == before, "nothing went yet"
         _press(user, await shown(user, "Remove 17"))
-        await user.should_see("17 engine(s) removed", retries=200)
+        await user.should_see("17 engines removed", retries=200)
     left = {info.tag for info in ctx.engine_manager.installed()}
     assert {OLD, NEW, FORK} <= left and len(left) == before - 17
 
@@ -191,12 +193,22 @@ async def test_a_listed_release_fills_the_install_box(
     async def releases(_limit: int) -> list[str]:
         return ["b13000", NEW]
 
+    installed: list[str] = []
+
+    async def install(_ctx: Any, tag: str, _refresh: Any) -> None:
+        installed.append(tag)
+
     monkeypatch.setattr(ctx.engine_manager, "list_releases", releases)
+    monkeypatch.setattr(setup, "install_engine", install)
     async with panel(ctx, engines_page) as user:
         user.find("List releases").click()
         _press(user, await shown(user, "b13000"))
-        await user.should_see("Build to install")
-        assert only(user, content="Build to install").value == "b13000"
+        driver.press(user, "Install this build")
+        for _ in range(100):
+            if installed:
+                break
+            await asyncio.sleep(0.02)
+    assert installed == ["b13000"]
 
 
 def test_the_health_card_tells_the_real_posture(state: Any) -> None:  # noqa: F811
@@ -434,7 +446,6 @@ async def test_the_settings_dialog_has_the_same_picker(ctx: tabs.GuiContext) -> 
 
     async with panel(ctx, dialog) as user:
         await user.should_see("Expert", retries=50)
-        only(user, kind=ui.expansion, content="Expert").open()
         assert "Engine tag override" not in all_text(user)
         picker = only(user, content="Engine", kind=ui.select)
         for _ in range(100):

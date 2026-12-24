@@ -11,6 +11,7 @@ from __future__ import annotations
 from nicegui import ui
 
 from studioforge.gui.tabs import GuiContext, panel_guard
+from studioforge.gui.tabs import native as n
 from studioforge.gui.tabs.widgets import copy_button, is_remote_without_admin
 from studioforge.logging import get_logger
 
@@ -80,22 +81,22 @@ def server_root(ctx: GuiContext) -> str:
 def _setup_banner(ctx: GuiContext) -> None:
     if not needs_setup(ctx):
         return
-    with (
-        ui.card().classes("w-full").props('role="status"'),
-        ui.row().classes("w-full items-center gap-3 no-wrap"),
-    ):
-        ui.icon("rocket_launch", color="warning", size="1.8rem").props('aria-hidden="true"')
-        with ui.column().classes("gap-0 grow"):
-            ui.label("Finish setup").classes("text-lg font-medium")
-            ui.label(
-                "StudioForge is not ready to answer yet. The setup guide takes you through "
-                "the engine, a model library and a first model in a few minutes."
-            ).classes("text-sm opacity-80")
-        ui.button(
-            "Open the setup guide",
-            icon="arrow_forward",
-            on_click=lambda: ui.navigate.to(SETUP_PATH),
-        ).props("color=primary")
+    with n.Tag("div", cls="ui-callout ui-callout--info", role="status"):
+        n.markup(n.icon_html("sparkles"), tag="span", cls="sf-ico")
+        with n.Tag("div", cls="sf-row"):
+            with n.Tag("div", cls="sf-row__text"):
+                n.Tag("strong", "Finish setup", cls="ui-callout__title")
+                n.Tag(
+                    "span",
+                    "StudioForge is not ready to answer yet. The setup guide takes you through "
+                    "the engine, a model folder and a first model in a few minutes.",
+                )
+            n.button(
+                "Open the setup guide",
+                lambda: ui.navigate.to(SETUP_PATH),
+                icon="arrow-right",
+                variant="primary",
+            )
 
 
 def base_url_card(ctx: GuiContext) -> None:

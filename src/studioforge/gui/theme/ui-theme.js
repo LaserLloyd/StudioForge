@@ -1,7 +1,7 @@
 /* GENERATED theme runtime: ThemeForge 2.1.0, drop-in bundle (ui-theme/).
    https://github.com/LaserLloyd/ThemeForge . Do not edit this copy: update the whole
    folder (python ui-theme/update.py) and keep app styles in the app.
-   body sha256: 9ee2fdc48205eadf */
+   body sha256: c65716d96f74a3cf */
 /* ============================================================================
    ui-theme.js — the theme runtime · ThemeForge
    ----------------------------------------------------------------------------
@@ -422,6 +422,44 @@
     return out;
   }
 
+  // The picker's own words, in English until setLabels() (ui-components.js calls it with its
+  // string table, so they follow the page's language) or mountPicker()'s options say otherwise.
+  var LABELS = { label: 'Theme', systemLabel: 'Match system', coreLabel: 'Core', optInLabel: 'Opt-in' };
+  var mounted = [];
+  function setLabels(words) {
+    var changed = false;
+    for (var k in LABELS) {
+      if (words && typeof words[k] === 'string' && words[k] && words[k] !== LABELS[k]) { LABELS[k] = words[k]; changed = true; }
+    }
+    if (!changed) return;
+    // Only the words that are still as this file wrote them: an app may have changed the rest.
+    mounted = mounted.filter(function (select) { return select.isConnected; });
+    mounted.forEach(relabel);
+  }
+  function relabel(select) {
+    select.__uiWords.forEach(function (w) {
+      var now = w.attr ? w.node.getAttribute(w.attr) : w.node.textContent;
+      if (now === w.last) write(w);
+    });
+  }
+  // A picker taken off the page and put back was not told of a language change in between.
+  function returned(select) {
+    if (mounted.indexOf(select) < 0) mounted.push(select);
+    relabel(select);
+  }
+  function write(w) {
+    w.last = LABELS[w.key];
+    if (w.key === 'label') w.node.__uiThemeNamed = w.last;
+    if (w.attr) w.node.setAttribute(w.attr, w.last); else w.node.textContent = w.last;
+  }
+  // Puts a word on a node: the picker's own option, or the shared one, which setLabels() can change.
+  function word(select, node, attr, key, own) {
+    var w = { node: node, attr: attr, key: key };
+    if (!own) { select.__uiWords.push(w); write(w); }
+    else if (attr) node.setAttribute(attr, own);
+    else node.textContent = own;
+  }
+
   // Fills a <select> (or appends one to a container) with the enabled themes
   // and keeps it in step with every theme change, including other tabs.
   function mountPicker(target, options) {
@@ -429,15 +467,20 @@
     var host = typeof target === 'string' ? doc.querySelector(target) : target;
     if (!host) return null;
     var select = host.tagName === 'SELECT' ? host : host.appendChild(doc.createElement('select'));
-    var labelled = select.getAttribute('aria-label') || select.getAttribute('aria-labelledby') ||
+    var named = select.getAttribute('aria-label');
+    var labelled = (named && named !== select.__uiThemeNamed) || select.getAttribute('aria-labelledby') ||
       (select.labels && select.labels.length);
-    if (!labelled) select.setAttribute('aria-label', opts.label || 'Theme');
+    select.__uiWords = [];
+    if (!labelled) {
+      word(select, select, 'aria-label', 'label', opts.label);
+      select.__uiThemeNamed = select.getAttribute('aria-label');
+    }
 
     while (select.firstChild) select.removeChild(select.firstChild);
     if (auto) {
       var system = doc.createElement('option');
       system.value = '';
-      system.textContent = opts.systemLabel || 'Match system';
+      word(select, system, null, 'systemLabel', opts.systemLabel);
       select.appendChild(system);
     }
     var themes = list();
@@ -446,13 +489,13 @@
     themes.forEach(function (t) {
       var parent = select;
       if (grouped) {
-        var label = t.set === 'core' ? (opts.coreLabel || 'Core') : (opts.optInLabel || 'Opt-in');
-        if (!groups[label]) {
-          groups[label] = doc.createElement('optgroup');
-          groups[label].setAttribute('label', label);
-          select.appendChild(groups[label]);
+        var set = t.set === 'core' || (opts.optInLabel && opts.optInLabel === opts.coreLabel) ? 'coreLabel' : 'optInLabel';
+        if (!groups[set]) {
+          groups[set] = doc.createElement('optgroup');
+          word(select, groups[set], 'label', set, opts[set]);
+          select.appendChild(groups[set]);
         }
-        parent = groups[label];
+        parent = groups[set];
       }
       var option = doc.createElement('option');
       option.value = t.slug;
@@ -466,6 +509,7 @@
 
     if (!select.__uiThemeMounted) {
       select.__uiThemeMounted = true;
+      mounted.push(select);
       select.addEventListener('change', function () {
         if (select.value === '') reset(); else set(select.value);
       });
@@ -482,11 +526,11 @@
 
   function mountIn(node) {
     if (node.nodeType !== 1) return;
-    if (node.hasAttribute('data-ui-theme-picker') && !node.__uiThemeMounted) mountPicker(node);
+    if (node.hasAttribute('data-ui-theme-picker')) { if (node.__uiThemeMounted) returned(node); else mountPicker(node); }
     if (node.hasAttribute('data-ui-theme-toggle')) mountToggle(node);
     var pickers = node.querySelectorAll('[data-ui-theme-picker]');
     for (var i = 0; i < pickers.length; i++) {
-      if (!pickers[i].__uiThemeMounted) mountPicker(pickers[i]);
+      if (pickers[i].__uiThemeMounted) returned(pickers[i]); else mountPicker(pickers[i]);
     }
     var toggles = node.querySelectorAll('[data-ui-theme-toggle]');
     for (var j = 0; j < toggles.length; j++) mountToggle(toggles[j]);
@@ -588,6 +632,8 @@
      UITheme.color(name)            -> the token as an rgb()/rgba() string (for canvas)
      UITheme.colors(names)          -> {name: rgb()} for several tokens
      UITheme.mountPicker(target[, {label, coreLabel, optInLabel, systemLabel}]) -> the <select>
+     UITheme.setLabels({label, systemLabel, coreLabel, optInLabel}) -> the words of every
+                                       mounted picker that did not get its own
      document 'ui-theme-change' event carries the same detail as onChange. */
   global.UITheme = {
     version: /*@version*/'2.1.0',
@@ -604,6 +650,7 @@
     tokens: tokens,
     color: color,
     colors: colors,
-    mountPicker: mountPicker
+    mountPicker: mountPicker,
+    setLabels: setLabels
   };
 })(window);

@@ -153,17 +153,15 @@ depends on nothing above it. A change that makes `core` import from `api` is a c
    with `sort_keys=False` against a scratch `SF_DATA_DIR` and paste it under the hand-written
    header; then put back the inline comments (`engine.cache_ram_mb`, `planner.preference`,
    `update.repo`) and annotate the key in the header if it is one a new user has to think about.
-4. **The GUI needs no change.** The Advanced > Config page is generated from the pydantic
-   model, so a new scalar key gets a type-aware widget automatically (DECISIONS.md D26). Two
-   optional follow-ups: add a one-liner to `gui/state.CONFIG_FIELD_HELP` if the generated
-   "`<kind>`, default `<x>`" is not explanation enough, and promote it out of Advanced into a named
-   section by adding a `fields.row(...)` in `gui/tabs/setup.py` (it renders the Advanced > Serving & network
-   and Config pages; the four-tab layout is in [`panel.md`](panel.md)) **and** listing it in that module's
-   `COVERED_KEYS` — a test asserts every key has exactly one control.
+4. **Give it a place in the panel**: one `Row` in the right section and group of `gui/settings_map.py`, with a
+   label in plain words, a help line and, for a menu, the words for its values. The control, its limits and how it
+   saves follow from the key's type; Settings > All settings lists the key by itself. A rarely changed setting goes in
+   a group with `more=True` (a named drop-down). `tests/unit/test_settings_map.py` fails until every key has exactly
+   one place (DECISIONS.md D26, D111; the sections are in [`panel.md`](panel.md)).
 5. A key whose type is a mapping (`dict[int, int]`) or a list of nested models
-   (`tenants.registry`) is deliberately *not* generated: it needs a row widget, like
-   `planner.reserved_mb` has on the GPU card. Add it to `gui/state.CUSTOM_WIDGET_KEYS` along with
-   the widget, or the same test fails.
+   (`tenants.registry`) has no row of its own: it needs a table, like `planner.reserved_mb` has under
+   Settings > Graphics cards. Build it in `gui/tabs/settings_panels.py` and list the key in `PANEL_KEYS`, or in
+   `FILE_ONLY_KEYS` with the reason when it is edited in `config.yaml` only, or the same test fails.
 6. **Regenerate the generated docs.** Run `uv run python scripts/gen_docs.py`: the key appears in
    `docs/reference/settings.md` and `docs/contracts/settings-schema.json` (the settings registry,
    `settings_schema.py`, walks the model). It needs a description - a comment above the field in
@@ -183,7 +181,7 @@ hand-edited:
 gui/theme/ui-theme.js            the runtime and the full theme registry
 gui/theme/ui-theme-base.css      element layer + the text standard (.ui-text-*, .ui-markdown)
 gui/theme/ui-theme.css           contract tokens for every theme
-gui/theme/ui-components.css/js   the component layer (not loaded by the panel today)
+gui/theme/ui-components.css/js   the component layer: buttons, badges, the settings page, the save bar
 gui/theme/adapters/quasar.js     keeps Quasar's dark-mode flag in step with the theme's ground
 gui/theme/adapters/quasar.css    contract tokens onto Quasar's components
 gui/theme/themes.json            the registry (app.py reads it for the picker's names)
@@ -201,17 +199,16 @@ repository root: `settings.themes` (the picker's themes, in order), `settings.de
 `THEME_SETTINGS` and writes it as `data-*` attributes on the `ui-theme.js` script tag; the wheel
 carries a copy next to `gui/app.py` (`pyproject.toml` `force-include`; the Dockerfile copies it).
 `app.py` serves `gui/theme/` at `/sf-theme/` (exempted from the auth gate, since it has to be
-reachable from the unauthenticated login page too) and injects six tags into every page's
+reachable from the unauthenticated login page too) and injects its tags into every page's
 `<head>` exactly once, each with a `?v=<sha256 prefix>` cache-busting query string computed at
-import: the runtime, the Quasar script, base, tokens, the Quasar CSS, and the overlay. The
-header's theme picker (`_theme_picker`) is a `ui.select` that calls `UITheme.set(slug)` in the
+import: the runtime, the Quasar script, base, components, tokens, the Quasar CSS, the overlay and, deferred, the
+components script. The theme picker (Settings > Appearance) calls `UITheme.set(slug)` in the
 browser; `adapters/quasar.js` keeps Quasar's own dark-mode flag in step with the active theme's
 ground, so `ui.run_with(dark=True)` stays fixed in Python regardless of which theme is active.
 To offer another theme, add its slug to `settings.themes` in `forgeui.json` (opt-in themes such
 as `electric-yellow` are listed on purpose, never by default) and restart the panel.
 
-**StudioForge's own CSS** (the `sf-well`, `sf-danger-card`, `sf-warning-card` and
-`sf-theme-picker` helpers) lives in `gui/overlays/studioforge-extra.css`. It is never appended
+**StudioForge's own CSS** (the `sf-*` helpers: rows, health and GPU cards, the drawer) lives in `gui/overlays/studioforge-extra.css`. It is never appended
 into a bundle file: `forgeui vendor` copies it to `gui/theme/adapters/studioforge-extra.css`
 (listed under `extra_files`), the head loads it after `adapters/quasar.css`, and `files.json`
 keeps proving the bundle. Edit the overlay, then vendor.

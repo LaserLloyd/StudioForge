@@ -11,6 +11,18 @@ the build implements, and the `build` field on `/health` names the exact commit.
 
 ## Unreleased
 
+### Changed
+
+- **The panel's Advanced tab is now Settings, and the whole panel is calmer (D111).** Twelve sections named after what you
+  want to do, a search that finds a setting by its label, its config key or its old name, rare settings in named
+  drop-downs, and one control per setting. A switch or a menu saves when you change it and says Saved; typed values wait
+  in one **Unsaved changes** bar with Discard and Save, are kept while you look elsewhere, and a value that cannot be used is
+  explained beside its field. Settings that need a restart say so, with **Restart now**. Clear and Make a new PIN first
+  say what stops working. Status shows what needs attention first, a model's Load button stays in view, theme and
+  language moved to Settings > Appearance, and the panel fits a phone. No setting, default, config key or route changed; old links
+  and names still open the right place. [`docs/panel.md`](docs/panel.md) maps every old control to its new place.
+- The vendored ThemeForge copy is a newer 2.1.0 build, with its settings page and save bar.
+
 ### Fixed
 
 - **A second instance can no longer share a port on Windows.** Startup now refuses when anything is
@@ -29,7 +41,7 @@ the build implements, and the `build` field on `/health` names the exact commit.
   its pin, else a rule, else the default; only a model whose architecture the default certainly lacks may
   use another installed build by itself. Health checks with per-file checksums, removal with reasons,
   pruning, rollback to the previous default. `/api/engines`, `GET|PUT /api/models/{id}/engine`,
-  `sfctl engine`, Advanced > Engines. `/api/engine/*` is unchanged. New settings `engine.auto_select` (on)
+  `sfctl engine`, Settings > Engines. `/api/engine/*` is unchanged. New settings `engine.auto_select` (on)
   and `engine.custom_engines` (`local`: only from this machine).
 - **A model server that crashes while loading is started once more (D99)**, evicting nothing, and a failure
   says in words what the exit code means, the usual cause and the next step: Logs page, `sfctl logs`,

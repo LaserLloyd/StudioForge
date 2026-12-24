@@ -60,8 +60,8 @@ from studioforge.credential_guard import client_key
 from studioforge.errors import AuthError
 from studioforge.gui import nav
 from studioforge.gui import state as st
-from studioforge.gui.state import UNKNOWN
-from studioforge.gui.tabs import GuiContext, panel_guard
+from studioforge.gui.shell import LOGOUT_PATH, Shell
+from studioforge.gui.tabs import GuiContext
 from studioforge.logging import get_logger
 from studioforge.secure_files import write_private
 from studioforge.tlsutil import scheme_for
@@ -73,7 +73,6 @@ COOKIE_NAME = "sf_gui_session"
 
 #: Relative paths only -- never an absolute URL, so any proxy prefix works.
 LOGIN_PATH = "/login"
-LOGOUT_PATH = "/logout"
 
 #: Reachable without the key: the login form itself, its POST target, and the
 #: liveness probe. Everything else is gated when a key is configured. The
@@ -104,7 +103,7 @@ _NICEGUI_MOUNTED = False
 _CONTEXT: GuiContext | None = None
 
 #: The panel's top line: exactly four tabs (see :mod:`studioforge.gui.nav`, which also
-#: holds the Advanced sub-navigation and every old tab/section name that still redirects).
+#: holds the Settings section list and every old tab/section name that still redirects).
 TAB_NAMES = nav.TOP_TABS
 
 #: Where the first-run wizard lives.
@@ -652,6 +651,8 @@ def _asset_version(name: str) -> str:
 
 _THEME_JS_VERSION = _asset_version("ui-theme.js")
 _THEME_BASE_CSS_VERSION = _asset_version("ui-theme-base.css")
+_COMPONENTS_JS_VERSION = _asset_version("ui-components.js")
+_COMPONENTS_CSS_VERSION = _asset_version("ui-components.css")
 _THEME_CSS_VERSION = _asset_version("ui-theme.css")
 _QUASAR_JS_VERSION = _asset_version("adapters/quasar.js")
 _QUASAR_CSS_VERSION = _asset_version("adapters/quasar.css")
@@ -694,10 +695,13 @@ def _theme_link_tag(name: str, version: str) -> str:
 #: contract tokens (loaded after it so they beat any same-named legacy
 #: value), then the Quasar adapter's CSS, which maps the tokens onto
 #: Quasar's components, and last the app-owned overlay(s) from forgeui.json.
+#: The ``ui-*`` parts (buttons, setting rows, the settings page) sit between the
+#: element layer and the tokens, where ThemeForge puts them.
 _THEME_HEAD_HTML = (
     _theme_script_tag("ui-theme.js", _THEME_JS_VERSION, _theme_settings_attrs())
     + _theme_script_tag("adapters/quasar.js", _QUASAR_JS_VERSION)
     + _theme_link_tag("ui-theme-base.css", _THEME_BASE_CSS_VERSION)
+    + _theme_link_tag("ui-components.css", _COMPONENTS_CSS_VERSION)
     + _theme_link_tag("ui-theme.css", _THEME_CSS_VERSION)
     + _theme_link_tag("adapters/quasar.css", _QUASAR_CSS_VERSION)
     + "".join(_theme_link_tag(rel, _asset_version(rel)) for rel in _THEME_OVERLAY_CSS)
@@ -705,43 +709,14 @@ _THEME_HEAD_HTML = (
 
 #: The panel's own assets, injected after the theme (never on the login page).
 _PANEL_HEAD_HTML = (
-    f'<link rel="stylesheet" href="{_STATIC_URL_PREFIX}sf-a11y.css'
+    _theme_script_tag("ui-components.js", _COMPONENTS_JS_VERSION, " defer")
+    + f'<link rel="stylesheet" href="{_STATIC_URL_PREFIX}sf-a11y.css'
     f'?v={_static_version("sf-a11y.css")}">'
     f'<script defer src="{_STATIC_URL_PREFIX}sf-i18n.js'
     f'?v={_static_version("sf-i18n.js")}"></script>'
+    f'<script defer src="{_STATIC_URL_PREFIX}sf-panel.js'
+    f'?v={_static_version("sf-panel.js")}"></script>'
 )
-
-
-def _theme_registry() -> Mapping[str, Mapping[str, Any]]:
-    """The bundle's theme registry (themes.json), keyed by slug."""
-    try:
-        data = json.loads((_THEME_DIR / "themes.json").read_text(encoding="utf-8"))
-        return {theme["slug"]: theme for theme in data["themes"]}
-    except (OSError, ValueError, KeyError, TypeError):  # pragma: no cover
-        # Only if the vendored copy is missing or corrupt.
-        return {}
-
-
-_THEME_REGISTRY = _theme_registry()
-
-
-def _theme_options() -> dict[str, str]:
-    """``{slug: name}`` for the header picker, in THEME_SETTINGS order. A slug
-    the bundle does not know is left out rather than shown without a name."""
-    return {
-        slug: str(_THEME_REGISTRY[slug]["name"])
-        for slug in THEME_SETTINGS["themes"]
-        if slug in _THEME_REGISTRY
-    }
-
-
-def _theme_default() -> str:
-    return str(THEME_SETTINGS["default"])
-
-
-#: Page-level event the header picker listens on; the browser emits it from
-#: UITheme.onChange so the select follows switches made elsewhere.
-_THEME_CHANGE_EVENT = "sf_theme_change"
 
 
 #: Guards the one-time /sf-theme static mount and the one-time <head>
@@ -997,231 +972,6 @@ def _context() -> GuiContext:
     return _CONTEXT
 
 
-def _theme_picker() -> None:
-    """Compact Quasar select that drives ``window.UITheme`` (adapters/quasar.js).
-
-    The page is already painted in the visitor's stored theme before this
-    element even mounts (ui-theme.js runs synchronously in <head>, before
-    first paint), so this is purely a control, not the source of truth for
-    what's on screen. Its initial value is the manifest default; the moment
-    the client connects, ``sync_initial`` installs the ``UITheme.onChange``
-    bridge and has it immediately emit the current slug, in one
-    fire-and-forget call -- so a slow or blocked round-trip can no longer
-    leave the bridge uninstalled the way an awaited ``UITheme.current()``
-    lookup first, subscribe second sequence could (R21). Both the initial
-    correction and any later switch made in another tab (the runtime's
-    storage listener) or from script arrive at ``mirror`` the same way. The
-    ``mirroring`` guard stops those corrections from round-tripping through
-    ``on_change`` -- NiceGUI fires the change handler on a programmatic
-    ``select.value =`` assignment exactly the same as on a user pick.
-    """
-    options = _theme_options()
-    mirroring = False
-
-    select = (
-        ui.select(options, value=_theme_default(), label="Theme")
-        .props('dense outlined options-dense data-i18n="theme.label"')
-        .classes("sf-theme-picker")
-    )
-    # An icon rather than a tooltip: a tooltip stays up over the open menu.
-    with select.add_slot("prepend"):
-        ui.icon("palette", size="xs")
-
-    def mirror(slug: Any) -> None:
-        nonlocal mirroring
-        if slug not in options or slug == select.value:
-            return
-        mirroring = True
-        try:
-            select.value = slug
-        finally:
-            mirroring = False
-
-    def on_change(event: Any) -> None:
-        if not mirroring:
-            ui.run_javascript(f"UITheme.set({json.dumps(event.value)})")
-
-    select.on_value_change(on_change)
-    ui.on(_THEME_CHANGE_EVENT, lambda event: mirror(event.args))
-
-    def sync_initial() -> None:
-        # R21: install the bridge and ask it to emit the current slug in one
-        # fire-and-forget call -- nothing here awaits a JS round-trip, so a
-        # slow or blocked client can no longer leave onChange unsubscribed.
-        ui.run_javascript(
-            "UITheme.onChange((d) => emitEvent("
-            f"{json.dumps(_THEME_CHANGE_EVENT)}, d.slug)); "
-            f"emitEvent({json.dumps(_THEME_CHANGE_EVENT)}, UITheme.current());"
-        )
-
-    ui.timer(0.0, sync_initial, once=True)
-
-
-def _language_switch() -> None:
-    """A plain <select> that static/sf-i18n.js owns: it persists the choice in localStorage and
-    sets <html lang>. Fixed literal markup, so no sanitising is needed."""
-    ui.html(
-        '<label class="sf-lang"><span data-i18n="lang.label">Language</span>'
-        '<select id="sf-lang-select" aria-label="Language" data-i18n-aria="lang.label">'
-        '<option value="en">English</option><option value="ja">日本語</option>'
-        "</select></label>",
-        sanitize=False,
-    )
-
-
-def _header(ctx: GuiContext) -> Any:
-    with ui.header().classes("items-center justify-between px-4 py-2"):
-        with ui.row().classes("items-center gap-3"):
-            ui.icon("memory", size="1.6rem")
-            ui.label("StudioForge").classes("text-lg font-semibold")
-            ui.label(f"v{__version__}").classes("text-xs opacity-70")
-        with ui.row().classes("items-center gap-2"):
-            status = (
-                ui.label("").classes("text-xs opacity-80 font-mono").props('aria-live="polite"')
-            )
-            _theme_picker()
-            _language_switch()
-            ui.link("setup guide", SETUP_PATH).classes("text-xs").props('data-i18n="link.setup"')
-            if panel_sign_in_required(ctx.config, getattr(ctx.api_state, "accounts", None)):
-                ui.link("sign out", LOGOUT_PATH).classes("text-xs").props(
-                    'data-i18n="link.signout"'
-                )
-    return status
-
-
-def _status_line(ctx: GuiContext) -> str:
-    """Compact header summary; degrades to a dash rather than raising."""
-    try:
-        loaded = ctx.supervisor.list() if ctx.supervisor is not None else []
-        gpus = ctx.probe.list_gpus() if ctx.probe is not None else []
-    except Exception:  # noqa: BLE001 - header must never break the page
-        return UNKNOWN
-    free = sum(g.free_bytes for g in gpus)
-    total = sum(g.total_bytes for g in gpus)
-    gpu_text = (
-        f"{len(gpus)} GPU · {free / 1024**3:.1f}/{total / 1024**3:.1f} GiB free"
-        if gpus
-        else "no GPU"
-    )
-    # D50: a child mid-spawn counted as loaded here, so the header claimed
-    # residency the moment a load started and said nothing for the ~30 s it
-    # took to arrive. ``loaded_count_text`` breaks the two apart.
-    return f"{st.loaded_count_text(loaded)} · {gpu_text}"
-
-
-#: Four tabs and their padding do not fit a 390 px phone with Quasar's defaults, which hid
-#: "Advanced" behind the scroll arrow.
-_TOP_CSS = """
-@media (max-width:520px){
-  .sf-top .q-tab{padding:0 .6rem;min-width:0;}
-  .sf-top .q-tab__label{font-size:.78rem;letter-spacing:0;}
-}
-"""
-
-
-class Shell:
-    """The four tabs for one browser page, each built the first time it is opened.
-
-    A tab nobody opens costs nothing: no widgets, no polling timers. ``go`` is what the
-    buttons inside a tab call to send the viewer somewhere else in the panel ("Open in
-    Models", "Open logs") without a page reload.
-    """
-
-    def __init__(self, ctx: GuiContext, location: nav.Location, params: Mapping[str, Any]) -> None:
-        self.ctx = ctx
-        self.location = location
-        self.params = params
-        self.tabs: Any = None
-        self.boxes: dict[str, Any] = {}
-        self.handles: dict[str, Any] = {}
-        self.built: set[str] = set()
-        self.pending: dict[str, nav.Location] = {}
-        self.ready = False
-
-    def build(self) -> None:
-        # Any change event NiceGUI fires while the tabs are being wired up must find the
-        # location the link asked for, not a bare default.
-        self.pending[self.location.tab] = self.location
-        ui.add_css(_TOP_CSS)
-        with (
-            ui.tabs(on_change=lambda e: self._on_change(str(e.value)))
-            .props("outside-arrows mobile-arrows")
-            .classes("w-full sf-top") as tabs
-        ):
-            for name in nav.TOP_TABS:
-                ui.tab(name).props(f'data-i18n="tab.{name.lower().replace(" ", "_")}"')
-        self.tabs = tabs
-        with ui.tab_panels(tabs, value=self.location.tab).classes("w-full"):
-            for name in nav.TOP_TABS:
-                with ui.tab_panel(name).classes("p-0"):
-                    self.boxes[name] = ui.column().classes("w-full gap-0")
-        self.ensure(self.location.tab, self.pending.pop(self.location.tab, self.location))
-        self.ready = True
-
-    def go(self, location: nav.Location) -> None:
-        """Open ``location`` (a tab, plus a page or filter inside it)."""
-        if self.tabs.value == location.tab:
-            self.ensure(location.tab, location)
-        else:
-            self.pending[location.tab] = location
-            self.tabs.set_value(location.tab)
-
-    def _on_change(self, tab: str) -> None:
-        self.ensure(tab, self.pending.pop(tab, None))
-        self._sync_url(tab)
-
-    def sync_url(self, tab: str) -> None:
-        """Rewrite the address bar for ``tab`` (Advanced writes its own, with its page)."""
-        if not self.ready:
-            return
-        if tab == nav.ADVANCED:
-            handle = self.handles.get(tab)
-            if handle is not None and hasattr(handle, "sync_url"):
-                handle.sync_url()
-            return
-        url = nav.canonical_url(nav.Location(tab))
-        try:
-            ui.run_javascript(f"history.replaceState(null, '', {json.dumps(url)})")
-        except Exception:  # noqa: BLE001 - no client (a test): nothing to rewrite
-            return
-
-    def ensure(self, tab: str, location: nav.Location | None = None) -> None:
-        if tab not in self.boxes:
-            return
-        if tab in self.built:
-            handle = self.handles.get(tab)
-            if location is not None and hasattr(handle, "apply"):
-                handle.apply(location)
-            return
-        self.built.add(tab)
-        where = location or nav.Location(tab)
-        with self.boxes[tab], panel_guard(f"The {tab} page"):
-            self.handles[tab] = self._build_tab(tab, where)
-
-    def _build_tab(self, tab: str, where: nav.Location) -> Any:
-        ctx = self.ctx
-        if tab == nav.STATUS:
-            from studioforge.gui.tabs import status
-
-            return status.render(ctx, self.go)
-        if tab == nav.MODELS:
-            from studioforge.gui.tabs import models_page
-
-            return models_page.render(ctx, where, self.go, self.params)
-        if tab == nav.TEST_CHAT:
-            from studioforge.gui.tabs import chat, models_page
-
-            drawer = models_page.ModelDrawer(ctx, self.go)
-            chat.render(ctx, open_drawer=drawer.open, go=self.go)
-            return drawer
-        from studioforge.gui.tabs import advanced
-
-        return advanced.render(ctx, where, self.go)
-
-    def _sync_url(self, tab: str) -> None:
-        self.sync_url(tab)
-
-
 def _render_index(query: Mapping[str, Any] | None = None) -> None:
     """Build the single-page shell: header, the four tabs.
 
@@ -1229,18 +979,8 @@ def _render_index(query: Mapping[str, Any] | None = None) -> None:
     ``?tab=download&repo=owner/repo`` the protocol handler produces, or a bare ``/``
     (Status). Old names are redirected before this runs (see :func:`_redirect_for`).
     """
-    ctx = _context()
     ui.page_title("StudioForge")
-    status = _header(ctx)
-    params = st.deep_link_params(query)
-    shell = Shell(ctx, nav.resolve_location(query), params)
-    shell.build()
-
-    def tick() -> None:
-        status.set_text(_status_line(ctx))
-
-    tick()
-    ui.timer(max(2.0, ctx.refresh_interval), tick)
+    Shell(_context(), nav.resolve_location(query), st.deep_link_params(query)).build()
 
 
 def _redirect_for(query: Mapping[str, Any]) -> Response | None:

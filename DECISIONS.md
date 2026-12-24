@@ -8908,3 +8908,31 @@ in one evening, with RAM free.
 
 **Files.** `broker/`, `core/broker_reading.py`, `core/broker_runtime.py`, `api/broker_routes.py`, `api/mgmt_routes.py` (`_broker_beside`), `config.py` (`BrokerConfig`),
 `packages/studioforge-tenant`, `scripts/broker_sim.py`, `docs/BROKER.md`, `docs/BROKER-INTEGRATION.md`, `tests/unit/broker/`, `tests/unit/test_broker_observe.py`.
+
+## D111 -- Settings instead of Advanced: grouped by intent, searched, one save rule
+
+**Context.** The Advanced tab had twelve pages named after the server's parts ("Watchdog & recovery", "Config"). The same key could be
+shown in more than one place, a page with typed values lost them when something redrew it, some values saved on blur and others
+with a button, a refused value came back as a passing message far from its field, and config keys and developers' notes stood where
+a person looks for words. On a phone the menu, the tables and the dialogs did not fit.
+
+**Decision.**
+
+1. The tab is **Settings**: twelve sections named after what a person wants to do. The words are data (`gui/settings_map.py`: section,
+   group, label, help, unit, menu words, what to confirm, extra search words); types, limits and defaults still come from the settings
+   schema. Every key has exactly one place there or a written reason why it has none, and a test holds that (D26 stands).
+2. One rule for saving. A switch or an ordinary menu saves at once and says Saved. Typed values, and the choices that can cut somebody off
+   (who may reach a listener, HTTPS), wait in one "Unsaved changes" bar and are written together through `apply_config_updates`, the path
+   they always took. What was typed lives in the form, not in the drawn field, so a redraw or a look at another tab cannot lose it.
+3. A refused value is explained beside its field in plain words and stays there. The form refuses only what the server refuses.
+4. A search covers every setting by label, help, config key and former name, inside closed drop-downs too. "All settings" lists every key with
+   its value and the developer's note, and links to the control instead of repeating it.
+5. The look is ThemeForge's settings page, save bar and row states, vendored (never edited), with its script for search and moving between sections.
+   Where Quasar would draw the control differently from the other ThemeForge apps, the panel writes ThemeForge's own HTML
+   (`gui/tabs/native.py`). What only this app needs is in the overlay.
+6. Nothing else moves: no key, value, default, route, permission or sign-in rule changed. Every former tab, section and page name still opens
+   its place (`nav.LEGACY_ROUTES`, `nav.OLD_ADVANCED_PAGES`). The Peers page, which held one sentence, is now that sentence in About.
+
+**Files.** `gui/nav.py`, `gui/settings_map.py`, `gui/shell.py`, `gui/tabs/settings_page.py`, `settings_form.py`, `settings_panels.py`, `native.py`, `advanced.py`,
+`gui/static/sf-panel.js`, `gui/overlays/studioforge-extra.css`, `docs/panel.md`, `tests/unit/test_settings_map.py`, `tests/unit/test_settings_form.py`,
+`tests/unit/test_panel_four_tabs.py`.

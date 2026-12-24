@@ -304,7 +304,7 @@ def test_theme_assets_are_served_with_no_long_cache(config: Config) -> None:
     assert response.headers["cache-control"] == "public, max-age=0"
 
 
-def test_theme_head_html_has_the_six_tags_in_order_with_version_hashes() -> None:
+def test_theme_head_html_has_the_seven_tags_in_order_with_version_hashes() -> None:
     from studioforge.gui.app import _THEME_HEAD_HTML
 
     js_at = _THEME_HEAD_HTML.index("/sf-theme/ui-theme.js?v=")
@@ -318,7 +318,9 @@ def test_theme_head_html_has_the_six_tags_in_order_with_version_hashes() -> None
     )
 
     hashes = re.findall(r"\?v=([0-9a-f]+)", _THEME_HEAD_HTML)
-    assert len(hashes) == 6
+    parts_at = _THEME_HEAD_HTML.index("/sf-theme/ui-components.css?v=")
+    assert base_at < parts_at < css_at, "the ui-* parts, between the element layer and the tokens"
+    assert len(hashes) == 7
     assert all(len(h) == 10 for h in hashes), hashes
 
 
@@ -336,23 +338,18 @@ def test_theme_settings_ride_on_the_runtime_script_tag() -> None:
     assert "night-red" in THEME_SETTINGS["themes"]
 
 
-def test_theme_picker_offers_the_new_core_themes() -> None:
-    """ForgeUI 1.2 added slate and the high-contrast pair; the picker lists them."""
-    from studioforge.gui.app import _theme_options
+def test_the_theme_menu_offers_the_themes_the_app_lists() -> None:
+    """ForgeUI 1.2 added slate and the high-contrast pair. The theme's own script fills the
+    menu from ``data-themes``, so the list on the script tag is the menu."""
+    from studioforge.gui.app import _THEME_HEAD_HTML, THEME_SETTINGS
 
-    options = _theme_options()
-    for slug in ("slate", "high-contrast", "high-contrast-light"):
-        assert slug in options, options
-    assert "electric-yellow" not in options, "opt-in themes the app did not list stay out"
-
-
-def test_theme_picker_options_come_from_the_bundle_registry_in_settings_order() -> None:
-    from studioforge.gui.app import THEME_SETTINGS, _theme_default, _theme_options
-
-    options = _theme_options()
-    assert list(options) == list(THEME_SETTINGS["themes"])
-    assert options["night-red"] == "Night Red"
-    assert _theme_default() in options
+    listed = re.search(r'data-themes="([^"]*)"', _THEME_HEAD_HTML)
+    assert listed
+    offered = listed.group(1).split(",")
+    assert offered == list(THEME_SETTINGS["themes"])
+    for slug in ("slate", "high-contrast", "high-contrast-light", "night-red"):
+        assert slug in offered, offered
+    assert "electric-yellow" not in offered, "opt-in themes the app did not list stay out"
 
 
 def test_theme_head_html_is_injected_into_the_page_exactly_once(config: Config) -> None:
@@ -404,29 +401,28 @@ def test_login_page_is_themed_and_has_no_hex_colours(config: Config) -> None:
     assert "var(--" in style
 
 
-def test_header_no_longer_creates_a_dark_mode_toggle() -> None:
-    """A theme picker replaced it (see _theme_picker); asserted at source
-    level since a rendered NiceGUI/Quasar element tree isn't introspectable
-    from a plain HTTP response."""
-    from studioforge.gui import app as app_module
-
-    source = Path(app_module.__file__).read_text(encoding="utf-8")
-    assert "ui.dark_mode" not in source
-    assert "_theme_picker" in source
+def test_the_panel_has_no_dark_mode_toggle_of_its_own() -> None:
+    """The theme decides light or dark; asserted at source level since a rendered
+    NiceGUI/Quasar element tree isn't introspectable from a plain HTTP response."""
+    root = Path(st.__file__).parent
+    for path in root.rglob("*.py"):
+        assert "ui.dark_mode" not in path.read_text(encoding="utf-8"), path.name
 
 
-def test_theme_picker_select_has_an_accessible_label() -> None:
-    """R13: QSelect derives the rendered combobox's aria-label from its
-    `label` prop (quasar.umd.prod.js builds the combobox's attrs as
-    `role:"combobox","aria-label":e.label,...`) -- a raw `aria-label` prop on
-    the element is not what the combobox announces. Checked at source level,
-    scoped to the one function, since a rendered element tree isn't
-    introspectable from a plain HTTP response."""
-    from studioforge.gui import app as app_module
+def test_the_theme_menu_is_in_settings_and_has_a_label(config: Config) -> None:
+    """Settings > Appearance holds one native menu that the theme's script fills and keeps on
+    the chosen theme, with a real ``<label>``."""
+    app = create_gui_app(config, api_state=_FakeState(config))
+    with TestClient(app) as client:
+        shown = client.get("/?section=Settings&page=appearance").text
+        elsewhere = client.get("/").text
+    assert "data-ui-theme-picker" in shown and "sf-theme-select" in shown
+    assert "data-ui-theme-picker" not in elsewhere, "not in the header any more"
 
-    code = _code_of(app_module._theme_picker)
-    assert "label='Theme'" in code
-    assert "aria-label" not in code
+    from studioforge.gui.tabs import settings_panels
+
+    source = Path(settings_panels.__file__).read_text(encoding="utf-8")
+    assert '<label for="{for_id}">' in source
 
 
 # ---------------------------------------------------------------------------
@@ -527,7 +523,7 @@ def test_require_local_admin_is_the_one_rule_every_box_changing_action_uses(
         # through ``_act``, the check with a test load included (D49-9: it reads
         # like a read, but it takes VRAM on a live rig).
         "engines.py": ["_act", "_add_dialog"],
-        "setup.py": ["_set_autostart", "_restart_dialog"],
+        "setup.py": ["_set_autostart"],
         "download.py": ["_enqueue", "_control"],
         # D55: the Logs tab is prose written for the operator (absolute paths,
         # the data-dir layout); ``render`` refuses a remote viewer in place and
@@ -629,7 +625,7 @@ def test_format_duration() -> None:
 
 def test_ttl_text_prefers_pinned_over_any_countdown() -> None:
     assert st.ttl_text(120, pinned=True) == "pinned"
-    assert st.ttl_text(None) == "no TTL"
+    assert st.ttl_text(None) == "never, it stays loaded"
     assert st.ttl_text(90) == "1m 30s"
 
 
@@ -971,7 +967,7 @@ def test_fit_verdict_accepted_plan() -> None:
     assert verdict.fits is True
     assert verdict.headline == "Fits on GPU0"
     assert verdict.colour == "positive"
-    assert any("8192" in line for line in verdict.detail_lines)
+    assert any("8,192" in line for line in verdict.detail_lines)
     assert st.per_gpu_projection_lines(verdict) == ["GPU0: 12.00 GiB projected"]
 
 
@@ -984,8 +980,8 @@ def test_fit_verdict_multi_gpu_and_eviction() -> None:
             per_gpu_bytes={"0": GIB, "2": GIB},
         )
     )
-    assert "GPU0, GPU2" in verdict.headline
-    assert "layer" in verdict.headline
+    assert "GPU0 and GPU2" in verdict.headline
+    assert any("by layer" in line for line in [verdict.headline, *verdict.detail_lines])
     assert any("old-model" in line for line in verdict.detail_lines)
     assert [index for index, _ in verdict.per_gpu] == [0, 2]
 
@@ -1016,10 +1012,10 @@ def test_fit_verdict_rejected_plan_includes_suggestions() -> None:
     verdict = st.fit_verdict(preview)
     assert verdict.fits is False
     assert verdict.colour == "negative"
-    assert verdict.headline == "Will not fit in VRAM"
+    assert verdict.headline == "Does not fit in graphics memory"
     text = st.fit_verdict_text(preview)
     assert "40.00 GiB" in text
-    assert "2048" in text
+    assert "2,048" in text
     assert "lower ctx_size to 2048" in text
     assert st.per_gpu_projection_lines(verdict)[0].endswith("free")
 
@@ -1149,7 +1145,7 @@ def test_index_honours_a_download_deep_link(config: Config) -> None:
         response = client.get("/?tab=download&repo=lmstudio-community/Qwen2.5-1.5B-Instruct-GGUF")
     assert response.status_code == 200
     assert "lmstudio-community/Qwen2.5-1.5B-Instruct-GGUF" in response.text
-    assert "From HuggingFace" in response.text
+    assert "From Hugging Face" in response.text
     assert "Choose which version to download" in response.text
 
 
@@ -1485,7 +1481,7 @@ def test_download_tab_without_a_downloader_says_so_instead(config: Config) -> No
     app = create_gui_app(config, api_state=_FakeState(config))
     with TestClient(app) as client:
         response = client.get("/_queue_panel_smoke")
-    assert "Downloads not available" in response.text
+    assert "Downloads are not available" in response.text
     assert "Disk:" not in response.text
 
 
@@ -1565,8 +1561,6 @@ def test_group_download_rows_surfaces_the_first_error() -> None:
     group = st.group_download_rows(rows)[0]
     assert group.status == "failed"
     assert group.error == "checksum mismatch"
-    assert st.download_status_colour("failed") == "negative"
-    assert st.download_status_colour("nonsense") == "grey"
 
 
 def test_download_group_row_matches_the_real_progress_shape() -> None:
@@ -1993,14 +1987,6 @@ def test_coerce_config_value() -> None:
     assert st.coerce_config_value("text", "") is None
 
 
-def test_quant_affinity_summary() -> None:
-    lines = st.quant_affinity_summary(
-        {"NVFP4": {"min_compute_capability": "12.0", "mode": "prefer"}}
-    )
-    assert lines == ["NVFP4: prefers compute capability >= 12.0"]
-    assert st.quant_affinity_summary(None) == ["no quant affinity configured"]
-
-
 def test_quant_affinity_note_never_says_blackwell_only() -> None:
     note = st.QUANT_AFFINITY_NOTE
     assert "never excludes a GPU" in note
@@ -2064,33 +2050,6 @@ def test_reasoning_format_hint_knows_the_harmony_default() -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_setup_status_flags_each_missing_piece() -> None:
-    items = st.setup_status(
-        model_dir=None, model_count=0, gpu_count=0, engine_tag=None, pinned_tag="b10425"
-    )
-    assert st.setup_is_ready(items) is False
-    by_name = {item.name: item for item in items}
-    assert by_name["Models indexed"].action == "scan"
-    assert by_name["llama.cpp engine"].action == "install-engine"
-    assert "b10425" in by_name["llama.cpp engine"].detail
-    assert by_name["GPUs detected"].ok is False
-    assert all(item.colour == "warning" for item in items)
-
-
-def test_setup_status_ready_state_has_no_actions() -> None:
-    items = st.setup_status(
-        model_dir="D:/models",
-        model_count=28,
-        gpu_count=4,
-        engine_tag="b10425",
-        pinned_tag="b10425",
-    )
-    assert st.setup_is_ready(items) is True
-    assert all(item.action == "" for item in items)
-    assert all(item.icon == "check_circle" for item in items)
-    assert any("28 model(s)" in item.detail for item in items)
-
-
 # ---------------------------------------------------------------------------
 # Chat helpers
 # ---------------------------------------------------------------------------
@@ -2131,7 +2090,7 @@ def test_hidden_chat_models_note_explains_the_absence() -> None:
         [make_record("chatty"), make_record("embedder", kind="embedding")]
     )
     assert note is not None
-    assert "1 model(s) not shown" in note
+    assert "1 model not shown" in note
     assert "embedding" in note
     assert "no chat endpoint" in note
 
@@ -2475,7 +2434,7 @@ def test_index_renders_a_persona_row_and_chat_note(config: Config) -> None:
     assert response.status_code == 200
     assert "my-persona" in response.text
     assert "persona" in response.text
-    assert "shares its instance" in response.text
+    assert "Persona on base-model, no extra memory" in response.text
     assert "You are terse." in response.text
     # The chat tab explains the hidden embedding model instead of failing later.
     assert "no chat endpoint" in chat.text
@@ -2721,7 +2680,7 @@ def test_unload_all_prompt_names_what_is_about_to_go() -> None:
     text = st.unload_all_prompt(["qwen3-30b", "gemma4-12b"])
     assert "qwen3-30b" in text
     assert "gemma4-12b" in text
-    assert "2 resident model(s)" in text
+    assert "2 resident models" in text
     assert "Pinned" in text  # pinned models go too, and that must not surprise
     assert "nothing to unload" in st.unload_all_prompt([])
 
@@ -2732,7 +2691,7 @@ def test_restart_backend_note_names_each_failure() -> None:
     text = st.restart_backend_note(
         {"restarted": ["a", "b"], "failed": [{"model_id": "c", "error": "out of VRAM"}]}
     )
-    assert "restarted 2 engine(s): a, b" in text
+    assert "restarted 2 engines: a, b" in text
     assert "FAILED c: out of VRAM" in text
 
 
@@ -2767,7 +2726,7 @@ def test_leases_note_and_lease_line() -> None:
         idle_ttl_s=None,
     )
     assert st.leases_note([]).startswith("None.")
-    assert "2 standing lease(s)" in st.leases_note([model_lease, outside])
+    assert "2 reservations" in st.leases_note([model_lease, outside])
 
     line = st.lease_line(model_lease)
     for piece in ("CUDA [0, 1]", "qwen3-30b", "by bench", "placement benchmark", "L1"):
@@ -2954,7 +2913,7 @@ def test_benchmark_history_label() -> None:
     now = _epoch(2026, 8, 14, 12)
     label = st.benchmark_history_label({"ts": now - 3600, "report": _REPORT}, now=now)
     assert "1 hour ago" in label
-    assert "4 mode(s)" in label
+    assert "4 modes" in label
     assert st.benchmark_history_label(None) == st.UNKNOWN
 
 
@@ -3660,7 +3619,7 @@ def test_activate_engine_delegates_the_reload_to_the_restart_handler() -> None:
 def test_engine_adopt_note_names_what_moved_what_did_not_and_what_failed() -> None:
     restarted = st.engine_adopt_note("b10673", {"restarted": ["a", "b"], "failed": []})
     assert "b10673 is now the active engine" in restarted
-    assert "reloaded 2 model(s) onto it: a, b" in restarted
+    assert "reloaded 2 models onto it: a, b" in restarted
 
     # The idempotent second click: everything was already current, and saying
     # "nothing" would read as a failure and invite a third press.
@@ -3686,7 +3645,7 @@ def test_engine_adopt_note_names_what_moved_what_did_not_and_what_failed() -> No
             "failed": [{"model_id": "c", "error": "out of VRAM"}],
         },
     )
-    assert "reloaded 1 model(s) onto it: a" in mixed
+    assert "reloaded 1 model onto it: a" in mixed
     assert "1 still loading, left alone: b" in mixed
     assert "FAILED c: out of VRAM" in mixed
 
@@ -3769,9 +3728,9 @@ def test_loaded_count_text_breaks_a_spawn_out_of_the_loaded_count() -> None:
 def test_the_header_status_line_uses_the_loading_aware_count() -> None:
     import inspect
 
-    from studioforge.gui import app
+    from studioforge.gui import shell
 
-    source = inspect.getsource(app._status_line)
+    source = inspect.getsource(shell.status_line)
     assert "loaded_count_text(loaded)" in source
     assert "{len(loaded)} loaded" not in source
 
@@ -3886,7 +3845,7 @@ def test_the_repaint_closures_bail_out_on_a_deleted_panel() -> None:
     for func in (
         dashboard._loaded_panel,
         engines.library_panel,
-        setup._engine_card,
+        setup.engine_card,
         server_tab._capabilities_panel,
         logs.render,
     ):

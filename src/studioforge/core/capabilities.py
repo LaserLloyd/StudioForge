@@ -76,7 +76,7 @@ FEATURE_NOTES: dict[str, str] = {
 #: on instead. **Bump it in the same commit that appends a decision**:
 #: ``tests/unit/test_capabilities_implemented.py`` reads the headings of
 #: ``DECISIONS.md`` and fails until the two agree.
-LATEST_DECISION = 110
+LATEST_DECISION = 111
 #: Numbers kept free for work on another branch; none of them is in this build.
 RESERVED_DECISIONS = frozenset(range(105, 110))
 

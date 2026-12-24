@@ -30,6 +30,7 @@ from nicegui import ui
 from studioforge.gui import models_view as mv
 from studioforge.gui import nav
 from studioforge.gui import state as st
+from studioforge.gui import status_view as sv
 from studioforge.gui.tabs import (
     GuiContext,
     admin_control,
@@ -43,6 +44,7 @@ from studioforge.gui.tabs import (
 )
 from studioforge.gui.tabs import model_files as upkeep
 from studioforge.gui.tabs import models as legacy
+from studioforge.gui.tabs import native as n
 from studioforge.logging import get_logger
 
 log = get_logger(__name__)
@@ -67,26 +69,20 @@ _QUICK_CTX = (
 
 _KV_TYPES = ("", "f16", "q8_0", "q4_0", "bf16", "f32", "q5_1", "q5_0", "q4_1")
 
-_PAGE_CSS = """
-.sfp-row{display:grid;
-  grid-template-columns:minmax(14rem,3.2fr) 6.5rem 6rem 7rem minmax(10rem,2fr) minmax(9rem,1.6fr);
-  column-gap:.75rem;align-items:center;width:100%;}
-.sfp-row>*{min-width:0;}
-.sfp-body{cursor:pointer;border-radius:6px;padding:.4rem .25rem;}
-.sfp-body:hover,.sfp-body:focus-visible{background:rgba(127,127,127,.12);outline:none;}
-.sfp-body:focus-visible{box-shadow:0 0 0 2px var(--q-primary);}
-.sfp-txt{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
-.sfp-narrow{display:none;}
-.sfp-bar{position:relative;height:12px;border-radius:6px;background:rgba(127,127,127,.25);overflow:hidden;}
-.sfp-bar>.sfp-used{position:absolute;left:0;top:0;bottom:0;background:rgba(127,127,127,.65);}
-.sfp-bar>.sfp-add{position:absolute;top:0;bottom:0;background:var(--q-primary);}
-.sfp-bar.sfp-over>.sfp-add{background:var(--q-negative);}
-@media (max-width:820px){
-  .sfp-row{grid-template-columns:1fr auto;}
-  .sfp-wide{display:none!important;}
-  .sfp-narrow{display:block;}
+#: A row's state in plain words (``models_view`` keeps the short ones for its logic).
+_STATE_WORDS = {
+    mv.STATE_IDLE: "Not loaded",
+    mv.STATE_LOADING: "Loading",
+    mv.STATE_LOADED: "Loaded",
+    mv.STATE_ERROR: "Did not load",
 }
-"""
+
+#: How a catalog hint looks: the icon says what the colour says.
+_HINT_LOOK = {
+    "positive": ("circle-check", "good"),
+    "warning": ("triangle-alert", "warn"),
+    "negative": ("circle-x", "bad"),
+}
 
 
 class _Refresher:
@@ -235,13 +231,13 @@ class ModelsPage:
         self.search: Any = None
         self.body: Any = None
         self.chips: Any = None
+        self.add: Any = None
         self.link_params: dict[str, Any] | None = None
 
     # -- building ----------------------------------------------------------------
 
     def build(self, location: nav.Location, params: Mapping[str, Any] | None = None) -> None:
         ctx = self.ctx
-        ui.add_css(_PAGE_CSS)
         if location.repo or (params or {}).get("error"):
             self.link_params = dict(params or {"repo": location.repo, "quant": location.quant})
         self.view["chip"] = location.filter or nav.FILTER_ALL
@@ -262,7 +258,8 @@ class ModelsPage:
             self._body()
 
         self.body = body
-        with ui.column().classes("w-full gap-3 p-2"):
+        with n.Tag("div", cls="sf-stack sf-models-page"):
+            n.Tag("h1", "Models", cls="ui-visually-hidden")
             self._toolbar()
             body()
             with (
@@ -384,14 +381,12 @@ class ModelsPage:
     # -- toolbar -----------------------------------------------------------------
 
     def _toolbar(self) -> None:
-        with ui.row().classes("w-full items-center gap-2 flex-wrap"):
+        with n.Tag("div", cls="sf-toolbar"):
             self.search = (
-                ui.input(
-                    placeholder="Search models, quant, family, capability…",
-                    value=self.view["needle"],
-                )
+                ui.input(placeholder="Search your models", value=self.view["needle"])
                 .props('dense outlined clearable aria-label="Search models"')
-                .classes("grow min-w-[14rem] max-w-[34rem]")
+                .classes("sf-toolbar__search")
+                .tooltip("By name, size label, family, tag or what it can do")
             )
             self.search.on_value_change(self._on_search)
 
@@ -400,48 +395,45 @@ class ModelsPage:
                 self._chips()
 
             self.chips = chips
-            chips()
-            ui.space()
-            sort = ui.select(
-                {c.key: f"Sort: {c.label}" for c in st.MODEL_COLUMNS},
-                value=self.view["sort"],
-                on_change=lambda e: self._set_sort(e.value),
-            ).props('dense outlined options-dense aria-label="Sort models"')
-            sort.classes("w-44")
-            ui.button("Add model", icon="add", on_click=lambda: self.show_add()).props(
-                "color=primary dense no-caps"
-            ).tooltip("Download from Hugging Face: paste a repo id or a link, or search")
-            ui.button("Rescan", icon="refresh", on_click=self._rescan).props(
-                "outline dense no-caps"
-            ).tooltip("Look for new or removed model files")
-            ui.button(
-                "Disk use",
-                icon="storage",
-                on_click=lambda: upkeep.disk_dialog(self.ctx, self._open),
-            ).props("outline dense no-caps").tooltip(
-                "What each model takes up, and the space left on each drive"
-            )
+            with n.Tag("div", cls="sf-toolbar__chips", role="group", aria_label="Show"):
+                chips()
+            with n.Tag("div", cls="sf-toolbar__end"):
+                n.button(
+                    "Rescan",
+                    self._rescan,
+                    icon="refresh-cw",
+                    variant="ghost",
+                    title="Look for new or removed model files",
+                )
+                n.button(
+                    "Disk use",
+                    lambda: upkeep.disk_dialog(self.ctx, self._open),
+                    icon="database",
+                    variant="ghost",
+                    title="What each model takes up, and the space left on each drive",
+                )
+                self.add = n.button(
+                    "Add model",
+                    lambda: self.show_add(),
+                    icon="plus",
+                    variant="primary",
+                    title="Download from Hugging Face: paste a name or a link, or search",
+                )
 
     def _chips(self) -> None:
         ctx = self.ctx
         records = _records(ctx)
         instances = _instances(ctx)
         loaded = len({r.id for r in records if self._serving_id(r) in instances})
-        with ui.row().classes("items-center gap-1"):
+        with n.Tag("div", cls="sf-chips"):
             for chip, label, count in (
                 (nav.FILTER_ALL, "All", len(records)),
                 (nav.FILTER_LOADED, "Loaded", loaded),
                 (nav.FILTER_DOWNLOADS, "Downloads", _download_count(ctx)),
             ):
-                active = self.view["chip"] == chip
-                button = ui.button(
-                    f"{label} {count}", on_click=lambda _=None, c=chip: self._set_chip(c)
-                )
-                button.props(
-                    "rounded no-caps "
-                    + ("unelevated color=primary" if active else "outline")
-                    + f' aria-pressed="{"true" if active else "false"}"'
-                )
+                button = n.Tag("button", f"{label} {count}", cls="ui-chip", type="button")
+                button._props["aria-pressed"] = "true" if self.view["chip"] == chip else "false"
+                button.on("click", lambda _=None, c=chip: self._set_chip(c))
             self._tag_filter(records)
 
     def _tag_filter(self, records: list[Any]) -> None:
@@ -490,8 +482,12 @@ class ModelsPage:
     # -- body --------------------------------------------------------------------
 
     def _body(self) -> None:
-        if self.view["chip"] == nav.FILTER_DOWNLOADS:
-            self._downloads_view()
+        downloads = self.view["chip"] == nav.FILTER_DOWNLOADS
+        if self.add is not None:
+            self.add.set_visibility(not downloads)  # the page below is the Add page
+        if downloads:
+            with n.Tag("div", cls="sf-groups"):
+                self._downloads_view()
             return
         with panel_guard("The model table"):
             self._table()
@@ -516,16 +512,23 @@ class ModelsPage:
         if not rows:
             self._empty(total)
             return
-        shown = f"{len(rows)} of {total}" if len(rows) != total else f"{total}"
-        ui.label(f"{shown} model(s)").classes("text-xs opacity-60")
         arch = legacy._arch_fields(ctx, rows)
-        with ui.column().classes("w-full gap-0"):
+        shown = f"{len(rows)} of {total}" if len(rows) != total else f"{total}"
+        with n.Tag("div", cls="sf-box sf-table"):
+            with n.Tag("div", cls="sf-table__bar"):
+                n.note(f"{shown} {'model' if total == 1 else 'models'}")
+                sort = ui.select(
+                    {c.key: f"Sort: {c.label}" for c in st.MODEL_COLUMNS},
+                    value=self.view["sort"],
+                    on_change=lambda e: self._set_sort(e.value),
+                ).props('dense borderless options-dense aria-label="Sort models"')
+                sort.classes("sf-table__sort")
             self._header()
             for record in rows:
                 self._row(record, instances, leased, arch.get(record.id), notes.get(record.id))
 
     def _empty(self, total: int) -> None:
-        with ui.column().classes("w-full items-start gap-2 p-4"):
+        with n.Tag("div", cls="ui-empty"):
             if total:
                 loaded_only = self.view["chip"] == nav.FILTER_LOADED
                 needle = str(self.view["needle"] or "").strip()
@@ -537,22 +540,33 @@ class ModelsPage:
                     text += " among the loaded ones." if loaded_only else "."
                 else:
                     text = "Nothing is loaded right now. Pick a model and load it from its details."
-                ui.label(text).classes("text-sm opacity-80")
+                n.Tag("p", text, cls="ui-empty__desc")
+                if loaded_only or needle or tag:
+                    with n.Tag("div", cls="ui-empty__actions"):
+                        n.button("Show all models", self._show_all)
                 return
-            ui.label("No models yet.").classes("text-base font-medium")
-            ui.label(
+            n.Tag("h2", "No models yet.", cls="ui-empty__title")
+            n.Tag(
+                "p",
                 "Add one from Hugging Face, or point StudioForge at a folder that already has "
-                "GGUF files (Advanced > Catalog & downloads) and Rescan."
-            ).classes("text-sm opacity-80")
-            with ui.row().classes("gap-2"):
-                ui.button("Add model", icon="add", on_click=lambda: self.show_add()).props(
-                    "color=primary no-caps"
+                "GGUF files.",
+                cls="ui-empty__desc",
+            )
+            with n.Tag("div", cls="ui-empty__actions"):
+                n.button("Add model", lambda: self.show_add(), icon="plus", variant="primary")
+                n.button(
+                    "Choose the model folder",
+                    lambda: self.go(
+                        nav.Location(nav.SETTINGS, page="models", setting="set-models-dir")
+                    ),
+                    icon="folder",
                 )
-                ui.button(
-                    "Catalog sources",
-                    icon="folder_open",
-                    on_click=lambda: self.go(nav.Location(nav.ADVANCED, page="catalog")),
-                ).props("outline no-caps")
+
+    def _show_all(self) -> None:
+        self.view.update(chip=nav.FILTER_ALL, needle="", tag=None)
+        if self.search is not None:
+            self.search.set_value("")
+        self.refresh_all()
 
     def _header(self) -> None:
         active, descending = self.view["sort"], bool(self.view["desc"])
@@ -563,13 +577,13 @@ class ModelsPage:
                     ui.label(label).classes("text-xs opacity-60 px-1")
                     return
                 arrow = st.sort_indicator(key, active, descending)
-                props = "flat dense no-caps size=sm align=left"
+                props = "flat dense no-caps align=left"
                 props += " color=primary" if key == active else " color=grey"
                 if arrow:
                     props += f" icon-right={arrow}"
                 ui.button(label, on_click=lambda _=None, k=key: self._sort_click(k)).props(props)
 
-        with ui.element("div").classes("sfp-row sfp-wide border-b border-white/20 pb-1 mb-1"):
+        with ui.element("div").classes("sfp-row sfp-wide sfp-head"):
             cell("Model", "name")
             cell("Quant", "quant")
             cell("Size", "size")
@@ -606,8 +620,8 @@ class ModelsPage:
         )
         hint = mv.fits_hint(self.view["fits"].get(record.id))
         name = mv.friendly_name(record)
-        row = ui.element("div").classes("sfp-row sfp-body border-b border-white/10")
-        spoken = f"Open details for {_attr(name)}, {state.primary}"
+        row = ui.element("div").classes("sfp-row sfp-body")
+        spoken = f"Open details for {_attr(name)}, {_STATE_WORDS[state.primary]}"
         if state.error is not None:
             spoken += f", {_attr(state.error.code)}"
         row.props(f'role="button" tabindex="0" aria-label="{spoken}"')
@@ -615,70 +629,74 @@ class ModelsPage:
         row.on("keydown.enter", lambda _=None, r=record.id: self._open(r))
         row.on("keydown.space.prevent", lambda _=None, r=record.id: self._open(r))
         with row:
-            with ui.element("div").classes("min-w-0"):
-                ui.label(name).classes("sfp-txt font-medium text-sm").tooltip(record.id)
-                added = f"added {st.format_when(st.model_added_at(record))}"
-                ui.label(f"{record.id} · {added}" if record.id != name else added).classes(
-                    "sfp-txt text-xs opacity-60 font-mono"
+            with n.Tag("div", cls="sfp-name"):
+                n.Tag("strong", name, cls="sfp-txt", title=record.id)
+                about = "\n".join(st.preset_summary_lines(record.preset)) or None
+                n.Tag("span", self._second_line(record, name), cls="sf-note sfp-txt", title=about)
+                n.Tag(
+                    "span",
+                    f"{st.format_gib(record.size_bytes, precision=1)} · {record.quant} · "
+                    f"{mv.family_label(record)} · {hint.text}",
+                    cls="sf-note sfp-narrow sfp-txt",
                 )
-                base_line = st.virtual_base_line(record)
-                if base_line:
-                    ui.label(base_line).classes("sfp-txt text-xs opacity-70").tooltip(base_line)
-                for line in st.preset_summary_lines(record.preset):
-                    ui.label(line).classes("sfp-txt text-xs opacity-60").tooltip(line)
                 if note is not None and (note.tags or note.note):
-                    with ui.row().classes("gap-1 flex-wrap items-center"):
+                    with n.Tag("span", cls="sf-chips"):
                         for tag in note.tags:
-                            ui.badge(tag, color="blue-grey").classes("text-xs").props("outline")
+                            n.Tag("span", tag, cls="ui-badge")
                         if note.note:
-                            ui.icon("sticky_note_2", size="xs").props(
-                                'aria-label="Has a note"'
-                            ).tooltip(note.note)
-                virtual_badges = [
-                    text for text in st.capability_badges(record) if text in legacy._VIRTUAL_BADGES
-                ]
-                if virtual_badges:
-                    with ui.row().classes("gap-1 flex-wrap"):
-                        for text in virtual_badges:
-                            ui.badge(text, color="secondary").classes("text-xs")
-                ui.label(
-                    f"{record.quant} · {st.format_gib(record.size_bytes, precision=1)} · "
-                    f"{mv.family_label(record)} · {hint.text}"
-                ).classes("sfp-narrow sfp-txt text-xs opacity-80")
-            ui.badge(record.quant, color=mv.quant_colour(record.quant)).classes(
-                "sfp-wide text-xs justify-self-start"
+                            n.markup(
+                                n.icon_html("file-text")
+                                + '<span class="ui-visually-hidden">Has a note: '
+                                + f"{n.esc(note.note)}</span>",
+                                tag="span",
+                                cls="sf-ico",
+                                title=note.note,
+                            )
+            n.Tag("span", record.quant, cls="sfp-wide sf-note")
+            n.Tag("span", st.format_gib(record.size_bytes, precision=1), cls="sfp-wide sf-note")
+            n.Tag("span", mv.family_label(record), cls="sfp-wide sfp-txt sf-note")
+            icon, tone = _HINT_LOOK.get(hint.colour, ("info", ""))
+            n.markup(
+                f"{n.icon_html(icon, cls=f'sf-{tone}' if tone else '')}"
+                f'<span class="sfp-txt">{n.esc(hint.text)}</span>',
+                tag="span",
+                cls="sfp-wide sf-note sfp-fit",
+                title=hint.tooltip or hint.text,
             )
-            ui.label(st.format_gib(record.size_bytes, precision=1)).classes(
-                "sfp-wide text-xs font-mono"
-            )
-            ui.label(mv.family_label(record)).classes("sfp-wide sfp-txt text-xs font-mono")
-            ui.label(hint.text).classes(f"sfp-wide sfp-txt text-xs text-{hint.colour}").tooltip(
-                hint.tooltip or hint.text
-            )
-            with ui.element("div").classes("min-w-0"):
+            with n.Tag("div", cls="sfp-state"):
                 self._state_cell(record, state, instance)
 
+    @staticmethod
+    def _second_line(record: Any, name: str) -> str:
+        """What is worth knowing under the name; the rest is in the details."""
+        if record.is_virtual:
+            base = record.base_model_id or st.UNKNOWN
+            if st.shares_base_instance(record):
+                return f"Persona on {base}, no extra memory"
+            return f"Variant of {base}, loads its own copy"
+        added = f"added {st.format_when(st.model_added_at(record))}"
+        return f"{record.id} · {added}" if record.id != name else added
+
     def _state_cell(self, record: Any, state: mv.RowState, instance: Any = None) -> None:
-        with ui.row().classes("items-center gap-1 flex-wrap"):
-            if state.primary == mv.STATE_LOADING:
-                ui.spinner(size="xs").props(f'aria-label="Loading {_attr(record.id)}"')
-            ui.badge(state.primary, color=state.colour).classes("text-xs")
-            for text, colour, tooltip in state.badges:
-                ui.badge(text, color=colour).classes("text-xs").tooltip(tooltip)
+        tone = {
+            mv.STATE_LOADED: "ui-badge ui-badge--success",
+            mv.STATE_LOADING: "ui-badge ui-badge--info",
+            mv.STATE_ERROR: "ui-badge ui-badge--danger",
+        }.get(state.primary, "sf-note")
+        with n.Tag("div", cls="sf-chips"):
+            n.Tag("span", _STATE_WORDS[state.primary], cls=tone)
+            _state_badges(state)
             if state.primary == mv.STATE_LOADED:
                 own = engines.running_engine_badge(self.ctx, instance, self.view["default_engine"])
                 if own is not None:
-                    ui.badge(own[0], color=own[1]).classes("text-xs").tooltip(own[2])
+                    n.Tag("span", own[0], cls="ui-badge", title=own[2])
         if state.primary == mv.STATE_LOADING and state.progress_s is not None:
-            ui.label(f"loading · {st.format_duration(state.progress_s)}").classes(
-                "text-xs opacity-70"
-            )
+            n.note(f"for {st.format_duration(state.progress_s)}")
         elif state.primary == mv.STATE_LOADED and state.detail:
-            ui.label(state.detail).classes("text-xs opacity-70 sfp-txt")
+            n.note(state.detail[:1].upper() + state.detail[1:])
         elif state.error is not None:
-            ui.label(f"[{state.error.code}] {state.error.message}").classes(
-                "text-xs text-negative whitespace-normal break-words"
-            )
+            n.note(state.error.message, cls="sf-bad")
+            n.note(state.error.code, cls="sf-mono")
 
     def _open(self, model_id: str) -> None:
         if self.drawer is not None:
@@ -698,19 +716,26 @@ class ModelsPage:
 
         ctx = self.ctx
         link, self.link_params = self.link_params, None
-        with panel_guard("Add a model"), ui.card().classes("w-full"):
-            ui.label("Add a model").classes("text-lg font-medium")
-            ui.label(
-                "Paste a Hugging Face repo id (owner/repo) or a link to the model page, or "
-                "search below. Picked files are queued in the list underneath."
-            ).classes("text-xs opacity-70")
+        with (
+            panel_guard("Add a model"),
+            n.group(
+                "Add a model",
+                "Paste a name from Hugging Face (owner/repo) or a link to the model's page, or "
+                "search below. What you pick joins the list underneath.",
+                level="h2",
+            ),
+        ):
             with ui.row().classes("w-full items-start gap-2 no-wrap"):
                 box = (
                     ui.input(placeholder="owner/repo or https://huggingface.co/owner/repo")
-                    .props('dense outlined clearable aria-label="Hugging Face repo id or link"')
+                    .props('dense outlined clearable aria-label="Hugging Face name or link"')
                     .classes("grow")
                 )
-                look = ui.button("Look up", icon="search").props("color=primary dense no-caps")
+                look = (
+                    ui.button("Look up", icon="search")
+                    .props("color=primary dense no-caps")
+                    .classes("shrink-0 whitespace-nowrap")
+                )
             picker = ui.column().classes("w-full gap-1")
 
             def lookup(raw: str | None = None, pick_quant: str | None = None) -> None:
@@ -731,11 +756,17 @@ class ModelsPage:
                     download._deep_link_panel(ctx, link)
         with (
             panel_guard("Search"),
-            ui.expansion("Search Hugging Face", icon="search", value=not link).classes("w-full"),
+            n.group("Search Hugging Face", level="h2"),
         ):
             download._search_panel(ctx)
         with panel_guard("Downloads"):
             download._queue_panel(ctx)
+
+
+def _state_badges(state: mv.RowState) -> None:
+    for text, colour, tooltip in state.badges:
+        cls = "ui-badge ui-badge--danger" if colour == "negative" else "ui-badge"
+        n.Tag("span", text, cls=cls, title=tooltip)
 
 
 def _attr(text: str) -> str:
@@ -772,11 +803,10 @@ class ModelDrawer:
         self.dialog = ui.dialog().props("position=right full-height")
         with (
             self.dialog,
-            ui.card()
-            .classes("w-[40rem] max-w-[100vw] h-full overflow-auto")
-            .style("border-radius:0"),
+            ui.card().classes("sf-drawer"),
         ):
-            self.content = ui.column().classes("w-full gap-3")
+            self.content = n.Tag("div", cls="sf-drawer__body")
+            self._foot = n.Tag("div", cls="sf-drawer__foot")
         ui.timer(max(2.0, ctx.refresh_interval), self._tick)
         self._sig: Any = None
 
@@ -854,6 +884,7 @@ class ModelDrawer:
 
     def _build(self) -> None:
         self.content.clear()
+        self._foot.clear()
         record = self._record()
         with self.content:
             if record is None:
@@ -879,30 +910,32 @@ class ModelDrawer:
                 self._aliases_section(record)
 
     def _header(self, record: Any) -> None:
-        with ui.row().classes("w-full items-start no-wrap gap-2"):
-            with ui.column().classes("gap-0 grow min-w-0"):
-                ui.label(mv.friendly_name(record)).classes("text-lg font-medium break-words")
-                with ui.row().classes("items-center gap-1 no-wrap"):
-                    ui.label(record.id).classes("text-xs font-mono opacity-70 sfp-txt")
-                    ui.button(
-                        icon="content_copy",
-                        on_click=lambda: legacy._copy_text(record.id, what=f"copied '{record.id}'"),
-                    ).props('flat dense size=sm aria-label="Copy the model id"').tooltip(
-                        "Copy the model id (what clients ask for)"
+        with n.Tag("div", cls="sf-drawer__head"):
+            with n.Tag("div", cls="sf-row__text"):
+                n.Tag("h2", mv.friendly_name(record), cls="sf-drawer__title")
+                with n.Tag("div", cls="sf-chips"):
+                    n.Tag("span", record.id, cls="sf-note sf-mono")
+                    n.button(
+                        "",
+                        lambda: legacy._copy_text(record.id, what=f"copied '{record.id}'"),
+                        icon="copy",
+                        variant="ghost",
+                        label="Copy the model id",
+                        title="Copy the name programs ask for",
                     )
-            ui.button(icon="close", on_click=self.close).props(
-                'flat round dense aria-label="Close the details"'
+            n.button("", self.close, icon="x", variant="ghost", label="Close the details")
+        with n.Tag("div", cls="sf-chips"):
+            n.note(
+                f"{st.format_gib(record.size_bytes)} · {record.quant} · {mv.family_label(record)}"
+                f" · {record.kind}"
             )
-        with ui.row().classes("items-center gap-2 flex-wrap"):
-            ui.badge(record.quant, color=mv.quant_colour(record.quant)).classes("text-xs")
-            ui.label(st.format_gib(record.size_bytes)).classes("text-xs font-mono")
-            ui.label(mv.family_label(record)).classes("text-xs font-mono")
-            ui.label(record.kind).classes("text-xs opacity-70")
             for item in st.capability_icons(record):
                 ui.icon(item.icon, color=item.colour, size="1.15rem").tooltip(item.tooltip)
         base_line = st.virtual_base_line(record)
         if base_line:
-            ui.label(base_line).classes("text-xs opacity-70")
+            n.note(base_line)
+        for line in st.preset_summary_lines(record.preset):
+            n.note(line)
 
     def _engine_changed(self) -> None:
         """Another engine may load what the old one could not: ask again, then repaint."""
@@ -930,28 +963,38 @@ class ModelDrawer:
             pending_since=_PENDING.get(record.id) or _PENDING.get(serving_id),
             arch_refusal=st.arch_load_refusal(arch),
         )
-        with ui.card().classes("w-full sf-well gap-1"):
-            with ui.row().classes("items-center gap-2"):
-                if state.primary == mv.STATE_LOADING:
-                    ui.spinner(size="sm")
-                ui.badge(state.primary, color=state.colour).classes("text-sm")
-                for text, colour, tooltip in state.badges:
-                    ui.badge(text, color=colour).classes("text-xs").tooltip(tooltip)
-                if state.detail and state.primary != mv.STATE_ERROR:
-                    ui.label(state.detail).classes("text-xs opacity-70")
+        icon, tone = {
+            mv.STATE_LOADED: ("circle-check", "good"),
+            mv.STATE_LOADING: ("refresh-cw", ""),
+            mv.STATE_ERROR: ("circle-x", "bad"),
+        }.get(state.primary, ("power", ""))
+        with n.Tag("div", cls="sf-box sf-drawer__state"):
+            with n.Tag("div", cls="sf-row"):
+                n.markup(n.icon_html(icon, cls=f"sf-{tone}" if tone else ""), tag="span")
+                with n.Tag("div", cls="sf-row__text", role="status"):
+                    n.Tag("strong", _STATE_WORDS[state.primary])
+                    if state.primary == mv.STATE_LOADED:
+                        n.note(sv.loaded_sentence(instance, None, pinned=record.settings.pinned))
+                    elif state.detail and state.primary != mv.STATE_ERROR:
+                        n.note(state.detail[:1].upper() + state.detail[1:])
+                _state_badges(state)
+            if state.error is not None:
+                n.Tag("p", state.error.message, cls="sf-bad sf-pre", role="alert")
+                n.note(state.error.code, cls="sf-mono")
             if instance is not None and instance.plan is not None and state.primary == "loaded":
                 plan = instance.plan
                 engine = getattr(instance, "resolved_engine_tag", None)
-                ui.label(
-                    f"{st.device_text(instance)} · context {plan.ctx_size} x {plan.parallel} "
-                    f"slot(s) · KV {plan.kv_cache_type} · port {instance.port}"
-                    + (f" · engine {engine}" if engine else "")
-                ).classes("text-xs font-mono opacity-80")
-            if state.error is not None:
-                ui.label(f"[{state.error.code}]").classes("text-xs font-mono text-negative")
-                ui.label(state.error.message).classes(
-                    "text-sm text-negative whitespace-pre-wrap"
-                ).props('role="alert"')
+                with n.fold("Details"):
+                    rows = [
+                        ("Graphics cards", st.device_text(instance)),
+                        ("Context", f"{int(plan.ctx_size):,} tokens"),
+                        ("Requests at once", str(plan.parallel)),
+                        ("Conversation memory", str(plan.kv_cache_type)),
+                        ("Port", str(instance.port)),
+                    ]
+                    if engine:
+                        rows.append(("Engine", str(engine)))
+                    n.fill_facts(n.facts(), rows)
 
     # -- load --------------------------------------------------------------------
 
@@ -973,114 +1016,97 @@ class ModelDrawer:
             default_ctx=ctx.config.models.default_ctx,
         )
 
-        with ui.expansion(
-            "Reload or unload" if loaded else "Load", icon="play_arrow", value=True
-        ).classes("w-full"):
+        with n.group(
+            "Reload or unload" if loaded else "Load",
+            {
+                "running": "Filled in with what runs now, so a reload changes only what you "
+                "change here.",
+                "saved": "Filled in with this model's saved settings.",
+            }.get(form.source, ""),
+        ):
             if refusal:
-                with ui.row().classes("items-start gap-2 no-wrap"):
-                    ui.badge(st.UNSUPPORTED_ARCH_BADGE, color="negative").classes("text-xs")
-                    ui.label(refusal).classes("text-xs text-negative")
+                with n.Tag("div", cls="ui-callout ui-callout--danger"):
+                    n.markup(n.icon_html("circle-x"), tag="span", cls="sf-ico")
+                    with n.Tag("div"):
+                        n.Tag("strong", st.UNSUPPORTED_ARCH_BADGE, cls="ui-callout__title")
+                        n.Tag("span", refusal)
             if rec:
                 hint = mv.fits_hint(entry)
-                ui.label(
-                    f"Recommended: {rec.get('label')} · {mv.fmt_ctx(rec.get('ctx_per_slot'))} "
-                    f"context · {rec.get('kv_cache_type', 'f16')} KV"
-                ).classes("text-sm font-medium")
-                ui.label(hint.tooltip).classes(f"text-xs text-{hint.colour}")
+                icon, tone = _HINT_LOOK.get(hint.colour, ("info", ""))
+                n.line(
+                    icon,
+                    tone,
+                    f"Recommended: {rec.get('label')}, {mv.fmt_ctx(rec.get('ctx_per_slot'))} "
+                    "context",
+                    hint.tooltip,
+                )
             else:
-                ui.label(
-                    "No recommendation: the planner could not place this model with the "
-                    "defaults. Adjust the fields below and the fit check will say why."
+                n.note(
+                    "No recommendation: this model does not fit with the defaults. Change the "
+                    "fields below and the check will say why."
                     if entry
-                    else "The recommendation is still being computed; the fields below use "
-                    "your defaults."
-                ).classes("text-xs opacity-70")
-            source_note = {
-                "running": "Pre-filled with what is running now, so a reload changes nothing "
-                "you do not change here.",
-                "saved": "Pre-filled with this model's saved settings (All settings).",
-            }.get(form.source)
-            if source_note:
-                ui.label(source_note).classes("text-xs opacity-70")
-
-            ui.label("GPUs").classes("text-xs font-medium mt-1")
-            chosen = set(form.devices)
-            gpu_boxes: dict[int, Any] = {}
-            with ui.row().classes("gap-3 flex-wrap"):
-                for gpu in gpus:
-                    gpu_boxes[gpu.index] = ui.checkbox(
-                        f"GPU{gpu.index} {gpu.name} · "
-                        f"{st.format_gib(gpu.total_bytes, precision=0)}",
-                        value=gpu.index in chosen,
-                    ).props("dense")
-            if gpus:
-                ui.label("Leave all unchecked to let the planner choose.").classes(
-                    "text-xs opacity-60"
-                )
-            with ui.row().classes("w-full gap-3 flex-wrap items-end"):
-                ctx_input = (
-                    ui.number(
-                        "Context (tokens per conversation)",
-                        value=form.ctx_size,
-                        precision=0,
-                    )
-                    .props("dense outlined")
-                    .classes("w-64")
-                )
-                kv = (
-                    ui.select(
-                        list(_KV_TYPES),
-                        value=form.kv_cache_type,
-                        label="KV cache type (K)",
-                    )
-                    .props("dense outlined")
-                    .classes("w-40")
+                    else "Working out the best way to load it. The fields below use your defaults."
                 )
             trained = record.meta.n_ctx_train if record.meta else 0
             quick = [
                 (label, tokens) for label, tokens in _QUICK_CTX if not trained or tokens <= trained
             ]
-            if quick:
-                with ui.row().classes("gap-1 flex-wrap items-center"):
-                    ui.label("Quick:").classes("text-xs opacity-60")
-                    for label, tokens in quick:
-                        ui.button(
-                            label, on_click=lambda _=None, t=tokens: ctx_input.set_value(t)
-                        ).props("flat dense no-caps size=sm")
-            with ui.expansion("Advanced options", icon="settings").classes("w-full"):
-                with ui.row().classes("w-full gap-3 flex-wrap items-end"):
-                    parallel = (
-                        ui.number("Parallel slots", value=form.parallel, precision=0)
-                        .props("dense outlined clearable")
-                        .classes("w-40")
-                    )
-                    kv_v = (
-                        ui.select(
-                            list(_KV_TYPES),
-                            value=form.kv_cache_type_v,
-                            label="KV cache type (V)",
-                        )
-                        .props("dense outlined")
-                        .classes("w-40")
-                    )
-                ui.label(
-                    "Everything else (batch sizes, threads, flash-attn, split mode, reasoning, "
-                    "extra flags, draft model, adapters, TTL, load priority) is in the full "
-                    "settings dialog."
-                ).classes("text-xs opacity-70")
-                ui.button(
+            with n.Tag("div", cls="sf-row"):
+                ctx_input = (
+                    ui.number("Conversation length (tokens)", value=form.ctx_size, precision=0)
+                    .props("dense outlined")
+                    .classes("sf-drawer__ctx")
+                )
+                if quick:
+                    with n.Tag("div", cls="sf-chips", role="group", aria_label="Common lengths"):
+                        for label, tokens in quick:
+                            chip = n.Tag("button", label, cls="ui-chip", type="button")
+                            chip._props["aria-label"] = f"{tokens:,} tokens"
+                            chip.on("click", lambda _=None, t=tokens: ctx_input.set_value(t))
+            chosen = set(form.devices)
+            gpu_boxes: dict[int, Any] = {}
+            with n.fold(
+                "Graphics cards and memory", names="cards, cache types, conversations at once"
+            ):
+                with n.Tag("div", cls="sf-choices"):
+                    for gpu in gpus:
+                        gpu_boxes[gpu.index] = ui.checkbox(
+                            f"GPU{gpu.index} {gpu.name} · "
+                            f"{st.format_gib(gpu.total_bytes, precision=0)}",
+                            value=gpu.index in chosen,
+                        ).props("dense")
+                if gpus:
+                    n.note("Leave all of them off to let StudioForge choose.")
+                with n.Tag("div", cls="sf-choices"):
+                    kv = ui.select(
+                        list(_KV_TYPES), value=form.kv_cache_type, label="KV cache type (K)"
+                    ).props("dense outlined")
+                    kv_v = ui.select(
+                        list(_KV_TYPES), value=form.kv_cache_type_v, label="KV cache type (V)"
+                    ).props("dense outlined")
+                    parallel = ui.number(
+                        "Conversations at once", value=form.parallel, precision=0
+                    ).props("dense outlined clearable")
+                n.note(
+                    "The cache is what the model remembers of a conversation. f16 is the most "
+                    "exact; q8_0 takes half the memory."
+                )
+            fit_box = n.Tag("div", cls="sf-stack")
+            with n.actions():
+                n.button(
                     "All settings…",
-                    icon="tune",
-                    on_click=self._at_page(
+                    self._at_page(
                         lambda: legacy._settings_dialog(
                             ctx, self._record() or record, _Refresher(self.changed)
                         )
                     ),
-                ).props("outline dense no-caps")
-
-            fit_box = ui.column().classes("w-full gap-1 mt-1")
+                    icon="sliders-horizontal",
+                    title="Batch sizes, threads, reasoning, draft model, adapters, when to "
+                    "unload, priority and the rest",
+                )
             preview_cell: dict[str, Any] = {"preview": None, "evict": []}
             buttons: dict[str, Any] = {}
+            foot: dict[str, Any] = {}
 
             def selected_devices() -> list[int] | None:
                 picked = sorted(i for i, box in gpu_boxes.items() if box.value)
@@ -1108,13 +1134,17 @@ class ModelDrawer:
                     return
                 allowed = refusal is None and (fits or loaded)
                 button.set_enabled(allowed)
+                why = ""
                 if refusal is not None:
-                    button.tooltip(f"Cannot load: {refusal}")
+                    why = f"Cannot load: {refusal}"
                 elif not allowed:
-                    button.tooltip(
-                        "The fit check says this does not fit: change the GPUs, the context "
-                        "or the KV type until it does."
+                    why = (
+                        "It does not fit like this. Change the cards, the conversation length or "
+                        "the cache type."
                     )
+                button.attr("title", why or None)
+                if foot.get("why") is not None:
+                    foot["why"].set_text("" if allowed else why)
 
             def recompute() -> None:
                 fit_box.clear()
@@ -1123,9 +1153,7 @@ class ModelDrawer:
                         preview = ctx.manager.plan_preview(record.id, **load_kwargs())
                     except Exception as exc:  # noqa: BLE001 - a bad combination is an answer
                         preview_cell.update(preview=None, evict=[])
-                        ui.label(f"Fit check: {getattr(exc, 'message', None) or exc}").classes(
-                            "text-xs text-warning"
-                        )
+                        n.note(f"Fit check: {getattr(exc, 'message', None) or exc}", cls="sf-warn")
                         gate(False)
                         return
                     # A reload frees the running copy first; the dry run still counts it, so
@@ -1133,29 +1161,29 @@ class ModelDrawer:
                     evict = mv.evictions_for(preview, (serving_id, record.id))
                     preview_cell.update(preview=preview, evict=evict)
                     verdict = st.fit_verdict(preview)
-                    with ui.row().classes("items-center gap-2"):
-                        ui.icon(
-                            "check_circle" if verdict.fits else "error", color=verdict.colour
-                        ).props('aria-hidden="true"')
-                        ui.label(verdict.headline).classes(
-                            f"text-{verdict.colour} font-medium text-sm"
-                        ).props('role="status"')
+                    n.line(
+                        "circle-check" if verdict.fits else "circle-x",
+                        "good" if verdict.fits else "bad",
+                        verdict.headline,
+                    ).props('role="status"')
                     footprint = dict(
                         getattr(getattr(running, "plan", None), "per_gpu_bytes", {}) or {}
                     )
                     for bar in mv.fit_bars(preview, gpus, credit=footprint):
                         _draw_fit_bar(bar)
-                    for line in verdict.detail_lines:
-                        ui.label(line).classes("text-xs font-mono opacity-80")
-                    for note in verdict.notes:
-                        ui.label(f"note: {note}").classes("text-xs opacity-70")
                     for suggestion in verdict.suggestions:
-                        ui.label(f"try: {suggestion}").classes("text-xs text-warning")
+                        n.note(f"Try: {suggestion}", cls="sf-warn")
                     if loaded and not verdict.fits:
-                        ui.label(
+                        n.note(
                             "This check counts the running copy as still loaded. A reload frees "
                             "it first, so the real load can fit when this says it does not."
-                        ).classes("text-xs opacity-70")
+                        )
+                    details = [*verdict.detail_lines, *verdict.notes]
+                    if details and verdict.fits:
+                        with n.fold("Exact figures"):
+                            n.note("\n".join(details), cls="sf-pre")
+                    elif details:
+                        n.note("\n".join(details), cls="sf-pre")
                     gate(verdict.fits)
 
             for widget in (ctx_input, kv, kv_v, parallel, *gpu_boxes.values()):
@@ -1172,37 +1200,42 @@ class ModelDrawer:
 
                 await dashboard._restart_model(ctx, serving_id, after)
 
-            with ui.row().classes("w-full gap-2 mt-1 items-center flex-wrap"):
-                buttons["load"] = ui.button(
+            # Pinned to the bottom of the drawer: loading never needs a scroll.
+            with self._foot:
+                foot["why"] = n.note(cls="sf-warn")
+                buttons["load"] = n.button(
                     "Reload with these settings" if loaded else "Load",
-                    icon="restart_alt" if loaded else "play_arrow",
-                    on_click=do_load,
-                ).props("color=primary no-caps")
+                    do_load,
+                    icon="play",
+                    variant="primary",
+                    small=False,
+                )
                 if loaded:
-                    ui.button(
+                    n.button(
                         "Restart as it is",
-                        icon="autorenew",
-                        on_click=restart_same,
-                    ).props("outline no-caps").tooltip(
-                        "Reload this model's llama-server with its current saved settings. "
-                        "The planner runs again against current free VRAM."
+                        restart_same,
+                        icon="refresh-cw",
+                        small=False,
+                        title="Starts this model again with its saved settings, on the cards "
+                        "that are free now.",
                     )
                 if loaded and not shared:
-                    ui.button(
+                    n.button(
                         "Unload",
-                        icon="stop_circle",
-                        on_click=lambda: self._unload(self._record() or record),
-                    ).props("outline color=negative no-caps")
+                        lambda: self._unload(self._record() or record),
+                        icon="square",
+                        small=False,
+                    )
                 elif loaded and shared:
                     base = self._record_of(record.base_model_id)
                     if base is not None:
-                        ui.button(
+                        n.button(
                             f"Unload {mv.friendly_name(base)}",
-                            icon="stop_circle",
-                            on_click=lambda: self._unload(base),
-                        ).props("outline color=negative no-caps").tooltip(
-                            "This persona runs on its base model's instance; unloading stops "
-                            "it for every persona built on that base."
+                            lambda: self._unload(base),
+                            icon="square",
+                            small=False,
+                            title="This persona runs on its base model; unloading stops every "
+                            "persona built on it.",
                         )
             if ctx.manager is not None:
                 recompute()
@@ -1260,8 +1293,8 @@ class ModelDrawer:
         ctx = self.ctx
         page = _Page.capture()
         if evict and not await legacy._confirm(
-            f"Loading {record.id} needs {len(evict)} model(s) unloaded: {', '.join(evict)}. "
-            "Continue?"
+            f"Loading {record.id} needs {st.count_of(len(evict), 'model')} unloaded: "
+            f"{', '.join(evict)}. Continue?"
         ):
             return
         with page, single_flight(f"models.load:{record.id}", f"load of {record.id}") as claimed:
@@ -1292,7 +1325,7 @@ class ModelDrawer:
         ctx = self.ctx
         may_change = viewer_may_change_box(ctx)
         table = _Refresher(self.changed)
-        with ui.expansion("Manage", icon="build").classes("w-full"):  # noqa: SIM117
+        with n.fold("Manage"):  # noqa: SIM117
             with ui.row().classes("gap-2 flex-wrap"):
                 pin = ui.button(
                     "Unpin" if record.settings.pinned else "Pin",
@@ -1348,7 +1381,7 @@ class ModelDrawer:
     def _sampler_section(self, record: Any) -> None:
         ctx = self.ctx
         form = st.form_from_settings(record.settings)
-        with ui.expansion("Sampler defaults", icon="tune").classes("w-full"):
+        with n.fold("Answer style (sampler defaults)"):
             ui.label(
                 "Used when a request does not set the value itself. Blank means the model's own "
                 "recommendation."
@@ -1394,8 +1427,8 @@ class ModelDrawer:
         records = _records(ctx)
         built_on = [r for r in records if r.is_virtual and r.base_model_id == record.id]
         table = _Refresher(self.changed)
-        title = f"Virtual models & presets ({len(built_on)})" if not record.is_virtual else "Preset"
-        with ui.expansion(title, icon="extension").classes("w-full"):
+        title = f"Personas and variants ({len(built_on)})" if not record.is_virtual else "Persona"
+        with n.fold(title):
             if record.is_virtual:
                 ui.label(
                     f"A persona on {record.base_model_id or st.UNKNOWN}. "
@@ -1435,7 +1468,7 @@ class ModelDrawer:
 
     def _aliases_section(self, record: Any) -> None:
         names = aliases_of(self.ctx, record)
-        with ui.expansion(f"Aliases ({len(names)})", icon="label").classes("w-full"):
+        with n.fold(f"Other names ({len(names)})"):
             ui.label(
                 "Clients can ask for the model by any of these names; they all reach the same file."
             ).classes("text-xs opacity-70")
@@ -1450,12 +1483,10 @@ class ModelDrawer:
 
 def _draw_fit_bar(bar: mv.FitBar) -> None:
     """One GPU: used (grey) + this load (blue, red when it does not fit)."""
-    with ui.column().classes("w-full gap-0"):
-        with ui.row().classes("w-full items-center justify-between no-wrap"):
-            ui.label(f"GPU{bar.index} · {bar.name}").classes(
-                "text-xs " + ("font-medium" if bar.targeted else "opacity-70")
-            )
-            ui.label(bar.text).classes("text-xs font-mono opacity-80")
+    with n.Tag("div", cls="sfp-barrow", data_used=bar.targeted):
+        with n.Tag("div"):
+            n.Tag("strong" if bar.targeted else "span", f"GPU{bar.index} · {bar.name}")
+            n.Tag("span", bar.text)
         used = round(bar.used_fraction * 100, 1)
         add = round(bar.add_fraction * 100, 1)
         host = ui.element("div").classes("sfp-bar w-full" + (" sfp-over" if bar.over else ""))

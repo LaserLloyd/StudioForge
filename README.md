@@ -5,7 +5,7 @@ A local LLM server for a PC with one or more NVIDIA GPUs: it runs GGUF models be
 [![CI](https://github.com/LaserLloyd/StudioForge/actions/workflows/ci.yml/badge.svg)](https://github.com/LaserLloyd/StudioForge/actions/workflows/ci.yml)
 [![License: MIT-0](https://img.shields.io/badge/License-MIT--0-green.svg)](LICENSE)
 
-![The StudioForge Status tab: a healthy server, its version and base URL, the notices bar, and GPU cards showing memory used, temperature and which model is loaded on each](docs/images/status.png)
+![The StudioForge Status tab: the server is ready, the address for your programs with a Copy button, two notices, and two loaded models with their speed](docs/images/status.png)
 
 The screenshots on this page come from the real program with demo data. The GPUs, the models and the llama.cpp engine behind them are stand-ins, so sizes, speeds and temperatures in the pictures are not measurements.
 
@@ -43,7 +43,7 @@ StudioForge is a server, not a chat app. It is for a person with one or more NVI
 
 The planner picks the cards, the context size, the KV cache type and the number of parallel slots. The panel pre-fills that choice and draws the fit on each GPU before you press Load. A request that names a model loads it on demand, and idle models unload on a timer. [How placement works](docs/HOW-IT-WORKS.md#loading-and-placement).
 
-![A model's Load drawer: the recommended placement on four GPUs, context and KV cache type filled in, a memory bar per GPU showing that it fits, and the Load button](docs/images/model-fit.png)
+![A model's details: the recommended placement on two GPUs, the conversation length filled in, a memory bar per GPU showing that it fits, and the Load button](docs/images/model-fit.png)
 
 To ask without loading, use `sfctl models plan <model>` or `POST /models/load?dryRun=true`.
 
@@ -51,7 +51,7 @@ To ask without loading, use `sfctl models plan <model>` or `POST /models/load?dr
 
 Another GPU program takes a lease on whole cards before it allocates memory, and StudioForge plans around it. Priority tiers (a person chatting, an agent, background work) decide who may evict whom, and only idle models are evicted. [Leases](docs/HOW-IT-WORKS.md#gpu-leases), [tiers](docs/HOW-IT-WORKS.md#priority-tiers), [the tenant protocol](docs/TENANTS.md).
 
-![Four GPU cards, one of them leased to a speech server, above two loaded models, one idle in the chat tier and one busy in the agent tier, each with tokens per second](docs/images/gpu-sharing.png)
+![Two loaded models, one ready and one answering a request, each with tokens per second, above four GPU cards showing free memory, what is on each, and one reserved for a speech server](docs/images/gpu-sharing.png)
 
 ### One page for the library
 
@@ -63,29 +63,35 @@ Search, filter and sort your models, see the quant, size and family, and where e
 
 StudioForge installs and checks llama.cpp builds, and keeps several side by side with one default. A model can be pinned to another, a rule can cover a whole architecture, and you can add a fork or your own build for the one model that needs it. [Engines](docs/ENGINES.md).
 
-![Advanced, Engines: a default llama.cpp build, a custom fork chosen automatically for one model, and the previous default, each with Check, Details and Remove](docs/images/engines.png)
+![Settings, Engines: the default llama.cpp build, a custom fork and the previous default, each with Check, Details and Remove](docs/images/engines.png)
 
 ### Give each program its own key
 
 Keys have a scope (`read`, `inference`, `models`, `admin`), an optional expiry and a rate limit. You can test, renew, rotate (with an overlap, so a client does not break) and revoke them. Usage is counted per key, model and day. [Security](docs/SECURITY.md), [accounts](docs/ACCOUNTS.md).
 
-![Advanced, Accounts and keys: the API keys table with name, scope in plain words, the first characters of each key, last use, expiry and a warning for a key about to expire](docs/images/keys.png)
+![Settings, Accounts and keys: the API keys, each with what it may do in plain words and when it was last used, and advice for an admin key with no expiry](docs/images/keys.png)
 
 ### Hear about trouble
 
 An inbox on the Status tab reports things you would otherwise find too late: a model that keeps crashing, a model drive that went away, a nearly full disk, a key about to lapse, a failed download or backup. Each is raised once, with what to do. The same list is at `GET /api/notices` and `sfctl notices`, and can be sent to one webhook.
 
-![The notices inbox open on the Status tab with three notices: a key about to lapse, a model that is down and not being restarted, and a drive low on space](docs/images/notices.png)
+![The notices inbox on the Status tab with two notices: a download that stopped and a drive low on space, each with what to do](docs/images/notices.png)
 
 ### Try a model in the panel
 
-Test Chat streams a reply from a model, shows time to first token and tokens per second, and copies the request as `curl`.
+Test chat streams a reply from a model, shows time to first token and tokens per second, and copies the request as `curl`.
 
-![The Test Chat tab with a short question about growing basil, the reply, and timing figures under it](docs/images/test-chat.png)
+![The Test chat tab with a short question, the reply, and timing figures under it](docs/images/test-chat.png)
+
+### Find any setting
+
+Settings is one page of sections named after what you want to do, with a search over every setting: by its label, its config key or its old name. A switch saves when you change it; typed values wait in one bar with Discard and Save. [The panel](docs/panel.md).
+
+![Settings, Graphics cards: a list of sections with a search field on the left, and the cards and placement settings on the right](docs/images/settings.png)
 
 The panel also works on a narrow screen. Reaching it from a phone means putting it on your network, so read [Security](#security) first.
 
-<img src="docs/images/phone-status.png" width="300" alt="The Status tab at phone width: server health, version, base URL, notices and the first GPU card">
+<img src="docs/images/phone-status.png" width="300" alt="The Status tab at phone width: server health, the address for your programs, and the notices">
 
 ### Also
 
@@ -167,7 +173,7 @@ Everything StudioForge writes is in one data directory: `SF_DATA_DIR` if set, el
 
 **API keys** (what your programs use to reach the server):
 
-- Manage them under **Advanced > Accounts & keys**, with `studioforge keys` on the server, or with `sfctl keys` from another machine.
+- Manage them under **Settings > Accounts and keys**, with `studioforge keys` on the server, or with `sfctl keys` from another machine.
 - A new key is shown once. Only its hash is stored.
 - Creating the first key turns sign-in on. From then on every client needs a key, and the panel asks you to sign in with an owner account or an admin key. So make the account first.
 
@@ -220,7 +226,7 @@ Once keys exist, add `-H "Authorization: Bearer <key>"`. The full contract, incl
 | The panel suddenly asks you to sign in | A key was created, which turns sign-in on. Sign in with your owner account, or paste an admin key with the username left empty. With neither, run `studioforge users add <name>`. |
 | The server refuses to start after you bind it to the network | It needs a credential first: `studioforge setup`, or `studioforge keys create --name admin --scope admin`. |
 | Forgotten panel password | `studioforge users passwd`, or the `RESET_LOGIN` file: [`docs/ACCOUNTS.md`](docs/ACCOUNTS.md). |
-| A model keeps failing | Read the notice on Status, then the model's log under **Advanced > Logs & metrics**. |
+| A model keeps failing | Read the notice on Status, then the model's log under **Settings > Notices and logs**. |
 | Anything else | `studioforge doctor` checks ports, GPU, engine, disk, permissions and auth. `studioforge support-bundle` writes a redacted zip for a bug report. |
 
 More in [`docs/RUNBOOK.md`](docs/RUNBOOK.md).

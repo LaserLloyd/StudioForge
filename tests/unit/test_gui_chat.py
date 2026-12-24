@@ -207,7 +207,7 @@ def test_picker_puts_loaded_model_first_and_says_what_it_is() -> None:
     options = st.chat_picker_options(records, instances)
     keys = list(options)
     assert keys[0] == st.LOADED_MODEL_CHOICE
-    assert options[st.LOADED_MODEL_CHOICE] == "(Loaded model) — loaded"
+    assert options[st.LOADED_MODEL_CHOICE] == "The loaded model: loaded"
     assert keys[1:] == ["loaded", "warming", "new", "old"]
     assert options["loaded"].endswith(" · loaded")
     assert options["warming"].endswith(" · loading")
@@ -216,12 +216,12 @@ def test_picker_puts_loaded_model_first_and_says_what_it_is() -> None:
 
 def test_loaded_choice_label_when_nothing_is_loaded_names_the_newest() -> None:
     options = st.chat_picker_options([rec("x", mtime=1), rec("y", mtime=2)], [])
-    assert options[st.LOADED_MODEL_CHOICE] == "(Loaded model) — nothing loaded · newest: y"
+    assert options[st.LOADED_MODEL_CHOICE] == "The loaded model: nothing is loaded, newest is y"
 
 
 def test_loaded_choice_label_variants() -> None:
     assert st.loaded_choice_label(st.ChatPick(st.LOADED_MODEL_CHOICE, None, "none", True)).endswith(
-        "nothing loaded"
+        "nothing is loaded"
     )
     assert st.loaded_choice_label(
         st.ChatPick(st.LOADED_MODEL_CHOICE, "m", "loading", True)
@@ -235,7 +235,7 @@ def test_picker_marks_models_the_engine_cannot_load() -> None:
         unloadable=lambda r: "no" if r.id == "bad" else None,
     )
     assert options["bad"].endswith(" · cannot load")
-    assert options[st.LOADED_MODEL_CHOICE].endswith("newest: ok")
+    assert options[st.LOADED_MODEL_CHOICE].endswith("newest is ok")
 
 
 # ---------------------------------------------------------------------------
@@ -565,7 +565,7 @@ def test_the_chat_tab_renders_with_the_loaded_model_named(tmp_path: Path) -> Non
     with TestClient(app) as client:
         response = client.get("/?tab=chat")
     assert response.status_code == 200
-    assert "(Loaded model) — pub/repo/loaded-model" in response.text
+    assert "The loaded model: pub/repo/loaded-model" in response.text
     assert "Quick tests" in response.text
 
 
@@ -1257,7 +1257,7 @@ async def _chat_simulation() -> dict[str, Any]:  # noqa: C901, PLR0915 - one scr
         composer = next(
             e
             for e in elements(user)
-            if isinstance(e, ui.textarea) and "Message" in str(e.props.get("placeholder"))
+            if isinstance(e, ui.textarea) and "Write a message" in str(e.props.get("placeholder"))
         )
         composer.set_value(text)
         UserInteraction(user, {button(user, "Send")}, None).click()

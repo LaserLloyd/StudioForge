@@ -102,13 +102,14 @@ def working(state: _FakeState) -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_every_tab_and_every_advanced_page_renders_without_an_error_card(
+def test_every_tab_and_every_settings_section_renders_without_an_error_card(
     config: Config, state: _FakeState
 ) -> None:
     from studioforge.gui import nav
 
-    paths = ["/", "/?section=Models", "/?section=Test%20Chat"]
-    paths += [adv(slug) for slug in nav.ADVANCED_SLUGS]
+    paths = ["/", "/?section=Models", "/?section=Test%20chat"]
+    paths += [adv(slug) for slug in nav.OLD_ADVANCED_PAGES]
+    paths += [nav.section_url(nav.SETTINGS, slug) for slug in nav.SETTINGS_SLUGS]
     for path in paths:
         assert "could not be rendered" not in page(config, state, path), path
 
@@ -221,13 +222,13 @@ def test_serving_shows_the_certificate_fingerprint(
 def test_serving_offers_the_documented_settings(config: Config, state: _FakeState) -> None:
     text = page(config, state, adv("serving"))
     for needle in (
-        "Server port",
-        "Server bind address",
-        "Control panel bind address",
-        "Watchdog bind address",
-        "HTTPS mode",
-        "Unload after idle",
-        "Allowed websites",
+        "Port",
+        "Who can reach it",
+        "Who can open the panel",
+        "Who can reach the watchdog",
+        "Encrypt traffic (HTTPS)",
+        "Unload after",
+        "Websites that may call this server",
     ):
         assert needle in text, needle
 
@@ -237,31 +238,11 @@ def test_serving_offers_the_documented_settings(config: Config, state: _FakeStat
 # ---------------------------------------------------------------------------
 
 
-def test_peers_says_they_arrive_with_multi_host_support(config: Config, state: _FakeState) -> None:
-    text = page(config, state, adv("peers"))
-    assert "Peers and the placement decision log arrive with multi-host support" in text
-    assert "milestone M3" in text
+def test_the_page_about_peers_leads_to_about(config: Config, state: _FakeState) -> None:
+    """It only said that peers do not exist yet; its link still opens something."""
+    from studioforge.gui import nav
 
-
-def test_the_old_tab_renderers_still_work_on_their_own(config: Config, state: _FakeState) -> None:
-    """Each module's ``render(ctx)`` is kept; composition added public functions beside it."""
-    from studioforge.gui.tabs import dashboard, server, setup
-
-    for module in (dashboard, server, setup):
-        assert callable(module.render)
-    for name in ("overview_panels", "placement_panels"):
-        assert callable(getattr(dashboard, name))
-    for name in (
-        "checklist_cards",
-        "library_cards",
-        "engine_cards",
-        "placement_cards",
-        "serving_cards",
-        "advanced_cards",
-    ):
-        assert callable(getattr(setup, name))
-    for name in ("engine_panels", "integration_panels", "health_panels", "config_panels"):
-        assert callable(getattr(server, name))
+    assert nav.resolve_location({"section": "Advanced", "page": "peers"}).page == "about"
 
 
 # ---------------------------------------------------------------------------
@@ -297,8 +278,7 @@ def test_integrations_page_renders_every_snippet_block(config: Config, state: _F
         "MCP address (for agents)",
         "Claude Code: --mcp-config file",
         "Claude Agent SDK: mcp_servers",
-        "Create a key",
-        "Point OpenClaw at this server",
+        "Make a key",
     ):
         assert title in text, title
 
@@ -367,7 +347,7 @@ def test_updates_page_lists_the_installed_releases(config: Config, state: _FakeS
     state.updater = _Updater()  # type: ignore[attr-defined]
     text = page(config, state, adv("about"))
     assert "Running version 9.9.9" in text
-    assert "rel-2 (running)" in text and "Previous release: rel-1" in text
+    assert "rel-2 (running)" in text and "The one before: rel-1" in text
 
 
 def test_updates_summary_covers_every_state() -> None:
@@ -430,7 +410,7 @@ def test_logs_and_metrics_has_the_collapsible_metrics_block(
     config: Config, state: _FakeState
 ) -> None:
     text = page(config, state, adv("logs"))
-    assert "Metrics (Prometheus text)" in text
+    assert "Numbers for monitoring tools" in text and "Show the numbers" in text
     assert "/metrics" in text
 
 
@@ -470,13 +450,13 @@ def test_diagnostics_orders_the_worst_findings_first_and_summarises() -> None:
     titles = [f["title"] for f in ordered_findings(REPORT)]
     assert titles == ["Engine", "Disk", "Ports"]
     summary = summary_text(REPORT)
-    assert "1 failed" in summary and "1 warning(s)" in summary and "Fix the items" in summary
+    assert "1 failed" in summary and "1 warning" in summary and "Fix the items" in summary
     assert "fine" in summary_text({"counts": {"ok": 3}, "worst": "ok"})
 
 
 def test_diagnostics_page_renders_with_the_buttons(config: Config, state: _FakeState) -> None:
     text = page(config, state, adv("diagnostics"))
-    assert "Run checks" in text and "Download support bundle" in text
+    assert "Run checks" in text and "Download a support file" in text
     assert "removed" in text  # the sentence about credentials
 
 

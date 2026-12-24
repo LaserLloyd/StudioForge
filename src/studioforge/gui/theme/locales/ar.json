@@ -17,5 +17,20 @@
   "close": "إغلاق",
   "dismiss": "تجاهل",
   "clear": "مسح",
-  "notifications": "الإشعارات"
+  "notifications": "الإشعارات",
+  "code": "شيفرة",
+  "table": "جدول",
+  "theme": "المظهر",
+  "matchSystem": "مطابقة النظام",
+  "themesCore": "الأساسية",
+  "themesOptIn": "إضافية",
+  "back": "رجوع",
+  "save": "حفظ التغييرات",
+  "discard": "تجاهل التغييرات",
+  "saving": "جارٍ الحفظ…",
+  "saved": "تم الحفظ",
+  "notSaved": "لم يتم الحفظ. حاول مرة أخرى.",
+  "unsaved": "تغييرات غير محفوظة: {count}",
+  "settingsFound": "الإعدادات التي عُثر عليها: {count}",
+  "settingsNone": "لا يوجد إعداد يطابق «{query}»."
 }

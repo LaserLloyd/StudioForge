@@ -17,5 +17,20 @@
   "close": "Cerrar",
   "dismiss": "Descartar",
   "clear": "Borrar",
-  "notifications": "Notificaciones"
+  "notifications": "Notificaciones",
+  "code": "Código",
+  "table": "Tabla",
+  "theme": "Tema",
+  "matchSystem": "Igual que el sistema",
+  "themesCore": "Principales",
+  "themesOptIn": "Adicionales",
+  "back": "Atrás",
+  "save": "Guardar cambios",
+  "discard": "Descartar cambios",
+  "saving": "Guardando…",
+  "saved": "Guardado",
+  "notSaved": "No se guardó. Inténtalo de nuevo.",
+  "unsaved": "Cambios sin guardar: {count}",
+  "settingsFound": "Ajustes encontrados: {count}",
+  "settingsNone": "Ningún ajuste coincide con «{query}»."
 }
