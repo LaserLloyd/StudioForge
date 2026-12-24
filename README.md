@@ -309,3 +309,9 @@ The look, the controls and some of the scripts come from [ThemeForge](https://gi
 **MIT-0** (MIT No Attribution), copyright 2026 Laser Lloyd. See [`LICENSE`](LICENSE). Some dependencies are copyleft, all installed unmodified by pip: `pystray` (LGPL-3.0, the Windows tray icon) and the MPL-2.0 packages `certifi`, `orjson`, `tqdm`, `bidict` and, in development only, `pathspec`. The diagrams embed two fonts under the SIL Open Font License. Details: [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md).
 
 Built and maintained by Laser Lloyd, [LaserLloyd.com](https://laserlloyd.com). [Open an issue](https://github.com/LaserLloyd/StudioForge/issues), email [Lloyd@LaserLloyd.com](mailto:Lloyd@LaserLloyd.com) <!-- scrub-ok: the maintainer's published contact address, deliberate -->, or see [github.com/LaserLloyd](https://github.com/LaserLloyd). Releases: [`CHANGELOG.md`](CHANGELOG.md).
+
+## Recent updates
+
+- **2026-12-24:** The panel's Settings are grouped by what you want to do, with a search box, one save bar and errors shown beside the field they belong to. The look and controls now come from ThemeForge 2.2.0, committed in this repo and checked offline, so nothing is downloaded; switches show a tick or a cross.
+
+Older changes are in the [changelog](CHANGELOG.md).
