@@ -21,7 +21,9 @@ the build implements, and the `build` field on `/health` names the exact commit.
   say what stops working. Status shows what needs attention first, a model's Load button stays in view, theme and
   language moved to Settings > Appearance, and the panel fits a phone. No setting, default, config key or route changed; old links
   and names still open the right place. [`docs/panel.md`](docs/panel.md) maps every old control to its new place.
-- The vendored ThemeForge copy is a newer 2.1.0 build, with its settings page and save bar.
+- **The shared look is ThemeForge 2.2.0, updated by one command.** Switches show a tick or a cross, so on and off are clear
+  without colour. The copy in this repository holds only the files the panel uses, is checked offline by
+  `scripts/themeforge/check.py`, and [`docs/UI.md`](docs/UI.md) says how to change the panel, update the copy and undo it.
 
 ### Fixed
 

@@ -1,24 +1,16 @@
-"""The vendored ForgeUI bundle (gui/theme/) must not drift from forgeui.json.
+"""The copy of ThemeForge (gui/theme/) is whole, unedited and what forgeui.json asks for.
 
-Two layers:
-
-* ``test_vendored_copy_*`` need only the standard library: they prove the folder is the
-  bundle it claims to be (every ``files.json`` hash matches, nothing hand-edited, nothing
-  extra but the app-owned overlay) and that the app's theme settings come from the manifest.
-* ``test_forgeui_vendor_check_passes`` runs the real ``python -m forgeui vendor --check``
-  against the installed ``forgeui`` package. CI installs it and sets ``FORGEUI_REQUIRED=1``
-  so a missing package fails instead of skipping; locally it skips when forgeui is absent.
+ThemeForge's refresh command writes the copy, ``forgeui.lock.json`` and
+``scripts/themeforge/check.py`` (docs/UI.md). The check needs only this repository, so it runs
+here as it does in CI. The other tests are about StudioForge's side: its overlay and its themes.
 """
 
 from __future__ import annotations
 
-import hashlib
+import importlib.util
 import json
-import os
 import re
 from pathlib import Path
-
-import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
 MANIFEST = ROOT / "forgeui.json"
@@ -32,28 +24,13 @@ def _dest() -> Path:
     return ROOT / _manifest()["dest"]
 
 
-def _digest(path: Path) -> str:
-    """sha256 over LF line endings, as the bundle's files.json is computed."""
-    return hashlib.sha256(path.read_bytes().replace(b"\r\n", b"\n")).hexdigest()
-
-
-def test_vendored_copy_matches_its_files_json() -> None:
-    dest = _dest()
-    listed = json.loads((dest / "files.json").read_text(encoding="utf-8"))["files"]
-    problems = [f"missing {rel}" for rel in listed if not (dest / rel).is_file()]
-    problems += [
-        f"edited {rel}: move the change into the overlay and re-run `python -m forgeui vendor`"
-        for rel, want in listed.items()
-        if (dest / rel).is_file() and _digest(dest / rel) != want
-    ]
-    owned = set(listed) | set(_manifest().get("extra_files", {})) | {"files.json"}
-    present = [
-        p.relative_to(dest).as_posix()
-        for p in sorted(dest.rglob("*"))
-        if p.is_file() and "__pycache__" not in p.parts
-    ]
-    problems += [f"unexpected {rel}" for rel in present if rel not in owned]
-    assert not problems, problems
+def test_the_copy_is_whole_and_unedited() -> None:
+    where = ROOT / "scripts" / "themeforge" / "check.py"
+    spec = importlib.util.spec_from_file_location("themeforge_check", where)
+    assert spec and spec.loader
+    check = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(check)
+    assert check.problems(ROOT) == []
 
 
 def test_vendored_copy_is_the_version_the_manifest_accepts() -> None:
@@ -65,15 +42,10 @@ def test_vendored_copy_is_the_version_the_manifest_accepts() -> None:
 
 
 def test_overlays_are_app_owned_files_not_appended_into_the_bundle() -> None:
-    manifest = _manifest()
-    dest = _dest()
-    listed = json.loads((dest / "files.json").read_text(encoding="utf-8"))["files"]
-    assert manifest["extra_files"], "StudioForge keeps its sf-* helpers in an overlay"
-    for target, source in manifest["extra_files"].items():
-        assert target not in listed, f"{target} is a bundle file; overlays need their own name"
-        assert (dest / target).read_bytes().replace(b"\r\n", b"\n") == (
-            ROOT / source
-        ).read_bytes().replace(b"\r\n", b"\n"), f"{target} is stale: run `python -m forgeui vendor`"
+    listed = json.loads((_dest() / "files.json").read_text(encoding="utf-8"))["files"]
+    extra = _manifest()["extra_files"]
+    assert extra, "StudioForge keeps its sf-* helpers in an overlay"
+    assert not set(extra) & set(listed), "an overlay needs its own name"
 
 
 def test_settings_name_themes_the_bundle_has() -> None:
@@ -100,15 +72,3 @@ def test_app_theme_settings_have_one_source() -> None:
 def test_wheel_ships_the_manifest_the_gui_reads_at_runtime() -> None:
     pyproject = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
     assert '"forgeui.json" = "studioforge/gui/forgeui.json"' in pyproject
-
-
-def test_forgeui_vendor_check_passes() -> None:
-    try:
-        from forgeui import vendor
-    except ImportError:
-        if os.environ.get("FORGEUI_REQUIRED"):
-            pytest.fail("FORGEUI_REQUIRED is set but the forgeui package is not installed")
-        pytest.skip("forgeui is not installed (pip install it to run the drift check locally)")
-    lines: list[str] = []
-    code = vendor.run(MANIFEST, check=True, out=lines.append)
-    assert code == 0, "\n".join(lines)

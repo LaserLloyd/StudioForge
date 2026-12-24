@@ -589,15 +589,14 @@ class GuiAuthGate:
 # Theme assets
 # ---------------------------------------------------------------------------
 #
-# gui/theme/ is the ForgeUI (ThemeForge) drop-in bundle, vendored whole by
-# `python -m forgeui vendor` from the manifest at the repository root
-# (forgeui.json; see docs/DEVELOPMENT.md's "GUI theming" section). Never
+# gui/theme/ is a copy of ThemeForge, written by its refresh command from the
+# manifest at the repository root (forgeui.json; see docs/UI.md). Never
 # hand-edited: StudioForge's own CSS is the overlay gui/overlays/
-# studioforge-extra.css, which vendor copies to adapters/studioforge-extra.css.
+# studioforge-extra.css, copied to adapters/studioforge-extra.css.
 # What is StudioForge's own is THEME_SETTINGS below, and it is read from
 # forgeui.json so the theme choice lives in exactly one place.
 
-#: The drop-in bundle: ui-theme.js/.css/-base.css, adapters/, themes.json.
+#: The copy of ThemeForge: ui-theme.js/.css/-base.css, adapters/, themes.json.
 _THEME_DIR = Path(__file__).parent / "theme"
 
 

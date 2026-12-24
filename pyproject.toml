@@ -109,8 +109,7 @@ packages = ["src/studioforge"]
 include = [
     "src/studioforge/migrations/*.sql",
     "src/studioforge/data/*.json",
-    # The ForgeUI (ThemeForge) drop-in bundle, vendored whole by `python -m forgeui
-    # vendor`; see docs/DEVELOPMENT.md's "GUI theming" section. Everything in it ships.
+    # The copy of ThemeForge, written by its refresh command (docs/UI.md). All of it ships.
     "src/studioforge/gui/theme/**",
 ]
 
@@ -123,13 +122,12 @@ include = [
 line-length = 100
 target-version = "py312"
 src = ["src", "tests"]
-# gui/theme/ is the ForgeUI (ThemeForge) drop-in bundle, vendored whole and
-# checksummed by its files.json (`forgeui vendor` refuses to update a copy that
-# was edited by hand, and the next vendor overwrites the folder anyway), so
-# it is never reformatted to this project's rules: ruff skips it, lint and
+# gui/theme/ and scripts/themeforge/ are copied from ThemeForge and checksummed
+# in forgeui.lock.json (its refresh command refuses a copy edited by hand), so
+# they are never reformatted to this project's rules: ruff skips it, lint and
 # format alike. force-exclude keeps that true when a file is named explicitly
 # (editors, pre-commit).
-extend-exclude = ["src/studioforge/gui/theme"]
+extend-exclude = ["src/studioforge/gui/theme", "scripts/themeforge"]
 force-exclude = true
 
 [tool.ruff.lint]

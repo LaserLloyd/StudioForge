@@ -171,33 +171,21 @@ depends on nothing above it. A change that makes `core` import from `api` is a c
 
 ## GUI theming
 
-The panel's colours, type and component skin come from **ForgeUI**, the ThemeForge design system
-([LaserLloyd/ThemeForge](https://github.com/LaserLloyd/ThemeForge), a separate repository, not
-part of this one), not from anything hand-written here. `gui/theme/` is ForgeUI's **drop-in
-bundle** (its `ui-theme/` folder), vendored whole: the same folder every app gets. It is never
-hand-edited:
+The panel's colours, type and component skin are a copy of **ThemeForge**
+([LaserLloyd/ThemeForge](https://github.com/LaserLloyd/ThemeForge), a separate repository), in
+`gui/theme/`. Its refresh command writes the copy. Never edit a file there; [UI.md](UI.md) says
+what is in it, how to update it and how to undo an update. What belongs to StudioForge:
 
-```
-gui/theme/ui-theme.js            the runtime and the full theme registry
-gui/theme/ui-theme-base.css      element layer + the text standard (.ui-text-*, .ui-markdown)
-gui/theme/ui-theme.css           contract tokens for every theme
-gui/theme/ui-components.css/js   the component layer: buttons, badges, the settings page, the save bar
-gui/theme/adapters/quasar.js     keeps Quasar's dark-mode flag in step with the theme's ground
-gui/theme/adapters/quasar.css    contract tokens onto Quasar's components
-gui/theme/themes.json            the registry (app.py reads it for the picker's names)
-gui/theme/locales/               string tables for the component helpers
-gui/theme/update.py              installs/updates the bundle without pip; no page loads it
-gui/theme/files.json             sha256 of every bundle file; what the vendor check verifies
-gui/theme/VERSION, README.md     bundle version and plug-in notes
-gui/theme/adapters/studioforge-extra.css   OURS: copied here from gui/overlays/ by `forgeui vendor`
-```
+- **`forgeui.json`** (repository root): the folder, the version it accepts (`"2.2"`: any 2.2.x), which
+  files, parts and adapters it takes, and `settings`: the picker's themes in order, the default
+  (`glacier`) and `storage_key` (`studioforge.theme`). `gui/app.py` reads it as `THEME_SETTINGS` and
+  writes it as `data-*` attributes on the `ui-theme.js` script tag. The wheel carries a copy next to
+  `gui/app.py` (`pyproject.toml` `force-include`; the Dockerfile copies it). To offer another theme,
+  add its slug to `settings.themes` and restart the panel.
+- **The overlay** `gui/overlays/studioforge-extra.css`: the `sf-*` helpers (rows, health and GPU cards,
+  the drawer). It loads after `adapters/quasar.css`. Edit it there, then run
+  `python scripts/themeforge/check.py --overlays` to copy it into place.
 
-StudioForge's own theme choice lives in **one place**, the manifest `forgeui.json` at the
-repository root: `settings.themes` (the picker's themes, in order), `settings.default`
-(`glacier`) and `settings.storage_key` (`studioforge.theme`), plus `adapters` (`["quasar"]`),
-`version` (`"2.1"`: any 2.1.x) and `extra_files` (the overlay). `gui/app.py` reads it as
-`THEME_SETTINGS` and writes it as `data-*` attributes on the `ui-theme.js` script tag; the wheel
-carries a copy next to `gui/app.py` (`pyproject.toml` `force-include`; the Dockerfile copies it).
 `app.py` serves `gui/theme/` at `/sf-theme/` (exempted from the auth gate, since it has to be
 reachable from the unauthenticated login page too) and injects its tags into every page's
 `<head>` exactly once, each with a `?v=<sha256 prefix>` cache-busting query string computed at
@@ -205,39 +193,13 @@ import: the runtime, the Quasar script, base, components, tokens, the Quasar CSS
 components script. The theme picker (Settings > Appearance) calls `UITheme.set(slug)` in the
 browser; `adapters/quasar.js` keeps Quasar's own dark-mode flag in step with the active theme's
 ground, so `ui.run_with(dark=True)` stays fixed in Python regardless of which theme is active.
-To offer another theme, add its slug to `settings.themes` in `forgeui.json` (opt-in themes such
-as `electric-yellow` are listed on purpose, never by default) and restart the panel.
 
-**StudioForge's own CSS** (the `sf-*` helpers: rows, health and GPU cards, the drawer) lives in `gui/overlays/studioforge-extra.css`. It is never appended
-into a bundle file: `forgeui vendor` copies it to `gui/theme/adapters/studioforge-extra.css`
-(listed under `extra_files`), the head loads it after `adapters/quasar.css`, and `files.json`
-keeps proving the bundle. Edit the overlay, then vendor.
+`scripts/themeforge/check.py` needs only this repository. CI runs it, and
+`tests/unit/test_forgeui_vendor.py` does too. On `main` CI also refuses a copy of an unreleased ThemeForge.
 
-**Updating the bundle** (no registry, no private tooling):
-
-```bash
-uv pip install "themeforge @ git+https://github.com/LaserLloyd/ThemeForge@730fa730dfb3ec5b6926a3355b006cfc807b3e77"   # 2.1.0, which forgeui.json accepts
-python -m forgeui vendor                 # write the new copy (VERSION last)
-python -m forgeui vendor --check         # exit 1 on any drift: version, stale/edited file, overlay, settings
-# offline: python -m forgeui vendor --source <ThemeForge checkout, ui-theme folder, zip or wheel>
-```
-
-(`themeforge`, which provides `python -m forgeui`, is installed from a pinned ThemeForge commit,
-not PyPI. It is a development tool, not a dependency of StudioForge.) A hand-edited bundle file is
-refused unless you pass `--force`; move the edit to the overlay first. When ThemeForge moves to a
-new minor (2.2), change `version` in `forgeui.json`, vendor, and re-run the GUI tests.
-
-`tests/unit/test_forgeui_vendor.py` proves, with the standard library alone, that the folder
-matches its `files.json`, the overlay matches its source, the version stamp is one the manifest
-accepts and the settings name real themes; with `forgeui` installed it also runs
-`forgeui vendor --check`. CI installs it and sets `FORGEUI_REQUIRED=1`, and has its own
-`forgeui vendor --check` step. `ruff` skips `gui/theme/` (`extend-exclude` in `pyproject.toml`):
-the bundle follows ForgeUI's own style and `files.json` checksums every file in it. The wheel
-ships `gui/theme/**` and `forgeui.json`.
-
-To change how a Quasar component looks for every app, change ForgeUI's `adapters/quasar.css`
-(and, for JS behaviour, `adapters/quasar.js`) in the ThemeForge repository and vendor the
-release; for StudioForge alone, use the overlay. Never edit `gui/theme/*` directly.
+To change how a Quasar component looks for every app, change ThemeForge's `adapters/quasar.css`
+(and, for JS behaviour, `adapters/quasar.js`) in the ThemeForge repository and refresh the copy;
+for StudioForge alone, use the overlay.
 
 No restart is needed for new colours: `/sf-theme/` is served with `max_cache_age=0`, so browsers
 revalidate on every load and get the new bytes even under the old `?v=` (computed once at

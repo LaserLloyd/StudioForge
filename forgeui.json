@@ -1,7 +1,10 @@
 {
   "dest": "src/studioforge/gui/theme",
-  "version": "2.1",
+  "version": "2.2",
   "adapters": ["quasar"],
+  "files": ["ui-theme.js", "ui-theme-base.css", "ui-components.css", "ui-components.js", "ui-theme.css", "icons.svg", "icons-LICENSE.txt", "themes.json", "locales/", "adapters/quasar.js", "adapters/quasar.css"],
+  "parts": [],
+  "test": ["uv run --no-project --with-editable .[dev] python -m pytest -q tests/unit/test_forgeui_vendor.py tests/unit/test_gui.py tests/unit/test_settings_map.py tests/unit/test_settings_form.py tests/unit/test_panel_four_tabs.py tests/unit/test_panel_i18n_a11y.py"],
   "extra_files": {
     "adapters/studioforge-extra.css": "src/studioforge/gui/overlays/studioforge-extra.css"
   },
