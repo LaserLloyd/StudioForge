@@ -102,6 +102,7 @@ class BrokerApi:
         release_extras: Callable[[Lease], Mapping[str, Any]] | None = None,
         rehearse: Callable[[], Mapping[str, Any]] | None = None,
         held_back: Callable[[], str | None] = lambda: None,
+        lease_table: Callable[[], str] = lambda: "ok",
         version: str = "",
     ) -> None:
         self._service = service
@@ -122,6 +123,7 @@ class BrokerApi:
             kind_of=lambda lease: str(self._lease_base(lease).get("kind") or "other"),
             listens=lambda actor: actor in self._streams,
             unmatched=lambda: list(service.unmatched_labels),
+            lease_table=lease_table,
         )
 
     @property

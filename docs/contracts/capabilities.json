@@ -984,6 +984,19 @@
     },
     {
       "api": {
+        "method": "POST",
+        "path": "/api/leases/declare-empty"
+      },
+      "cli": null,
+      "description": "Declare an unreadable lease table empty.",
+      "id": "leases.declare_empty",
+      "mcp": null,
+      "notes": "",
+      "panel": "Status tab: GPU leases cannot be read",
+      "sfctl": "leases declare-empty"
+    },
+    {
+      "api": {
         "method": "GET",
         "path": "/api/leases"
       },

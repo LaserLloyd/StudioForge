@@ -143,6 +143,8 @@ class ServerHands:
         """One step, no ``await``: the checks and the entry in the book cannot be separated."""
         manager, book, wanted = self._manager, self._manager.leases, list(effect.devices)
         lease = self._lease_of(effect.lease_id)
+        if book.blocked:
+            raise GrantRefused("the lease table cannot be read")
         if lease is None or self._over or manager.draining:
             raise GrantRefused("no longer wanted")
         if book.conflicts(wanted):

@@ -565,6 +565,13 @@
         }
       }
     },
+    "lease_table": {
+      "enum": [
+        "unreadable",
+        "declared_empty"
+      ],
+      "description": "Only while the server's table of leases cannot be read. unreadable: every card counts as leased, nothing is granted or loaded"
+    },
     "unleased": {
       "type": "array",
       "items": {

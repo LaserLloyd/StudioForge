@@ -657,6 +657,24 @@
       "surface": "api"
     },
     {
+      "code": "leases_readable",
+      "docs": "errors/leases_readable",
+      "error_type": "server_error",
+      "fix": "Nothing to do. Release a lease with DELETE /api/leases/{id}.",
+      "http_status": 409,
+      "message": "The table of GPU leases can be read; there is nothing to declare.",
+      "surface": "api"
+    },
+    {
+      "code": "leases_unreadable",
+      "docs": "errors/leases_unreadable",
+      "error_type": "server_error",
+      "fix": "Look at the disk and the database in the data directory; the server recovers by itself. If no program holds a GPU: `sfctl leases declare-empty`.",
+      "http_status": 503,
+      "message": "The table of GPU leases cannot be read, so every GPU counts as leased.",
+      "surface": "api"
+    },
+    {
       "code": "leftovers_unavailable",
       "docs": "errors/leftovers_unavailable",
       "error_type": "server_error",

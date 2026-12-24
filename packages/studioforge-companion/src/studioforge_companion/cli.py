@@ -497,6 +497,7 @@ def status(json_out: bool = JSON_OPTION) -> None:
     if as_json:
         emit(payload)
         return
+    _warn_lease_table(payload)
 
     console = STATE.console
     gpu_table = _table("GPU", "Name", "Total", "Used", "Free", "Util", "Temp", title="GPUs")
@@ -2822,6 +2823,7 @@ def leases_list(json_out: bool = JSON_OPTION) -> None:
     if want_json(json_out):
         emit(payload)
         return
+    _warn_lease_table(payload)
     standing = payload.get("leases") or []
     if not standing:
         STATE.console.print("no GPU leases standing")
@@ -2967,6 +2969,49 @@ def leases_add(
             f" (send model={row.get('model')!r})"
         )
     STATE.console.print(f"release it with: sfctl leases release {payload.get('id')}")
+
+
+def _warn_lease_table(payload: Any) -> None:
+    table = payload.get("lease_table") if isinstance(payload, dict) else None
+    if table == "unreadable":
+        STATE.console.print(
+            "THE LEASE TABLE CANNOT BE READ: every GPU counts as leased, nothing loads. Look at "
+            "the server's disk and database. If no program holds a GPU: "
+            "sfctl leases declare-empty",
+            style="bold red",
+            markup=False,
+        )
+    elif table is not None:
+        STATE.console.print(
+            "the lease table cannot be read and was declared empty; leases do not survive a "
+            "restart until it can",
+            style="bold yellow",
+            markup=False,
+        )
+
+
+@leases_app.command("declare-empty")
+def leases_declare_empty(
+    yes: bool = typer.Option(False, "--yes", "-y", help="Do not ask."),
+    json_out: bool = JSON_OPTION,
+) -> None:
+    """While the lease table cannot be read: say that no program holds a GPU."""
+    if not yes:
+        typer.confirm(
+            "Is no program using a GPU under a lease? One that is would lose it to the next load",
+            abort=True,
+        )
+
+    async def work(client: StudioForgeClient) -> Any:
+        return await client.declare_leases_empty()
+
+    payload = with_client(work)
+    if want_json(json_out):
+        emit(payload)
+        return
+    STATE.console.print(
+        f"declared empty; {payload.get('standing', 0)} known lease(s) stand. Models load again."
+    )
 
 
 @leases_app.command("release")

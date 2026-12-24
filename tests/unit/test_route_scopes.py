@@ -173,6 +173,7 @@ ROUTES: dict[tuple[str, str], str] = {
     """,
     # Changes the box, or says who may.
     ("admin", "local"): """
+        POST /api/leases/declare-empty
         DELETE /api/adapters/{adapter_id:path}
         GET /api/audit
         GET /api/auth/lockouts

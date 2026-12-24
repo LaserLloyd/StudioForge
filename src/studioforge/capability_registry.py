@@ -535,6 +535,13 @@ CAPABILITIES: tuple[Capability, ...] = (
         sfctl="leases add",
     ),
     Capability(
+        "leases.declare_empty",
+        "Declare an unreadable lease table empty.",
+        api=("POST", "/api/leases/declare-empty"),
+        sfctl="leases declare-empty",
+        panel="Status tab: GPU leases cannot be read",
+    ),
+    Capability(
         "leases.release",
         "Release a GPU lease.",
         api=("DELETE", "/api/leases/{lease_id}"),

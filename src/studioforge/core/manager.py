@@ -1140,14 +1140,6 @@ class ModelManager:
                 await asyncio.wait_for(
                     gate.wait(), timeout=float(self.config.gateway.load_timeout_s)
                 )
-        if not self.leases.readable and not self.leases.given_up:
-            # A card may be leased, and nobody can say which (D111).
-            raise ModelBusyError(
-                "The leases from before the restart cannot be read yet, so no card can be used. "
-                "Retry in a moment.",
-                code="server_starting",
-                details={"retry_after_s": 2},
-            )
 
     async def _lock_for(self, model_id: str) -> asyncio.Lock:
         async with self._locks_guard:
@@ -4712,8 +4704,10 @@ class ModelManager:
         """:meth:`_load_once`; and once more when the broker made room for it (D112).
 
         Without a deciding broker this is :meth:`_load_once` and nothing else. The gate is not
-        held while it waits, so other loads go on.
+        held while it waits, so other loads go on. Every load of a model passes here, so this is
+        where one is refused while nobody can say which cards are leased (D111).
         """
+        self.leases.refuse_if_blocked()
         gate = self.broker_gate
         if gate is None:
             return await self._load_once(record, priority=priority, **how)
@@ -7270,6 +7264,7 @@ class ModelManager:
         A load in flight refuses the grant only when its planned cards overlap
         these (A-10).
         """
+        self.leases.refuse_if_blocked()  # before any holder is asked to leave
         tier = normalise_priority(priority)
         if tier is None:
             tier = PRIORITY_BACKGROUND
@@ -8366,7 +8361,18 @@ class ModelManager:
         (:meth:`start` does it again, which changes nothing). ``False``: they could not be read,
         which is not the same as "there are none": try again."""
         self._restore_leases()
-        return self.leases.readable
+        return not self.leases.blocked
+
+    async def check_leases(self) -> bool:
+        """Look at the lease table, now and then: is it (still, again) there? ``False``: every card
+        counts as leased. The reading itself is done off the event loop."""
+        book = self.leases
+        answers = await asyncio.to_thread(book.look)
+        if answers and not book.known and not book.declared:
+            return self.restore_leases()
+        if book.known or book.declared:
+            book.looked(answers)
+        return not book.blocked
 
     def _restore_leases(self) -> None:
         """Re-enter the leases the registry holds from before the restart (D61).
@@ -8376,8 +8382,8 @@ class ModelManager:
         adds the one check only the manager can make -- a lease naming a CUDA
         device this box no longer has is released, because the planner could
         never honour it and a holder re-asking would be told the same. Never
-        raises: a restore that fails leaves an empty book and a traceback,
-        which is exactly the pre-D61 boot plus a reason.
+        raises: a restore that fails leaves a traceback and a book that says
+        it does not know (:attr:`LeaseBook.blocked`).
         """
         try:
             restored = self.leases.restore(grace_s=RESTART_GRACE_S)
@@ -8418,8 +8424,9 @@ class ModelManager:
                 dropped=len(restored) - kept,
             )
         except Exception as exc:  # noqa: BLE001 - a boot never fails on the mirror
+            self.leases.known = False
             log.exception(
-                "gpu leases could not be restored; starting with an empty book", error=repr(exc)
+                "gpu leases could not be restored; every GPU counts as leased", error=repr(exc)
             )
 
     def _restore_instances(self, lease: GpuLease) -> None:

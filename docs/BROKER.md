@@ -289,7 +289,7 @@ lease_conflict`. The wording of the old cases stays as it is, and new cases do n
 | 409 | `would_hold_and_wait`, `idempotency_in_progress`, `idempotency_ended`, `broker_disabled`, `exact_load_unavailable`, `load_failed`, `not_preemptible`, `override_conflict` |
 | 422 | `idempotency_mismatch`, `unsatisfiable` |
 | 429 + `Retry-After` | `queue_limit`, `stream_limit` |
-| 503 + `Retry-After` | `preempted`, `preempting`, `broker_not_ready`, `queue_unavailable`, `server_starting` |
+| 503 + `Retry-After` | `preempted`, `preempting`, `broker_not_ready`, `queue_unavailable`, `server_starting`, `leases_unreadable` |
 
 ## 9. Presence
 

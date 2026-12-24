@@ -433,6 +433,21 @@ _ENTRIES: tuple[ErrorEntry, ...] = (
         "Retry after the Retry-After interval. Leases from before the restart are still valid.",
     ),
     _e(
+        "leases_unreadable",
+        503,
+        _SERVER,
+        "The table of GPU leases cannot be read, so every GPU counts as leased.",
+        "Look at the disk and the database in the data directory; the server recovers by itself. "
+        "If no program holds a GPU: `sfctl leases declare-empty`.",
+    ),
+    _e(
+        "leases_readable",
+        409,
+        _SERVER,
+        "The table of GPU leases can be read; there is nothing to declare.",
+        "Nothing to do. Release a lease with DELETE /api/leases/{id}.",
+    ),
+    _e(
         "gpu_leased",
         507,
         _SERVER,

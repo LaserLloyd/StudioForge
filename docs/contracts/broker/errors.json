@@ -94,6 +94,16 @@
       "retry_after_default_s": 300
     },
     {
+      "code": "leases_unreadable",
+      "status": 503,
+      "where": "any",
+      "meaning": "The server cannot read its table of leases, so every card counts as leased. Nothing is granted or loaded; standing leases are still valid.",
+      "client_action": "Ask again after Retry-After. Do not take it for the end of a lease.",
+      "since": "vt.2",
+      "retry": "after_s",
+      "retry_after_default_s": 30
+    },
+    {
       "code": "server_starting",
       "status": 503,
       "where": "any",

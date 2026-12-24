@@ -217,6 +217,7 @@ class BrokerRuntime:
             lease_base=self._lease_base,
             rehearse=self.rehearse,
             held_back=lambda: self.held_back,
+            lease_table=lambda: self._book.table,
             version=state.version,
         )
         self.gate = BrokerGate(
@@ -342,7 +343,7 @@ class BrokerRuntime:
 
     def _look_at_the_book(self) -> None:
         """Who does not know what is leased decides nothing."""
-        if self._start_deciding and not self._book.readable:
+        if self._start_deciding and self._book.blocked:
             self.held_back, self._start_deciding = "leases_unreadable", False
 
     async def stop(self) -> None:
@@ -455,8 +456,8 @@ class BrokerRuntime:
     async def _step_up(self) -> None:
         if self.stopped_because is not None or self._thread is None:
             raise RuntimeError("the broker has stopped; restart the server first")
-        if not self._book.readable:
-            raise RuntimeError("the leases from before the restart cannot be read")
+        if self._book.blocked:
+            raise RuntimeError("the table of GPU leases cannot be read")
         if not self.deciding:
             try:
                 if not await run_in_threadpool(self._step_up_locked, self._make_hands()):
@@ -776,7 +777,7 @@ class BrokerRuntime:
     def _follow_book(self, broker: Broker, wall: float) -> None:
         """The book is right. What only the broker knows has ended; what only the book knows is a
         ``vt.1`` lease; and what the broker ended has to leave the book."""
-        if not self._book.readable:
+        if not self._book.known and not self._book.declared:
             return  # it is not empty, it is unknown
         self._book_changed = False
         while self._left:

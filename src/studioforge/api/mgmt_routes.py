@@ -298,8 +298,9 @@ async def status(request: Request) -> dict[str, Any]:
     data["leases"] = [
         lease_view(lease, live=_live(state, lease)) for lease in state.manager.leases.all()
     ]
-    if getattr(state.manager.leases, "given_up", False):
-        data["leases_unreadable"] = True  # the list above is not the truth
+    table = getattr(state.manager.leases, "table", "ok")
+    if table != "ok":
+        data["lease_table"] = table  # "unreadable": the list above may lack leases
     _attach_instance_owners(state, data)
     # The tenant registry (D77): who shares the cards and whether each is up.
     # Same projection GET /api/tenants gives a LAN reader -- URLs withheld.
@@ -584,6 +585,31 @@ def _lease_uuids(state: Any) -> dict[int, str | None]:
     return gpu_uuid_map(getattr(planner, "probe", None))
 
 
+@router.post("/leases/declare-empty")
+async def declare_leases_empty(
+    request: Request, confirm: bool = Body(False, embed=True)
+) -> dict[str, Any]:
+    """The owner's way out while the table of GPU leases cannot be read (D111).
+
+    Until it can, every GPU counts as leased: nothing is loaded or leased. This says that no
+    program holds a GPU besides the leases this server still knows, which stay. ``admin`` only;
+    the body must be ``{"confirm": true}``. ``409 leases_readable`` when there is nothing to
+    declare. When the table can be read again, its old rows are deleted.
+    """
+    state = _state(request)
+    if not confirm:
+        raise BadRequestError(
+            'send {"confirm": true}: a program that does hold a GPU would lose it to the next load',
+            param="confirm",
+        )
+    standing = state.manager.leases.declare_empty()
+    request.state.audit_target = "gpu_leases"
+    from studioforge.api.app import tell_lease_table
+
+    tell_lease_table(state)
+    return {"lease_table": state.manager.leases.table, "standing": standing}
+
+
 @lease_router.get("/leases")
 async def list_leases(request: Request) -> dict[str, Any]:
     """Every standing GPU lease: which cards, held by whom, for which models.
@@ -613,6 +639,7 @@ async def list_leases(request: Request) -> dict[str, Any]:
         "leases": leases,
         "count": len(leases),
         "deprecated_fields": list(LEASE_DEPRECATED_FIELDS),
+        **({"lease_table": table} if (table := state.manager.leases.table) != "ok" else {}),
     }
 
 

@@ -567,3 +567,27 @@ def test_a_section_on_a_page_that_is_not_shown_is_not_read(client: Client) -> No
     assert broker_panel.on_screen(first) and not broker_panel.on_screen(second)
     panels.set_value("two")
     assert broker_panel.on_screen(second) and not broker_panel.on_screen(first)
+
+
+async def test_the_status_tab_warns_when_the_lease_table_cannot_be_read(
+    ctx: tabs.GuiContext, client: Client
+) -> None:
+    """With the broker off too: the lease book says it, not the broker."""
+    from studioforge.core.leases import LeaseBook
+    from studioforge.gui.tabs import lease_table_panel
+
+    book = LeaseBook()
+    ctx.api_state.manager = SimpleNamespace(leases=book)
+    with client:
+        lease_table_panel.render(ctx)
+        [card] = [e for e in client.elements.values() if isinstance(e, ui.card)]
+        assert not card.visible
+        book.readable = False
+        timer = [e for e in client.elements.values() if isinstance(e, ui.timer)][0]
+        timer.callback()
+    assert card.visible and lease_table_panel.WORDS["unreadable"] in texts(client)
+    assert "Declare it empty" in texts(client, ui.button)
+    book.declare_empty()
+    timer.callback()
+    assert lease_table_panel.WORDS["declared_empty"] in texts(client)
+    assert "Declare it empty" not in texts(client, ui.button)

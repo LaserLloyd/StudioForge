@@ -1677,6 +1677,35 @@ def test_status_and_leases_list_show_lease_instances(
     assert "pub/x:2 [0,1] loaded" in listed
 
 
+def test_an_unreadable_lease_table_is_shown_and_can_be_declared_empty(
+    monkeypatch: Any, live_server: ServerHandle
+) -> None:
+    async def leases(self: Any) -> Any:
+        return {"leases": [], "count": 0, "lease_table": "unreadable"}
+
+    real = cli_module.StudioForgeClient.status
+
+    async def status(self: Any) -> Any:
+        return {**await real(self), "lease_table": "unreadable"}
+
+    sent: list[Any] = []
+
+    async def declare(self: Any) -> Any:
+        sent.append(True)
+        return {"lease_table": "declared_empty", "standing": 1}
+
+    monkeypatch.setattr(cli_module.StudioForgeClient, "leases", leases)
+    monkeypatch.setattr(cli_module.StudioForgeClient, "status", status)
+    for command in (["status"], ["leases", "list"]):
+        assert "LEASE TABLE CANNOT BE READ" in _all_output(_invoke(live_server, *command))
+    refused = _invoke(live_server, "leases", "declare-empty", "--yes")
+    assert refused.exit_code != 0, "this server's table can be read"
+    monkeypatch.setattr(cli_module.StudioForgeClient, "declare_leases_empty", declare)
+    assert _invoke(live_server, "leases", "declare-empty").exit_code != 0 and not sent, "it asks"
+    done = _all_output(_invoke(live_server, "leases", "declare-empty", "--yes"))
+    assert "1 known lease(s) stand" in done
+
+
 def test_leases_add_sends_instances(monkeypatch: Any, live_server: ServerHandle) -> None:
     """`sfctl leases add --instance` (D91): a plain id or a JSON object per copy."""
     seen: dict[str, Any] = {}

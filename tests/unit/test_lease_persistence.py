@@ -34,6 +34,7 @@ from studioforge.core.leases import (
 )
 from studioforge.core.manager import ModelManager
 from studioforge.db import Database
+from studioforge.errors import StudioForgeError
 from studioforge.types import GpuLease
 from tests.unit.test_gateway_lifecycle import CountingSupervisor, StubRegistry, make_manager
 
@@ -510,9 +511,10 @@ def test_a_store_that_raises_never_breaks_the_book(monkeypatch: pytest.MonkeyPat
     assert book.get(lease.id) is lease, "the in-memory book is authoritative"
     book.touch(lease.id, at=1010.0)
     book.mark_vacating(lease.id, requested_by="chat", deadline_s=180.0, now=1010.0)
-    other = book.acquire([3], holder="other", now=1010.0)
+    with pytest.raises(StudioForgeError) as refused:  # nobody can say what the table held
+        book.acquire([3], holder="other", now=1010.0)
+    assert refused.value.code == "leases_unreadable"
     book.release(lease.id)
-    book.release(other.id)
     assert book.restore(now=1100.0) == []
     assert len(book) == 0
     assert store.calls >= 6, "every mutation reached the store and failed there"
@@ -527,6 +529,7 @@ def test_a_store_that_recovers_and_fails_again_is_heard_again(
     recorder = _Recorder()
     monkeypatch.setattr(leases_mod, "log", recorder)
     broken = BrokenStore()
+    monkeypatch.setattr(broken, "load", list)  # a full disk: it can be read, not written
     book = LeaseBook(broken)
 
     book.acquire([0], holder="a", now=1000.0)

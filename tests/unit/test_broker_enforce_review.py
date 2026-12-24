@@ -32,7 +32,7 @@ from studioforge.broker.model import (
 from studioforge.config import Config
 from studioforge.core.broker_gate import CURRENT_CALL, CallNote
 from studioforge.core.leases import DatabaseLeaseStore
-from studioforge.errors import InsufficientVramError, ModelBusyError
+from studioforge.errors import InsufficientVramError, StudioForgeError
 from tests.fixtures.enforce_rig import BASE, Machine, machine
 
 VACATE = {"vacate_url": "http://127.0.0.1:9/vacate"}
@@ -211,15 +211,15 @@ async def test_leases_that_cannot_be_read_never_look_like_none(
     state.boot = BootStatus()
     state.boot.leases_pending = True
     state.manager.boot_gate = state.boot.done
-    state.leases.readable = False
+    state.leases.known = False
     boot = asyncio.create_task(_boot(state, start_background=False))
     try:
         await asyncio.sleep(0.2)
         listed = await rig.http.get("/api/leases", headers=rig.key("painter"))
         assert (listed.status_code, listed.json()["error"]["code"]) == (503, "server_starting")
-        with pytest.raises(ModelBusyError) as refused:
+        with pytest.raises(StudioForgeError) as refused:
             await state.manager.ensure_loaded("m/chat")
-        assert refused.value.code == "server_starting", "its card may be leased"
+        assert refused.value.code == "leases_unreadable", "its card may be leased"
         broken = False
         await asyncio.wait_for(state.boot.scanned.wait(), 10)
         listed = await rig.http.get("/api/leases", headers=rig.key("painter"))
@@ -553,58 +553,3 @@ async def test_the_broker_keeps_free_what_the_load_check_keeps_free(rig: Machine
     await rig.round()
     limits = rig.runtime.policy.limits
     assert (limits.host_reserve_gib, limits.host_short_gib) == (12.0, 4.0)
-
-
-# -- a lease table that stays unreadable (second review) -------------------------------------------
-
-
-async def test_a_lease_table_that_stays_unreadable_does_not_keep_the_server_down(
-    rig: Machine, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    held = await rig.hold("painter", [0], model_ids=["m/agent"])
-    await rig.stop()
-    rig.build()
-    state = rig.app.state
-    state.leases._leases.clear()
-    real, broken = DatabaseLeaseStore.load, True
-
-    def load(store: DatabaseLeaseStore) -> Any:
-        if broken:
-            raise OSError("the database is locked")
-        return real(store)
-
-    monkeypatch.setattr(DatabaseLeaseStore, "load", load)
-    for name in ("LEASES_RETRY_S", "LEASES_RETRY_LATER_S", "LEASES_GIVE_UP_S"):
-        monkeypatch.setattr(app_module, name, 0.05)
-    told: dict[str, Any] = {}
-    state.notices = rig.runtime._state.notices = SimpleNamespace(
-        report=lambda found: told.update({found.key: found}), clear=lambda key: told.pop(key, None)
-    )
-    state.registry.scan = lambda: SimpleNamespace(
-        added=[], removed=[], unchanged=0, errors=[], duration_s=0.0
-    )
-    state.boot = BootStatus()
-    state.boot.leases_pending = True
-    state.manager.boot_gate = state.boot.done
-    state.leases.readable = False
-    await asyncio.wait_for(_boot(state, start_background=False), 20)
-    try:
-        assert state.boot.ready and told["leases:unreadable"].severity == "error"
-        for call in ("get", "post"):
-            reply = await rig.http.request(
-                call, "/api/leases", json={"holder": "x", "devices": [0]}, headers=rig.key("video")
-            )
-            assert reply.status_code == 503, "still unknown, not empty"
-        await state.manager._await_boot()  # and models load
-        status = (await rig.http.get("/api/status", headers=rig.key("admin", "admin"))).json()
-        assert status["leases_unreadable"] is True
-        rig.start()
-        assert (rig.runtime.mode, rig.runtime.held_back) == ("observe", "leases_unreadable")
-        assert (await patch_mode(rig, "enforce")).status_code == 503
-        broken = False
-        await asyncio.wait_for(state.leases_later, 10)
-        listed = await rig.http.get("/api/leases", headers=rig.key("painter"))
-        assert [row["id"] for row in listed.json()["leases"]] == [held]
-        assert told == {}
-    finally:
-        state.leases_later.cancel()

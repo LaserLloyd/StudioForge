@@ -697,6 +697,9 @@ class StudioForgeClient:
     async def release_lease(self, lease_id: str) -> Any:
         return await self.delete(f"leases/{_path_segment(lease_id)}")
 
+    async def declare_leases_empty(self) -> Any:
+        return await self.post("leases/declare-empty", json={"confirm": True})
+
     async def touch_lease(self, lease_id: str) -> Any:
         return await self.post(f"leases/{_path_segment(lease_id)}/touch")
 

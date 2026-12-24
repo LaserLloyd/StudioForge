@@ -2255,6 +2255,8 @@ def build_management_mcp(state: Any) -> MCPServer:
         Returns:
             ``{"ok": true, "leases": [...], "count": n}``.
         """
+        if not state.manager.leases.known:
+            state.manager.leases.refuse_if_blocked()  # an empty list would read as "none"
         rows = [
             lease_view(lease, live=state.manager.live_instances(lease))
             for lease in state.manager.leases.all()

@@ -62,7 +62,9 @@ class Views:
         kind_of: Callable[[Lease], str] = lambda _lease: "other",
         listens: Callable[[str], bool] = lambda _actor: False,
         unmatched: Callable[[], list[str]] = list,
+        lease_table: Callable[[], str] = lambda: "ok",
     ) -> None:
+        self._lease_table = lease_table
         self._unmatched = unmatched
         self._kind_of = kind_of
         self._listens = listens
@@ -489,6 +491,7 @@ class Views:
     def state(self, caller: Caller) -> dict[str, Any]:
         broker = self._broker
         ready, why = broker.ready()
+        table = self._lease_table()
         reading, memory = broker.reading, broker.memory
         unleased = []
         for d, found in sorted(broker.occupancy.occupied.items()):
@@ -527,6 +530,7 @@ class Views:
             "overrides": [self.override(caller, o) for o in broker.overrides.values()],
             "windows": self._policy.window_documents,
             **({"unmatched_labels": self._unmatched()} if caller.is_admin else {}),
+            **({"lease_table": table} if table != "ok" else {}),
         }
 
     # -- who am I ----------------------------------------------------------------------------

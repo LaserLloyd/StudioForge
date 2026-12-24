@@ -358,11 +358,14 @@ class LeaseBook:
         #: current run of failures; cleared by the next success so a store
         #: that comes back and fails again is heard again.
         self._store_warned: set[str] = set()
-        #: The leases from before the restart are known. ``False``: nobody can say what is leased.
+        #: The stored table answered when it was last asked.
         self.readable = True
-        #: The boot has stopped waiting for them (``app.LEASES_GIVE_UP_S``): the server serves, and
-        #: the lease routes still say that the leases are unknown.
-        self.given_up = False
+        #: The leases from before the restart are in this book. ``False``: it may lack some.
+        self.known = True
+        #: The owner said that no lease stands besides those in this book, until the table answers.
+        self.declared = False
+        #: Rows that could not be deleted from the table yet.
+        self._to_delete: set[str] = set()
         #: Called after a lease came, went (``True``) or changed its cards. MUST NOT block or raise.
         self.on_change: Callable[[GpuLease, bool], None] | None = None
         #: More cards a model may not be planned onto, whoever leases them (the broker's bars).
@@ -394,6 +397,7 @@ class LeaseBook:
             self._store.put(lease)
         except Exception as exc:  # noqa: BLE001 - the book is authoritative; disk is a mirror
             self._store_failed("put", exc)
+            self.readable = self.readable and self.look()
             return
         self._written_at[lease.id] = at
         self._store_warned.clear()
@@ -406,6 +410,8 @@ class LeaseBook:
             self._store.delete(lease_id)
         except Exception as exc:  # noqa: BLE001 - see _persist
             self._store_failed("delete", exc)
+            self._to_delete.add(lease_id)
+            self.readable = self.readable and self.look()
             return
         self._store_warned.clear()
 
@@ -421,6 +427,81 @@ class LeaseBook:
             op=op,
             error=repr(exc),
         )
+
+    # -- a table that cannot be read (D111) ------------------------------------------------
+
+    @property
+    def blocked(self) -> bool:
+        """**Every card counts as held by an unknown lease.** The one answer for loads
+        (``ModelManager._load_locked``) and grants (:meth:`acquire`), whatever the broker does or
+        whether there is one: a store that does not answer is never "nothing is leased"."""
+        return not self.declared and not (self.known and self.readable)
+
+    @property
+    def table(self) -> str:
+        """In a word, for whoever shows it."""
+        if self.known and self.readable:
+            return "ok"
+        return "declared_empty" if self.declared else "unreadable"
+
+    def refuse_if_blocked(self) -> None:
+        if self.blocked:
+            raise StudioForgeError(
+                "The table of GPU leases cannot be read, so any GPU may be leased: nothing is "
+                "loaded or leased until it answers again. Loaded models go on serving. The server "
+                "tries again by itself.",
+                code="leases_unreadable",
+                status_code=503,
+                details={"retry_after_s": 30},
+            )
+
+    def look(self) -> bool:
+        """Does the table answer? Changes nothing; from any thread."""
+        if self._store is None:
+            return True
+        try:
+            self._store.load()
+        except Exception as exc:  # noqa: BLE001 - that is the answer
+            log.debug("the gpu lease table does not answer", error=repr(exc))
+            return False
+        return True
+
+    def looked(self, answers: bool) -> None:
+        """What :meth:`look` found, for a book that knows its leases or was declared empty. When the
+        table is back it gets what changed meanwhile: the book is right, not the table."""
+        if not answers:
+            self.readable = False
+            return
+        if self.known and self.readable and not self._to_delete:
+            return
+        gone = set(self._to_delete)
+        if self._store is not None and not self.known:
+            try:  # declared empty: what the table still has is over, or it would come back later
+                gone |= {lease.id for lease in self._store.load()} - set(self._leases)
+            except Exception as exc:  # noqa: BLE001 - next time
+                self._store_failed("load", exc)
+                return
+        self._to_delete.clear()
+        for lease_id in sorted(gone):
+            self._forget(lease_id)
+        if not self.known and self._to_delete:
+            return
+        if not self.known or not self.readable:
+            for lease in self.all():
+                self._persist(lease, at=lease.last_activity_at)
+        self.known, self.readable, self.declared = True, True, False
+
+    def declare_empty(self) -> int:
+        """The owner's word: no lease stands besides those in this book. Returns how many do."""
+        if not self.blocked:
+            raise StudioForgeError(
+                "The table of GPU leases can be read; there is nothing to declare.",
+                code="leases_readable",
+                status_code=409,
+            )
+        self.declared = True
+        log.warning("the owner declared the unreadable gpu lease table empty", standing=len(self))
+        return len(self)
 
     def __len__(self) -> int:
         return len(self._leases)
@@ -461,6 +542,7 @@ class LeaseBook:
         ``holder_peer`` is the address the lease was registered from over
         HTTP (D55) -- stored, never shown. ``lease_id``: the id the broker gave it.
         """
+        self.refuse_if_blocked()
         wanted = sorted({int(d) for d in devices})
         if not wanted:
             raise BadRequestError("a lease must name at least one CUDA device", param="devices")
@@ -838,21 +920,21 @@ class LeaseBook:
         server is tried again by its holder a few seconds later.
 
         A store that cannot be read is a warning, an empty answer and
-        ``readable = False``: unknown, which nobody may take for "there are
-        none" (the boot tries again, and no lease or load is answered until
-        then; D111).
+        ``known = False``: unknown, which nobody may take for "there are
+        none" (:attr:`blocked`; D111).
         """
         if self._store is None:
-            self.readable = True
+            self.readable = self.known = True
             return []
         stamp = time.time() if now is None else now
         try:
             rows = self._store.load()
         except Exception as exc:  # noqa: BLE001 - a mirror that cannot be read is not a boot failure
             self._store_failed("load", exc)
-            self.readable = False  # unknown, not empty: see ``ModelManager.restore_leases``
+            self.readable = False  # unknown, not empty
+            self.known = self.known and bool(self._leases)
             return []
-        self.readable = True
+        self.readable = self.known = True
         restored: list[GpuLease] = []
         for lease in sorted(rows, key=lambda row: (row.created_at, row.id)):
             idle = max(0.0, stamp - lease.last_activity_at)
