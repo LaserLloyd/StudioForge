@@ -451,14 +451,14 @@ use by, or held for, those it was cut for, and for at most `cut_yield_s`, its ca
 | `notified`, with a row of its own, lease on this server's models | The vacate request and its whole window; then its models are unloaded and the lease ends | Nothing. The request waits |
 | Anybody else | The vacate request; it may stay | Nothing. The request waits |
 
-Models that an `opt_in` tenant uses **without** a lease are moved for class 1 only, and by the ordinary ways: when idle, or after a grace in which new calls get `503 priority_hold`. For classes 2 and 3 they are in the way until they have been idle for their class's time.
+**What an `opt_in` tenant loaded without a lease** is not moved for anybody else, at no class, busy or idle, for a card or for memory: whoever needs it waits, or goes elsewhere. Three things end it: its own tenant (benchmarks also replace each other's idle models, as they always did), the model's own `ttl_s`, and the owner (a reservation with `preempt`, or unloading it by name). Who loaded it counts, whoever uses it now, and a lease of another program that names it does not take it down when it ends.
 
 ## 17. What always holds
 
 1. **One holder per card.** The lease book is the only record of who has a card, and every grant, the broker's included, is written there in one step that refuses a card already held.
 2. **A class 1 answer is never cut.** Not by a deadline, not for memory, not when the lease above it ends: the unload waits for it.
 3. **Nobody is unloaded without having been told, in words its client knows**, and never before the grace it was told. For an old client that is the vacate request (also when its address does not answer: then the whole window passes first). Idle models have nothing in flight and are not told.
-4. **Only a strictly better class takes anything**, and only from those the policy allows: never an `opt_in` tenant's lease whose client did not opt in, never a pinned model, never a chat model whose own idle time runs. The owner's own hand (a reservation with `preempt`; for a pinned model also the `vt.1` `force`) is the one exception.
+4. **Only a strictly better class takes anything**, and only from those the policy allows: never an `opt_in` tenant's lease whose client did not opt in, never a model such a tenant loaded without one, never a pinned model, never a chat model whose own idle time runs. The owner's own hand (a reservation with `preempt`; for a pinned model also the `vt.1` `force`) is the one exception.
 5. **Free means measured free**, after the last user left. In doubt nothing is granted.
 6. **The broker cannot block the server.** A picture older than 60 s, a lock that does not answer within 2 s, five failed rounds: from then on everything is as if it were switched off.
 7. **Switching off converges.** The first step needs no lock and no disk: from that instant every answer is the `vt.1` one. Then tickets end with `broker_disabled`, notices are withdrawn, drained models take requests again, and standing leases go on as
@@ -467,6 +467,9 @@ Models that an `opt_in` tenant uses **without** a lease are moved for class 1 on
    configuration says, and says so (`held_back`).
 9. **Every decision has a reason on record** (`GET /api/broker/v1/decisions`).
 
+10. **One place decides whether a model may be moved**, for whom and when: `protection()` in `broker/scheduler.py`. Requests, a shortage of memory, the timers and reservations ask it; loads, lease grants and the rebalancer, which evict by themselves, get its answers from the gate.
+11. **A sick probe holds nobody off.** While the cards cannot be read, drains whose request is gone are taken back and no call is refused for one; what protects a model goes on protecting it.
+
 ## 18. `vt.1` callers that outrank a holder
 
 A `vt.1` caller cannot wait in the queue, so on its own it could never move anybody busy. When a `vt.1` acquire (or a model load) is refused, and by **policy** its class is strictly better than what is in its way, the broker keeps a
@@ -474,8 +477,8 @@ A `vt.1` caller cannot wait in the queue, so on its own it could never move anyb
 
 - **The answer does not change.** It is the refusal it always was, with the same code and the same `Retry-After`; what is new is that asking again works. Two refusals can be new for it: a card kept for somebody ahead of it (`409 lease_conflict` with the case, section 2), and `409 lease_vacating`
   while host memory its tenant is known to need is being freed (section 7).
-- Its class here is the **effective** one of section 2, ceilings included, whatever `clamp_vt1` says. A program nobody mapped counts as the default tenant and moves nobody.
-- A stand-in is made only when somebody is really on the way out. It lives for its `Retry-After` plus 30 s (60 to 240 s) after the last time the caller asked. A tenant has at most four.
+- Its class here is the **effective** one of section 2, ceilings included, whatever `clamp_vt1` says. A program nobody mapped counts as the default tenant and moves nobody. **A class is only as good as the row behind it:** without a policy row for its key or label, the `priority` a caller states is taken as it is for the models it loads and the leases it holds, as before the broker. Give every program a row before switching on.
+- A stand-in is made only when somebody is really on the way out. It lives for its `Retry-After` plus 30 s (60 to 240 s) after the last time the caller asked, and 15 min altogether. When its cards were free and the caller was refused all the same (for a reason that room does not cure), it is kept once more and not again: it ends as `stand_in_unused`, and the same caller gets no other for 15 min. A tenant has at most four.
 - It never becomes a lease by itself: only the caller's own next acquire takes the cards.
 - A model load waits for the room itself, at most 75 s, then answers as ever.
 - `settings.vt1_preempts: false` switches all of this off.

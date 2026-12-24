@@ -223,8 +223,9 @@ class Model:
     by_timer: bool = False
     #: Its idle time is a promise (chat models), which a memory shortage respects too.
     keeps_its_time: bool = False
-    #: Its tenant is ``opt_in``: only class 1 moves it before it has been idle for its time.
-    only_for_1: bool = False
+    #: Its tenant is ``opt_in``: only these tenants' own requests move it, and only while it is
+    #: idle. ``None``: the ordinary rules.
+    moves_for: frozenset[str] | None = None
     drain_until: float | None = None
     unloading: bool = False
     commit_gib: float = 0.0
@@ -267,6 +268,8 @@ class View:
     class3_grants: Mapping[int, Mapping[str, float]] = field(default_factory=dict)
     displaced: tuple[Displaced, ...] = ()
     pauses: tuple[Pause, ...] = ()
+    #: A displaced model is on its way back.
+    restoring: bool = False
     #: Shortly after a restart nobody gets a new notice.
     settling_until: float | None = None
     #: ``False``: somebody left since the last reading, so nobody knows yet what that gave.
@@ -640,6 +643,63 @@ def _forces(want: Want) -> bool:
     return want.spec.force and not want.spec.vt2
 
 
+@dataclass(frozen=True)
+class Barrier:
+    """Why a model may not be moved. ``never``: time alone does not change it."""
+
+    code: str
+    until: float | None = None
+    never: bool = False
+
+
+def protection(
+    view: View,
+    model: Model,
+    cause: Literal["request", "memory", "timer", "reservation"],
+    want: Want | None = None,
+) -> Barrier | None:
+    """**The one answer to "may this model be moved, for whom, and when".** ``None``: it may.
+
+    Every path that ends in a drain or an unload asks here (docs/BROKER.md section 6): requests and
+    stand-ins, a shortage of host memory, the timers, and the owner's reservation with ``preempt``,
+    which alone passes everything. The parts of the server that place models by themselves get the
+    same answers as :attr:`Outlook.kept <studioforge.broker.core.Outlook>`.
+    """
+    if cause == "reservation":
+        return None
+    timed_out = _timed_out(view, model)
+    if model.moves_for is not None:
+        # Its tenant did not agree to be moved: nobody else's need counts, at no class, ever.
+        if want is None or want.tenant not in model.moves_for:
+            return Barrier("resident_busy" if model.busy else "resident_not_idle", never=True)
+        if model.busy:
+            return Barrier("resident_busy")
+    if want is None:
+        if model.pinned:
+            return Barrier("resident_pinned", never=True)
+        if model.busy:
+            return Barrier("resident_busy")
+        if view.now < model.stay_until:
+            return Barrier("resident_not_idle", model.stay_until)
+        if timed_out or (cause == "memory" and not model.keeps_its_time):
+            return None
+        return Barrier("resident_not_idle", model.yields_at)
+    better = strictly_better(want, model)
+    its_own_time = model.own_time_until is not None and view.now < model.own_time_until
+    if _forces(want) and not (model.busy or model.present or (its_own_time and not better)):
+        return None
+    if view.now < model.stay_until and class_against(want, model) > INTERACTIVE:
+        return Barrier("resident_not_idle", model.stay_until)
+    if timed_out or (better and not model.pinned and (want.queued or not model.busy)):
+        return None
+    if model.pinned:
+        return Barrier("resident_pinned", never=model.yields_at is None)
+    if model.busy:
+        return Barrier("resident_busy")
+    # A model that never yields is not worth collecting cards for.
+    return Barrier("resident_not_idle", model.yields_at, never=model.yields_at is None)
+
+
 def reach_model(view: View, want: Want, model: Model) -> Occupant:
     def found(step: Step, code: str, until: float | None = None, **more: bool) -> Occupant:
         return Occupant(
@@ -657,35 +717,21 @@ def reach_model(view: View, want: Want, model: Model) -> Occupant:
 
     if model.unloading:
         return found(Step.LEAVING, "memory_not_free")
-    its_own_time = model.own_time_until is not None and view.now < model.own_time_until
-    kept = its_own_time and not strictly_better(want, model)
-    if _forces(want) and not (model.busy or model.present or kept):
-        return found(Step.IDLE_MODEL, "memory_not_free", on_demand=True)
-    outranked = strictly_better(want, model) and not model.pinned
-    if model.only_for_1 and class_against(want, model) > INTERACTIVE:
-        outranked = False
-    if view.now < model.stay_until and class_against(want, model) > INTERACTIVE:
-        return found(Step.HELD, "resident_not_idle", model.stay_until)
-    timed_out = model.yields_at is not None and view.now >= model.yields_at
-    if not model.busy and (outranked or timed_out):
+    barrier = protection(view, model, "request", want)
+    if barrier is not None:
+        return found(Step.NEVER if barrier.never else Step.HELD, barrier.code, barrier.until)
+    if not model.busy:
+        outranked = strictly_better(want, model) and not model.pinned and not _forces(want)
         return found(Step.IDLE_MODEL, "memory_not_free", on_demand=True, outranked=outranked)
-    if outranked and want.queued:
-        if model.drain_until is not None:
-            until = model.drain_until
-            return found(
-                Step.LEAVING, "resident_busy", until, on_demand=True, outranked=True, asked=True
-            )
-        if view.settling_until is not None:
-            return found(Step.HELD, "settling", view.settling_until)
-        until = view.now + view.limits.grace_default_s
-        return found(Step.CUT, "resident_busy", until, on_demand=True, outranked=True)
-    if model.pinned:
-        return found(Step.HELD if model.yields_at is not None else Step.NEVER, "resident_pinned")
-    if model.busy:
-        return found(Step.HELD, "resident_busy")
-    # A model that never yields is not worth collecting cards for.
-    never = model.yields_at is None
-    return found(Step.NEVER if never else Step.HELD, "resident_not_idle", model.yields_at)
+    if model.drain_until is not None:
+        until = model.drain_until
+        return found(
+            Step.LEAVING, "resident_busy", until, on_demand=True, outranked=True, asked=True
+        )
+    if view.settling_until is not None:
+        return found(Step.HELD, "settling", view.settling_until)
+    until = view.now + view.limits.grace_default_s
+    return found(Step.CUT, "resident_busy", until, on_demand=True, outranked=True)
 
 
 def reserved_for_others(card: CardView, tenant: str) -> bool:
@@ -1463,7 +1509,11 @@ class _Sweep:
         level = self.view.memory.level
         if level not in ("short", "critical"):
             return
-        idle = [m for m in self.view.models.values() if _may_go_for_memory(self.view, m)]
+        idle = [
+            m
+            for m in self.view.models.values()
+            if not m.unloading and protection(self.view, m, "memory") is None
+        ]
         if idle and not any(m.unloading for m in self.view.models.values()):
             largest = max(idle, key=lambda m: (m.commit_gib, m.id))
             self.models[largest.id] = ModelDemand("host_memory")
@@ -1491,7 +1541,9 @@ class _Sweep:
                 demand = LeaseDemand("reservation", frozenset(needed), forced)
                 self.leases[lease.id] = merge(self.leases.get(lease.id), demand)
         for model in self.view.models.values():
-            if any(d in reserved and reserved[d].tenant != model.tenant for d in model.devices):
+            here = [reserved[d] for d in model.devices if d in reserved]
+            theirs = any(reservation.tenant != model.tenant for reservation in here)
+            if theirs and protection(self.view, model, "reservation") is None:
                 demand_it = ModelDemand("reservation", outranked=True, restore=True)
                 self.models.setdefault(model.id, demand_it)
 
@@ -1544,23 +1596,21 @@ class _Sweep:
         for model in self.view.models.values():
             if model.id in self.taken_over:
                 continue
-            if model.by_timer and not model.pinned and _timed_out(self.view, model):
+            if model.by_timer and protection(self.view, model, "timer") is None:
                 self.models.setdefault(model.id, ModelDemand("timer"))
 
     def _restorable(self) -> tuple[str, ...]:
-        if self.view.settling_until is not None:
+        """The next displaced model that fits. One at a time: what a model takes of the host's
+        memory shows only once it is up, and the next one has to be judged after that."""
+        if self.view.settling_until is not None or self.view.restoring:
             return ()
-        out: list[str] = []
-        taken: set[int] = set()
         for model in self.view.displaced:
-            cards = set(model.gib)
             fits = all(self._takes_back(d, gib) for d, gib in model.gib.items())
             enough = hostmem.admits(self.view.limits, self.memory, model.priority, model.commit_gib)
             ready = self.view.now >= model.not_before
-            if ready and fits and enough and not cards & taken:
-                taken |= cards
-                out.append(model.id)
-        return tuple(out)
+            if ready and fits and enough:
+                return (model.id,)
+        return ()
 
     def _takes_back(self, device: int, gib: float) -> bool:
         card = self.view.cards.get(device)
@@ -1578,13 +1628,6 @@ class _Sweep:
 
 def _timed_out(view: View, model: Model) -> bool:
     return not model.busy and model.yields_at is not None and view.now >= model.yields_at
-
-
-def _may_go_for_memory(view: View, model: Model) -> bool:
-    if model.busy or model.pinned or view.now < model.stay_until or model.unloading:
-        return False
-    # A chat model whose time is not up stays: only a strictly better class may move it.
-    return not model.keeps_its_time or _timed_out(view, model)
 
 
 def memory_victim(view: View) -> Holder | None:

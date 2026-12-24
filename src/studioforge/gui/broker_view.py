@@ -117,6 +117,7 @@ _HELD_BACK: dict[str, str] = {
     "unclean_stop": "the server did not end in good order while the broker was deciding",
     "damaged_database": "the broker's database was damaged and has been set aside",
     "rounds_failed": "it could not do its work several times in a row",
+    "switched_off": "it was switched off, and that could not be saved",
 }
 
 SWITCH_LABEL = "Let the broker decide"
@@ -516,6 +517,8 @@ def _decision_words(line: Mapping[str, Any]) -> str:
             text += f": {_reason(line['because'])}"
         return text
     if kind == "expired":
+        if rule == "stand_in_unused":
+            return "the place kept for a program was not used and is free again"
         return f"{whom} stopped waiting: {REQUEST_ENDS.get(rule, rule)}"
     if kind == "cancelled":
         more = "" if rule == "request_cancelled" else f": {REQUEST_ENDS.get(rule, rule)}"

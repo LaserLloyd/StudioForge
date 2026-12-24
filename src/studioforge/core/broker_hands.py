@@ -47,6 +47,8 @@ log = get_logger(__name__)
 GRANT_WAIT_S = 5.0
 #: How often a model that answers a person is looked at again before it is stopped.
 ANSWER_POLL_S = 0.5
+#: Between "no new calls" and the look at what still runs.
+ADMITTED_S = 0.05
 #: Ends that the holder asked for itself: the answers of its own instances are its own business.
 BY_THE_HOLDER = ("released", "yielded")
 
@@ -275,7 +277,7 @@ class ServerHands:
         )
         by_holder = effect.reason in BY_THE_HOLDER
         self._spawn(
-            self._empty(lease, ended, named if effect.unload else [], why, by_holder),
+            self._empty(lease, ended, named if effect.unload else [], why, by_holder, effect.ref),
             f"end-{lease.id}",
         )
 
@@ -285,7 +287,13 @@ class ServerHands:
         return plan is not None and bool(set(plan.devices) & set(lease.devices))
 
     async def _empty(
-        self, lease: Any, ended: list[str], named: list[str], why: str, by_holder: bool
+        self,
+        lease: Any,
+        ended: list[str],
+        named: list[str],
+        why: str,
+        by_holder: bool,
+        ref: str | None,
     ) -> None:
         manager = self._manager
         for model_id in (*ended, *named):
@@ -296,19 +304,24 @@ class ServerHands:
                 await self._after_class_1(model_id)
             if manager.leases.for_model(model_id) is not None:
                 continue  # somebody has leased it meanwhile
+            gate = manager.broker_gate
+            if model_id in named and gate is not None and gate.stays_after(model_id, lease):
+                continue  # not this lease's to take down: see protection() in broker/scheduler.py
             if self._over and model_id in named:
                 continue  # switched off while it waited: the model is anybody's, as ever
             if model_id in ended:
                 await manager._stop_instances([model_id], lease=lease, why=why)
             elif manager.supervisor.get(model_id) is not None:
-                manager._record_eviction(model_id, reason=f"lease_{why}", evicted_by=lease.holder)
+                manager._record_eviction(
+                    model_id, reason=f"lease_{why}", evicted_by=lease.holder, decision=ref
+                )
                 await manager.unload(model_id, deliberate=False, source=f"broker:{lease.id}")
 
     async def _after_class_1(self, model_id: str) -> None:
         """Wait while the model answers a person. However long: that is never cut."""
         told = False
         while (instance := self._manager.supervisor.get(model_id)) is not None:
-            if self._over or not answers_class_1(instance):
+            if not answers_class_1(instance):
                 return
             if not told:
                 told = True
@@ -336,8 +349,23 @@ class ServerHands:
 
     async def _take_down(self, effect: UnloadResident) -> None:
         manager, model_id = self._manager, effect.resident_id
+        if manager.supervisor.get(model_id) is None:
+            return
+        gate = manager.broker_gate
+        if gate is not None:
+            gate.going[model_id] = effect.by_priority or 1
+        try:
+            # A call that was let in a moment ago shows on the model by now; new ones wait.
+            await asyncio.sleep(ADMITTED_S)
+            await self._take_down_now(effect)
+        finally:
+            if gate is not None:
+                gate.going.pop(model_id, None)
+
+    async def _take_down_now(self, effect: UnloadResident) -> None:
+        manager, model_id = self._manager, effect.resident_id
         instance = manager.supervisor.get(model_id)
-        if instance is None or instance.plan is None:
+        if instance is None or instance.plan is None or self._over:
             return
         best = best_in_flight(instance)
         # Used since the last measurement: when idle, by anybody; at a deadline, by its betters.
@@ -356,7 +384,9 @@ class ServerHands:
             forced=effect.forced,
             active_requests=int(instance.active_requests),
         )
-        manager._record_eviction(model_id, reason="broker", evicted_by=effect.reason)
+        manager._record_eviction(
+            model_id, reason="broker", evicted_by=effect.reason, decision=effect.ref
+        )
         await manager.unload(model_id, deliberate=False, source="broker")
 
     async def _bring_back(self, effect: RestoreResident) -> None:

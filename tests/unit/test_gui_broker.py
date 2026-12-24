@@ -69,7 +69,7 @@ class Runtime:
         self.seconds += later
         self.service.tick(self.world.reading())
 
-    async def switch(self, mode: str) -> None:
+    async def switch(self, mode: str, *, sure: bool = True) -> None:
         self.switched.append(mode)
         self.mode, self.held_back = mode, None
 
@@ -205,6 +205,10 @@ DECISIONS: list[tuple[dict[str, Any], str]] = [
     ({"kind": "cancelled", "rule": "request_cancelled", **WHO}, "request was cancelled"),
     ({"kind": "cancelled", "rule": "key_revoked", **WHO}, "cancelled: its key was revoked"),
     ({"kind": "expired", "rule": "request_expired", **WHO}, "stopped waiting: no card in time"),
+    (
+        {"kind": "expired", "rule": "stand_in_unused", **WHO},
+        "the place kept for a program was not used and is free again",
+    ),
     ({"kind": "failed", "rule": "broker_disabled", **WHO}, "failed: the broker was switched off"),
     ({"kind": "switch", "rule": "enforce"}, "The broker started deciding"),
     ({"kind": "switch", "rule": "observe"}, "The broker went back to only watching"),
@@ -263,7 +267,7 @@ def test_the_header_says_what_it_does_and_what_to_do() -> None:
     watching = bv.header("observe", None, None)
     assert watching.text == "Only watches: nothing is changed"
     assert not watching.deciding and watching.can_turn_on
-    for reason in ("unclean_stop", "damaged_database", "rounds_failed"):
+    for reason in ("unclean_stop", "damaged_database", "rounds_failed", "switched_off"):
         held = bv.header("observe", reason, None)
         assert bv.SWITCH_LABEL in held.warning and reason not in held.warning
     stopped = bv.header("observe", "rounds_failed", "OperationalError")
@@ -440,7 +444,9 @@ async def test_the_switch_saves_broker_mode_and_switches_live(ctx: tabs.GuiConte
     assert runtime.switched == ["enforce"] and ctx.config.broker.mode == "enforce"
     assert "enforce" in ctx.config.config_path.read_text("utf-8")
     await broker_panel.set_mode(ctx, "observe")
-    assert runtime.switched == ["enforce", "observe"] and ctx.config.broker.mode == "observe"
+    # The way out goes first, before the save, and once more after it.
+    assert runtime.switched == ["enforce", "observe", "observe"]
+    assert ctx.config.broker.mode == "observe"
 
 
 async def test_a_mode_that_cannot_be_saved_still_stops_the_broker(

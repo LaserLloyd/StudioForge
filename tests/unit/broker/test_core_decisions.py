@@ -35,8 +35,9 @@ class Recorder(Rig):
         super().__init__(*args, **more)
 
     def drain(self) -> list[Effect]:
+        before = len(self.decided)
         fresh = super().drain()
-        self.decisions += self.broker.take_decisions()
+        self.decisions += self.decided[before:]
         return fresh
 
     def of(self, kind: str) -> list[Decision]:

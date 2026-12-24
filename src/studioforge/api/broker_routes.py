@@ -11,6 +11,7 @@ however long they wait, no other route of the server runs out of worker threads.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import ipaddress
 import json
 import time
@@ -122,16 +123,19 @@ async def _answer(runtime: Any, call: Call) -> Response:
     """Ask the broker; when the caller wanted to wait, wait off its lock and off its threads."""
     reply: Reply = await _off_loop(runtime.api.handle, call)
     if reply.hold is not None:
-        hold, changed = reply.hold, runtime.service.changed
+        hold, locked = reply.hold, runtime.service.locked
         end = time.monotonic() + hold.seconds
 
         def done() -> bool:
-            with changed:
+            with locked():
                 return bool(hold.done())
 
-        while time.monotonic() < end and not await _off_loop(done):  # noqa: ASYNC110 - a poll
-            await asyncio.sleep(_POLL_EVERY_S)
-        reply = await _off_loop(hold.finish)
+        try:
+            while time.monotonic() < end and not await _off_loop(done):  # noqa: ASYNC110 - a poll
+                await asyncio.sleep(_POLL_EVERY_S)
+            reply = await _off_loop(hold.finish)
+        except BrokerRefusal as refusal:
+            return _refused(refusal)
     return _send(reply)
 
 
@@ -176,7 +180,7 @@ async def _without_others(request: Request, runtime: Any, reply: Response) -> Re
     headers = {"x-sf-protocol": "vt.2"}
 
     def rows() -> list[Any]:
-        with runtime.service.changed:
+        with runtime.service.locked():
             runtime.service.look()
             now = {"server_time": round(time.time(), 3)}
             return [
@@ -184,7 +188,10 @@ async def _without_others(request: Request, runtime: Any, reply: Response) -> Re
                 for row in document["leases"]
             ]
 
-    document["leases"] = await _off_loop(rows)
+    try:
+        document["leases"] = await _off_loop(rows)
+    except BrokerRefusal as refusal:
+        return _refused(refusal)
     return JSONResponse(document)
 
 
@@ -226,6 +233,9 @@ class Beside:
     def refused(self, error: StudioForgeError) -> None:
         pass
 
+    def abandoned(self) -> None:
+        """Neither: the client is gone, or something broke."""
+
 
 class _Watching(Beside):
     def __init__(self, runtime: Any, body: dict[str, Any], caller: Caller) -> None:
@@ -266,6 +276,10 @@ class _Deciding(Beside):
             self._runtime.end_once(self.once, None)
         wait = (error.details or {}).get("retry_after_s")
         self._runtime.note_refused(self._body, self._caller, self._holder, error.status_code, wait)
+
+    def abandoned(self) -> None:
+        if self.once is not None:
+            self._runtime.end_once(self.once, None)
 
 
 async def acquire_beside(request: Request, runtime: Any, holder: str) -> Response | Beside:
@@ -359,13 +373,14 @@ async def check_inference(request: Request, path: str) -> Response | None:
     """
     runtime = request.app.state.broker
     lease_id = (request.headers.get("x-sf-lease") or "").strip() or None
-    CURRENT_CALL.set(CallNote(broker_caller(request), lease_id))
-    if request.method != "POST" or not runtime.gate.needs_check(lease_id):
+    caller = broker_caller(request)
+    CURRENT_CALL.set(CallNote(caller, lease_id))
+    if request.method != "POST" or not runtime.gate.needs_check(caller, lease_id):
         return None
     loads = path.startswith("/api/") and "/load" in path
-    if not loads and not path.startswith("/v1/"):
+    if not loads and not path.startswith(("/v1/", "/api/v0/")):
         return None
-    reply = await runtime.check_call(broker_caller(request), lease_id, loads)
+    reply = await runtime.check_call(caller, lease_id, loads)
     return None if reply is None else _send(reply)
 
 
@@ -403,7 +418,10 @@ async def events(request: Request) -> Response:
         try:
             quiet_since = time.monotonic()
             while runtime.stopped_because is None and not await request.is_disconnected():
-                found = await _off_loop(stream.take)
+                try:
+                    found = await _off_loop(stream.take)
+                except BrokerRefusal:
+                    found = []  # it does not answer just now
                 for frame in found:
                     yield frame
                 if found:
@@ -415,7 +433,8 @@ async def events(request: Request) -> Response:
         finally:
             # It waits for the broker's lock: off the loop, also when this task is cancelled.
             with anyio.CancelScope(shield=True):
-                await _off_loop(stream.close)
+                with contextlib.suppress(BrokerRefusal):
+                    await _off_loop(stream.close)
 
     return StreamingResponse(frames(), media_type="text/event-stream")
 

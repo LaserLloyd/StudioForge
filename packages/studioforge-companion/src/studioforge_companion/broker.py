@@ -134,6 +134,20 @@ _HELD_BACK = {
     "unclean_stop": "the server did not end in good order while the broker was deciding",
     "damaged_database": "the broker's database was damaged and has been set aside",
     "rounds_failed": "it could not do its work several times in a row",
+    "switched_off": "it was switched off, and that could not be saved",
+}
+#: ``reason`` of an eviction (``GET /api/evictions``) that has no decision of the broker.
+_EVICTED = {
+    "plan": "another model's load needed the room",
+    "ttl": "it was idle past its time to live",
+    "lease": "a GPU lease took its cards",
+    "lease_released": "the lease it belonged to was given back",
+    "lease_expired": "the lease it belonged to ran out",
+    "lease_preempted": "the lease it belonged to was preempted",
+    "oom-retry": "a load that had run out of memory was tried again and needed the room",
+    "removed": "its file was removed",
+    "rebalance-failed": "moving it to other cards failed",
+    "broker": "the broker unloaded it, and this key sees no decision about it",
 }
 _MODES = {
     "observe": "only watches: it moves nobody",
@@ -756,6 +770,8 @@ def _decision_words(line: Mapping[str, Any]) -> str:
             text += f": {_reason(line['because'])}"
         return text
     if kind == "expired":
+        if rule == "stand_in_unused":
+            return "the place kept for a program was not used and is free again"
         return f"{who} stopped waiting: {_REQUEST_ENDS.get(rule, rule)}"
     if kind == "cancelled":
         more = "" if rule == "request_cancelled" else f": {_REQUEST_ENDS.get(rule, rule)}"
@@ -837,13 +853,103 @@ async def _ask_why(
     return _dict(reply)
 
 
+def _warn_unsaved(saved: Any) -> None:
+    if saved is False:
+        cli.STATE.console.print(
+            "WARNING: the broker's state is not saved to disk: a restart may lose it.",
+            markup=False,
+            style="bold yellow",
+        )
+
+
+def _matching(model: str, evictions: list[dict[str, Any]]) -> str:
+    """The evicted id that ``model`` names, whole or in part; ``model`` itself when none does."""
+    ids = sorted({str(row.get("evicted")) for row in evictions})
+    part = model.casefold()
+    found = [i for i in ids if i.casefold() == part] or [i for i in ids if part in i.casefold()]
+    if len(found) > 1:
+        usage(f"'{model}' matches several models: {', '.join(found)}")
+    return found[0] if found else model
+
+
+def eviction_sentence(row: Mapping[str, Any], decision: Mapping[str, Any] | None) -> str:
+    """Why one model was unloaded, from the broker's decision when there is one."""
+    model = str(row.get("evicted") or "?")
+    if decision is None:
+        reason = str(row.get("reason") or "?")
+        words = f"{model} was unloaded: {_EVICTED.get(reason, reason)}"
+        if reason != "broker" and row.get("evicted_by"):
+            words += f" (by {row['evicted_by']})"
+        if row.get("decision") and reason != "broker":
+            words += "; the broker's decision about it cannot be seen"
+    else:
+        rule = str(decision.get("rule"))
+        tenant, priority = decision.get("tenant"), decision.get("priority")
+        who = _who(tenant, priority) if tenant or priority else ""
+        forced = "forced" if decision.get("forced") else "not forced"
+        if decision.get("kind") == "end":
+            why = f"rule {rule}"
+            if decision.get("because"):
+                why += f": {_reason(decision['because'])}"
+            words = f"{model} was unloaded as the lease of {who or 'somebody'} ended ({why})"
+        else:
+            whom = f"for {who}" if who else "for no particular request"
+            why = _reason(rule, decision.get("by_priority"))
+            words = f"{model} was unloaded {whom}: {why} (rule {rule})"
+        words += f", {forced}"
+    at = row.get("ts")
+    if not isinstance(at, (int, float)):
+        return f"{words}."
+    return f"{cli.datetime.fromtimestamp(at).strftime('%Y-%m-%d %H:%M:%S')}  {words}."
+
+
+def _why_model(model: str, limit: int) -> None:
+    async def work(client: StudioForgeClient, _found: set[str]) -> Any:
+        evicted = await allowed(
+            client, "read the evictions", "read", lambda: client.get("evictions")
+        )
+        said = await _ask_why(client, "decisions", "read the decisions", "read", limit=1000)
+        return _rows(_dict(evicted).get("evictions")), said
+
+    evictions, payload = with_broker(work)
+    name = _matching(model, evictions)
+    rows = [row for row in evictions if str(row.get("evicted")) == name]
+    rows.sort(key=lambda row: row.get("ts") or 0, reverse=True)
+    by_ref = {row["ref"]: row for row in _rows(payload.get("decisions")) if row.get("ref")}
+    found = [(row, by_ref.get(row.get("decision"))) for row in rows[:limit]]
+    if cli.STATE.json_out:
+        cli.emit(
+            {
+                "model": name,
+                "saved": payload.get("saved"),
+                "held_back": payload.get("held_back"),
+                "evictions": [{**row, "why": decision} for row, decision in found],
+            }
+        )
+        return
+    _warn(payload.get("held_back"))
+    _warn_unsaved(payload.get("saved"))
+    for row, decision in found:
+        _say(eviction_sentence(row, decision))
+    if not found:
+        _say(f"no eviction of {name} found since the server started")
+
+
 @queue_app.command("why")
 def queue_why(
-    limit: int = typer.Option(20, "--limit", "-n", min=1, max=1000, help="How many decisions."),
+    model: str | None = typer.Argument(
+        None, help="Why this model was unloaded: its id, or a unique part of it."
+    ),
+    limit: int = typer.Option(
+        20, "--limit", "-n", min=1, max=1000, help="How many decisions, or evictions of MODEL."
+    ),
     json_out: bool = cli.JSON_OPTION,
 ) -> None:
     """What the broker decided and why, newest first. Below admin: about your own tenants."""
     cli.want_json(json_out)
+    if model is not None:
+        _why_model(model, limit)
+        return
     payload = with_broker(
         lambda client, _found: _ask_why(
             client, "decisions", "read the decisions", "read", limit=limit
@@ -853,6 +959,7 @@ def queue_why(
         cli.emit(payload)
         return
     _warn(payload.get("held_back"))
+    _warn_unsaved(payload.get("saved"))
     if payload.get("mode") == "observe" and not payload.get("held_back"):
         _say(f"the broker {_MODES['observe']} (mode observe)")
     rows = _rows(payload.get("decisions"))

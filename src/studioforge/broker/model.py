@@ -211,6 +211,10 @@ class Resident:
     #: The lease it was loaded under. Such a model lives and dies with that lease.
     lease_id: str | None = None
     commit_gib: float = 0.0
+    #: It is still being loaded (``busy`` as well).
+    loading: bool = False
+    #: The tenant that had it loaded, whoever uses it now: its consent is what counts.
+    loaded_for: str | None = None
 
 
 @dataclass(frozen=True)
@@ -380,6 +384,10 @@ class Request:
     stand_in: str | None = None
     #: A stand-in whose cards (and memory) are free now.
     ready: bool = False
+    #: It has been ready at some time, whatever happened to its cards since.
+    was_ready: bool = False
+    #: It was refused again after that: it is not kept a third time.
+    ready_refused: bool = False
 
     @property
     def waiting(self) -> bool:
@@ -532,6 +540,8 @@ class EndLease:
     devices: tuple[int, ...]
     unload: bool
     reason: str
+    #: As :attr:`UnloadResident.ref`.
+    ref: str | None = None
 
 
 @dataclass(frozen=True)
@@ -578,6 +588,8 @@ class UnloadResident:
     reason: str
     #: The class it makes room for: a request of that class or better on it saves it.
     by_priority: int | None = None
+    #: The decision it carries out (``Decision.detail["ref"]``), for the server's eviction list.
+    ref: str | None = None
 
 
 @dataclass(frozen=True)

@@ -60,6 +60,7 @@ from studioforge.broker.model import (
 from studioforge.broker.policy import PolicyBook, PolicyError
 from studioforge.broker.service import BrokerService
 from studioforge.broker.store import BrokerStore, StoreError
+from studioforge.config import CONFIG_EDIT_LOCK, apply_overrides
 from studioforge.core.attribution import client_label
 from studioforge.core.broker_callbacks import Callbacks
 from studioforge.core.broker_gate import BrokerGate
@@ -68,7 +69,12 @@ from studioforge.core.broker_reading import BrokerReader, calmly
 from studioforge.core.instances import parse_instance_requests
 from studioforge.core.leases import lease_view, validate_vacate_token, validate_vacate_url
 from studioforge.db import _Connection
-from studioforge.errors import BadRequestError, LeaseNotFoundError, ModelNotFoundError
+from studioforge.errors import (
+    BadRequestError,
+    LeaseNotFoundError,
+    ModelNotFoundError,
+    StudioForgeError,
+)
 from studioforge.logging import get_logger
 from studioforge.netguard import TenantUrlError, validate_tenant_url
 
@@ -212,6 +218,7 @@ class BrokerRuntime:
             ask_room=self._ask_room,
             room_ready=self._room_ready,
             end_room=self._end_room,
+            loader=self._loader_of,
             clock=mono,
         )
         self._reader = reader or BrokerReader(
@@ -219,10 +226,12 @@ class BrokerRuntime:
             state.supervisor.list,
             self._book.all,
             whose=self._whose,
+            loaded_for=self._loaded_for,
             data_dir=config.data_dir,
             models_dir=lambda: config.models.dir,
         )
         self._book_changed = True
+        self._ended_calls: deque[tuple[Any, str | None]] = deque()
         if not self._start_deciding:
             self.service.call(_only_watch)
         self.service.catch_up = self._catch_up
@@ -361,6 +370,7 @@ class BrokerRuntime:
         why = {
             "unclean_stop": "the server did not end in good order while it ran",
             "damaged_database": "its database was damaged and has been set aside",
+            "switched_off": "it was switched off, and that could not be saved",
             "rounds_failed": "it could not measure the machine several times in a row",
         }.get(self.held_back or "", self.held_back or "")
         with contextlib.suppress(Exception):
@@ -396,37 +406,50 @@ class BrokerRuntime:
 
     # -- switching -------------------------------------------------------------------------
 
-    async def switch(self, mode: str) -> None:
-        """``observe`` or ``enforce``, at run time. On the event loop."""
+    async def switch(self, mode: str, *, sure: bool = True) -> None:
+        """``observe`` or ``enforce``, at run time. On the event loop.
+
+        ``sure=False``: the way out before anything is saved; a restart then stays on ``observe``.
+        """
         if mode != "enforce":
             self._classic_again()  # before anything that could have to wait
         if self._switching is None:
             self._switching = asyncio.Lock()
         async with self._switching:
             if mode == "enforce":
-                if self.stopped_because is not None or self._thread is None:
-                    raise RuntimeError("the broker is not running; restart the server")
-                self.held_back = None
-                if self.mode != "enforce":
-                    if not await self._ask(_step_up, False):
-                        raise RuntimeError("the broker does not answer")
-                    self._decide_from_now_on()
-                notices = getattr(self._state, "notices", None)
-                if notices is not None:
-                    with contextlib.suppress(Exception):
-                        notices.clear("broker:held_back")
+                await self._step_up()
             else:
-                self.held_back = None
+                self.held_back = None if sure else "switched_off"
                 await self._step_down()
+                if sure and self._thread is not None:
+                    await run_in_threadpool(self._note_run, "observe", clean=False)
             self.kick()
 
+    async def _step_up(self) -> None:
+        if self.stopped_because is not None or self._thread is None:
+            raise RuntimeError("the broker has stopped; restart the server first")
+        if self.mode != "enforce":
+            hands = self._make_hands()
+            if not await run_in_threadpool(self._step_up_locked, hands):
+                raise RuntimeError("the broker does not answer")
+            self._open_the_gate(hands)
+        self.held_back = None
+        notices = getattr(self._state, "notices", None)
+        if notices is not None:
+            with contextlib.suppress(Exception):
+                notices.clear("broker:held_back")
+
     def _decide_from_now_on(self) -> None:
-        """On the loop. The gate opens last: until then nobody asks it anything."""
+        """At the start of the server, on the loop: nobody else has the lock yet."""
+        hands = self._make_hands()
+        self._take_over(hands)
+        self._open_the_gate(hands)
+
+    def _make_hands(self) -> ServerHands:
         assert self._loop is not None
-        manager = self._state.manager
         self._callbacks = Callbacks(self._loop, lambda: self.service.broker)
-        self._hands = ServerHands(
-            manager,
+        return ServerHands(
+            self._state.manager,
             self._loop,
             lease_of=lambda lease_id: self.service.broker.leases.get(lease_id),
             kick=self.kick,
@@ -436,10 +459,28 @@ class BrokerRuntime:
             published=self._callbacks.offer,
             audit=self._write_audit,
         )
-        self.service.use_hands(self._hands)
-        self.mode = "enforce"
+
+    def _step_up_locked(self, hands: ServerHands) -> bool:
+        """In a worker thread. ``False``: the lock was not free, and nothing has changed."""
+        if not self.service.changed.acquire(timeout=ASK_WAIT_S):
+            return False
+        try:
+            self.service.call(lambda broker: broker.step_up())
+            self._take_over(hands)
+            return True
+        finally:
+            self.service.changed.release()
+
+    def _take_over(self, hands: ServerHands) -> None:
+        self.service.use_hands(hands)
         self.api.use_mode("enforce")
         self._note_run("enforce", clean=False)
+
+    def _open_the_gate(self, hands: ServerHands) -> None:
+        """On the loop, and last: until then nobody asks it anything."""
+        manager = self._state.manager
+        self._hands = hands
+        self.mode = "enforce"
         self._book_changed = True
         self._book.also_blocked = self.gate.barred
         manager.planner.keeps = self.gate.keeps
@@ -622,6 +663,8 @@ class BrokerRuntime:
 
     def _catch_up(self, broker: Broker) -> None:
         """Before every answer: a lease that came or went since the last round counts already."""
+        while self._ended_calls:
+            self.service.end_once(*self._ended_calls.popleft())
         if self._book_changed:
             try:
                 self._follow_book(broker, self._wall())
@@ -714,14 +757,21 @@ class BrokerRuntime:
         # The class is the broker's to work out; the book follows a moment later.
         return view if lease.foreign else {**view, "priority": lease.priority}
 
+    def _loaded_for(self, instance: Any) -> str | None:
+        """The tenant whose program had it loaded."""
+        label = client_label(instance.loaded_by_client)
+        if not label:
+            return None
+        tenant, matched_by = self.policy.match(Caller("local", label=label))
+        return tenant if matched_by != "default" else None
+
+    def _loader_of(self, model_id: str) -> str | None:
+        instance = self._state.supervisor.get(model_id)
+        return None if instance is None else self._loaded_for(instance)
+
     def _whose(self, instance: Any) -> tuple[str | None, int]:
         """The tenant a loaded model counts as: the best of those who use it, else its loader."""
-        label = client_label(instance.loaded_by_client)
-        loader = None
-        if label:
-            tenant, matched_by = self.policy.match(Caller("local", label=label))
-            loader = tenant if matched_by != "default" else None
-        return self.gate.whose(instance, loader)
+        return self.gate.whose(instance, self._loaded_for(instance))
 
     # -- old clients: before and after today's code ----------------------------------------
 
@@ -732,7 +782,7 @@ class BrokerRuntime:
             if not self.service.changed.acquire(timeout=ASK_WAIT_S):
                 raise Busy
             try:
-                return self.service.call(work)
+                return self.service.read(work)
             finally:
                 self.service.changed.release()
 
@@ -835,7 +885,7 @@ class BrokerRuntime:
         return found
 
     def end_once(self, name: Any, lease_id: str | None) -> None:
-        self._start_task(self._ask(lambda _b: self.service.end_once(name, lease_id), None))
+        self._ended_calls.append((name, lease_id))  # before the next answer: see _catch_up
 
     def note_refused(
         self,
@@ -934,7 +984,7 @@ class BrokerRuntime:
             "held_back": self.held_back,
             "would_decide": [_decision_line(d) for d in twin.take_decisions()],
             "would_do": dict(sorted(effects.items())),
-            "protected_models": len(outlook.protected),
+            "protected_models": len(outlook.kept),
             "host_memory": {
                 "level": twin.memory.level,
                 "commit_free_gib": twin.memory.commit_free_gib,
@@ -1007,11 +1057,6 @@ class BrokerRuntime:
                 self._loop.call_soon_threadsafe(work)
 
 
-def _step_up(broker: Broker) -> bool:
-    broker.step_up()
-    return True
-
-
 def _only_watch(broker: Broker) -> None:
     """After a run that decided: what waits then is told, what stands goes on in the book."""
     if any(r.waiting for r in broker.requests.values()) or any(
@@ -1069,10 +1114,29 @@ def build_broker(state: Any) -> BrokerRuntime | None:
         return None
 
 
-async def follow_config(state: Any, updates: Mapping[str, Any], updated: Any) -> bool:
-    """After a change of the configuration: does ``broker.mode`` count now? ``False``: it was not
-    changed, or needs a restart (``off``; and until then the broker only watches)."""
-    if not any(key == "broker" or key == "broker.mode" for key in updates):
+def _wanted_mode(updates: Mapping[str, Any]) -> Any:
+    section = updates.get("broker")
+    inside = section.get("mode") if isinstance(section, Mapping) else None
+    return updates.get("broker.mode", inside)
+
+
+async def leave_enforce_first(state: Any, updates: Mapping[str, Any]) -> None:
+    """The way out does not depend on a valid configuration, its lock or the disk: called before
+    any of that. Whether the setting is saved comes after."""
+    runtime = getattr(state, "broker", None)
+    leaving = _wanted_mode(updates) in ("observe", "off", False)
+    if leaving and runtime is not None and runtime.mode == "enforce":
+        await runtime.switch("observe", sure=False)
+
+
+async def follow_config(
+    state: Any, updates: Mapping[str, Any], updated: Any, previous: Mapping[str, Any]
+) -> bool:
+    """After a change was saved: does ``broker.mode`` count now? ``False``: it was not changed, or
+    needs a restart (``off``; until then the broker only watches). When ``enforce`` cannot be
+    switched on, the old value is saved again and ``503 broker_not_ready`` raised: otherwise the
+    next restart would begin to enforce with nobody watching."""
+    if _wanted_mode(updates) is None:
         return False
     runtime, wanted = getattr(state, "broker", None), updated.broker.mode
     if runtime is None:
@@ -1080,9 +1144,23 @@ async def follow_config(state: Any, updates: Mapping[str, Any], updated: Any) ->
     try:
         await runtime.switch("enforce" if wanted == "enforce" else "observe")
     except RuntimeError as exc:
-        log.warning("broker.mode cannot be changed now", error=str(exc))
-        return False
+        _put_back(state, str((previous.get("broker") or {}).get("mode") or "observe"))
+        raise StudioForgeError(
+            f"The broker was not switched to enforce: {exc}. The setting is as it was.",
+            code="broker_not_ready",
+            status_code=503,
+            details={"retry_after_s": 30},
+        ) from exc
     if wanted == "off":
         return False
     state.config.broker.mode = wanted
     return True
+
+
+def _put_back(state: Any, mode: str) -> None:
+    try:
+        with CONFIG_EDIT_LOCK:
+            accounts = getattr(state, "accounts", None)
+            apply_overrides(state.config, {"broker.mode": mode}, accounts=accounts).save()
+    except Exception as exc:  # noqa: BLE001 - the caller hears about the switch itself
+        log.error("broker.mode could not be put back in the configuration", error=str(exc))

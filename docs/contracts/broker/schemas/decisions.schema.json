@@ -7,6 +7,7 @@
   "required": [
     "mode",
     "held_back",
+    "saved",
     "counters",
     "decisions",
     "count",
@@ -25,7 +26,11 @@
         "string",
         "null"
       ],
-      "description": "Why a server configured to enforce only watches (BROKER.md section 17, rule 8); null otherwise."
+      "description": "Why a server configured to enforce only watches (BROKER.md section 17, rule 8); null otherwise. `switched_off`: it was switched off and that could not be saved."
+    },
+    "saved": {
+      "type": "boolean",
+      "description": "The broker's state is on disk"
     },
     "counters": {
       "$ref": "#/$defs/counters"
@@ -123,6 +128,11 @@
         },
         "lease_id": {
           "$ref": "common.schema.json#/$defs/lease_id"
+        },
+        "ref": {
+          "type": "string",
+          "pattern": "^dc_",
+          "description": "unload and end: the `decision` of the rows of `GET /api/evictions` it led to"
         },
         "devices": {
           "$ref": "common.schema.json#/$defs/devices"

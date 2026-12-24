@@ -92,6 +92,10 @@ MAX_GUESSED = 50
 MAX_ENDED_FOREIGN = 200
 #: Stand-ins of one tenant at a time (docs/BROKER.md section 18).
 MAX_STAND_INS = 4
+#: How long one may last altogether; and how long after one that was ready and not used (its caller
+#: failed for a reason that room does not cure, or never came) the same caller gets no other.
+STAND_IN_MAX_S = 900.0
+STAND_IN_REST_S = 900.0
 #: Reasons of the scheduler as the cases of ``lease_conflict`` (``errors.json``), first ones first.
 VT1_CASES = {
     "reserved": "reserved",
@@ -169,6 +173,22 @@ class CardNote:
 
 
 @dataclass(frozen=True)
+class Keep:
+    """A model that stays. ``moves_for``: only these tenants may have it replaced, while it is idle;
+    ``None``: only a class better than ``priority`` may."""
+
+    priority: int
+    moves_for: frozenset[str] | None = None
+
+
+@dataclass(frozen=True)
+class CutHolder:
+    lease_id: str
+    #: Labels it is known by, in lower case.
+    labels: frozenset[str]
+
+
+@dataclass(frozen=True)
 class Outlook:
     """The broker's standing decisions, for whoever must not wait for its lock. Broker time."""
 
@@ -177,15 +197,17 @@ class Outlook:
     cards: Mapping[int, CardNote]
     #: Draining model -> class it makes room for: only that class or a better one may use it.
     draining: Mapping[str, int]
-    #: Idle or not, only a class better than this moves the model (a chat's own idle time).
-    protected: Mapping[str, int]
+    #: Models that ``force`` does not move either (:func:`scheduler.protection`).
+    kept: Mapping[str, Keep]
     #: Models the broker has taken down, or is bringing back itself.
     away: frozenset[str]
     #: Leases that end soon: nothing is loaded under them.
     closing: frozenset[str]
-    #: Somebody's lease was cut a while ago: ask :meth:`Broker.check_call`.
-    cut: bool
+    #: Holders whose calls are refused because their lease was cut: ask :meth:`Broker.check_call`.
+    cut: tuple[CutHolder, ...]
     refuse_occupied: bool
+    #: When the cards were last measured.
+    read_at: float = 0.0
     #: Standing leases that the broker ends, not the server's own sweep.
     own_leases: frozenset[str] = frozenset()
 
@@ -246,6 +268,8 @@ class Broker:
         self._decisions: list[Decision] = []
         #: Request -> the reasons it waits for, as last put on record.
         self._why: dict[str, tuple[str, ...]] = {}
+        #: ``(owner, label, key)`` of stand-ins that were ready and not used -> until when to rest.
+        self._resting: dict[tuple[str, str, str], float] = {}
         #: The request that is being decided and does not queue, for the record.
         self._asking: Request | None = None
         #: The view that this order of the queue belongs to, and the order.
@@ -466,6 +490,13 @@ class Broker:
         spec = replace(spec, vt2=False, force=False, keepalive_s=keep_s)
         mine = self._stand_ins_of(caller, key)
         request = next((r for r in mine if r.spec.claims == spec.claims), None)
+        if request is not None and request.was_ready:
+            # Its cards were free and it was refused all the same: once more may be bad luck.
+            if request.ready_refused:
+                return request
+            request.ready_refused = True
+        if request is None and now < self._resting.get(self._rest_key(caller, key), now):
+            return None
         if request is None:
             request = self._new_stand_in(caller, spec, key, now)
             if request is None:
@@ -505,6 +536,9 @@ class Broker:
             and self._policy.same_owner(r.actor, caller.actor)
         ]
 
+    def _rest_key(self, caller: Caller, key: str) -> tuple[str, str, str]:
+        return self._policy.owner_of(caller.actor), (caller.label or "").lower(), key
+
     def _serve_stand_ins(self, lease: Lease, now: float) -> float | None:
         """The caller has its cards: its places are done. Returns how long it waited."""
         caller = Caller(lease.actor, label=lease.owner_label)
@@ -524,7 +558,7 @@ class Broker:
     def _hold_ready(self, request: Request, verdict: Verdict, now: float) -> None:
         """A stand-in's cards are free: its own until the caller asks or its time is up."""
         if not request.ready:
-            request.ready = True
+            request.ready = request.was_ready = True
             self._decide("ready", "stand_in", request, _cards_of(verdict.placement))
             self._request_event("request.updated", request)
         request.phase = "preparing"
@@ -555,8 +589,13 @@ class Broker:
     def step_up(self) -> None:
         """From watching to deciding: as after a restart, nobody is told to go at once."""
         now = self._begin()
+        self._forget_the_undone()
         self._settling_until = now + self._limits.settling_s
         self._decide("switch", "enforce", None)
+
+    def _forget_the_undone(self) -> None:
+        """What a watching broker "did" to models it did to nobody."""
+        self._unloading, self._drains, self._displaced, self._restoring = {}, {}, {}, {}
 
     def step_down(self) -> None:
         """From deciding to watching. Nothing is unloaded and no lease ends by it."""
@@ -579,8 +618,7 @@ class Broker:
     def pretend_to_enforce(self, vacate_urls: Mapping[str, str]) -> None:
         """Only on a :meth:`twin`: decide, as some time after the switch to ``enforce``."""
         self._settling_until = None
-        # What the watching broker "did" to models it did to nobody.
-        self._unloading, self._drains, self._displaced, self._restoring = {}, {}, {}, {}
+        self._forget_the_undone()
         for lease in self._standing_leases():
             if lease.id in vacate_urls:
                 lease.spec = replace(lease.spec, vacate_url=vacate_urls[lease.id])
@@ -623,19 +661,39 @@ class Broker:
             healthy=self._healthy(now),
             cards=cards,
             draining={i: x.demand.by_priority or INTERACTIVE for i, x in self._drains.items()},
-            protected={
-                m.id: m.priority
+            kept={
+                m.id: Keep(m.priority, m.moves_for)
                 for m in models
-                if m.present or (m.own_time_until is not None and now < m.own_time_until)
+                if m.moves_for is not None
+                or m.present
+                or (m.own_time_until is not None and now < m.own_time_until)
             },
             away=frozenset({*self._displaced, *self._unloading, *self._restoring}),
             closing=frozenset(
                 x.id for x in self._standing_leases() if x.preemption and x.preemption.forced
             ),
-            cut=any(x.phase == "preempted" for x in self.leases.values()),
+            cut=self._cut_holders(),
+            read_at=self._observed_at,
             refuse_occupied=self._limits.vt1_refuse_occupied,
             own_leases=frozenset(x.id for x in self._standing_leases() if not x.foreign),
         )
+
+    def _cut_holders(self) -> tuple[CutHolder, ...]:
+        """Those whose plain calls :meth:`check_call` would refuse; it has the last word."""
+        out = []
+        for lease in self.leases.values():
+            if lease.phase != "preempted":
+                continue
+            if lease.preempt_mode != "requeue" and not self._cards_still_taken(lease):
+                continue
+            holder = _holder_name(lease)
+            names = {holder, _family(holder), (lease.owner_label or "").lower()} - {""}
+            out.append(CutHolder(lease.id, frozenset(names)))
+        return tuple(out)
+
+    def has_news(self) -> bool:
+        """Is there anything to carry out, publish or put on record?"""
+        return bool(self._effects or self._events or self._audit or self._decisions)
 
     # -- tickets ---------------------------------------------------------------------------
 
@@ -1102,16 +1160,17 @@ class Broker:
                 self._bare_gib[card.index] = card.free_gib
 
     def _forget_departed_models(self, reading: Reading, now: float) -> None:
-        there = {r.id for r in reading.residents}
+        there = {r.id: r for r in reading.residents}
         for resident_id, since in list(self._unloading.items()):
             if resident_id not in there or now - since >= UNLOAD_RETRY_S:
                 del self._unloading[resident_id]
         for resident_id in [r for r in self._drains if r not in there]:
             del self._drains[resident_id]
         for resident_id, (_, until) in list(self._restoring.items()):
-            if resident_id in there or now >= until:
+            loading = resident_id in there and there[resident_id].loading
+            if not loading and (resident_id in there or now >= until):
                 del self._restoring[resident_id]
-        for resident_id in there & set(self._displaced):
+        for resident_id in there.keys() & set(self._displaced):
             if resident_id not in self._unloading:
                 del self._displaced[resident_id]  # somebody loaded it again
 
@@ -1291,6 +1350,7 @@ class Broker:
                 for i, d in sorted(self._displaced.items())
             ),
             pauses=self._pauses(),
+            restoring=bool(self._restoring),
             settling_until=self._settling(now),
             memory_measured=self._reading_no > self._memory_touched,
             healthy=healthy,
@@ -1464,15 +1524,18 @@ class Broker:
             yields_at=None if after is None else last_used + after,
             by_timer=isinstance(own_time, int | float),
             own_time_until=last_used + own_time if isinstance(own_time, int | float) else None,
-            keeps_its_time=priority == INTERACTIVE
-            or not isinstance(own_time, _Unset)
-            or policy.opt_in_only,
-            only_for_1=policy.opt_in_only,
+            keeps_its_time=priority == INTERACTIVE or not isinstance(own_time, _Unset),
+            moves_for=self._moves_for(resident),
             drain_until=drain.deadline_at if drain else None,
             unloading=resident.id in self._unloading,
             commit_gib=resident.commit_gib,
             gib=resident.gib,
         )
+
+    def _moves_for(self, resident: Resident) -> frozenset[str] | None:
+        """By who loaded it, or who uses it: either is enough."""
+        by_loader = self._policy.movers_of(resident.loaded_for)
+        return by_loader if by_loader is not None else self._policy.movers_of(resident.tenant)
 
     def _card_views(self, now: float, residents: list[Resident]) -> dict[int, scheduler.CardView]:
         reading = self.reading
@@ -1706,6 +1769,12 @@ class Broker:
             notice = lease.preemption
             if notice and notice.for_request is not None and notice.for_request not in waiting:
                 self._withdraw(lease, now)
+        for resident_id, drain in sorted(self._drains.items()):
+            asker = drain.demand.for_request
+            if asker is None or asker not in waiting:
+                del self._drains[resident_id]
+                self._effects.append(UndrainResident(resident_id))
+                self._decide("undrain", "not_needed", None)
 
     def _grace(self, lease: Lease, demand: LeaseDemand | None = None) -> float:
         limits = self._limits
@@ -1874,13 +1943,13 @@ class Broker:
         residents = {r.id: r for r in self._loose_residents()}
         for resident_id, demand in sorted(found.models.items()):
             resident = residents[resident_id]
-            if resident_id in self._unloading:
+            if resident_id in self._unloading or self._settling(now) is not None:
                 continue
             if not resident.busy:
                 self._unload_model(resident_id, demand, now, forced=False)
             elif resident_id in self._drains:
                 self._drains[resident_id].demand = demand
-            elif self._settling(now) is None:
+            else:
                 self._drain_model(resident, demand, now)
         for resident_id in [r for r in sorted(self._drains) if r not in found.models]:
             del self._drains[resident_id]
@@ -1922,9 +1991,9 @@ class Broker:
                 now,
                 resident.tenant,
             )
-        by = demand.by_priority
+        by, ref = demand.by_priority, self._new_id("dc_")
         self._effects.append(
-            UnloadResident(resident_id, resident.devices, forced, demand.reason, by)
+            UnloadResident(resident_id, resident.devices, forced, demand.reason, by, ref)
         )
         self._decide(
             "unload",
@@ -1934,6 +2003,7 @@ class Broker:
             displaced=_as_displaced_model(resident),
             forced=forced,
             by_priority=demand.by_priority,
+            ref=ref,
             comes_back=resident_id in self._displaced,
         )
         if demand.outranked or demand.reason == "force":
@@ -1985,6 +2055,7 @@ class Broker:
         lease.end_reason = reason
         lease.ended_at = now
         lease.cut_for = notice.for_request if notice is not None else None
+        ref = self._new_id("dc_") if in_book else None
         self._decide(
             "end",
             reason,
@@ -1994,6 +2065,7 @@ class Broker:
             forced=forced,
             because=notice.reason_code if notice is not None else None,
             for_request=notice.for_request if notice is not None else None,
+            ref=ref,
         )
         self._touch(lease.devices, now)
         self._memory_touched = self._reading_no
@@ -2029,7 +2101,7 @@ class Broker:
                 for resident in self.reading.residents:
                     if resident.lease_id == lease.id:
                         self._unloading[resident.id] = now
-            self._effects.append(EndLease(lease.id, lease.devices, unload, reason))
+            self._effects.append(EndLease(lease.id, lease.devices, unload, reason, ref))
         name = {"preempted": "lease.preempted", "expired": "lease.expired"}.get(phase)
         extra: dict[str, Any] = {"end_reason": reason}
         if lease.successor_request is not None:
@@ -2158,6 +2230,13 @@ class Broker:
             keepalive_s = request.spec.keepalive_s or self._limits.request_keepalive_s
             unasked = now - request.last_asked_at >= keepalive_s
             too_long = now - request.queued_at >= request.spec.max_wait_s
+            if request.stand_in is not None:
+                too_long = now - request.queued_at >= STAND_IN_MAX_S
+                if (unasked or too_long) and request.was_ready:
+                    who = Caller(request.actor, label=request.owner_label)
+                    self._resting[self._rest_key(who, request.stand_in)] = now + STAND_IN_REST_S
+                    self._end_request(request, "expired", "stand_in_unused", now)
+                    continue
             if too_long or (unasked and not request.has_callback):
                 self._end_request(request, "expired", "request_expired", now)
 
@@ -2189,6 +2268,7 @@ class Broker:
         over = [x for x in self.leases.values() if x.foreign and x.ended_at is not None]
         for lease in sorted(over, key=lambda x: x.ended_at or 0.0)[:-MAX_ENDED_FOREIGN]:
             del self.leases[lease.id]
+        self._resting = {k: until for k, until in self._resting.items() if now < until}
         waiting = {r.id for r in self._waiting()}
         self._possible = {i: ok for i, ok in self._possible.items() if i in waiting}
         for request in list(self.requests.values()):

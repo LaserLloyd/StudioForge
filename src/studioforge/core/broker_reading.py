@@ -56,6 +56,7 @@ class BrokerReader:
         leases: Callable[[], Iterable[Any]],
         *,
         whose: Callable[[Any], tuple[str | None, int]],
+        loaded_for: Callable[[Any], str | None] = lambda _instance: None,
         data_dir: Path,
         models_dir: Callable[[], Path | None],
         gpu_processes: Callable[[], Mapping[int, Mapping[int, int]]] | None = None,
@@ -64,6 +65,7 @@ class BrokerReader:
         self._instances = instances
         self._leases = leases
         self._whose = whose
+        self._loaded_for = loaded_for
         self._data_dir = data_dir
         self._models_dir = models_dir
         self._gpu_processes = gpu_processes or SeparateCounters(self.buses)
@@ -209,6 +211,8 @@ class BrokerReader:
                     commit_gib=self._commit([instance.pid] if instance.pid else ()).get(
                         instance.pid, 0.0
                     ),
+                    loading=instance.state == "loading",
+                    loaded_for=self._loaded_for(instance),
                 )
             )
         return tuple(rows)

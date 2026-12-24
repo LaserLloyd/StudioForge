@@ -28,7 +28,7 @@ import httpx
 import httpx._transports.default as httpx_default
 import pytest
 
-from studioforge.broker.core import CardNote, Outlook
+from studioforge.broker.core import CardNote, CutHolder, Keep, Outlook
 from studioforge.broker.events import signature_headers
 from studioforge.broker.model import Caller
 from studioforge.broker.policy import PolicyBook
@@ -883,11 +883,12 @@ class Gate:
             "healthy": True,
             "cards": dict(enumerate(cards)),
             "draining": {},
-            "protected": {},
+            "kept": {},
             "away": frozenset(),
             "closing": frozenset(),
-            "cut": False,
+            "cut": (),
             "refuse_occupied": False,
+            "read_at": 500.0,
         }
         self.gate.publish(Outlook(**{**fields, **more}))
 
@@ -1011,7 +1012,7 @@ def test_a_load_from_the_panel_is_exempt(gate: Gate) -> None:
         CardNote(paused=frozenset({"painter"})),
         CardNote(hold=("rq_1", "video", 1, None)),
         CardNote(occupied=True),
-        protected={"m/chat": 1},
+        kept={"m/chat": Keep(1)},
         refuse_occupied=True,
     )
     assert gate.barred(by="painter", source="api") == {0, 1, 2, 3}
@@ -1023,7 +1024,7 @@ def test_a_load_from_the_panel_is_exempt(gate: Gate) -> None:
 def test_a_model_whose_own_time_runs_is_moved_by_a_strictly_better_class_only(
     gate: Gate,
 ) -> None:
-    gate.publish(protected={"m/chat": 2})
+    gate.publish(kept={"m/chat": Keep(2)})
     assert [gate.gate.keeps("m/chat", c) for c in (1, 2, 3)] == [False, True, True]
     assert gate.gate.keeps("m/other", 3) is False
 
@@ -1031,11 +1032,11 @@ def test_a_model_whose_own_time_runs_is_moved_by_a_strictly_better_class_only(
 def test_a_picture_older_than_a_minute_says_nothing(gate: Gate) -> None:
     gate.publish(
         CardNote(reserved=(None, None)),
-        protected={"m/chat": 1},
+        kept={"m/chat": Keep(1)},
         draining={"m/x": 1},
         away=frozenset({"m/x"}),
         closing=frozenset({"ls_1"}),
-        cut=True,
+        cut=(CutHolder("ls_2", frozenset({"painter"})),),
     )
 
     def says() -> list[Any]:
@@ -1044,7 +1045,7 @@ def test_a_picture_older_than_a_minute_says_nothing(gate: Gate) -> None:
             bool(gate.barred(by="painter")),
             gate.gate.keeps("m/chat", 3),
             gate.gate.is_away("m/x"),
-            gate.gate.needs_check(None),
+            gate.gate.needs_check(Caller("key:k1", label="painter"), None),
         ]
 
     assert STALE_S == 60.0

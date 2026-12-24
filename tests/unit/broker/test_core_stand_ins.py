@@ -141,7 +141,7 @@ def test_the_place_is_never_granted_by_itself_and_lapses_when_the_caller_stays_a
     assert ticket.ready and ticket.phase == "preparing"
     assert rig.done(GrantLease) == [] and rig.standing() == []
     rig.run(10)
-    assert (ticket.phase, ticket.error) == ("expired", "request_expired")
+    assert (ticket.phase, ticket.error) == ("expired", "stand_in_unused")
     assert rig.hold("translator", 0).devices == (0,), "the cards are anybody's"
 
 

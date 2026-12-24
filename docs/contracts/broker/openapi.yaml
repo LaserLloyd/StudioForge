@@ -467,7 +467,9 @@ paths:
       summary: "What the broker decided and why, newest first. Below admin: the decisions about your own tenants."
       description: >-
         Rows are filtered after the page is cut, so a caller below admin may get fewer than `limit`, none included,
-        while `next_before` still says where to go on.
+        while `next_before` still says where to go on. `saved` says whether the broker's state is on disk. Rows of `unload`
+        and `end` have a `ref` (`dc_...`); a row of `GET /api/evictions` that the broker caused has `decision` with the
+        same value.
       parameters:
         - {name: limit, in: query, schema: {type: integer, minimum: 1, maximum: 1000, default: 100}}
         - {name: before, in: query, description: "next_before of the page before: only older decisions", schema: {type: integer, minimum: 0}}

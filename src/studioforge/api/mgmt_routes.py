@@ -52,7 +52,7 @@ from studioforge.core.benchmark import (
     BenchmarkJobs,
     available_modes,
 )
-from studioforge.core.broker_runtime import follow_config
+from studioforge.core.broker_runtime import follow_config, leave_enforce_first
 from studioforge.core.diskspace import disk_report
 from studioforge.core.instances import Caller, exact_owners, names_other_holder
 from studioforge.core.leases import (
@@ -786,6 +786,9 @@ async def create_lease(
         )
     except StudioForgeError as exc:
         beside.refused(exc)
+        raise
+    except BaseException:  # also a client that went away
+        beside.abandoned()
         raise
     beside.granted(grant.lease.id)
     return lease_grant_reply(grant, gpu_uuids=_lease_uuids(state), live=_live(state, grant.lease))
@@ -3079,6 +3082,7 @@ async def set_config(request: Request, updates: dict[str, Any] = Body(...)) -> d
     # machine holding an admin credential; every other surface refuses it.
     from studioforge.api.auth import is_local_admin_caller
 
+    await leave_enforce_first(state, updates)
     with CONFIG_EDIT_LOCK:
         previous = saved_dump(state.config)
         updated = apply_overrides(
@@ -3109,7 +3113,7 @@ async def set_config(request: Request, updates: dict[str, Any] = Body(...)) -> d
     with contextlib.suppress(AttributeError):
         request.state.audit_target = ", ".join(changed)
 
-    if await follow_config(state, updates, updated):
+    if await follow_config(state, updates, updated, previous):
         needs_restart = [key for key in needs_restart if key != "broker.mode"]
 
     log.info("config updated", keys=changed, restart_required=needs_restart)

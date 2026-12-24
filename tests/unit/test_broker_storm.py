@@ -15,6 +15,7 @@ from typing import Any
 
 import pytest
 
+from studioforge.broker.core import STAND_IN_MAX_S
 from tests.fixtures.enforce_rig import BASE, SIZES, Machine, machine, policy
 
 STEPS = 130
@@ -36,6 +37,10 @@ class Day:
         self.calls: list[asyncio.Task[Any]] = []
         #: When a chat last used a model.
         self.chatted: dict[str, float] = {}
+        #: Models that a benchmark loaded and uses without a lease: nobody but the owner moves them.
+        self.benched: set[str] = set()
+        #: Those of them that were stopped, and not by the owner.
+        self.taken: list[str] = []
         #: Stopped children that this test, or a holder by leaving, took down on purpose.
         self.seen_stops = 0
         #: Somebody used one of the two things that move a pinned model (docs/BROKER.md section 6).
@@ -72,7 +77,14 @@ class Day:
             since = rig.clock.wall - self.chatted.get(model, -1e9)
             safe = model in self.guarded() and since < CHAT_S and not by_the_owner
             assert not safe, f"a chat model went: {model}"
+            if model in self.benched and rig.runtime.mode == "enforce" and not by_the_owner:
+                self.taken.append(model)
+            self.benched.discard(model)
         self.seen_stops = len(rig.supervisor.stopped)
+        for request in broker.requests.values():
+            if request.waiting and request.stand_in is not None and not rig.broken:
+                age = broker._clock.now() - request.queued_at
+                assert age <= STAND_IN_MAX_S + 200, "a place is kept for ever"
         if "m/pinned" not in rig.supervisor.instances and not rig.book.conflicts([3]):
             rig.supervisor.put("m/pinned", [3], ttl_s=0)
             self.pin_may_go = False
@@ -81,6 +93,17 @@ class Day:
         """Models a chat used: safe for its half hour while a broker decides. Without one, today's
         rules hold, and an equal class may move an idle one."""
         return set(self.chatted) if self.rig.runtime.mode == "enforce" else set()
+
+    async def consent_holds(self) -> None:
+        """What a benchmark loaded without a lease went for nobody but a benchmark."""
+        taken, self.taken = self.taken, []
+        for model in taken:
+            rows = [e for e in self.rig.manager.evictions() if e["evicted"] == model]
+            assert rows, f"{model} was evicted by a load of somebody else"
+            ref = rows[-1].get("decision")
+            why = [d for d in await self.rig.decisions() if ref is not None and d.get("ref") == ref]
+            who = why[0].get("tenant") if why else rows[-1]["evicted_by"]
+            assert who == "bench", f"{model} went without consent: {rows[-1]} {why}"
 
     async def story_holds(self) -> None:
         """From the record: whoever was cut had been told, long enough before, by a better class."""
@@ -97,7 +120,8 @@ class Day:
                 assert row["at"] - notice["at"] >= 5 - 1e-3, "cut inside the shortest grace"
                 known = self.leases.get(row["lease_id"], {})
                 assert known.get("who") != "bench" or known.get("opted"), "a benchmark was cut"
-                if row.get("because") == "higher_priority":
+                # A notice for memory may go on for a request that came later: same deadline.
+                if row.get("because") == notice["rule"] == "higher_priority":
                     assert notice["by_priority"] < notice["of"], "cut by an equal or worse class"
 
     # -- what happens --------------------------------------------------------------------------
@@ -116,6 +140,8 @@ class Day:
             (3, self.memory_changes),
             (2, self.the_reading_breaks_or_heals),
             (3, self.the_owner_reserves_or_clears),
+            (4, self.a_benchmark_loads_a_model),
+            (6, self.a_better_class_wants_a_held_card),
             (1, self.the_owner_switches),
             (1, self.the_server_restarts),
         ]
@@ -125,6 +151,7 @@ class Day:
         await act()
         self.calls = [c for c in self.calls if not c.done() or self.answered(c)]
         self.check()
+        await self.consent_holds()
 
     def answered(self, call: asyncio.Task[Any]) -> bool:
         reply = call.result()
@@ -182,6 +209,20 @@ class Day:
         elif reply.status_code == 202:
             self.counts["tickets"] += 1
             self.tickets[reply.json()["name"].removeprefix("requests/")] = who
+
+    async def a_better_class_wants_a_held_card(self) -> None:
+        """What cuts are made of; by chance alone they are rare."""
+        for lease in self.rig.book.all():
+            known = self.leases.get(lease.id)
+            if known and known["opted"] and known["who"] in ("painter", "translator"):
+                self.names += 1
+                body = {"priority": 1, "job_id": f"j{self.names}", "idle_ttl_s": 600}
+                claims = [{"devices": [lease.devices[0]]}]
+                reply = await self.rig.ask("video", None, prefer=True, claims=claims, **body)
+                if self.fine(reply).status_code == 202:
+                    self.counts["tickets"] += 1
+                    self.tickets[reply.json()["name"].removeprefix("requests/")] = "video"
+                return
 
     async def collect(self) -> None:
         """Owners look at their tickets; a granted one becomes a lease that somebody renews."""
@@ -242,6 +283,21 @@ class Day:
             self.chatted[model] = self.rig.clock.wall
         self.running.append((model, request_id, self.rig.clock.wall))
 
+    async def a_benchmark_loads_a_model(self) -> None:
+        """Without a lease, as ``sfctl`` and today's benchmark clients may."""
+        rig, model = self.rig, "m/bench"
+        if model in rig.supervisor.instances:
+            return
+        named = any(model in lease.model_ids for lease in rig.book.all())
+        room = [d for d in SIZES if rig._free(d) >= 21 and not rig.book.conflicts([d])]
+        if room and not named:
+            rig.supervisor.put(model, [room[0]], priority=3, loaded_by_client="bench")
+            if rig.runtime.mode == "enforce":
+                self.benched.add(model)
+            if self.dice.random() < 0.5:
+                request_id = rig.supervisor.mark_request_start(model) or ""
+                self.running.append((model, request_id, rig.clock.wall))
+
     async def an_answer_ends(self) -> None:
         if self.running:
             model, request_id, _ = self.running.pop(self.dice.randrange(len(self.running)))
@@ -293,6 +349,7 @@ class Day:
         if mode == "observe":
             assert {lease.id for lease in self.rig.book.all()} == before, "a lease went with it"
             assert len(self.rig.supervisor.stopped) == stops, "a model went with it"
+            self.benched.clear()  # today's rules now
             self.tickets.clear()
 
     async def the_server_restarts(self) -> None:
@@ -308,6 +365,7 @@ class Day:
         await self.rig.restart(crash=crash)
         self.seen_stops = 0
         self.chatted.clear()
+        self.benched.clear()
         granted = self.rig.runtime.service.broker.leases  # a ticket may have had its turn since
         for lease in self.rig.book.all():
             known = granted.get(lease.id)
@@ -334,6 +392,11 @@ class Day:
             await rig.http.delete(f"{BASE}/overrides/{row['id']}", headers=admin)
         for _ in range(130):
             rig.clock.pass_(40)
+            for info in rig.supervisor.list():  # the idle sweep, which nobody runs here
+                idle = rig.clock.wall - info.last_activity_at
+                if info.ttl_s and not info.active_requests and idle > info.ttl_s:
+                    rig.supervisor.instances.pop(info.model_id)
+                    self.benched.discard(info.model_id)
             await rig.settle(1)
             await self.collect()
             for lease in rig.book.all():
@@ -353,8 +416,8 @@ class Day:
         await self.story_holds()
 
 
-async def one_day(folder: Path, seed: int, steps: int = STEPS) -> dict[str, int]:
-    document = policy(reacquire_hold_s=20, claim_s=60)
+async def one_day(folder: Path, seed: int, steps: int = STEPS, **timers: Any) -> dict[str, int]:
+    document = policy(reacquire_hold_s=20, claim_s=60, **timers)
     next(t for t in document["tenants"] if t["name"] == "video")["host_memory_gib"] = 20
     async with machine(folder, document=document) as rig:
         day = Day(rig, seed)
@@ -374,10 +437,17 @@ async def test_whatever_happens_the_rules_hold_and_the_day_ends(tmp_path: Path, 
     await one_day(tmp_path, seed)
 
 
+@pytest.mark.parametrize("seed", range(200, 204))
+async def test_the_rules_hold_with_the_protective_times_of_a_real_policy(
+    tmp_path: Path, seed: int
+) -> None:
+    await one_day(tmp_path, seed, settling_s=60, resident_min_stay_s=60, min_runtime_s=120)
+
+
 async def test_the_days_reach_what_they_are_meant_to_check(tmp_path: Path) -> None:
     """Random tests in which nobody is ever moved would pass for the wrong reason."""
     total: dict[str, int] = {}
-    for seed in range(100, 104):
+    for seed in range(100, 105):
         for name, count in (await one_day(tmp_path / str(seed), seed)).items():
             total[name] = total.get(name, 0) + count
     assert total["grants"] > 20 and total["tickets"] > 10 and total["stops"] > 3, total

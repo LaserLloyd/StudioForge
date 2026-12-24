@@ -51,14 +51,15 @@
 | You want to | Do |
 | --- | --- |
 | Know what it would do | `GET /api/broker/v1/rehearsal` (the panel: "What would it do now?"), and in the log `broker observe: acquire` with `would_make_room` / `would_refuse` and `would_move` |
-| Switch it on, or off | Panel, Advanced, GPU queue; or `sfctl config set broker.mode=enforce` (`=observe`); or `PATCH /api/config {"broker.mode": "enforce"}`. At once, no restart. `off` and back need a restart |
-| Stop it in a hurry | The same with `observe`. Its first step needs neither lock nor disk. With a server that does not answer: `broker.mode: observe` in `config.yaml` and restart |
-| Know why something happened | `GET /api/broker/v1/decisions`: ticket, rule, who had to give way; counters since the start. Kept: 5000 |
+| Switch it on, or off | Panel, Advanced, GPU queue; or `sfctl config set broker.mode=enforce` (`=observe`); or `PATCH /api/config {"broker.mode": "enforce"}`. At once, no restart. `off` and back need a restart. If it cannot be switched on: `503 broker_not_ready`, and the setting is as it was |
+| Stop it in a hurry | The same with `observe`. It takes effect before the change is checked or saved, so neither a lock, a full disk nor another invalid setting in the same call stops it; when it could not be saved the call says so, and `held_back: switched_off` keeps a restart from beginning again. With a server that does not answer: `broker.mode: observe` in `config.yaml` and restart |
+| Know why something happened | `GET /api/broker/v1/decisions`: ticket, rule, who had to give way; counters since the start. Kept: 5000. `saved: false`: the state is not on disk right now. For one model: `sfctl queue why <model>`, which joins `GET /api/evictions` (`decision`) with it (`ref`) |
 | Change who may do what | `PATCH /api/broker/v1/tenants/{name}`, `PUT /api/broker/v1/policy` |
 
+- **Enforcing does not survive an unclean end, on purpose.** After a crash, a power cut or a killed process nobody is moved, queued or held off until a person (or the script that restarted it) switches it on. Whoever relies on it looks at `mode` and `held_back` after a restart.
 - **`held_back`.** After a crash (also a killed process: a deploy that kills the server must switch to `observe` first), with a damaged database, or after five failed rounds it watches although it is set to enforce. It says so in the log, as a notice, in the panel and in `decisions`, until somebody switches
   it on again. A damaged `broker.sqlite3` is renamed, never deleted; the policy is then read from `broker.policy_file` again, and changes made over the API since are in the renamed file.
-- After switching on, nobody is moved for `settling_s` (2 min).
+- After switching on, nobody is moved for `settling_s` (2 min), and nothing that was only thought while watching is carried out.
 - **Before the first time**: `host_memory` in the state and `host_memory=` in the hourly line. `low` (under 24 GiB of free commit) makes class 3 wait, `short` (16) class 2, `critical` (8) sends a holder away. If that is the machine's normal state, change `host_low_gib`, `host_short_gib` and `host_reserve_gib` first, or it begins with everybody waiting.
 - **Then the policy**: labels that match no tenant (`unmatched_labels`) count as the key's default tenant, and move nobody. Leave `clamp_vt1` off until every program has a row.
 
@@ -79,7 +80,7 @@
 | The core: rules, random calls with restarts and switching, a soak | `tests/unit/broker/test_core_*.py` |
 | Everything an old client calls, against the recording of the build before (off, observe, enforce with and without a policy) | `tests/unit/test_classic_recorded.py` |
 | The contract, black box, against the real server | `tests/unit/broker/test_conformance_server.py` |
-| Each promise once, on a whole server with pretend cards and time | `tests/unit/test_broker_enforce.py` |
+| Each promise once, on a whole server with pretend cards and time | `tests/unit/test_broker_enforce.py`, `test_broker_enforce_edges.py`, `test_broker_enforce_review.py` |
 | Random days on that server, invariants after every step | `tests/unit/test_broker_storm.py` |
 
 ## Known limits
@@ -87,6 +88,8 @@
 - The MCP tool `reserve_gpus` and the server's own benchmarks take leases through the book as ever: they are seen and never cut, but reserved cards and tickets do not hold them back.
 - A streaming request whose cards are all leased is refused before the stream begins, as ever; room is made for its next try.
 - The tenant that a **model rule** of a key names counts for the class of a call, not for the stand-in it makes: there the label decides.
+- A model of an `opt_in` tenant is recognised by the label that loaded it. One loaded without a label, or by the panel, is an ordinary model.
+- Displaced models come back one at a time: after each, memory is measured again.
 - Placement search is exact up to 3000 steps, then the best found so far. `estimated_wait_s` does not count requests that are ahead; its quality then says `low`.
 - Shared cards are read and answered with a whole card and a warning. `exact` is kept and handed back, and answered by nobody yet.
-- The server process is one point of failure for every lease: what stands comes back from the registry at the start, with at least 45 s to be renewed in, and until it is back the lease routes answer `503 server_starting` (D111).
+- The server process is one point of failure for every lease: what stands comes back from the registry at the start, with at least 45 s to be renewed in, and until it is back the lease routes answer `503 server_starting` (D111). A lease table that cannot be read is tried again every 2 s, and until then no lease route answers and nothing is loaded.

@@ -83,7 +83,7 @@ from studioforge.config import (
     saved_dump,
 )
 from studioforge.core import parallel_bench, throughput
-from studioforge.core.broker_runtime import follow_config
+from studioforge.core.broker_runtime import follow_config, leave_enforce_first
 from studioforge.core.chat_template import (
     diagnose,
     effective_template,
@@ -3040,6 +3040,7 @@ def build_management_mcp(state: Any) -> MCPServer:
         config: Config = state.config
         # Same validation as PATCH /api/config, bind rule and credential rules
         # included (it used to skip the bind rule entirely).
+        await leave_enforce_first(state, updates)
         with CONFIG_EDIT_LOCK:
             previous = saved_dump(config)
             updated = apply_overrides(config, updates, accounts=getattr(state, "accounts", None))
@@ -3057,7 +3058,7 @@ def build_management_mcp(state: Any) -> MCPServer:
 
             apply_live(config, updated)
 
-        if await follow_config(state, updates, updated):
+        if await follow_config(state, updates, updated, previous):
             needs_restart = [key for key in needs_restart if key != "broker.mode"]
 
         log.info("config updated via mcp", keys=changed, restart_required=needs_restart)

@@ -86,14 +86,18 @@ class BrokerGate:
         ask_room: Callable[..., Awaitable[str | None]],
         room_ready: Callable[[str], Awaitable[bool | None]],
         end_room: Callable[[Caller, str], Awaitable[None]],
+        loader: Callable[[str], str | None] = lambda _model_id: None,
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
         self._policy = policy
         self._ask_room = ask_room
         self._room_ready = room_ready
         self._end_room = end_room
-        #: Models that room was made for, and for whom.
-        self._rooms: dict[str, Caller] = {}
+        self._loader = loader
+        #: Models that are being unloaded this moment -> class they make room for.
+        self.going: dict[str, int] = {}
+        #: Loads that room was made for: ``(model, caller)``.
+        self._rooms: set[tuple[str, Caller]] = set()
         self._tasks: set[asyncio.Future[Any]] = set()
         self._clock = clock
         self._published: tuple[float, Outlook] | None = None
@@ -107,10 +111,20 @@ class BrokerGate:
         self._published = (self._clock(), outlook)
 
     def outlook(self) -> Outlook | None:
+        """For what stands in somebody's way: only while the broker sees the machine. With a sick
+        probe no drain ends and no card comes free, so nobody is held off for it either."""
+        view = self._recent()
+        return view if view is not None and view.healthy else None
+
+    def _recent(self) -> Outlook | None:
+        """For what protects: also while the cards cannot be read. ``None`` when the broker has said
+        nothing for :data:`STALE_S`, or has not measured for that long."""
         found = self._published
-        if found is None or self._clock() - found[0] > STALE_S:
+        if found is None:
             return None
-        return found[1]
+        since = self._clock() - found[0]
+        view = found[1]
+        return None if since > STALE_S or since + view.at - view.read_at > STALE_S else view
 
     def _broker_now(self) -> float:
         found = self._published
@@ -153,6 +167,7 @@ class BrokerGate:
             note.priority = priority
         view = self.outlook()
         by = view.draining.get(model_id) if view is not None else None
+        by = self.going.get(model_id, by)
         if by is not None and priority > by:
             raise ModelBusyError(
                 f"'{model_id}' is making room for priority {by} work; requests of a lower priority "
@@ -250,20 +265,39 @@ class BrokerGate:
         return card.occupied and view is not None and view.refuse_occupied
 
     def keeps(self, model_id: str, against: int) -> bool:
-        """A chat model whose idle time is not over: only a strictly better class moves it."""
-        load, view = _PLACING.get(), self.outlook()
+        """The answers of :func:`studioforge.broker.scheduler.protection` for whoever evicts by
+        itself. A model whose tenant did not agree to be moved stays, but for its own tenant."""
+        load, view, note = _PLACING.get(), self._recent(), CURRENT_CALL.get()
+        keep = view.kept.get(model_id) if view is not None else None
+        # Asked of the model itself as well: it may be newer than the picture.
+        movers = self._policy.movers_of(self._loader(model_id))
+        if movers is None and keep is not None:
+            movers = keep.moves_for
+        if movers is not None:
+            return note is None or self._policy.identify(note.caller) not in movers
+        if keep is None:
+            return False
         if load is not None and load.source.startswith(BY_HAND):
             return False
-        own = view.protected.get(model_id) if view is not None else None
-        return own is not None and against >= own
+        return against >= keep.priority
+
+    def stays_after(self, model_id: str, lease: Any) -> bool:
+        """A lease that named it ends. Did a tenant load it that did not agree to that?"""
+        movers = self._policy.movers_of(self._loader(model_id))
+        if movers is None:
+            return False
+        return (
+            self._policy.identify(Caller("lease", label=lease.holder_label or lease.holder))
+            not in movers
+        )
 
     def is_away(self, model_id: str) -> bool:
         """The broker took it down, or brings it back itself: nobody else reloads it unasked."""
-        view = self.outlook()
+        view = self._recent()
         return view is not None and model_id in view.away
 
     def owns_lease(self, lease_id: str) -> bool:
-        view = self.outlook()
+        view = self._recent()
         return view is not None and lease_id in view.own_leases
 
     def refuse_closing(self, lease_id: str | None) -> None:
@@ -277,10 +311,15 @@ class BrokerGate:
                 details={"retry_after_s": RETRY_AFTER_S, "lease_id": lease_id},
             )
 
-    def needs_check(self, lease_id: str | None) -> bool:
-        """Is there a lease that was cut, or is about to be? Then a call has to be looked at."""
-        view = self.outlook()
-        return view is not None and (view.cut or (lease_id or "") in view.closing)
+    def needs_check(self, caller: Caller, lease_id: str | None) -> bool:
+        """Could this be a call under a lease that was cut, or is about to be? Costs no lock."""
+        view = self._recent()
+        if view is None:
+            return False
+        label = (caller.label or "").lower()
+        return (lease_id or "") in view.closing or any(
+            cut.lease_id == lease_id or label in cut.labels for cut in view.cut
+        )
 
     # -- making room -----------------------------------------------------------------------
 
@@ -306,7 +345,7 @@ class BrokerGate:
         request_id = await self._ask_room(note.caller, model_id, priority, need, devices, memory)
         if request_id is None:
             return False
-        self._rooms[model_id] = note.caller
+        self._rooms.add((model_id, note.caller))
         log.info("a load waits while room is made for it", model_id=model_id, priority=priority)
         end = self._clock() + wait_s
         while self._clock() < end:
@@ -320,9 +359,10 @@ class BrokerGate:
 
     def room_used(self, model_id: str) -> None:
         """The load is over, one way or the other: what was kept for it is anybody's."""
-        caller = self._rooms.pop(model_id, None)
-        if caller is not None:
-            self._start(self._end_room(caller, model_id))
+        note = CURRENT_CALL.get()
+        if note is not None and (model_id, note.caller) in self._rooms:
+            self._rooms.discard((model_id, note.caller))
+            self._start(self._end_room(note.caller, model_id))
 
     def hint_room(self, model_id: str, standing: int, size_bytes: int | None) -> None:
         """A load is refused before it was tried: the next try should find room."""

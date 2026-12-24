@@ -104,6 +104,7 @@ class Rig:
         self.effects: list[Effect] = []
         self.events: list[Any] = []
         self.audit: list[Any] = []
+        self.decided: list[Any] = []
         self.broker = Broker(policy, self.clock(0.0), new_id=self.new_id)
         self.step(0)
 
@@ -148,6 +149,7 @@ class Rig:
         self.effects += fresh
         self.events += self.broker.take_events()
         self.audit += self.broker.take_audit()
+        self.decided += self.broker.take_decisions()
         for effect in fresh if self.carry_out else ():
             if isinstance(effect, UnloadResident):
                 self.residents.pop(effect.resident_id, None)

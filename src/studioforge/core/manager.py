@@ -1132,11 +1132,22 @@ class ModelManager:
         the ordinary errors apply.
         """
         gate = self.boot_gate
-        if gate is None or gate.is_set():
+        if gate is None:
             return
-        log.info("waiting for startup to finish before loading", model="pending")
-        with contextlib.suppress(TimeoutError):
-            await asyncio.wait_for(gate.wait(), timeout=float(self.config.gateway.load_timeout_s))
+        if not gate.is_set():
+            log.info("waiting for startup to finish before loading", model="pending")
+            with contextlib.suppress(TimeoutError):
+                await asyncio.wait_for(
+                    gate.wait(), timeout=float(self.config.gateway.load_timeout_s)
+                )
+        if not self.leases.readable:
+            # A card may be leased, and nobody can say which (D111).
+            raise ModelBusyError(
+                "The leases from before the restart cannot be read yet, so no card can be used. "
+                "Retry in a moment.",
+                code="server_starting",
+                details={"retry_after_s": 2},
+            )
 
     async def _lock_for(self, model_id: str) -> asyncio.Lock:
         async with self._locks_guard:
@@ -5262,7 +5273,14 @@ class ModelManager:
             for_model=for_record.id,
         )
 
-    def _record_eviction(self, victim: str, *, reason: str, evicted_by: str | None = None) -> None:
+    def _record_eviction(
+        self,
+        victim: str,
+        *,
+        reason: str,
+        evicted_by: str | None = None,
+        decision: str | None = None,
+    ) -> None:
         """Append one event to the eviction ring. Call BEFORE the stop.
 
         ``reason`` is a small closed set -- ``plan`` (a load's eviction/
@@ -5282,6 +5300,8 @@ class ModelManager:
                     else 0
                 ),
                 "priority": instance.priority if instance is not None else None,
+                # The broker's: ``ref`` in ``GET /api/broker/v1/decisions`` says why.
+                **({"decision": decision} if decision is not None else {}),
             }
         )
 
@@ -8217,6 +8237,8 @@ class ModelManager:
                 keep = "pinned"
             elif instance.state == "loading" or instance.active_requests > 0:
                 keep = "busy"
+            elif self.broker_gate is not None and self.broker_gate.stays_after(model_id, lease):
+                keep = "busy: a benchmark loaded it and may be using it"
             if keep is not None:
                 result.kept.append(
                     {"model_id": model_id, "reason": keep.split(":")[0], "detail": keep}
@@ -8339,10 +8361,12 @@ class ModelManager:
                 details={"lease_id": lease.id, "lease_devices": sorted(held)},
             )
 
-    def restore_leases(self) -> None:
+    def restore_leases(self) -> bool:
         """The leases from before the restart; early in the boot, before anybody is answered
-        (:meth:`start` does it again, which changes nothing)."""
+        (:meth:`start` does it again, which changes nothing). ``False``: they could not be read,
+        which is not the same as "there are none": try again."""
         self._restore_leases()
+        return self.leases.readable
 
     def _restore_leases(self) -> None:
         """Re-enter the leases the registry holds from before the restart (D61).
@@ -8897,6 +8921,8 @@ class ModelManager:
                         )
                     }
                 )
+            if self.broker_gate is not None and self.broker_gate.keeps(instance.model_id, 0):
+                continue  # its tenant did not agree to have it moved (D112)
             if self.leases.for_model(instance.model_id) is not None:
                 # A lease owner's placement is forced onto the lease's cards on
                 # a COPY of the record at load time (_apply_lease_profile), so

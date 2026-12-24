@@ -598,6 +598,18 @@ class PolicyBook:
         """Are these actors one owner? A key and the key it was rotated from are."""
         return self._root(a) == self._root(b)
 
+    def movers_of(self, name: str | None) -> frozenset[str] | None:
+        """The tenants whose requests may move what this one loaded without a lease. ``None``: the
+        ordinary rules. An ``opt_in`` tenant's: only its own; and benchmarks among themselves."""
+        if name is None or not self.tenant(name).opt_in_only:
+            return None
+        bench = [t.name for t in self.tenants.values() if t.is_benchmark]
+        return frozenset({name, *(bench if self.tenant(name).is_benchmark else ())})
+
+    def owner_of(self, actor: str) -> str:
+        """One name for a key and all those it continues."""
+        return self._root(actor)
+
     def _root(self, actor: str) -> str:
         if not actor.startswith("key:"):
             return actor

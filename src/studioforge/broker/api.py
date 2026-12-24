@@ -130,7 +130,7 @@ class BrokerApi:
 
     def use_mode(self, mode: str) -> None:
         """Between two calls: ``observe`` takes no requests, ``enforce`` does."""
-        with self._service.changed:
+        with self._service.locked():
             self._mode = mode
             self.views.use_mode(mode)
 
@@ -161,7 +161,7 @@ class BrokerApi:
     def handle(self, call: Call) -> Reply:
         """Never raises for anything a client can cause."""
         try:
-            with self._service.changed:
+            with self._service.locked():
                 self._check_transport(call)
                 job = call.headers.get("x-sf-job")
                 if job:
@@ -247,7 +247,7 @@ class BrokerApi:
         preempted, or it would load during a forced notice. Then nothing may be loaded.
         """
         try:
-            with self._service.changed:
+            with self._service.locked():
                 broker = self._service.broker
                 named = broker.leases.get(lease_id or "")
                 if named is not None and not broker.may_act(caller, named):
@@ -293,7 +293,7 @@ class BrokerApi:
         if read.prefer_wait_s and request.waiting:
 
             def finish() -> Reply:
-                with self._service.changed:
+                with self._service.locked():
                     lease = broker.leases.get(request.lease_id or "")
                     if request.phase == "granted" and lease is not None and lease.standing:
                         # Nobody saw the ticket: asking and claiming are this one call.
@@ -426,7 +426,7 @@ class BrokerApi:
         before = picture()
 
         def finish() -> Reply:
-            with self._service.changed:
+            with self._service.locked():
                 broker.get_request(request_id, asked=own)
                 return self._ticket(call, request)
 
@@ -487,7 +487,7 @@ class BrokerApi:
 
     def open_stream(self, caller: Caller, last_event_id: str | None) -> Stream:
         """One event stream. Close it. Raises :class:`BrokerRefusal` (``stream_limit``)."""
-        with self._service.changed:
+        with self._service.locked():
             if sum(self._streams.values()) >= self._service.policy.limits.event_streams:
                 raise BrokerRefusal(
                     "stream_limit", "Too many event streams are open.", retry_after_s=30.0
@@ -642,6 +642,7 @@ class BrokerApi:
             {
                 "mode": self._mode,
                 "held_back": self._held_back(),
+                "saved": self._service.saved,
                 "counters": self._service.counters.document(),
                 "decisions": rows,
                 "count": len(rows),
@@ -697,7 +698,7 @@ class Stream:
         self._open = True
 
     def take(self) -> list[str]:
-        with self._service.changed:
+        with self._service.locked():
             out = []
             if self._opening:
                 self._opening = False
@@ -739,7 +740,7 @@ class Stream:
                 self._service.broker.get_request(request.id, asked=True)
 
     def close(self) -> None:
-        with self._service.changed:
+        with self._service.locked():
             if self._open:
                 self._open = False
                 self._api._stream_closed(self._caller)

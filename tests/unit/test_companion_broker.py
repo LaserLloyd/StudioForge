@@ -635,6 +635,7 @@ class Switch(Front):
         self.held_back: str | None = state.get("held_back")
         self.runs: bool = state.get("runs", True)  # False: broker.mode is off, or it stopped
         self.page: dict[str, Any] = {}
+        self.evictions: list[dict[str, Any]] = []
         self.patches: list[dict[str, Any]] = []
         super().__init__()
 
@@ -666,6 +667,8 @@ class Switch(Front):
                 "updated": ["broker.mode"],
                 "restart_required": [] if self.runs else ["broker.mode"],
             }
+        elif path == "/api/evictions":
+            doc = {"evictions": self.evictions, "count": len(self.evictions)}
         elif path == "/api/broker/v1/decisions" and self.runs:
             doc = {
                 "mode": self.mode,
@@ -730,6 +733,69 @@ def test_an_empty_page_below_admin_does_not_claim_there_is_nothing(switch: Switc
     switch.page = {"next_before": 40}
     output = sfctl(switch.url, "queue", "why").output
     assert "none of the last 20 decisions is about your tenants" in output
+
+
+def _evicted(model: str, ts: float, reason: str, **more: Any) -> dict[str, Any]:
+    return {"ts": ts, "evicted": model, "evicted_by": None, "reason": reason, **more}
+
+
+def test_why_model_joins_each_eviction_to_its_decision(switch: Switch) -> None:
+    switch.evictions = [
+        _evicted("example/chat-7b", 1_797_940_300.0, "broker", decision="dc_2"),
+        _evicted("example/other", 1_797_940_200.0, "ttl"),
+        _evicted("example/chat-7b", 1_797_940_100.0, "lease_preempted", decision="dc_1"),
+        _evicted("example/chat-7b", 1_797_940_000.0, "plan", evicted_by="example/big"),
+        _evicted("example/chat-7b", 1_797_939_000.0, "broker", decision="dc_gone"),
+    ]
+    unload = {"kind": "unload", "rule": "higher_priority", "ref": "dc_2", "forced": True}
+    unload |= {"tenant": "chat", "priority": 1, "by_priority": 1}
+    end = {"kind": "end", "rule": "preempted", "ref": "dc_1", "because": "host_memory"}
+    end |= {"tenant": "bench", "priority": 3}
+    switch.page = {"decisions": [unload, end], "saved": True}
+    result = sfctl(switch.url, "queue", "why", "CHAT-7")
+    assert result.exit_code == 0, result.output
+    assert [line.split("  ", 1)[1] for line in result.output.splitlines()] == [
+        "example/chat-7b was unloaded for interactive chat: needed by interactive work "
+        "(rule higher_priority), forced.",
+        "example/chat-7b was unloaded as the lease of background bench ended "
+        "(rule preempted: host memory is running low), not forced.",
+        "example/chat-7b was unloaded: another model's load needed the room (by example/big).",
+        "example/chat-7b was unloaded: the broker unloaded it, and this key sees no decision "
+        "about it.",
+    ]
+    assert "GET /api/broker/v1/decisions?limit=1000" in switch.seen
+    doc = json.loads(sfctl(switch.url, "queue", "why", "chat-7b", "-n", "1", "--json").output)
+    assert doc["model"] == "example/chat-7b"
+    assert doc["evictions"] == [{**switch.evictions[0], "why": unload}]
+
+
+def test_why_model_says_when_nothing_is_found_or_the_name_is_not_unique(switch: Switch) -> None:
+    switch.evictions = [_evicted("example/a", 1.0, "ttl"), _evicted("example/ab", 2.0, "ttl")]
+    none = sfctl(switch.url, "queue", "why", "missing")
+    assert none.exit_code == 0, none.output
+    assert "no eviction of missing found" in none.output
+    several = sfctl(switch.url, "queue", "why", "example/", "--json")
+    assert several.exit_code == 2
+    assert "example/a, example/ab" in json.loads(several.output)["error"]
+    exact = sfctl(switch.url, "queue", "why", "example/a")
+    assert exact.output.count("was unloaded") == 1
+
+
+def test_why_warns_when_the_state_is_not_saved(switch: Switch) -> None:
+    switch.page = {"saved": False}
+    for args in ((), ("some",)):
+        output = sfctl(switch.url, "queue", "why", *args).output
+        assert output.startswith("WARNING: the broker's state is not saved to disk")
+    switch.page = {"saved": True}
+    assert "WARNING" not in sfctl(switch.url, "queue", "why").output
+
+
+def test_an_unused_stand_in_is_not_called_somebody_who_stopped_waiting() -> None:
+    from studioforge_companion import broker
+
+    line = {"kind": "expired", "rule": "stand_in_unused", "tenant": "bench"}
+    said = "The place kept for a program was not used and is free again."
+    assert broker.decision_sentence(line) == said
 
 
 def test_rehearse_says_what_would_happen(switch: Switch) -> None:

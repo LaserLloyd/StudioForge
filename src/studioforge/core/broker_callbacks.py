@@ -28,6 +28,7 @@ log = get_logger(__name__)
 RETRY_S = (1.0, 4.0, 10.0)
 TIMEOUT_S = 5.0
 MAX_AT_ONCE = 50
+MAX_GONE = 1000
 
 
 class Callbacks:
@@ -89,7 +90,8 @@ class Callbacks:
                     continue
                 status = str(reply.status_code)
                 if reply.status_code == 410:
-                    self._gone.add(callback["url"])
+                    if len(self._gone) < MAX_GONE:
+                        self._gone.add(callback["url"])
                     return
                 if reply.is_success:
                     return

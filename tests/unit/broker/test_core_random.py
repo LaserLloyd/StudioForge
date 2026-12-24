@@ -198,6 +198,10 @@ class Checker:
 
     def within_its_ceiling(self, decision: Decision) -> None:
         """A model gives way for a strictly better class, and nobody is better than its ceiling."""
+        if decision.kind in ("drain", "unload") and decision.rule != "reservation":
+            for row in decision.displaced:
+                mine = row["tenant"] != "bench" or decision.tenant == "bench"
+                assert mine, f"a benchmark's model went without consent: {decision}"
         if decision.kind not in ("drain", "unload") or decision.rule != "higher_priority":
             return
         request = self.broker.requests.get(decision.request_id or "")

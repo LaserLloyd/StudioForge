@@ -744,6 +744,8 @@ class BootStatus:
         }
 
 
+#: How often an unreadable lease table is tried again during the start.
+LEASES_RETRY_S = 2.0
 #: Routes that read or change the lease book.
 LEASE_PATHS = ("/api/leases", "/api/status", "/api/broker/")
 
@@ -808,8 +810,10 @@ async def _boot(state: Any, *, start_background: bool) -> None:
             # Needs the library (a lease's own instances are copies of its models) and nothing
             # else; the engine, which may take minutes to install, comes after it.
             restore = getattr(state.manager, "restore_leases", None)  # a test's stand-in has none
-            if restore is not None:
-                restore()
+            while restore is not None and not restore():
+                # "Cannot be read" must never look like "there are none" (D111).
+                boot.set_phase("waiting: the leases cannot be read from the database")
+                await asyncio.sleep(LEASES_RETRY_S)
             boot.leases_pending = False
         boot.scanned.set()
 
@@ -1148,6 +1152,9 @@ def create_app(
             start_background and getattr(app.state, "instance_role", "primary") == "primary"
         )
         app.state.manager.boot_gate = app.state.boot.done
+        book = getattr(app.state.manager, "leases", None)
+        if app.state.boot.leases_pending and book is not None:
+            book.readable = False  # until the boot has restored them
         app.state.boot_task = asyncio.create_task(
             _boot(app.state, start_background=start_background), name="studioforge-boot"
         )

@@ -419,6 +419,13 @@ _ENTRIES: tuple[ErrorEntry, ...] = (
         "(docs/BROKER.md section 4).",
     ),
     _e(
+        "broker_not_ready",
+        503,
+        _SERVER,
+        "The GPU broker could not be switched on; it only watches, as before.",
+        "Look at `held_back` and the log. If it has stopped, restart the server and switch again.",
+    ),
+    _e(
         "server_starting",
         503,
         _SERVER,

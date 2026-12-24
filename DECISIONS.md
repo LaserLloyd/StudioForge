@@ -8937,10 +8937,10 @@ start, and background picture jobs took a card. Every program on the machine sti
 4. **It can always be left.** Clearing one attribute returns every answer to today's; tickets, notices and drains are tidied up after that. Too old a picture, a stuck lock and failing rounds all lead there.
 5. After a crash or with a damaged database it watches, whatever the configuration says, until somebody switches it on again.
 6. **Host memory** can be a reason to move work on another card: a tenant's row says what its programs need (`host_memory_gib`), because `vt.1` cannot.
-7. A tenant that is `opt_in` keeps its leases, its busy models move for class 1 only, and no client is told a code that it cannot know.
+7. A tenant that is `opt_in` keeps its leases and whatever it loaded without one: nobody else moves either, at no class; the owner can. No client is told a code that it cannot know.
 8. The two points D110 left open are settled in `docs/BROKER-INTEGRATION.md`, "Decided while building it".
 
-**Found on the way.** The random days on a whole server showed what the core's own could not: a plan that counted an empty card although an outside program was on it moved a model for nothing. The conformance suite showed that the broker answered from its last picture of the lease book; it now catches up before every answer.
+**Found on the way.** The random days on a whole server showed what the core's own could not: a plan that counted an empty card although an outside program was on it moved a model for nothing. The conformance suite showed that the broker answered from its last picture of the lease book; it now catches up before every answer. An independent review found that who may move a model was decided in several places which disagreed; now one function does, and the random days check it from outside.
 
 **Not done.** `docs/BROKER-INTEGRATION.md`, "Known limits".
 

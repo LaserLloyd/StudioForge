@@ -16,6 +16,7 @@ import pytest
 from studioforge.core import broker_runtime
 from studioforge.core.broker_runtime import DB_FILE, MAX_FAILURES
 from tests.fixtures.enforce_rig import BASE, Machine, machine, policy
+from tests.unit.broker.test_core_rig import OWNER
 
 
 @pytest.fixture
@@ -299,29 +300,28 @@ async def test_a_model_of_a_better_class_waits_for_room_and_is_loaded(rig: Machi
 # -- an opt-in tenant (a benchmark), whose client knows nothing of preemption ------------------
 
 
-async def test_a_busy_benchmark_model_without_a_lease_moves_for_class_1_only(
-    rig: Machine,
+@pytest.mark.parametrize("busy", [True, False])
+async def test_a_benchmark_model_without_a_lease_moves_for_nobody_but_the_owner(
+    rig: Machine, busy: bool
 ) -> None:
     rig.supervisor.put("m/bench", [0], priority=3, loaded_by_client="bench")
-    answering(rig, "m/bench", 3)
+    if busy:
+        answering(rig, "m/bench", 3)
     await rig.settle()
-    ticket = await rig.ticket("video", [0], priority=2)
-    await rig.pass_(200, step=20)
-    assert rig.supervisor.stopped == [], "background as it is, automated work does not move it"
-    await rig.http.delete(f"{BASE}/requests/{ticket}", headers=rig.key("video"))
     await rig.ticket("video", [0], priority=1)
-    told = await chat(rig, "bench", "m/bench")
-    assert (told.status_code, told.json()["error"]["code"]) == (503, "priority_hold")
-    await rig.pass_(60)
-    assert rig.supervisor.stopped == [("m/bench", 3)]
-
-
-async def test_a_benchmark_model_between_two_requests_is_not_idle_prey(rig: Machine) -> None:
-    rig.supervisor.put("m/bench", [0], priority=3, loaded_by_client="bench")
-    await rig.settle()
-    await rig.ticket("video", [0], priority=2)
-    await rig.pass_(20)
+    assert (await rig.ask("video", [0], priority=1, force=True)).status_code == 409
+    await rig.pass_(3000, step=50)
+    assert (await chat(rig, "bench", "m/bench")).status_code == 200, "nor is it held off"
     assert rig.supervisor.stopped == []
+    runtime = rig.runtime
+    await rig.settle()
+    runtime.service.call(
+        lambda broker: broker.add_override(
+            OWNER, "reserve_devices", devices=(0,), tenant="video", preempt=True, for_s=3600
+        )
+    )
+    await rig.pass_(100)
+    assert [name for name, _ in rig.supervisor.stopped] == ["m/bench"]
 
 
 async def test_no_code_that_an_old_client_does_not_know_ever_reaches_a_benchmark(

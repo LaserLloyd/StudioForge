@@ -358,6 +358,8 @@ class LeaseBook:
         #: current run of failures; cleared by the next success so a store
         #: that comes back and fails again is heard again.
         self._store_warned: set[str] = set()
+        #: The leases from before the restart are known. ``False``: nobody can say what is leased.
+        self.readable = True
         #: Called after a lease came, went (``True``) or changed its cards. MUST NOT block or raise.
         self.on_change: Callable[[GpuLease, bool], None] | None = None
         #: More cards a model may not be planned onto, whoever leases them (the broker's bars).
@@ -832,18 +834,22 @@ class LeaseBook:
         it then has left to be renewed in: a renewal that met a restarting
         server is tried again by its holder a few seconds later.
 
-        A store that cannot be read is a warning and an empty answer, never
-        a boot failure: the server serves without its leases the way it did
-        before D61, and says so.
+        A store that cannot be read is a warning, an empty answer and
+        ``readable = False``: unknown, which nobody may take for "there are
+        none" (the boot tries again, and no lease or load is answered until
+        then; D111).
         """
         if self._store is None:
+            self.readable = True
             return []
         stamp = time.time() if now is None else now
         try:
             rows = self._store.load()
         except Exception as exc:  # noqa: BLE001 - a mirror that cannot be read is not a boot failure
             self._store_failed("load", exc)
+            self.readable = False  # unknown, not empty: see ``ModelManager.restore_leases``
             return []
+        self.readable = True
         restored: list[GpuLease] = []
         for lease in sorted(rows, key=lambda row: (row.created_at, row.id)):
             idle = max(0.0, stamp - lease.last_activity_at)

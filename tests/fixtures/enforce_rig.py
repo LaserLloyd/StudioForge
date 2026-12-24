@@ -426,6 +426,8 @@ class Machine:
             seconds -= step
             await self.round()
             await asyncio.sleep(0.003)
+            while self.runtime.gate.going:  # noqa: ASYNC110 - real time: the last look
+                await asyncio.sleep(0.005)
 
     # -- callers ---------------------------------------------------------------------------
 

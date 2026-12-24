@@ -108,6 +108,15 @@
       "surface": "api"
     },
     {
+      "code": "broker_not_ready",
+      "docs": "errors/broker_not_ready",
+      "error_type": "server_error",
+      "fix": "Look at `held_back` and the log. If it has stopped, restart the server and switch again.",
+      "http_status": 503,
+      "message": "The GPU broker could not be switched on; it only watches, as before.",
+      "surface": "api"
+    },
+    {
       "code": "chat_template_too_large",
       "docs": "errors/chat_template_too_large",
       "error_type": "invalid_request_error",

@@ -455,6 +455,7 @@ COUNTERS = {
 DECISIONS = {
     "mode": "enforce",
     "held_back": None,
+    "saved": True,
     "counters": COUNTERS,
     "decisions": [DECISION],
     "count": 1,
@@ -662,9 +663,13 @@ SAMPLES: dict[str, tuple[list[Any], list[Any]]] = {
             DECISIONS,
             _with(DECISIONS, decisions=[], count=0, next_before=17, held_back="unclean_stop"),
             _with(DECISIONS, decisions=[_with(DECISION, request_id="", kind="refuse")]),
+            _with(DECISIONS, saved=False, held_back="switched_off"),
+            _with(DECISIONS, decisions=[_with(DECISION, kind="unload", ref="dc_1")]),
         ],
         [
             _without(DECISIONS, "counters"),
+            _without(DECISIONS, "saved"),
+            _with(DECISIONS, decisions=[_with(DECISION, ref="17")]),
             _with(DECISIONS, mode="off"),
             _with(DECISIONS, decisions=[_without(DECISION, "id")]),
             _with(DECISIONS, decisions=[_with(DECISION, kind="guess")]),

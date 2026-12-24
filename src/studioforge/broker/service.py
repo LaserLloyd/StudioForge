@@ -12,7 +12,8 @@ import hashlib
 import json
 import logging
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from typing import Any, Protocol, TypeVar
 
 from studioforge.broker.core import Broker
@@ -38,6 +39,10 @@ log = logging.getLogger(__name__)
 T = TypeVar("T")
 
 IDEMPOTENCY_KEEP_S = 86400.0
+#: A call that never said how it ended stops being "in progress" after this.
+RUNNING_KEEP_S = 900.0
+#: How long a caller waits for the lock.
+LOCK_WAIT_S = 5.0
 MAX_IDEMPOTENT = 2000  # the oldest go first
 #: Unmatched labels to remember; the text is the caller's, so it is bounded.
 MAX_LABELS = 100
@@ -109,7 +114,7 @@ class BrokerService:
         #: ``X-SF-Client`` values that no tenant answers to (a dict used as an ordered set).
         self.unmatched_labels: dict[str, None] = {}
         self._idempotent: dict[tuple[str, str, str], tuple[float, str, Any]] = {}
-        self._running: dict[tuple[str, str, str], str] = {}
+        self._running: dict[tuple[str, str, str], tuple[float, str]] = {}
         with self._lock:
             standing = [x for x in self.broker.leases.values() if x.standing]
             known = [(x.actor, x.owner_label) for x in standing]
@@ -143,6 +148,29 @@ class BrokerService:
                 return work(self.broker)
             finally:
                 self._settle()
+
+    def read(self, work: Callable[[Broker], T]) -> T:
+        """As :meth:`call`, for a question. Nothing is saved or published for it, unless answering
+        it changed something."""
+        with self._lock:
+            self.look()
+            try:
+                return work(self.broker)
+            finally:
+                if self.broker.has_news():
+                    self._settle()
+
+    @contextmanager
+    def locked(self) -> Iterator[None]:
+        """The lock, but not for ever: a caller hears that the broker does not answer."""
+        if not self._lock.acquire(timeout=LOCK_WAIT_S):
+            raise BrokerRefusal(
+                "broker_not_ready", "The broker does not answer right now.", retry_after_s=5.0
+            )
+        try:
+            yield
+        finally:
+            self._lock.release()
 
     def look(self) -> None:
         """See what changed in the lease book since. For readers, which settle nothing."""
@@ -276,12 +304,14 @@ class BrokerService:
         with self._lock:
             old = self.clock.now() - IDEMPOTENCY_KEEP_S
             self._idempotent = {k: v for k, v in self._idempotent.items() if v[0] >= old}
+            late = self.clock.now() - RUNNING_KEEP_S
+            self._running = {k: v for k, v in self._running.items() if v[0] >= late}
             digest = hashlib.sha256(json.dumps(body, sort_keys=True).encode()).hexdigest()
             who = f"{caller.actor}/{self.policy.identify(caller)}"
             # The key itself may be anything; only its hash is kept, like the body's.
             name = (who, route, hashlib.sha256(key.encode()).hexdigest())
             known = self._idempotent.get(name)
-            other = known[1] if known is not None else self._running.get(name)
+            other = known[1] if known is not None else self._running.get(name, (0.0, None))[1]
             if other is not None and other != digest:
                 raise BrokerRefusal(
                     "idempotency_mismatch", "This idempotency key had another body."
@@ -292,13 +322,13 @@ class BrokerService:
                 raise BrokerRefusal(
                     "idempotency_in_progress", "The first call is still running.", retry_after_s=2.0
                 )
-            self._running[name] = digest
+            self._running[name] = (self.clock.now(), digest)
             return name, None
 
     def end_once(self, name: tuple[str, str, str], made: Any) -> None:
         """``made``: what a repeat is answered with; ``None``: it was refused, and may be tried."""
         with self._lock:
-            digest = self._running.pop(name, None)
+            _, digest = self._running.pop(name, (0.0, None))
             if digest is None or made is None:
                 return
             self._idempotent[name] = (self.clock.now(), digest, made)
