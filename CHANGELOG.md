@@ -23,6 +23,8 @@ the build implements, and the `build` field on `/health` names the exact commit.
 - **A second instance can no longer share a port on Windows.** Startup now refuses when anything is
   listening on the server, panel or watchdog port on any local address, names the address and process, and
   the listening sockets ask Windows for exclusive use.
+- **Keys and settings can be saved under a folder with an integrity label (Windows).** A mandatory label such as "Low Mandatory
+  Level" was read as another account's access, so `config.yaml`, `cli.key` and the watchdog's key list were not written there.
 
 ### Added
 

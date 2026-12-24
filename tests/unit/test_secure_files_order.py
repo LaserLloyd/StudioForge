@@ -120,3 +120,28 @@ def test_owner_only_ignores_a_localised_summary_line(
 
     monkeypatch.setattr(secure_files.subprocess, "run", fake_run)
     assert secure_files.is_owner_only(target) is True
+
+
+@pytest.mark.skipif(os.name != "nt", reason="icacls output parsing is Windows-only")
+@pytest.mark.parametrize(
+    ("entry", "owner_only"),
+    [
+        ("Mandatory Label\\Low Mandatory Level:(I)(NW)", True),
+        ("Mandatory Label\\Low Mandatory Level:(I)(OI)(CI)(NW,NR)", True),
+        ("Everyone:(I)(R)", False),
+        ("Everyone:(I)(OI)(CI)(RX,W)", False),
+    ],
+)
+def test_an_integrity_label_is_not_an_access_entry(
+    tmp_path: Path, monkeypatch, entry: str, owner_only: bool
+) -> None:
+    target = tmp_path / "config.yaml"
+    target.write_text("x", encoding="utf-8")
+    monkeypatch.setattr(secure_files.getpass, "getuser", lambda: "someone")
+    listing = f"{target} BOX\\someone:(F)\n    {entry}\n\nSuccessfully processed 1 files\n"
+    monkeypatch.setattr(
+        secure_files.subprocess,
+        "run",
+        lambda *a, **k: SimpleNamespace(returncode=0, stdout=listing, stderr=""),
+    )
+    assert secure_files.is_owner_only(target) is owner_only

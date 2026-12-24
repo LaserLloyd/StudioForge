@@ -29,6 +29,11 @@ from pathlib import Path
 
 __all__ = ["is_owner_only", "restrict_to_owner", "write_private"]
 
+#: The rights ``icacls`` prints for a mandatory integrity label, and the inheritance marks that
+#: may stand before them. An access entry never has only these.
+_LABEL_RIGHTS = frozenset({"NW", "NR", "NX"})
+_INHERIT_MARKS = frozenset({"I", "OI", "CI", "IO", "NP"})
+
 #: ``icacls`` ends the run with a few hundred ms of process spawn on a cold
 #: Windows box; a stuck one must not hang a config save.
 _ICACLS_TIMEOUT_S = 15
@@ -142,6 +147,17 @@ def write_private(path: Path, data: bytes | str, *, encoding: str = "utf-8") -> 
         target.chmod(0o600)
 
 
+def _is_integrity_label(entry: str) -> bool:
+    """Whether an ``icacls`` line is a mandatory integrity label, which grants nobody anything.
+
+    ``/inheritance:r`` leaves an inherited label in place, so under a folder that carries one
+    every private write was refused. Its name is localised; its rights are not.
+    """
+    rights = set(entry.partition(":(")[2].rstrip(")").replace(")(", ",").split(","))
+    rights -= _INHERIT_MARKS
+    return bool(rights) and rights <= _LABEL_RIGHTS
+
+
 def is_owner_only(path: Path) -> bool | None:
     """Whether only the current user can open ``path``; ``None`` if it cannot be told.
 
@@ -184,6 +200,8 @@ def is_owner_only(path: Path) -> bool | None:
             continue
         # First line is "<path> <principal>:(perms)"; the rest are indented entries.
         entry = text[len(str(target)) :].strip() if text.startswith(str(target)) else text
+        if _is_integrity_label(entry):
+            continue
         principal = entry.split(":(", 1)[0].strip().lower()
         if principal:
             principals.append(principal)
