@@ -644,7 +644,7 @@ def test_the_test_controls_preempt_and_memory(fake: FakeBroker) -> None:
     assert left["released"]["end_reason"] == "preempted"
 
     big = client.acquire(200, ASYNC, devices=[1], client_capabilities=NOTICE, host_memory_gib=40)
-    fake.set_host_memory(4)
+    fake.set_host_memory(1)
     critical = client.renew(big["id"])["preemption"]
     assert (critical["resource"], critical["reason_code"]) == ("host_memory", "host_memory")
 
@@ -666,7 +666,7 @@ def test_blocked_by(fake: FakeBroker, code: str) -> None:
     elif code == "probe_unhealthy":
         fake.set_probe_healthy(False)
     else:
-        fake.set_host_memory(20)
+        fake.set_host_memory(10)
     ticket = client.queue(devices=[0], host_memory_gib=8)
     assert [b["code"] for b in client.ticket(ticket)["metadata"]["blocked_by"]] == [code]
     state = client.broker("GET", "state")

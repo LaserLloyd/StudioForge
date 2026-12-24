@@ -26,7 +26,7 @@
         "string",
         "null"
       ],
-      "description": "Why a server configured to enforce only watches (BROKER.md section 17, rule 8); null otherwise. `switched_off`: it was switched off and that could not be saved."
+      "description": "Why a server configured to enforce only watches (BROKER.md section 17, rule 8); null otherwise. `switched_off`: it was switched off and that could not be saved. `leases_unreadable`: the leases from before the restart could not be read."
     },
     "saved": {
       "type": "boolean",

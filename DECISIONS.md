@@ -8940,7 +8940,7 @@ start, and background picture jobs took a card. Every program on the machine sti
 7. A tenant that is `opt_in` keeps its leases and whatever it loaded without one: nobody else moves either, at no class; the owner can. No client is told a code that it cannot know.
 8. The two points D110 left open are settled in `docs/BROKER-INTEGRATION.md`, "Decided while building it".
 
-**Found on the way.** The random days on a whole server showed what the core's own could not: a plan that counted an empty card although an outside program was on it moved a model for nothing. The conformance suite showed that the broker answered from its last picture of the lease book; it now catches up before every answer. An independent review found that who may move a model was decided in several places which disagreed; now one function does, and the random days check it from outside.
+**Found on the way.** The random days on a whole server showed what the core's own could not: a plan that counted an empty card although an outside program was on it moved a model for nothing. The conformance suite showed that the broker answered from its last picture of the lease book; it now catches up before every answer. An independent review found that who may move a model was decided in several places which disagreed; now one function does, and the random days check it from outside. A second one found that consent hung on a list of labels: what nobody described is now protected, not free to take. It also found two reserves for one resource (now `planner.min_commit_free_gb` alone) and a switch that could be cut off half way.
 
 **Not done.** `docs/BROKER-INTEGRATION.md`, "Known limits".
 

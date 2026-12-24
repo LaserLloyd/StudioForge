@@ -69,6 +69,8 @@ class Reservation:
     tenant: str | None
     preempt: bool
     until: float | None
+    #: Made by the owner at the panel, not with a key.
+    by_owner: bool = False
 
 
 @dataclass(frozen=True)
@@ -121,6 +123,8 @@ class Want:
     waited_s: float
     spec: Spec
     outranks: bool = False
+    #: The label it came with, as a tenant's name: whose models it may move (``Model.moves_for``).
+    label: str | None = None
     #: The tenants of the window that is open for its tenant.
     window: frozenset[str] | None = None
     #: The request its predecessor was cut for, which still waits: it never ranks before that
@@ -226,6 +230,10 @@ class Model:
     #: Its tenant is ``opt_in``: only these tenants' own requests move it, and only while it is
     #: idle. ``None``: the ordinary rules.
     moves_for: frozenset[str] | None = None
+    #: A request of somebody like that is running on it.
+    protected_use: bool = False
+    #: When its own ``ttl_s`` ends it, unless it is used again.
+    ends_at: float | None = None
     drain_until: float | None = None
     unloading: bool = False
     commit_gib: float = 0.0
@@ -657,23 +665,34 @@ def protection(
     model: Model,
     cause: Literal["request", "memory", "timer", "reservation"],
     want: Want | None = None,
+    *,
+    by_owner: bool = False,
 ) -> Barrier | None:
     """**The one answer to "may this model be moved, for whom, and when".** ``None``: it may.
 
     Every path that ends in a drain or an unload asks here (docs/BROKER.md section 6): requests and
-    stand-ins, a shortage of host memory, the timers, and the owner's reservation with ``preempt``,
-    which alone passes everything. The parts of the server that place models by themselves get the
-    same answers as :attr:`Outlook.kept <studioforge.broker.core.Outlook>`.
+    stand-ins, a shortage of host memory, the timers, and reservations with ``preempt``. Only one
+    the owner made at the panel (``by_owner``) passes everything; one made with a key, an admin's
+    included, moves what class 1 could, idle or busy. The parts of the server that place models by
+    themselves get the same answers as :attr:`Outlook.kept <studioforge.broker.core.Outlook>`.
     """
-    if cause == "reservation":
+    if cause == "reservation" and by_owner:
         return None
     timed_out = _timed_out(view, model)
     if model.moves_for is not None:
         # Its tenant did not agree to be moved: nobody else's need counts, at no class, ever.
-        if want is None or want.tenant not in model.moves_for:
-            return Barrier("resident_busy" if model.busy else "resident_not_idle", never=True)
+        if want is None or not {want.tenant, want.label} & model.moves_for:
+            return Barrier("resident_protected", model.ends_at, never=model.ends_at is None)
         if model.busy:
             return Barrier("resident_busy")
+    if model.protected_use:
+        return Barrier("resident_protected")
+    if cause == "reservation":
+        if model.pinned:
+            return Barrier("resident_pinned", never=True)
+        its_time = model.own_time_until is not None and view.now < model.own_time_until
+        kept = model.present or its_time
+        return Barrier("resident_not_idle", model.own_time_until) if kept else None
     if want is None:
         if model.pinned:
             return Barrier("resident_pinned", never=True)
@@ -745,7 +764,7 @@ Known = dict[tuple[str, str], Occupant]
 def standpoint(view: View, want: Want, turn: frozenset[int]) -> tuple[object, ...]:
     """Everything about a request that decides how it can get at a lease or model."""
     reserved = aging(view.limits, want.priority, want.waited_s) == "reserved"
-    who = (want.tenant, want.priority, want.outranks, want.window)
+    who = (want.tenant, want.label, want.priority, want.outranks, want.window)
     return (*who, want.queued, _forces(want), reserved, turn)
 
 
@@ -1542,8 +1561,9 @@ class _Sweep:
                 self.leases[lease.id] = merge(self.leases.get(lease.id), demand)
         for model in self.view.models.values():
             here = [reserved[d] for d in model.devices if d in reserved]
-            theirs = any(reservation.tenant != model.tenant for reservation in here)
-            if theirs and protection(self.view, model, "reservation") is None:
+            theirs = [reservation for reservation in here if reservation.tenant != model.tenant]
+            owner = any(reservation.by_owner for reservation in theirs)
+            if theirs and protection(self.view, model, "reservation", by_owner=owner) is None:
                 demand_it = ModelDemand("reservation", outranked=True, restore=True)
                 self.models.setdefault(model.id, demand_it)
 
@@ -1601,12 +1621,15 @@ class _Sweep:
 
     def _restorable(self) -> tuple[str, ...]:
         """The next displaced model that fits. One at a time: what a model takes of the host's
-        memory shows only once it is up, and the next one has to be judged after that."""
+        memory shows only once it is up, and the next one has to be judged after that. Nobody
+        waits for it, so it is admitted like background work, whatever its class; a commit charge
+        that could not be read is unknown, not nothing."""
         if self.view.settling_until is not None or self.view.restoring:
             return ()
         for model in self.view.displaced:
             fits = all(self._takes_back(d, gib) for d, gib in model.gib.items())
-            enough = hostmem.admits(self.view.limits, self.memory, model.priority, model.commit_gib)
+            need = model.commit_gib or None
+            enough = hostmem.admits(self.view.limits, self.memory, BACKGROUND, need)
             ready = self.view.now >= model.not_before
             if ready and fits and enough:
                 return (model.id,)

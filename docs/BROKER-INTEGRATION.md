@@ -52,7 +52,7 @@
 | --- | --- |
 | Know what it would do | `GET /api/broker/v1/rehearsal` (the panel: "What would it do now?"), and in the log `broker observe: acquire` with `would_make_room` / `would_refuse` and `would_move` |
 | Switch it on, or off | Panel, Advanced, GPU queue; or `sfctl config set broker.mode=enforce` (`=observe`); or `PATCH /api/config {"broker.mode": "enforce"}`. At once, no restart. `off` and back need a restart. If it cannot be switched on: `503 broker_not_ready`, and the setting is as it was |
-| Stop it in a hurry | The same with `observe`. It takes effect before the change is checked or saved, so neither a lock, a full disk nor another invalid setting in the same call stops it; when it could not be saved the call says so, and `held_back: switched_off` keeps a restart from beginning again. With a server that does not answer: `broker.mode: observe` in `config.yaml` and restart |
+| Stop it in a hurry | The same with `observe`. It takes effect before the change is checked or saved, so neither a lock, a full disk nor another invalid setting in the same call stops it, and a switch goes on to its end when whoever asked for it goes away; when it could not be saved the call says so, and `held_back: switched_off` keeps a restart from beginning again. With a server that does not answer: `broker.mode: observe` in `config.yaml` and restart |
 | Know why something happened | `GET /api/broker/v1/decisions`: ticket, rule, who had to give way; counters since the start. Kept: 5000. `saved: false`: the state is not on disk right now. For one model: `sfctl queue why <model>`, which joins `GET /api/evictions` (`decision`) with it (`ref`) |
 | Change who may do what | `PATCH /api/broker/v1/tenants/{name}`, `PUT /api/broker/v1/policy` |
 
@@ -60,8 +60,8 @@
 - **`held_back`.** After a crash (also a killed process: a deploy that kills the server must switch to `observe` first), with a damaged database, or after five failed rounds it watches although it is set to enforce. It says so in the log, as a notice, in the panel and in `decisions`, until somebody switches
   it on again. A damaged `broker.sqlite3` is renamed, never deleted; the policy is then read from `broker.policy_file` again, and changes made over the API since are in the renamed file.
 - After switching on, nobody is moved for `settling_s` (2 min), and nothing that was only thought while watching is carried out.
-- **Before the first time**: `host_memory` in the state and `host_memory=` in the hourly line. `low` (under 24 GiB of free commit) makes class 3 wait, `short` (16) class 2, `critical` (8) sends a holder away. If that is the machine's normal state, change `host_low_gib`, `host_short_gib` and `host_reserve_gib` first, or it begins with everybody waiting.
-- **Then the policy**: labels that match no tenant (`unmatched_labels`) count as the key's default tenant, and move nobody. Leave `clamp_vt1` off until every program has a row.
+- **Before the first time**: `host_memory` in the state and `host_memory=` in the hourly line. `low` (under 8 GiB of free commit) makes class 3 wait, `short` (4) class 2, `critical` (2) sends a holder away, after its notice and grace. An hour's line says `commit_free_gib`: if normal work goes below `low`, enlarge the page file first, or set the marks for the machine. What is kept free is `planner.min_commit_free_gb`, for the broker as for the load check.
+- **Then the policy**: every label in `unmatched_labels` needs a row first. Labels that match no tenant (`unmatched_labels`) count as the key's default tenant, and move nobody. Leave `clamp_vt1` off until every program has a row.
 
 ## Decided while building it
 
@@ -88,8 +88,8 @@
 - The MCP tool `reserve_gpus` and the server's own benchmarks take leases through the book as ever: they are seen and never cut, but reserved cards and tickets do not hold them back.
 - A streaming request whose cards are all leased is refused before the stream begins, as ever; room is made for its next try.
 - The tenant that a **model rule** of a key names counts for the class of a call, not for the stand-in it makes: there the label decides.
-- A model of an `opt_in` tenant is recognised by the label that loaded it. One loaded without a label, or by the panel, is an ordinary model.
+- A model of an `opt_in` tenant is recognised by the label that loaded it. One loaded without a label, or by the panel, is an ordinary model. A label that no row knows protects its model as well.
 - Displaced models come back one at a time: after each, memory is measured again.
 - Placement search is exact up to 3000 steps, then the best found so far. `estimated_wait_s` does not count requests that are ahead; its quality then says `low`.
 - Shared cards are read and answered with a whole card and a warning. `exact` is kept and handed back, and answered by nobody yet.
-- The server process is one point of failure for every lease: what stands comes back from the registry at the start, with at least 45 s to be renewed in, and until it is back the lease routes answer `503 server_starting` (D111). A lease table that cannot be read is tried again every 2 s, and until then no lease route answers and nothing is loaded.
+- The server process is one point of failure for every lease: what stands comes back from the registry at the start, with at least 45 s to be renewed in, and until it is back the lease routes answer `503 server_starting` (D111). A lease table that cannot be read is tried again every 2 s, and until then no lease route answers and nothing is loaded. After a minute the server serves all the same: a notice says so, the broker only observes (`held_back: leases_unreadable`) and cannot be switched on, lease calls go on answering `503`, `/api/status` has `leases_unreadable: true`, and models load where memory is measured to be free. The table is tried every 30 s until it can be read.

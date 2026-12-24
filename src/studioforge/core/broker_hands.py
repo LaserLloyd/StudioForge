@@ -20,6 +20,7 @@ import contextlib
 import threading
 import time
 from collections.abc import Callable
+from contextvars import Context
 from typing import Any
 
 from studioforge.broker.core import Broker
@@ -69,6 +70,7 @@ class ServerHands:
         lease_of: Callable[[str], Lease | None],
         kick: Callable[[], None],
         still_here: Callable[[str], None],
+        not_back: Callable[[str], None],
         settled: Callable[[Broker], None],
         decided: Callable[[Decision], None],
         published: Callable[[Event, str | None], None],
@@ -80,6 +82,7 @@ class ServerHands:
         self._lease_of = lease_of
         self._kick = kick
         self._still_here = still_here
+        self._not_back = not_back
         self.settled = settled
         self.decided = decided
         self.published = published
@@ -90,7 +93,8 @@ class ServerHands:
         self._over = False
 
     def let_go(self) -> None:
-        """The broker decides no more. What has been ended goes on ending; nothing new begins."""
+        """The broker decides no more, from this instant. What has already left the lease book goes
+        on ending; an order that has not been carried out yet never is."""
         self._over = True
 
     # -- on the broker's thread ------------------------------------------------------------
@@ -214,6 +218,9 @@ class ServerHands:
         return list(dict.fromkeys(names)), list(dict.fromkeys(copies))
 
     def _begin(self, effect: Effect) -> None:
+        by_holder = isinstance(effect, EndLease) and effect.reason in BY_THE_HOLDER
+        if self._over and not by_holder:
+            return
         try:
             if isinstance(effect, EndLease):
                 self._end_lease(effect)
@@ -222,9 +229,9 @@ class ServerHands:
                     self._manager.leases.resize(effect.lease_id, effect.devices)
             elif isinstance(effect, AskToVacate):
                 self._ask_to_vacate(effect)
-            elif isinstance(effect, UnloadResident) and not self._over:
+            elif isinstance(effect, UnloadResident):
                 self._spawn(self._take_down(effect), f"unload-{effect.resident_id}")
-            elif isinstance(effect, RestoreResident) and not self._over:
+            elif isinstance(effect, RestoreResident):
                 self._spawn(self._bring_back(effect), f"restore-{effect.resident_id}")
             # Draining is the gate's business: it reads who drains from the outlook.
         except Exception as exc:  # noqa: BLE001 - the broker looks again and orders it again
@@ -235,7 +242,10 @@ class ServerHands:
             )
 
     def _spawn(self, work: Any, name: str) -> None:
-        task = self._loop.create_task(self._watched(work), name=f"studioforge-broker-{name}")
+        # In nobody's name: the round may have been made in the context of some request.
+        task = self._loop.create_task(
+            self._watched(work), name=f"studioforge-broker-{name}", context=Context()
+        )
         self._tasks.add(task)
         task.add_done_callback(self._tasks.discard)
 
@@ -352,8 +362,8 @@ class ServerHands:
         if manager.supervisor.get(model_id) is None:
             return
         gate = manager.broker_gate
-        if gate is not None:
-            gate.going[model_id] = effect.by_priority or 1
+        if gate is not None and effect.by_priority is not None:
+            gate.going[model_id] = effect.by_priority
         try:
             # A call that was let in a moment ago shows on the model by now; new ones wait.
             await asyncio.sleep(ADMITTED_S)
@@ -391,7 +401,14 @@ class ServerHands:
 
     async def _bring_back(self, effect: RestoreResident) -> None:
         """Once, as it was, where it fits. If not, its next request loads it."""
-        manager, model_id = self._manager, effect.resident_id
+        try:
+            await self._load_again(effect.resident_id)
+        finally:
+            if self._manager.supervisor.get(effect.resident_id) is None:
+                self._not_back(effect.resident_id)  # its cards are kept for it no longer
+
+    async def _load_again(self, model_id: str) -> None:
+        manager = self._manager
         found = self._shapes.pop(model_id, None)
         record = manager.registry.resolve(model_id)
         if found is None or record is None or manager.supervisor.get(model_id) is not None:

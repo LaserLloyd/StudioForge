@@ -16,6 +16,9 @@ says `host_memory_gib`.
 - `503 server_starting` on the lease routes, `/api/status` and the broker's routes for the first moments after a start: the leases from before are not read yet, and still valid.
 - Settings `vt1_defaults` and `vt1_reacquire_hold` (both false): the class of a `vt.1` lease that states none, and whether `vt.1` callers wait for a returning holder.
 - A holder that did not opt in is told `503 priority_hold`, never `preempted`; what an `opt_in` tenant loaded without a lease is moved by nobody else (only by the owner); `presence_rule` does not lower work done `on_behalf_of` another tenant.
+- `blocked_by: resident_protected`: a model of a program that did not agree to be moved; `until` when it is idle and has a time after which it goes. Programs whose label no policy row knows count as not having agreed.
+- Only a reservation of `origin: panel` moves every model on its cards; one made with a key moves what class 1 could.
+- Host memory: the defaults are now 4 (reserve), 8 (`low`), 4 (`short`) and 2 GiB (`critical`), and no class uses the reserve. `held_back` can also be `leases_unreadable`.
 - Settings `queue_per_key` (100: tickets one key may have waiting, whatever tenants it acts as) and `vt1_preempts` (true: `vt.1` callers that outrank a holder move it, `BROKER.md` section 18).
 
 ## rc4 → rc5 (2026-12-23)

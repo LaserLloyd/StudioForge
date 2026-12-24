@@ -23,7 +23,7 @@ from typing import Any
 from studioforge.broker.classic import load_key
 from studioforge.broker.core import CardNote, Outlook
 from studioforge.broker.model import BACKGROUND, INTERACTIVE, Caller
-from studioforge.broker.policy import PolicyBook, _Unset
+from studioforge.broker.policy import PolicyBook, _Unset, clean_label
 from studioforge.errors import ModelBusyError, StudioForgeError
 from studioforge.logging import get_logger
 
@@ -274,7 +274,7 @@ class BrokerGate:
         if movers is None and keep is not None:
             movers = keep.moves_for
         if movers is not None:
-            return note is None or self._policy.identify(note.caller) not in movers
+            return note is None or not self._is_one_of(note.caller, movers)
         if keep is None:
             return False
         if load is not None and load.source.startswith(BY_HAND):
@@ -286,10 +286,13 @@ class BrokerGate:
         movers = self._policy.movers_of(self._loader(model_id))
         if movers is None:
             return False
-        return (
-            self._policy.identify(Caller("lease", label=lease.holder_label or lease.holder))
-            not in movers
+        return not self._is_one_of(
+            Caller("lease", label=lease.holder_label or lease.holder), movers
         )
+
+    def _is_one_of(self, caller: Caller, movers: frozenset[str]) -> bool:
+        """By tenant, or by its own label when its key makes it count as another tenant."""
+        return self._policy.identify(caller) in movers or clean_label(caller.label) in movers
 
     def is_away(self, model_id: str) -> bool:
         """The broker took it down, or brings it back itself: nobody else reloads it unasked."""
@@ -342,6 +345,9 @@ class BrokerGate:
         note = CURRENT_CALL.get()
         if priority >= BACKGROUND or need is None or note is None:
             return False
+        load = _PLACING.get()
+        if load is not None and load.source.startswith(OWN_ACCORD):
+            return False  # nobody asked for this load, so nobody moves for it
         request_id = await self._ask_room(note.caller, model_id, priority, need, devices, memory)
         if request_id is None:
             return False

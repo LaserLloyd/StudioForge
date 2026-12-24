@@ -58,6 +58,7 @@ CODES = {
     "tenant_not_released",
     "resident_busy",
     "resident_not_idle",
+    "resident_protected",
     "resident_pinned",
     "memory_not_free",
     "ahead_in_queue",

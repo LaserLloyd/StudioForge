@@ -193,12 +193,12 @@ _SETTINGS: dict[str, float] = {
     "queue_per_tenant": 20,
     "queue_total": 200,
     "event_streams": 32,
-    "host_reserve_gib": 16,
-    "host_low_gib": 24,
+    "host_reserve_gib": 4,
+    "host_low_gib": 8,
     "disk_low_gib": 20,
     "disk_critical_gib": 5,
-    "host_short_gib": 16,
-    "host_critical_gib": 8,
+    "host_short_gib": 4,
+    "host_critical_gib": 2,
 }
 
 

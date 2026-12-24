@@ -468,12 +468,18 @@ class PolicyBook:
         self._policy = _read(dict(document) if document else {"schema": SCHEMA, "tenants": []})
         #: rotated key id -> the key it continues, so that both are one owner.
         self._continues: dict[str, str] = {}
+        self._reserve_gib: float | None = None
 
     # -- the document ------------------------------------------------------------------
 
     @property
     def limits(self) -> Limits:
-        return self._policy.limits
+        limits = self._policy.limits
+        return limits if self._reserve_gib is None else limits.with_reserve(self._reserve_gib)
+
+    def use_reserve(self, gib: float) -> None:
+        """The host memory that the server's own load check keeps free: there is one number."""
+        self._reserve_gib = gib
 
     @property
     def tenants(self) -> dict[str, TenantPolicy]:
@@ -600,8 +606,13 @@ class PolicyBook:
 
     def movers_of(self, name: str | None) -> frozenset[str] | None:
         """The tenants whose requests may move what this one loaded without a lease. ``None``: the
-        ordinary rules. An ``opt_in`` tenant's: only its own; and benchmarks among themselves."""
-        if name is None or not self.tenant(name).opt_in_only:
+        ordinary rules. An ``opt_in`` tenant's: only its own; and benchmarks among themselves.
+        One that nobody described never agreed to anything: only its own as well."""
+        if name is None:
+            return None
+        if not self.has_row(name):
+            return frozenset({name})
+        if not self.tenant(name).opt_in_only:
             return None
         bench = [t.name for t in self.tenants.values() if t.is_benchmark]
         return frozenset({name, *(bench if self.tenant(name).is_benchmark else ())})

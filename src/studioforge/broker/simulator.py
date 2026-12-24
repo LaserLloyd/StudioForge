@@ -159,8 +159,10 @@ def policy_document(
         "keys": [dict(k) for k in keys],
         "windows": [dict(w) for w in windows],
     }
-    if settings:
-        document["settings"] = dict(settings)
+    # A machine with a lot of memory: 16 GiB are kept free.
+    marks = {"host_reserve_gib": 16, "host_low_gib": 24}
+    marks |= {"host_short_gib": 16, "host_critical_gib": 8}
+    document["settings"] = {**marks, **(settings or {})}
     return document
 
 
@@ -659,7 +661,7 @@ class Checker:
             used += sum(r.commit_gib for r in reading.residents if r.lease_id == other.id)
             unused += max(0.0, other.spec.host_memory_gib - used)
         limits = self.broker._policy.limits
-        keep = limits.host_critical_gib if lease.priority == 1 else limits.host_reserve_gib
+        keep = limits.host_reserve_gib
         left = reading.commit_free_gib - unused
         self.need(left >= keep - 1e-6, f"the grant leaves {left:.1f} GiB commit, keeps {keep}")
 

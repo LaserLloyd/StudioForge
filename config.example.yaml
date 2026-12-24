@@ -232,6 +232,7 @@ gpu:
 planner:
   headroom_fraction: 0.1
   # System memory (commit charge, GiB) that a model load must leave free (D111); 0 = never refuse.
+  # The GPU broker uses the same number.
   min_commit_free_gb: 4.0
   on_insufficient: evict
   compute_overhead_fraction: 0.06

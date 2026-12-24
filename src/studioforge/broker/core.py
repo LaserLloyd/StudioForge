@@ -63,7 +63,7 @@ from studioforge.broker.model import (
     UnloadResident,
 )
 from studioforge.broker.occupancy import Occupancy, OccupancyTracker, match_processes
-from studioforge.broker.policy import UNSET, PolicyBook, Window, _Unset
+from studioforge.broker.policy import UNSET, PolicyBook, Window, _Unset, clean_label
 from studioforge.broker.scheduler import Block, LeaseDemand, ModelDemand, Round, Verdict, View
 
 #: A reading older than this is no reading.
@@ -96,6 +96,10 @@ MAX_STAND_INS = 4
 #: failed for a reason that room does not cure, or never came) the same caller gets no other.
 STAND_IN_MAX_S = 900.0
 STAND_IN_REST_S = 900.0
+#: The rest doubles each time in a row, up to this.
+STAND_IN_REST_MAX_S = 14400.0
+#: Class 1 work that asks at least this often counts as waiting all the time in between.
+BEHIND_GAP_S = 300.0
 #: Reasons of the scheduler as the cases of ``lease_conflict`` (``errors.json``), first ones first.
 VT1_CASES = {
     "reserved": "reserved",
@@ -269,7 +273,11 @@ class Broker:
         #: Request -> the reasons it waits for, as last put on record.
         self._why: dict[str, tuple[str, ...]] = {}
         #: ``(owner, label, key)`` of stand-ins that were ready and not used -> until when to rest.
-        self._resting: dict[tuple[str, str, str], float] = {}
+        #: With the length of that rest.
+        self._resting: dict[tuple[str, str, str], tuple[float, float]] = {}
+        #: ``(tenant, "model" | "lease", id)`` that class 1 work waits behind and that only consent
+        #: moves -> ``(since, last seen)``.
+        self._behind: dict[tuple[str, str, str], tuple[float, float]] = {}
         #: The request that is being decided and does not queue, for the record.
         self._asking: Request | None = None
         #: The view that this order of the queue belongs to, and the order.
@@ -495,7 +503,7 @@ class Broker:
             if request.ready_refused:
                 return request
             request.ready_refused = True
-        if request is None and now < self._resting.get(self._rest_key(caller, key), now):
+        if request is None and now < self._resting.get(self._rest_key(caller, key), (now, 0.0))[0]:
             return None
         if request is None:
             request = self._new_stand_in(caller, spec, key, now)
@@ -520,6 +528,7 @@ class Broker:
         self.requests[request.id] = request
         verdict = scheduler.decide(self._view(now)).verdicts[request.id]
         if verdict.outcome != "prepare":
+            self._note_behind(request, verdict, now)
             del self.requests[request.id]
             self._possible.pop(request.id, None)
             return None
@@ -590,6 +599,9 @@ class Broker:
         """From watching to deciding: as after a restart, nobody is told to go at once."""
         now = self._begin()
         self._forget_the_undone()
+        for lease in self._standing_leases():
+            if lease.preemption is not None:  # its holder was told nothing
+                self._withdraw(lease, now, cool_down=False)
         self._settling_until = now + self._limits.settling_s
         self._decide("switch", "enforce", None)
 
@@ -1179,6 +1191,10 @@ class Broker:
         self._unloading.pop(resident_id, None)
         self._displaced.pop(resident_id, None)
 
+    def not_back(self, resident_id: str) -> None:
+        """A restore came to nothing: its cards are free for others."""
+        self._restoring.pop(resident_id, None)
+
     def _end_dead_holders(self, reading: Reading, now: float) -> None:
         """End a lease whose programs are gone, seen twice (docs/BROKER.md section 14).
 
@@ -1370,6 +1386,7 @@ class Broker:
             self._waited(request),
             request.spec,
             outranks=self._override_for("outrank_all", *who) is not None,
+            label=clean_label(request.owner_label),
             window=window.tenants if window else None,
             behind=request.behind if behind else None,
             kept=frozenset(d for d, kept in self._kept.items() if self._kept_for(request, kept)),
@@ -1526,6 +1543,8 @@ class Broker:
             own_time_until=last_used + own_time if isinstance(own_time, int | float) else None,
             keeps_its_time=priority == INTERACTIVE or not isinstance(own_time, _Unset),
             moves_for=self._moves_for(resident),
+            protected_use=resident.protected_use,
+            ends_at=last_used + resident.ttl_s if resident.ttl_s and not resident.busy else None,
             drain_until=drain.deadline_at if drain else None,
             unloading=resident.id in self._unloading,
             commit_gib=resident.commit_gib,
@@ -1582,7 +1601,8 @@ class Broker:
             until = None if o.until_wall is None else now + (o.until_wall - wall)
             whose = None if o.tenant == OWNER else o.tenant
             for d in o.devices:
-                out[d] = scheduler.Reservation(o.id, whose, o.preempt, until)
+                by_owner = o.origin == "panel"
+                out[d] = scheduler.Reservation(o.id, whose, o.preempt, until, by_owner)
         return out
 
     # -- one round -------------------------------------------------------------------------
@@ -1622,6 +1642,8 @@ class Broker:
         request.blocked_by = [self._block_words(b) for b in verdict.blocked]
         if not healthy:
             return  # a broken reading changes no plan; it only stops everything
+        if verdict.outcome == "wait":
+            self._note_behind(request, verdict, self._clock.now())
         request.ready = False
         why = tuple(sorted({b.code for b in verdict.blocked}))
         if self._why.get(request.id) != why:
@@ -1635,6 +1657,36 @@ class Broker:
         if request.phase != phase:
             request.phase = phase
             self._request_event("request.updated", request)
+
+    def _note_behind(self, request: Request, verdict: Verdict, now: float) -> None:
+        if request.priority != INTERACTIVE:
+            return
+        cards: dict[str, set[int]] = {}
+        for block in verdict.blocked:
+            cards.setdefault(block.code, set()).update(block.devices)
+        behind = [
+            ("model", r.id)
+            for r in self._loose_residents()
+            if set(r.devices) & cards.get("resident_protected", set())
+        ] + [
+            ("lease", x.id)
+            for x in self._standing_leases()
+            if x.preempt_mode == "ask" and set(x.devices) & cards.get("held", set())
+        ]
+        for kind, name in behind:
+            key = (request.tenant, kind, name)
+            since, last = self._behind.get(key, (now, now))
+            self._behind[key] = (since if now - last <= BEHIND_GAP_S else now, now)
+
+    def long_waits(self, at_least_s: float) -> list[tuple[str, str, str, float]]:
+        """``(tenant, "model" | "lease", id, seconds)``: class 1 work that has waited this long for
+        something nobody but its own program or the owner may move."""
+        now = self._clock.now()
+        return [
+            (*key, now - since)
+            for key, (since, last) in sorted(self._behind.items())
+            if last - since >= at_least_s and now - last <= BEHIND_GAP_S
+        ]
 
     def _block_words(self, block: Block) -> dict[str, Any]:
         """One entry of ``blocked_by`` in the contract's words."""
@@ -2234,11 +2286,16 @@ class Broker:
                 too_long = now - request.queued_at >= STAND_IN_MAX_S
                 if (unasked or too_long) and request.was_ready:
                     who = Caller(request.actor, label=request.owner_label)
-                    self._resting[self._rest_key(who, request.stand_in)] = now + STAND_IN_REST_S
+                    self._rest(self._rest_key(who, request.stand_in), now)
                     self._end_request(request, "expired", "stand_in_unused", now)
                     continue
             if too_long or (unasked and not request.has_callback):
                 self._end_request(request, "expired", "request_expired", now)
+
+    def _rest(self, key: tuple[str, str, str], now: float) -> None:
+        _, before = self._resting.get(key, (0.0, STAND_IN_REST_S / 2))
+        rest = min(before * 2, STAND_IN_REST_MAX_S)
+        self._resting[key] = (now + rest, rest)
 
     def _expire_leases(self, now: float) -> None:
         for lease in self._standing_leases():
@@ -2268,7 +2325,8 @@ class Broker:
         over = [x for x in self.leases.values() if x.foreign and x.ended_at is not None]
         for lease in sorted(over, key=lambda x: x.ended_at or 0.0)[:-MAX_ENDED_FOREIGN]:
             del self.leases[lease.id]
-        self._resting = {k: until for k, until in self._resting.items() if now < until}
+        self._resting = {k: x for k, x in self._resting.items() if now < x[0] + x[1]}
+        self._behind = {k: x for k, x in self._behind.items() if now - x[1] <= BEHIND_GAP_S}
         waiting = {r.id for r in self._waiting()}
         self._possible = {i: ok for i, ok in self._possible.items() if i in waiting}
         for request in list(self.requests.values()):

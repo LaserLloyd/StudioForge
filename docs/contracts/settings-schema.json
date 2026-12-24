@@ -1136,7 +1136,7 @@
         "ge": 0
       },
       "default": 4.0,
-      "description": "System memory (commit charge, GiB) that a model load must leave free (D111); 0 = never refuse.",
+      "description": "System memory (commit charge, GiB) that a model load must leave free (D111); 0 = never refuse. The GPU broker uses the same number.",
       "env": "SF_PLANNER__MIN_COMMIT_FREE_GB",
       "key": "planner.min_commit_free_gb",
       "label": "Min commit free gb",

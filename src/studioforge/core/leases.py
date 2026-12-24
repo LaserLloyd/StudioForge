@@ -360,6 +360,9 @@ class LeaseBook:
         self._store_warned: set[str] = set()
         #: The leases from before the restart are known. ``False``: nobody can say what is leased.
         self.readable = True
+        #: The boot has stopped waiting for them (``app.LEASES_GIVE_UP_S``): the server serves, and
+        #: the lease routes still say that the leases are unknown.
+        self.given_up = False
         #: Called after a lease came, went (``True``) or changed its cards. MUST NOT block or raise.
         self.on_change: Callable[[GpuLease, bool], None] | None = None
         #: More cards a model may not be planned onto, whoever leases them (the broker's bars).

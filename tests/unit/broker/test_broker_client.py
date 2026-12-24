@@ -513,7 +513,7 @@ def test_the_state_shows_a_full_disk_and_short_memory(fake: FakeBroker) -> None:
     with session(fake) as broker:
         assert broker.state()["system_disk"]["level"] == "ok"
         fake.set_disk(12)
-        fake.set_host_memory(12)
+        fake.set_host_memory(3)
         state = broker.state()
         assert state["system_disk"] == {"total_gib": 1000.0, "free_gib": 12.0, "level": "low"}
         assert state["host_memory"]["level"] == "short"

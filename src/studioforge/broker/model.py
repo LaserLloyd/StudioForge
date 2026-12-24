@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import time
 from collections.abc import Callable
-from dataclasses import dataclass, field, fields
+from dataclasses import dataclass, field, fields, replace
 from typing import Any, Literal
 
 INTERACTIVE = 1
@@ -125,10 +125,12 @@ class Limits:
     queue_per_key: float = 100
     queue_total: float = 200
     event_streams: float = 32
-    host_reserve_gib: float = 16.0
-    host_low_gib: float = 24.0
-    host_short_gib: float = 16.0
-    host_critical_gib: float = 8.0
+    #: What every admission and every load leaves free. In the server it is
+    #: ``planner.min_commit_free_gb``, whatever a policy says (:meth:`with_reserve`).
+    host_reserve_gib: float = 4.0
+    host_low_gib: float = 8.0
+    host_short_gib: float = 4.0
+    host_critical_gib: float = 2.0
     disk_low_gib: float = 20.0
     disk_critical_gib: float = 5.0
     occupied_process_mib: float = 512.0
@@ -142,6 +144,17 @@ class Limits:
     vt1_preempts: bool = True
     vt1_reacquire_hold: bool = False
     vt1_defaults: bool = False
+
+    def with_reserve(self, gib: float) -> Limits:
+        """With this reserve, and no mark at which the broker takes away what a load was just
+        allowed to use: ``short`` is never above the reserve."""
+        short = min(self.host_short_gib, gib)
+        return replace(
+            self,
+            host_reserve_gib=gib,
+            host_short_gib=short,
+            host_critical_gib=min(self.host_critical_gib, short),
+        )
 
     @classmethod
     def from_settings(cls, settings: dict[str, Any] | None) -> Limits:
@@ -213,8 +226,13 @@ class Resident:
     commit_gib: float = 0.0
     #: It is still being loaded (``busy`` as well).
     loading: bool = False
-    #: The tenant that had it loaded, whoever uses it now: its consent is what counts.
+    #: The tenant that had it loaded, whoever uses it now: its consent is what counts. The label
+    #: itself when no policy row knows it.
     loaded_for: str | None = None
+    #: Somebody who did not agree to be interrupted has a request running on it.
+    protected_use: bool = False
+    #: Its own idle time, after which the server unloads it; ``None`` or 0: never.
+    ttl_s: float | None = None
 
 
 @dataclass(frozen=True)

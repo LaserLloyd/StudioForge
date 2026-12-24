@@ -65,6 +65,10 @@ class Runtime:
         self.switched: list[str] = []
         self.tick()
 
+    @property
+    def deciding(self) -> bool:
+        return self.mode == "enforce"
+
     def tick(self, later: float = 0.0) -> None:
         self.seconds += later
         self.service.tick(self.world.reading())

@@ -213,7 +213,8 @@ A loaded model nobody uses gives way to a waiting request. How soon depends on t
 | Class 2, to any class | After 120 idle seconds |
 | Tenant with `idle_evict_after` (an interactive chat has 1800 s by default) | Not before that time, to an equal or worse class. When the time is up the broker unloads it **by timer**, whether or not someone waits |
 | Class 1 without `idle_evict_after` | After 1800 idle seconds |
-| Pinned | Never, unless `settings.pinned_idle_evict_after_s` is set, or a reservation with `preempt` covers the card |
+| Pinned | Never, unless `settings.pinned_idle_evict_after_s` is set, or a reservation with `preempt` that the owner made at the panel covers the card |
+| Loaded by an `opt_in` tenant, or by a program whose label no row knows, and in no lease | Never for anybody else (`resident_protected`), except for the owner's reservation at the panel (section 16) |
 
 Being briefly idle does not lower a chat model's class: it counts as class 1 until its timer ends, unless the policy sets
 `idle_priority`. Presence of a person counts as use. A model keeps its card for at least 60 s after it became ready, unless class 1 asks. A
@@ -242,13 +243,15 @@ A `vt.1` caller gets an `occupied` card as before, until the owner sets `setting
 The broker fails closed: in doubt, no grant. A client SHOULD show `occupied` as "in use by a program outside the broker" rather than as a
 refusal.
 
-**Host memory** means commit charge, not free RAM: `available = commit free - declared but not yet used - reserve (16 GiB)`.
+**Host memory** means commit charge, not free RAM: `available = commit free - declared but not yet used - reserve`. The reserve is **one number** for
+the broker and for the server's own load check, `planner.min_commit_free_gb` (4 GiB): `short` is never above it, so the broker does not unload what a load was just allowed to use. In StudioForge `settings.host_reserve_gib` has no effect of its own.
+No class goes below it. The marks are for the machine: 8, 4 and 2 GiB suit one whose cards alone take most of the commit limit. A larger page file raises the limit; then higher marks leave more time to react.
 
 | Commit free | Level | Effect |
 | --- | --- | --- |
-| under 24 GiB | `low` | Class 3 requests that need RAM wait (`blocked_by: host_memory`) |
-| under 16 GiB | `short` | Class 2 waits too; idle models are unloaded |
-| under 8 GiB | `critical` | The worst-class preemptible holder of class 2 or 3 with the largest commit gets a notice with `resource: host_memory`: it must **end its process** (models of this server under the lease are ended by the server; the client only stops asking). One at a time; the next only after a new measurement still says so. Its successor waits until at least what it was using fits |
+| under 8 GiB | `low` | Class 3 requests that need RAM wait (`blocked_by: host_memory`) |
+| under 4 GiB | `short` | Class 2 waits too; idle models are unloaded |
+| under 2 GiB | `critical` | The worst-class preemptible holder of class 2 or 3 with the largest commit gets a notice with `resource: host_memory`: it must **end its process** (models of this server under the lease are ended by the server; the client only stops asking). One at a time; the next only after a new measurement still says so. Its successor waits until at least what it was using fits |
 
 Both numbers are in the state document (`host_memory`), and so is the free space of the disk this server keeps its data on (`system_disk`: `ok`, `low` under
 20 GiB, `critical` under 5 GiB) and of the disk with the models (`model_disk`; `unknown` when it is gone). The broker does not schedule disk space; it shows it, because a full or missing disk stops every tenant at once.
@@ -340,6 +343,7 @@ Outside `enforce` an override is accepted and shown, but changes nothing: the re
 not restore models onto them.
 
 - With `preempt: true` those who must leave get the normal notice. One that cannot be cut stays until it ends; `waiting_for` lists it.
+- **Models:** only a reservation the owner made at the panel moves every model on the card. One made with a key, an admin's included, moves what class 1 could: no pinned model, no chat model whose time runs, and nothing of a program that did not agree to it.
 - A key MUST give an end, `for_s` (the normal form) or `until`, at most 7 days ahead (else `400 invalid_request_error`, `param: until`). An `until` that has passed is refused the same way. To go on, extend it.
 - The server records `origin` (`panel` or `key`) and who made it. **A key changes and clears only what the same principal made** (`403 not_your_override`); what a person set at
   the panel is changed at the panel.
@@ -371,7 +375,7 @@ not restore models onto them.
 | `queue_per_tenant` / `queue_total` | 20 / 200 | Waiting requests |
 | `queue_per_key` | 100 | Waiting requests of one key, whatever tenants it acts as |
 | `event_streams` | 32 | |
-| `host_reserve_gib`, `host_low_gib`, `host_short_gib`, `host_critical_gib` | 16, 24, 16, 8 | Commit charge |
+| `host_reserve_gib`, `host_low_gib`, `host_short_gib`, `host_critical_gib` | 4, 8, 4, 2 | Commit charge (section 7) |
 | `disk_low_gib` / `disk_critical_gib` | 20 / 5 | Shown only |
 | `occupied_process_mib` / `occupied_unattributed_mib` | 512 / 1536 | Section 7 |
 | `leftover_mib` | 1536 | What an old holder's processes may keep before the next grant |
@@ -451,7 +455,9 @@ use by, or held for, those it was cut for, and for at most `cut_yield_s`, its ca
 | `notified`, with a row of its own, lease on this server's models | The vacate request and its whole window; then its models are unloaded and the lease ends | Nothing. The request waits |
 | Anybody else | The vacate request; it may stay | Nothing. The request waits |
 
-**What an `opt_in` tenant loaded without a lease** is not moved for anybody else, at no class, busy or idle, for a card or for memory: whoever needs it waits, or goes elsewhere. Three things end it: its own tenant (benchmarks also replace each other's idle models, as they always did), the model's own `ttl_s`, and the owner (a reservation with `preempt`, or unloading it by name). Who loaded it counts, whoever uses it now, and a lease of another program that names it does not take it down when it ends.
+**What an `opt_in` tenant loaded without a lease** is not moved for anybody else, at no class, busy or idle, for a card or for memory: whoever needs it waits, or goes elsewhere. Three things end it: its own tenant (benchmarks also replace each other's idle models, as they always did), the model's own `ttl_s`, and the owner (a reservation with `preempt` made at the panel, or unloading it by name). Who loaded it counts, whoever uses it now, and a lease of another program that names it does not take it down when it ends. **A program whose label no policy row knows never agreed to anything either, so the same holds for its models** (only its own label moves them); a program that sends no label at all is no program we know of, and its models are ordinary ones. A request of such a tenant that runs on somebody else's model protects that model until it is answered.
+
+The price is that class 1 may wait. Its ticket says `resident_protected`, whose it is, and `until` when the model goes by itself if nobody uses it (`ttl_s`). After 10 minutes the owner gets a notice that names the model or the lease, who loaded it and when it ends, also when the waiting program is an old client that only keeps asking.
 
 ## 17. What always holds
 
@@ -461,7 +467,7 @@ use by, or held for, those it was cut for, and for at most `cut_yield_s`, its ca
 4. **Only a strictly better class takes anything**, and only from those the policy allows: never an `opt_in` tenant's lease whose client did not opt in, never a model such a tenant loaded without one, never a pinned model, never a chat model whose own idle time runs. The owner's own hand (a reservation with `preempt`; for a pinned model also the `vt.1` `force`) is the one exception.
 5. **Free means measured free**, after the last user left. In doubt nothing is granted.
 6. **The broker cannot block the server.** A picture older than 60 s, a lock that does not answer within 2 s, five failed rounds: from then on everything is as if it were switched off.
-7. **Switching off converges.** The first step needs no lock and no disk: from that instant every answer is the `vt.1` one. Then tickets end with `broker_disabled`, notices are withdrawn, drained models take requests again, and standing leases go on as
+7. **Switching off converges.** The first step needs no lock and no disk: from that instant every answer is the `vt.1` one, and no order that is still on its way is carried out. Then tickets end with `broker_disabled`, notices are withdrawn, drained models take requests again, and standing leases go on as
    `vt.1` leases. Nothing is unloaded by switching off.
 8. **A crash recovers.** The server process is one point of failure for every tenant's lease, so its end must not look like the end of a lease: until the leases are back the lease routes answer `503 server_starting`, never an empty list, and each has at least 45 s to be renewed in. The book and the broker save separately. After a restart the book wins: a lease only the broker knows has ended, one only the book knows is a `vt.1` lease. After a crash, or with a damaged database, the broker starts by **observing**, whatever the
    configuration says, and says so (`held_back`).
@@ -478,7 +484,7 @@ A `vt.1` caller cannot wait in the queue, so on its own it could never move anyb
 - **The answer does not change.** It is the refusal it always was, with the same code and the same `Retry-After`; what is new is that asking again works. Two refusals can be new for it: a card kept for somebody ahead of it (`409 lease_conflict` with the case, section 2), and `409 lease_vacating`
   while host memory its tenant is known to need is being freed (section 7).
 - Its class here is the **effective** one of section 2, ceilings included, whatever `clamp_vt1` says. A program nobody mapped counts as the default tenant and moves nobody. **A class is only as good as the row behind it:** without a policy row for its key or label, the `priority` a caller states is taken as it is for the models it loads and the leases it holds, as before the broker. Give every program a row before switching on.
-- A stand-in is made only when somebody is really on the way out. It lives for its `Retry-After` plus 30 s (60 to 240 s) after the last time the caller asked, and 15 min altogether. When its cards were free and the caller was refused all the same (for a reason that room does not cure), it is kept once more and not again: it ends as `stand_in_unused`, and the same caller gets no other for 15 min. A tenant has at most four.
+- A stand-in is made only when somebody is really on the way out. It lives for its `Retry-After` plus 30 s (60 to 240 s) after the last time the caller asked, and 15 min altogether. When its cards were free and the caller was refused all the same (for a reason that room does not cure), it is kept once more and not again: it ends as `stand_in_unused`, and the same caller gets no other for 15 min, twice as long each time in a row (at most 4 h). A tenant has at most four.
 - It never becomes a lease by itself: only the caller's own next acquire takes the cards.
 - A model load waits for the room itself, at most 75 s, then answers as ever.
 - `settings.vt1_preempts: false` switches all of this off.

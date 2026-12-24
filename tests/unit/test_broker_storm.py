@@ -17,6 +17,7 @@ import pytest
 
 from studioforge.broker.core import STAND_IN_MAX_S
 from tests.fixtures.enforce_rig import BASE, SIZES, Machine, machine, policy
+from tests.fixtures.replay import replay
 
 STEPS = 130
 #: What a caller may be told. Never a 500, never a hang.
@@ -416,7 +417,15 @@ class Day:
         await self.story_holds()
 
 
-async def one_day(folder: Path, seed: int, steps: int = STEPS, **timers: Any) -> dict[str, int]:
+async def one_day(
+    folder: Path,
+    seed: int,
+    steps: int = STEPS,
+    *,
+    story: list[str] | None = None,
+    **timers: Any,
+) -> dict[str, int]:
+    """``story``: gets every act of the day and every decision the broker made."""
     document = policy(reacquire_hold_s=20, claim_s=60, **timers)
     next(t for t in document["tenants"] if t["name"] == "video")["host_memory_gib"] = 20
     async with machine(folder, document=document) as rig:
@@ -429,26 +438,40 @@ async def one_day(folder: Path, seed: int, steps: int = STEPS, **timers: Any) ->
                 tail = " > ".join(day.log[-8:])
                 raise AssertionError(f"seed {seed}, step {step} ({tail}): {error}") from error
         await day.evening()
+        if story is not None:
+            story += day.log + [repr(sorted(row.items())) for row in await rig.decisions()]
         return day.counts
 
 
 @pytest.mark.parametrize("seed", range(16))
-async def test_whatever_happens_the_rules_hold_and_the_day_ends(tmp_path: Path, seed: int) -> None:
-    await one_day(tmp_path, seed)
+def test_whatever_happens_the_rules_hold_and_the_day_ends(tmp_path: Path, seed: int) -> None:
+    replay(seed, lambda: one_day(tmp_path, seed))
 
 
 @pytest.mark.parametrize("seed", range(200, 204))
-async def test_the_rules_hold_with_the_protective_times_of_a_real_policy(
+def test_the_rules_hold_with_the_protective_times_of_a_real_policy(
     tmp_path: Path, seed: int
 ) -> None:
-    await one_day(tmp_path, seed, settling_s=60, resident_min_stay_s=60, min_runtime_s=120)
+    times = {"settling_s": 60, "resident_min_stay_s": 60, "min_runtime_s": 120}
+    replay(seed, lambda: one_day(tmp_path, seed, **times))
 
 
-async def test_the_days_reach_what_they_are_meant_to_check(tmp_path: Path) -> None:
+def test_the_same_seed_is_the_same_day(tmp_path: Path) -> None:
+    """Else a seed that fails could not be looked at again."""
+    days: list[list[str]] = []
+    for name in ("one", "two"):
+        story: list[str] = []
+        replay(7, lambda name=name, story=story: one_day(tmp_path / name, 7, story=story))
+        days.append(story)
+    assert len(days[0]) > 20 and days[0] == days[1]
+
+
+def test_the_days_reach_what_they_are_meant_to_check(tmp_path: Path) -> None:
     """Random tests in which nobody is ever moved would pass for the wrong reason."""
     total: dict[str, int] = {}
     for seed in range(100, 105):
-        for name, count in (await one_day(tmp_path / str(seed), seed)).items():
+        day = replay(seed, lambda seed=seed: one_day(tmp_path / str(seed), seed))
+        for name, count in day.items():
             total[name] = total.get(name, 0) + count
     assert total["grants"] > 20 and total["tickets"] > 10 and total["stops"] > 3, total
     assert total["cuts"] > 0 and total["restarts"] > 0, total

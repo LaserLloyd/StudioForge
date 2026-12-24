@@ -37,7 +37,7 @@ Ways to change a key:
 | `leases.vacate_retry_after_s` | `15` | Re-ask interval handed to the requester while a holder is vacating |
 | `tenants.registry` | `[]` | Declare other GPU programs so they appear with live health ([`TENANTS.md`](TENANTS.md)) |
 | `broker.mode` | `off` | The GPU broker: `observe` runs it beside the lease logic, it decides nothing and shows what it would do; `enforce` lets it decide: a queue, and lower priorities give way to higher ones ([`BROKER.md`](BROKER.md), [`BROKER-INTEGRATION.md`](BROKER-INTEGRATION.md)). `observe` and `enforce` change into each other at once, `off` needs a restart |
-| `planner.min_commit_free_gb` | `4` | System memory (commit charge) that a model load must leave free; less is `507 insufficient_memory`. `0` switches it off |
+| `planner.min_commit_free_gb` | `4` | System memory (commit charge) that a model load must leave free; less is `507 insufficient_memory`. `0` switches it off. The GPU broker keeps the same amount free |
 | `gateway.child_port_start`, `gateway.child_port_end` | `18100`, `18200` | Internal ports for the `llama-server` children |
 
 Setting meanings, ranges and restart requirements are also published machine-readably in

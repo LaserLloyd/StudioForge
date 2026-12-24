@@ -268,6 +268,7 @@ class Machine:
         runtime._install_key_policy()
         self.book.on_change = runtime._note_book
         runtime.measured = self._measured  # type: ignore[method-assign]
+        runtime._look_at_the_book()
         if runtime._start_deciding:
             runtime._decide_from_now_on()
         else:

@@ -1140,7 +1140,7 @@ class ModelManager:
                 await asyncio.wait_for(
                     gate.wait(), timeout=float(self.config.gateway.load_timeout_s)
                 )
-        if not self.leases.readable:
+        if not self.leases.readable and not self.leases.given_up:
             # A card may be leased, and nobody can say which (D111).
             raise ModelBusyError(
                 "The leases from before the restart cannot be read yet, so no card can be used. "
@@ -7460,9 +7460,9 @@ class ModelManager:
         if kept:
             names = ", ".join(i.model_id for i in kept)
             raise LeaseConflictError(
-                f"{names} on CUDA {wanted} belongs to an interactive program and has not been "
-                f"idle for long enough to give way, force or not. Retry later, or lease other "
-                f"cards",
+                f"{names} on CUDA {wanted} belongs to a program that has not agreed to be moved, "
+                f"or to an interactive one that has not been idle for long enough, force or not. "
+                f"Retry later, or lease other cards",
                 details={
                     "code": "resident_outranks",
                     "priority_models": [i.model_id for i in kept],

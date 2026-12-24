@@ -7,7 +7,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Literal
 
-from studioforge.broker.model import BACKGROUND, INTERACTIVE, Limits
+from studioforge.broker.model import BACKGROUND, REQUESTED, Limits
 
 Level = Literal["ok", "low", "short", "critical", "unknown"]
 
@@ -54,19 +54,13 @@ def admits(limits: Limits, memory: Memory, priority: int, need_gib: float | None
 
     * Class 3 waits from ``low`` on, class 2 from ``short`` on, unless the request says it needs
       nothing (``0``). One that does not say counts as needing some.
-    * What is declared must fit. Class 1 may use the reserve down to the critical mark.
+    * What is declared must fit above the reserve, for every class: a load that would go below it
+      is refused anyway, so a place made for it would be made for nothing.
     * An unreadable commit charge decides nothing: some systems have no such number.
     """
     if need_gib == 0 or memory.commit_free_gib is None:
         return True
-    if priority > INTERACTIVE:
-        if memory.level in ("short", "critical"):
-            return False
-        if memory.level == "low" and priority >= BACKGROUND:
-            return False
-        room = memory.available_gib or 0.0
-    else:
-        if memory.level == "critical":
-            return False
-        room = memory.commit_free_gib - memory.unused_gib - limits.host_critical_gib
-    return need_gib is None or need_gib <= room
+    waits_from = {REQUESTED: ("short", "critical"), BACKGROUND: ("low", "short", "critical")}
+    if memory.level in waits_from.get(priority, ("critical",)):
+        return False
+    return need_gib is None or need_gib <= (memory.available_gib or 0.0)

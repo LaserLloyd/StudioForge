@@ -376,7 +376,7 @@ class AuthMiddleware(BaseHTTPMiddleware):
             return error_response(request, exc.to_payload(), exc.status_code, headers)
         if path not in _NO_BOOT_WAIT_PATHS:
             await wait_for_boot(request.app.state, timeout_s=SCAN_WAIT_S, scan_only=True)
-        if path.startswith(LEASE_PATHS) and leases_pending(request.app.state):
+        if path.startswith(LEASE_PATHS) and leases_pending(request.app.state, path):
             starting = StudioForgeError(
                 "The server is starting and has not read its leases yet. Retry in a moment; "
                 "leases from before the restart are still valid.",
@@ -744,15 +744,51 @@ class BootStatus:
         }
 
 
-#: How often an unreadable lease table is tried again during the start.
+#: How often an unreadable lease table is tried again during the start, and how long the start waits
+#: for it. After that the server serves, without a deciding broker, and goes on trying.
 LEASES_RETRY_S = 2.0
+LEASES_GIVE_UP_S = 60.0
+LEASES_RETRY_LATER_S = 30.0
 #: Routes that read or change the lease book.
 LEASE_PATHS = ("/api/leases", "/api/status", "/api/broker/")
 
 
-def leases_pending(state: Any) -> bool:
+def leases_pending(state: Any, path: str) -> bool:
     boot = getattr(state, "boot", None)
-    return boot is not None and boot.leases_pending
+    if boot is not None and boot.leases_pending:
+        return True
+    # Given up waiting: the state and the broker can be looked at, the leases are still unknown.
+    book = getattr(getattr(state, "manager", None), "leases", None)
+    return bool(getattr(book, "given_up", False)) and path.startswith("/api/leases")
+
+
+async def _leases_later(state: Any) -> None:
+    """The lease table was unreadable for the whole start. Say so, and go on trying."""
+    book = state.manager.leases
+    book.given_up = True
+    log.error("the leases from before the restart cannot be read; nobody can say what is leased")
+    notices = getattr(state, "notices", None)
+    if notices is not None:
+        from studioforge.core.notices import Condition
+
+        notices.report(
+            Condition(
+                "leases:unreadable",
+                "leases",
+                "error",
+                "GPU leases",
+                "The leases from before the restart cannot be read. Lease calls are refused, the "
+                "broker only watches, and models load wherever memory is free.",
+                "Look at the disk and the database of the data directory. The server tries again "
+                "by itself; if this stays, restart it once the disk is well.",
+            )
+        )
+    while not state.manager.restore_leases():  # noqa: ASYNC110 - a poll
+        await asyncio.sleep(LEASES_RETRY_LATER_S)
+    book.given_up = False
+    log.info("the leases from before the restart are back")
+    if notices is not None:
+        notices.clear("leases:unreadable")
 
 
 async def wait_for_boot(state: Any, *, timeout_s: float, scan_only: bool = False) -> bool:
@@ -810,9 +846,14 @@ async def _boot(state: Any, *, start_background: bool) -> None:
             # Needs the library (a lease's own instances are copies of its models) and nothing
             # else; the engine, which may take minutes to install, comes after it.
             restore = getattr(state.manager, "restore_leases", None)  # a test's stand-in has none
+            until = time.monotonic() + LEASES_GIVE_UP_S
             while restore is not None and not restore():
                 # "Cannot be read" must never look like "there are none" (D111).
                 boot.set_phase("waiting: the leases cannot be read from the database")
+                if time.monotonic() >= until:
+                    state.leases_later = asyncio.create_task(_leases_later(state))
+                    await asyncio.sleep(0)  # it says so before anybody is answered
+                    break
                 await asyncio.sleep(LEASES_RETRY_S)
             boot.leases_pending = False
         boot.scanned.set()
@@ -1161,6 +1202,9 @@ def create_app(
         try:
             yield
         finally:
+            later = getattr(app.state, "leases_later", None)
+            if later is not None:
+                later.cancel()
             boot_task = getattr(app.state, "boot_task", None)
             if boot_task is not None and not boot_task.done():
                 boot_task.cancel()

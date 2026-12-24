@@ -62,6 +62,7 @@ _WHY = {
     "tenant_not_released": "this tenant still holds memory of an ended lease",
     "resident_busy": "a loaded model is answering",
     "resident_not_idle": "a loaded model was used a moment ago",
+    "resident_protected": "a loaded model belongs to a program that did not agree to be moved",
     "resident_pinned": "a pinned model",
     "memory_not_free": "memory not free yet",
     "ahead_in_queue": "others are ahead",
@@ -135,6 +136,7 @@ _HELD_BACK = {
     "damaged_database": "the broker's database was damaged and has been set aside",
     "rounds_failed": "it could not do its work several times in a row",
     "switched_off": "it was switched off, and that could not be saved",
+    "leases_unreadable": "the leases from before the restart could not be read",
 }
 #: ``reason`` of an eviction (``GET /api/evictions``) that has no decision of the broker.
 _EVICTED = {

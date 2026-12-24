@@ -126,7 +126,7 @@ Settings live in `<data dir>/config.yaml`. The machine-readable form of this pag
 | Key | Type | Default | Valid values | Level | Restart | Env | Description |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | `planner.headroom_fraction` | `float` | `0.1` | >= 0.0; < 0.9 | advanced | no | `SF_PLANNER__HEADROOM_FRACTION` | Fraction of every card left free (0.10 = 10%). |
-| `planner.min_commit_free_gb` | `float` | `4.0` | >= 0 | advanced | no | `SF_PLANNER__MIN_COMMIT_FREE_GB` | System memory (commit charge, GiB) that a model load must leave free (D111); 0 = never refuse. |
+| `planner.min_commit_free_gb` | `float` | `4.0` | >= 0 | advanced | no | `SF_PLANNER__MIN_COMMIT_FREE_GB` | System memory (commit charge, GiB) that a model load must leave free (D111); 0 = never refuse. The GPU broker uses the same number. |
 | `planner.on_insufficient` | `"evict" \| "reject"` | `evict` | one of `evict`, `reject` | advanced | no | `SF_PLANNER__ON_INSUFFICIENT` | What to do when a load does not fit: evict other models or reject the load. |
 | `planner.compute_overhead_fraction` | `float` | `0.06` | >= 0 | advanced | no | `SF_PLANNER__COMPUTE_OVERHEAD_FRACTION` | Compute/graph buffers scale with batch and model width; calibrated against observed loads and refined by predicted-vs-actual logging. See DECISIONS.md. |
 | `planner.compute_overhead_floor_mb` | `int` | `400` | >= 0 | advanced | no | `SF_PLANNER__COMPUTE_OVERHEAD_FLOOR_MB` | Minimum compute-buffer reserve per card, in MiB. |

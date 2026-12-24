@@ -9,7 +9,8 @@ from studioforge.broker import hostmem
 from studioforge.broker.model import Card, Lease, Limits, Process, Reading, Resident, Spec
 from studioforge.broker.occupancy import Occupancy, OccupancyTracker, match_processes
 
-LIMITS = Limits()
+#: A machine on which 16 GiB are kept free.
+LIMITS = Limits(host_reserve_gib=16, host_low_gib=24, host_short_gib=16, host_critical_gib=8)
 
 
 def lease(pids: tuple[int, ...] = (), device: int = 0, lease_id: str = "a") -> Lease:

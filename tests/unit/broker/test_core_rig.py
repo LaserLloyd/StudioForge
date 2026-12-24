@@ -60,6 +60,15 @@ OWNER = Caller("owner", "admin")
 ADMIN = Caller("key:admin", "admin")
 
 
+#: Host memory: a machine on which 16 GiB are kept free. The numbers in the tests are made for it.
+MARKS = {
+    "host_reserve_gib": 16,
+    "host_low_gib": 24,
+    "host_short_gib": 16,
+    "host_critical_gib": 8,
+}
+
+
 def policy(**more: Any) -> PolicyBook:
     """The usual tenants; ``windows`` and ``settings`` may be given."""
     return PolicyBook({"schema": SCHEMA, "tenants": TENANTS, **more})
@@ -89,6 +98,7 @@ class Rig:
         if policy is None:
             # Graces to the second; that a notice waits to be seen has tests of its own.
             settings.setdefault("notice_delivery_s", 0)
+            settings = {**MARKS, **settings}
             policy = PolicyBook({"schema": SCHEMA, "tenants": TENANTS, "settings": settings})
         self.policy = policy
         self.residents: dict[str, Resident] = {}

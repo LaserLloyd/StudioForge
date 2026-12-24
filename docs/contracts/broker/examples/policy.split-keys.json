@@ -28,19 +28,20 @@
       "presence_rule": true
     },
     {
-      "name": "bench",
+      "name": "bench-judge",
       "labels": [
-        "bench-main",
-        "bench-lane-?"
+        "*-judge",
+        "*-judge-*"
       ],
       "role": "benchmark",
       "default_priority": 3,
       "priority_ceiling": 2
     },
     {
-      "name": "bench-judge",
+      "name": "bench",
       "labels": [
-        "bench-main-judge*"
+        "bench-*",
+        "benchmark*"
       ],
       "role": "benchmark",
       "default_priority": 3,
@@ -83,8 +84,8 @@
     {
       "key_id": "k-bench",
       "tenants": [
-        "bench",
         "bench-judge",
+        "bench",
         "shared-default"
       ],
       "default_tenant": "shared-default",

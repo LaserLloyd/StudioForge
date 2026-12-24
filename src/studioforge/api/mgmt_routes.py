@@ -298,6 +298,8 @@ async def status(request: Request) -> dict[str, Any]:
     data["leases"] = [
         lease_view(lease, live=_live(state, lease)) for lease in state.manager.leases.all()
     ]
+    if getattr(state.manager.leases, "given_up", False):
+        data["leases_unreadable"] = True  # the list above is not the truth
     _attach_instance_owners(state, data)
     # The tenant registry (D77): who shares the cards and whether each is up.
     # Same projection GET /api/tenants gives a LAN reader -- URLs withheld.

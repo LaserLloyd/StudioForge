@@ -33,6 +33,7 @@ BLOCKED_BY: dict[str, str] = {
     "tenant_not_released": "its tenant has not let go of memory from an earlier lease",
     "resident_busy": "a model on the card is answering",
     "resident_not_idle": "a model on the card has not been idle long enough",
+    "resident_protected": "a model on the card belongs to a program that did not agree to be moved",
     "resident_pinned": "a pinned model is on the card",
     "memory_not_free": "the card's memory is not free yet",
     "ahead_in_queue": "an earlier request goes first",
@@ -118,6 +119,7 @@ _HELD_BACK: dict[str, str] = {
     "damaged_database": "the broker's database was damaged and has been set aside",
     "rounds_failed": "it could not do its work several times in a row",
     "switched_off": "it was switched off, and that could not be saved",
+    "leases_unreadable": "the leases from before the restart could not be read",
 }
 
 SWITCH_LABEL = "Let the broker decide"
