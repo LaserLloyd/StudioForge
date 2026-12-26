@@ -1,7 +1,7 @@
-/* GENERATED component helpers: ThemeForge 2.4.2, drop-in bundle (ui-theme/).
+/* GENERATED component helpers: ThemeForge 2.4.3, drop-in bundle (ui-theme/).
    https://github.com/LaserLloyd/ThemeForge . Do not edit this copy: update the whole
    folder (python ui-theme/update.py) and keep app styles in the app.
-   body sha256: 1345d1a1d26b2347 */
+   body sha256: b0ddd55c62e46d92 */
 /* ============================================================================
    ui-components.js — behaviour for the component layer (optional) · ThemeForge
    ----------------------------------------------------------------------------
@@ -2236,7 +2236,7 @@
 
   // A browser cache or a half-finished copy can pair this script with stylesheets of another
   // release, and the page then looks broken for no visible reason. Say so once, in the console.
-  var VERSION = /*@version*/'2.4.2';
+  var VERSION = /*@version*/'2.4.3';
   function checkBundle() {
     if (!VERSION || !global.console || !global.getComputedStyle) return;
     var css = global.getComputedStyle(doc.documentElement);

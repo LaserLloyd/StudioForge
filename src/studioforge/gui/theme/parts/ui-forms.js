@@ -1,7 +1,7 @@
-/* GENERATED part ui-forms.js: ThemeForge 2.4.2, drop-in bundle (ui-theme/).
+/* GENERATED part ui-forms.js: ThemeForge 2.4.3, drop-in bundle (ui-theme/).
    https://github.com/LaserLloyd/ThemeForge . Do not edit this copy: update the whole
    folder (python ui-theme/update.py) and keep app styles in the app.
-   body sha256: 308b6630171f2f31 */
+   body sha256: 3f72b5fa63fe99d1 */
 /* ui-forms.js: a field for a secret, and a form in steps (optional part of ThemeForge; needs
    ui-components.js). Directions: docs/parts/forms.md
 
@@ -138,5 +138,5 @@
   UI.secret = secret;
   UI.steps = steps;
   UI.wire('input[data-ui-secret]', (el) => secret(el));
-  UI.part('forms', /*@version*/'2.4.2', true);
+  UI.part('forms', /*@version*/'2.4.3', true);
 })(window);

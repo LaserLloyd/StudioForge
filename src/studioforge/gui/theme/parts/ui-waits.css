@@ -1,7 +1,7 @@
-/* GENERATED part ui-waits.css: ThemeForge 2.4.2, drop-in bundle (ui-theme/).
+/* GENERATED part ui-waits.css: ThemeForge 2.4.3, drop-in bundle (ui-theme/).
    https://github.com/LaserLloyd/ThemeForge . Do not edit this copy: update the whole
    folder (python ui-theme/update.py) and keep app styles in the app.
-   body sha256: e767e2214f034de4 */
+   body sha256: 382fe480c95567e1 */
 /* ui-waits.css: how ui-waits.js looks and moves (optional part of ThemeForge). Directions: docs/parts/waits.md
    One little picture for each state, made of plain <i> pieces in a square of --ui-wait-size. */
 
@@ -86,4 +86,4 @@
 html[data-motion="reduce"] :is(.ui-wait__mark, .ui-wait__mark > i) { animation: none; }
 @media (forced-colors: active) { .ui-wait__mark > i { forced-color-adjust: none; background: CanvasText; } [data-ui-mark="searching"] > i:last-child { border-color: CanvasText; background: none; } }
 
-:root { --ui-file-waits: "2.4.2"; }
+:root { --ui-file-waits: "2.4.3"; }
