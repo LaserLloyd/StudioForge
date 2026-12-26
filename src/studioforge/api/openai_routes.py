@@ -22,7 +22,7 @@ import json
 import re
 import sys
 import time
-from collections.abc import AsyncIterator, Awaitable
+from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any
 
@@ -63,6 +63,47 @@ SSE_HEADERS = {
     # buffered stream looks exactly like a hung model to the client.
     "X-Accel-Buffering": "no",
 }
+
+
+class InFlight:
+    """One request in the model's count, taken out exactly once.
+
+    Counted from the moment its model is known to be ready, not from the moment the
+    answer starts: whatever yields in between (a task switch, the response headers, the
+    engine reading the prompt) is time in which an idle model may be stopped.
+    """
+
+    def __init__(self, state: Any, model_id: str, client: str | None) -> None:
+        self._supervisor = state.supervisor
+        self._model_id = model_id
+        self._id = state.supervisor.mark_request_start(model_id, client=client)
+        self._ended = False
+
+    def end(self, *, tokens_per_second: float | None = None) -> None:
+        if self._ended:
+            return
+        self._ended = True
+        self._supervisor.mark_request_end(
+            self._model_id, tokens_per_second=tokens_per_second, request_id=self._id
+        )
+
+
+class EndedStreamingResponse(EventStream):
+    """An :class:`EventStream` whose clean-up runs even when its body never does.
+
+    A client that is gone before the first byte leaves the body generator
+    unstarted, and the ``finally`` of a generator that never started does not run.
+    """
+
+    def __init__(self, content: Any, *, on_end: Callable[[], Awaitable[None]], **kwargs: Any):
+        super().__init__(content, **kwargs)
+        self._on_end = on_end
+
+    async def __call__(self, scope: Any, receive: Any, send: Any) -> None:
+        try:
+            await super().__call__(scope, receive, send)
+        finally:
+            await self._on_end()
 
 
 def _app_state(request: Request) -> Any:
@@ -610,13 +651,22 @@ async def _stream_with_jit_load(
     ``client`` is the request's attribution (D70): it rides on the load's
     ``source`` and on the in-flight record of the stream that follows.
     """
-    loader = asyncio.ensure_future(
-        state.manager.ensure_loaded(
+    held: InFlight | None = None
+    gone = False
+
+    async def load() -> None:
+        nonlocal held
+        await state.manager.ensure_loaded(
             record.id,
             source=attributed_source(f"jit:{route}", client),
             priority=priority,
         )
-    )
+        # In the step that ends the load. The next load behind the gate runs before
+        # this stream does, and would find an idle model to evict.
+        if not gone:
+            held = InFlight(state, record.id, client)
+
+    loader = asyncio.ensure_future(load())
     # If the client disconnects mid-load this generator is closed while the task
     # is still running. The load is deliberately NOT cancelled -- the model will
     # finish loading and then idle-unload on its TTL, which is much cheaper than
@@ -667,10 +717,18 @@ async def _stream_with_jit_load(
         )
         yield b"data: [DONE]\n\n"
         return
+    except BaseException:
+        # The client went away: nobody is left to count this request out.
+        gone = True
+        if held is not None:
+            held.end()
+        raise
 
     _apply_ttl_override(state, record.id, ttl_override)
     base = state.supervisor.base_url(record.id)
     if base is None:
+        if held is not None:
+            held.end()
         note_failure()
         released = _released_error(state, record.id)
         if released is not None:
@@ -683,7 +741,13 @@ async def _stream_with_jit_load(
     started = time.perf_counter()
     async with closing(
         _stream_upstream(
-            state, record, f"{base}/v1/chat/completions", payload, started, client=client
+            state,
+            record,
+            f"{base}/v1/chat/completions",
+            payload,
+            started,
+            client=client,
+            held=held,
         )
     ) as upstream:
         async for chunk in upstream:
@@ -1228,12 +1292,17 @@ async def _forward(
     started = time.perf_counter()
 
     if stream:
-        # The generator increments AND decrements the request counter itself.
-        # Incrementing here would leak the slot whenever the client disconnects
-        # before the response body is first iterated -- StreamingResponse does
-        # not start the generator until then.
-        return EventStream(
-            _stream_upstream(state, record, url, payload, started, client=client),
+        # Counted here, because sending the response headers yields before the
+        # generator starts; counted out by the response as well as by the generator,
+        # because one whose client is already gone never starts.
+        held = InFlight(state, record.id, client)
+
+        async def ended() -> None:
+            held.end()
+
+        return EndedStreamingResponse(
+            _stream_upstream(state, record, url, payload, started, client=client, held=held),
+            on_end=ended,
             media_type="text/event-stream",
             headers=SSE_HEADERS,
         )
@@ -1416,17 +1485,20 @@ async def _stream_upstream(
     started: float,
     *,
     client: str | None = None,
+    held: InFlight | None = None,
 ) -> AsyncIterator[bytes]:
     """Pass SSE through verbatim, and never leave the stream unterminated.
 
     Clients treat a stream that stops without ``data: [DONE]`` as a hang, so
     any upstream failure is converted into an error event followed by the
-    sentinel.
+    sentinel. ``held`` is the request's place in the model's count when the caller
+    has taken it already.
     """
     completion_tokens = 0
     terminated = False
     tail = _SseTail()
-    request_id = state.supervisor.mark_request_start(record.id, client=client)
+    if held is None:
+        held = InFlight(state, record.id, client)
     usage_call = begin_upstream(record.id)
     manager = state.client.stream(
         "POST",
@@ -1532,7 +1604,7 @@ async def _stream_upstream(
         # model: a one-client hang-up would pin VRAM until restart.
         elapsed = time.perf_counter() - started
         tps = round(completion_tokens / elapsed, 2) if elapsed > 0 and completion_tokens else None
-        state.supervisor.mark_request_end(record.id, tokens_per_second=tps, request_id=request_id)
+        held.end(tokens_per_second=tps)
         # Then the engine's connection, which is what stops it generating.
         if not opening.done():
             opening.cancel()
