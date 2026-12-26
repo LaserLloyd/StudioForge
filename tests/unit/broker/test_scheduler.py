@@ -12,11 +12,12 @@ from typing import Any
 import pytest
 
 from studioforge.broker.hostmem import Memory
-from studioforge.broker.model import Card, Claim, Limits, Spec
+from studioforge.broker.model import Card, Claim, Limits, Process, Spec
 from studioforge.broker.occupancy import Occupancy
 from studioforge.broker.scheduler import (
     CardView,
     Holder,
+    Model,
     OpenWindow,
     Reach,
     Step,
@@ -278,3 +279,49 @@ def test_two_hundred_requests_and_sixteen_cards_take_well_under_a_tenth_of_a_sec
         decide(moment)
         times.append(time.perf_counter() - started)
     assert min(times) < 0.1
+
+
+@pytest.mark.parametrize(
+    ("outsider", "wants", "unloads"),
+    [(6.0, 30.0, []), (0.0, 31.5, []), (6.0, 24.0, ["other"]), (0.0, 30.0, ["other"])],
+)
+def test_no_model_is_unloaded_for_a_request_that_could_not_start_then(outsider, wants, unloads):
+    """The asker's own model is part of what the bare card offers, not memory on top of it."""
+
+    def model(id: str, gib: float, priority: int, tenant: str) -> Model:
+        return Model(
+            id=id,
+            tenant=tenant,
+            priority=priority,
+            devices=(0,),
+            ready_at=0.0,
+            busy=False,
+            present=False,
+            pinned=False,
+            stay_until=0.0,
+            yields_at=5000.0,
+            by_timer=False,
+            own_time_until=None,
+            keeps_its_time=False,
+            drain_until=None,
+            unloading=False,
+            commit_gib=gib,
+            gib={0: gib},
+        )
+
+    models = {"mine": model("mine", 10.0, 1, "chat"), "other": model("other", 8.0, 3, "bench")}
+    one = card(
+        0,
+        free_gib=13.0 - outsider,
+        bare_gib=31.0,
+        models=("mine", "other"),
+        processes=(Process(0, 99, 0.0, outsider, "other"),) if outsider else (),
+    )
+    asks = want(
+        "rq",
+        Claim(devices=(0,), min_free_gib=wants),
+        priority=1,
+        tenant="chat",
+        spec={"vt2": not outsider, "model_ids": ("mine",)},
+    )
+    assert list(decide(view([one], asks, models=models)).models) == unloads

@@ -546,6 +546,8 @@ class Reach:
     block: Block | None = None
     #: Memory on the card that is the asking program's own.
     own_gib: float = 0.0
+    #: The part of it that :func:`_stays` counts as somebody else's.
+    own_other_gib: float = 0.0
 
 
 def reach_lease(view: View, want: Want, lease: Holder, turn: frozenset[int]) -> Occupant:
@@ -876,16 +878,19 @@ def _reach_free_to_ask(
         return _never(card, Block("resident_busy", (d,), until=card.restoring_until))
     pids = want.spec.pids
     own = sum(p.gib for p in card.processes if _is_own(p, pids))
+    own_other = sum(p.gib for p in _strangers(card) if _is_own(p, pids))
     own += sum(view.models[id].gib.get(d, 0.0) for id in own_models(view, want, card))
     occupants = _occupants(view, want, card, turn, known)
     if occupants:
-        return Reach(card, max(o.step for o in occupants), occupants, own_gib=own)
+        step = max(o.step for o in occupants)
+        return Reach(card, step, occupants, own_gib=own, own_other_gib=own_other)
     if _old_ways(view, want):
         return Reach(card, Step.FREE, own_gib=own)
     if card.stuck:
         return _never(card, Block("memory_not_free", (d,)))
     if card.clearing or view.occupancy.blocks(d, pids):
-        return Reach(card, Step.CLEARING, block=Block("memory_not_free", (d,)), own_gib=own)
+        block = Block("memory_not_free", (d,))
+        return Reach(card, Step.CLEARING, block=block, own_gib=own, own_other_gib=own_other)
     return Reach(card, Step.FREE, own_gib=own)
 
 
@@ -935,15 +940,20 @@ def _fits(claim: Claim, reach: Reach) -> bool:
         return False
     if reach.step == Step.FREE:
         return (reach.card.free_gib or 0.0) + reach.own_gib >= claim.min_free_gib
-    return reach.card.bare_gib - _stays(reach.card) + reach.own_gib >= claim.min_free_gib
+    # The bare card already offers the room of the asker's own models: it is not added again.
+    return reach.card.bare_gib - _stays(reach.card) + reach.own_other_gib >= claim.min_free_gib
 
 
 def _stays(card: CardView) -> float:
     """Memory of programs that hold no lease: nobody can make them leave, so moving a model or
     a lease does not free it. On a leased card everything is taken for the holder's."""
+    return sum(p.gib for p in _strangers(card))
+
+
+def _strangers(card: CardView) -> list[Process]:
     if card.holders:
-        return 0.0
-    return sum(p.gib for p in card.processes if p.kind == "other" and p.gib >= STRANGER_GIB)
+        return []
+    return [p for p in card.processes if p.kind == "other" and p.gib >= STRANGER_GIB]
 
 
 class _Search:
