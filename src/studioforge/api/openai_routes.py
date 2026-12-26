@@ -28,9 +28,9 @@ from typing import Any
 
 import httpx
 from fastapi import APIRouter, Request
-from fastapi.responses import JSONResponse, StreamingResponse
+from fastapi.responses import JSONResponse
 
-from studioforge.api.compat_stream import closing
+from studioforge.api.compat_stream import EventStream, closing
 from studioforge.api.holder import routed_serving
 from studioforge.api.identity import enforce_autoload, note_serving
 from studioforge.api.vision import prepare_messages
@@ -389,7 +389,7 @@ async def chat_completions(request: Request) -> Any:
         admit_stream(prepared)
         # Load inside the stream so a multi-minute cold start is covered by
         # keep-alive comments rather than silence.
-        return StreamingResponse(
+        return EventStream(
             chat_stream(prepared, route="/v1/chat/completions"),
             media_type="text/event-stream",
             headers=SSE_HEADERS,
@@ -1232,7 +1232,7 @@ async def _forward(
         # Incrementing here would leak the slot whenever the client disconnects
         # before the response body is first iterated -- StreamingResponse does
         # not start the generator until then.
-        return StreamingResponse(
+        return EventStream(
             _stream_upstream(state, record, url, payload, started, client=client),
             media_type="text/event-stream",
             headers=SSE_HEADERS,

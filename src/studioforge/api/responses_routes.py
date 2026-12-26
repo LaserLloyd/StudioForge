@@ -43,10 +43,11 @@ from collections.abc import AsyncIterator
 from typing import Any
 
 from fastapi import APIRouter, Request
-from fastapi.responses import JSONResponse, StreamingResponse
+from fastapi.responses import JSONResponse
 
 from studioforge.api.compat_stream import (
     ChatEvent,
+    EventStream,
     arguments_complete,
     as_dict,
     chat_events,
@@ -703,7 +704,7 @@ async def create_response(request: Request) -> Any:
     model = prepared.record.id
     if prepared.payload.get("stream"):
         admit_stream(prepared)
-        return StreamingResponse(
+        return EventStream(
             response_stream(chat_events(chat_stream(prepared, route=ROUTE)), body, model=model),
             media_type="text/event-stream",
             headers=SSE_HEADERS,

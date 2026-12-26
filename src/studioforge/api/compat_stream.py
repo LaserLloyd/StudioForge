@@ -22,10 +22,14 @@ from __future__ import annotations
 import codecs
 import json
 import uuid
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterable, AsyncIterator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from typing import Any
+
+import anyio
+from starlette.responses import StreamingResponse
+from starlette.types import Receive, Scope, Send
 
 
 def as_dict(value: Any) -> dict[str, Any]:
@@ -34,7 +38,7 @@ def as_dict(value: Any) -> dict[str, Any]:
 
 
 @asynccontextmanager
-async def closing(iterator: AsyncIterator[Any]) -> AsyncIterator[Any]:
+async def closing(iterator: AsyncIterable[Any]) -> AsyncIterator[Any]:
     """Close an async generator deterministically when the ``with`` block ends.
 
     ``contextlib.aclosing`` wants an ``AsyncGenerator``; the chat path hands
@@ -48,6 +52,24 @@ async def closing(iterator: AsyncIterator[Any]) -> AsyncIterator[Any]:
         aclose = getattr(iterator, "aclose", None)
         if aclose is not None:
             await aclose()
+
+
+class EventStream(StreamingResponse):
+    """A streamed reply that closes its generator whatever ends it.
+
+    Starlette only stops reading. A generator dropped while the reply waited for a
+    client that does not read was left to the garbage collector, and until that ran
+    it kept its request slot and the engine generating.
+    """
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        try:
+            await super().__call__(scope, receive, send)
+        finally:
+            # Shielded: a request that is being cancelled still has to let go.
+            with anyio.move_on_after(5.0, shield=True):
+                async with closing(self.body_iterator):
+                    pass
 
 
 def sse_event(event: str | None, data: Any) -> bytes:

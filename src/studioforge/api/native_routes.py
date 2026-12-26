@@ -37,10 +37,11 @@ from typing import Any
 
 import httpx
 from fastapi import APIRouter, HTTPException, Query, Request
-from fastapi.responses import JSONResponse, Response, StreamingResponse
+from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, ConfigDict
 
 from studioforge.api.auth import is_admin_caller, require_admin_action
+from studioforge.api.compat_stream import EventStream
 from studioforge.api.identity import autoload_requested, enforce_autoload, note_serving
 from studioforge.api.openai_routes import (
     CRASH_RETRY_AFTER_S,
@@ -341,7 +342,7 @@ async def _forward_stream(
             status_code=upstream.status_code,
             headers={"content-type": content_type},
         )
-    return StreamingResponse(
+    return EventStream(
         body,
         status_code=upstream.status_code,
         media_type=content_type,
