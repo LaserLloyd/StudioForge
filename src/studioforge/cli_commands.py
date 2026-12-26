@@ -430,6 +430,7 @@ def server_start_cmd(
 
 @server_app.command("stop")
 def server_stop_cmd(
+    ctx: typer.Context,
     wait: float = typer.Option(30.0, "--wait", help="Seconds to wait for a graceful stop."),
     config_path: Path | None = CONFIG_OPTION,
 ) -> None:
@@ -437,9 +438,11 @@ def server_stop_cmd(
     from studioforge.server_control import stop_server
 
     config = _config(config_path)
+    # Not named: as long as this server's own drain takes, which may be longer.
+    named = getattr(ctx.get_parameter_source("wait"), "name", "") != "DEFAULT"
     try:
         with LocalClient(config) as client:
-            stopped = stop_server(config, wait_s=wait, client=client)
+            stopped = stop_server(config, wait_s=wait if named else None, client=client)
     except CliError as exc:
         raise _fail(exc) from exc
     typer.echo("stopped." if stopped else "not running.")

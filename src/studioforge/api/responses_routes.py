@@ -43,10 +43,11 @@ from collections.abc import AsyncIterator
 from typing import Any
 
 from fastapi import APIRouter, Request
-from fastapi.responses import JSONResponse, StreamingResponse
+from fastapi.responses import JSONResponse
 
 from studioforge.api.compat_stream import (
     ChatEvent,
+    EventStream,
     arguments_complete,
     as_dict,
     chat_events,
@@ -67,6 +68,9 @@ from studioforge.errors import BadRequestError
 router = APIRouter()
 
 ROUTE = "/v1/responses"
+
+#: Seconds between keep-alives while the model thinks, which is not shown here.
+PING_INTERVAL_S = 5.0
 
 
 def _bad(message: str, param: str, code: str | None = None) -> BadRequestError:
@@ -367,16 +371,26 @@ def _message_item(text: str, *, item_id: str | None = None, done: bool = True) -
 
 
 def _call_item(
-    call_id: str, name: str, arguments: str, *, item_id: str | None = None, done: bool = True
+    call_id: str,
+    name: str,
+    arguments: str,
+    *,
+    item_id: str | None = None,
+    status: str = "completed",
 ) -> dict[str, Any]:
     return {
         "id": item_id or _id("fc"),
         "type": "function_call",
-        "status": "completed" if done else "in_progress",
+        "status": status,
         "call_id": call_id,
         "name": name,
         "arguments": arguments,
     }
+
+
+def _call_status(arguments: str, truncated: bool) -> str:
+    """``incomplete`` for the call the token limit cut off: its arguments are half an object."""
+    return "incomplete" if truncated and not arguments_complete(arguments) else "completed"
 
 
 def chat_to_response(
@@ -391,20 +405,22 @@ def chat_to_response(
     calls = [c for c in (message.get("tool_calls") or []) if isinstance(c, dict)]
     if (isinstance(content, str) and content) or not calls:
         output.append(_message_item(content if isinstance(content, str) else ""))
+    truncated = choice.get("finish_reason") == "length"
     for call in calls:
         function = as_dict(call.get("function"))
         arguments = function.get("arguments")
+        arguments = arguments if isinstance(arguments, str) else "{}"
         output.append(
             _call_item(
                 str(call.get("id") or _id("call")),
                 str(function.get("name") or ""),
-                arguments if isinstance(arguments, str) else "{}",
+                arguments,
+                status=_call_status(arguments, truncated),
             )
         )
     usage = as_dict(data.get("usage"))
     details = usage.get("prompt_tokens_details")
     cached = details.get("cached_tokens") if isinstance(details, dict) else None
-    truncated = choice.get("finish_reason") == "length"
     return _skeleton(
         request_body,
         response_id=_id("resp"),
@@ -459,6 +475,7 @@ async def response_stream(
     prompt_tokens: int | None = None
     completion_tokens: int | None = None
     cached_tokens: int | None = None
+    pinged = time.monotonic()
 
     # Tool calls that started while another call item was open and still
     # incomplete: buffered whole (by tool index) and emitted as their own items
@@ -474,7 +491,7 @@ async def response_stream(
             emit(
                 "response.output_item.added",
                 output_index=len(done_items),
-                item=_call_item(call_id, name, "", item_id=current["id"], done=False),
+                item=_call_item(call_id, name, "", item_id=current["id"], status="in_progress"),
             )
         )
         return frames
@@ -540,7 +557,11 @@ async def response_stream(
                 )
             )
             item = _call_item(
-                current["call_id"], current["name"], current["text"], item_id=current["id"]
+                current["call_id"],
+                current["name"],
+                current["text"],
+                item_id=current["id"],
+                status=_call_status(current["text"], finish == "length"),
             )
         frames.append(emit("response.output_item.done", output_index=out_index, item=item))
         done_items.append(item)
@@ -574,6 +595,11 @@ async def response_stream(
         async for event in stream:
             if event.kind == "ping":
                 yield b": keep-alive\n\n"
+            elif event.kind == "reasoning":
+                # Not shown, but minutes of it must not look like a dead connection.
+                if time.monotonic() - pinged >= PING_INTERVAL_S:
+                    pinged = time.monotonic()
+                    yield b": keep-alive\n\n"
             elif event.kind == "text":
                 for frame in flush_calls():
                     yield frame
@@ -625,16 +651,19 @@ async def response_stream(
                 completion_tokens = event.completion_tokens
                 cached_tokens = event.cached_tokens
             elif event.kind == "error":
+                # The open item stays open: ``output_item.done`` says that it is complete,
+                # and a client would run a tool call of which half has arrived.
                 err = event.error
-                for frame in flush_calls():
-                    yield frame
-                for frame in close_item():
-                    yield frame
                 err_code = err.get("code") if isinstance(err.get("code"), str) else "upstream_error"
+                err_text = str(err.get("message") or "upstream error")
+                failed = snapshot("failed", done_items, None)
+                failed["error"] = {"code": "server_error", "message": err_text}
+                # What a client that waits for the end of the response waits for.
+                yield emit("response.failed", response=failed)
                 yield emit(
                     "error",
                     code=err_code,
-                    message=str(err.get("message") or "upstream error"),
+                    message=err_text,
                     param=None,
                     **envelope_extras(err_code),
                 )
@@ -675,7 +704,7 @@ async def create_response(request: Request) -> Any:
     model = prepared.record.id
     if prepared.payload.get("stream"):
         admit_stream(prepared)
-        return StreamingResponse(
+        return EventStream(
             response_stream(chat_events(chat_stream(prepared, route=ROUTE)), body, model=model),
             media_type="text/event-stream",
             headers=SSE_HEADERS,

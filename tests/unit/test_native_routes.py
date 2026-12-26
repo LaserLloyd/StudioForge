@@ -205,8 +205,8 @@ def test_a_stream_refused_by_the_child_is_a_plain_error_status(app: Any, child: 
         response = http.post("/completion", json={"prompt": "x", "stream": True})
     assert response.status_code == 400
     assert response.json() == err
-    # Nothing was counted for a stream that never started.
-    assert app.state.supervisor.started == []
+    # Counted while the child was asked, and not a moment longer.
+    assert app.state.supervisor.started == app.state.supervisor.ended == [CHAT]
 
 
 # ---------------------------------------------------------------------------

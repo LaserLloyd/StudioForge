@@ -298,7 +298,8 @@ class UsageRecorder:
         """
         if principal is None:
             return
-        error = crashed or slot.failed or status >= 400
+        # 499: the client left before its answer was ready, which is nobody's error.
+        error = crashed or slot.failed or (status >= 400 and status != 499)
         prompt = completion = 0
         # An answer that reports success without the engine ever being asked (a
         # client that left during a model load) has no numbers to report.
