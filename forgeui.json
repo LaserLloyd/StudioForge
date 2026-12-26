@@ -1,7 +1,16 @@
 {
   "dest": "src/studioforge/gui/theme",
-  "version": "2.1",
-  "adapters": ["quasar"],
+  "version": "2.4",
+  "adapters": [
+    "quasar"
+  ],
+  "parts": [
+    "lock",
+    "live",
+    "forms",
+    "waits",
+    "chat"
+  ],
   "extra_files": {
     "adapters/studioforge-extra.css": "src/studioforge/gui/overlays/studioforge-extra.css"
   },
@@ -20,5 +29,8 @@
     ],
     "default": "glacier",
     "storage_key": "studioforge.theme"
-  }
+  },
+  "test": [
+    "python -m pytest tests/unit/test_forgeui_vendor.py tests/unit/test_gui.py -q -p no:cacheprovider"
+  ]
 }
