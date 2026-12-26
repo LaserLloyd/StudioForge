@@ -11,7 +11,7 @@ one file per tab. ThemeForge's files are served at `/sf-theme/`, the panel's own
   The part's hidden name field is made visible here, because the owner has a username.
 - **Downloads:** pause and resume are our own buttons; the kit has one button per row. A paused row is sent as `running`, since the
   kit calls every other state finished.
-- **Chat:** replies are rendered and cleaned on the server (`chat_render.py`); only following the end and the waits are the kit's.
+- **Chat:** replies are rendered and cleaned on the server (`gui/chat_conversation.py`); only following the end and the waits are the kit's.
 - **Test:** `tests/unit/test_gui*.py`, `test_panel_*.py`, `test_forgeui_vendor.py`, and `scripts/themeforge/check.py`.
 
 <!-- themeforge:start 2.4.0, generated: change ThemeForge, not this -->
