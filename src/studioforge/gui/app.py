@@ -791,23 +791,21 @@ _LOGIN_PAGE = """<!doctype html>
 <style>
  body {{ margin: 0; background: var(--surface-0); color: var(--text-primary);
         font-family: var(--font-sans); }}
- .ui-lock .ui-lock__field {{ font-size: 1rem; letter-spacing: normal; }}
- .ui-lock p {{ margin: 0; }}
 </style></head>
 <body><main id="signin"></main>
 <p class="error" role="alert" hidden>{error}</p>
 <noscript>Signing in needs JavaScript, like the panel itself.</noscript>
 <script>
 (function () {{
-  var UI = window.UIComponents, name;
-  var lock = UI.lock({{
-    kind: 'password', title: 'Sign in to StudioForge', hint: 'Password or API key',
+  window.UIComponents.lock({{
+    kind: 'password', title: 'Sign in to StudioForge', hint: 'Password or admin API key',
+    userField: 'Username (leave empty to use an API key)', userOptional: true,
     openLabel: 'Sign in',
     mount: document.getElementById('signin'),
-    verify: async function (secret) {{
+    verify: async function (secret, given) {{
       var answer = await fetch('{login_path}', {{
         method: 'POST', credentials: 'same-origin', redirect: 'manual',
-        body: new URLSearchParams({{ username: name.value, credential: secret }})
+        body: new URLSearchParams({{ username: given.user, credential: secret }})
       }});
       if (answer.type === 'opaqueredirect') return true;
       if (answer.status === 429)
@@ -819,19 +817,6 @@ _LOGIN_PAGE = """<!doctype html>
     }},
     onUnlock: function () {{ location.replace('/'); }}
   }});
-  name = lock.node.querySelector('[name="username"]');
-  ['readonly', 'tabindex', 'aria-hidden'].forEach(function (a) {{ name.removeAttribute(a); }});
-  name.className = 'ui-input ui-lock__field';
-  name.id = 'username';
-  name.value = '';
-  name.setAttribute('autocapitalize', 'none');
-  name.setAttribute('spellcheck', 'false');
-  name.before(
-    UI.node('p', {{ class: 'ui-lock__label', text: 'Use the owner username and password, or '
-      + 'leave the username empty and paste an admin API key.' }}),
-    UI.node('label', {{ class: 'ui-lock__label', for: 'username',
-      text: 'Username (leave empty to use an API key)' }}));
-  lock.node.querySelector('[type="password"]').focus();
 }})();
 </script></body></html>
 """

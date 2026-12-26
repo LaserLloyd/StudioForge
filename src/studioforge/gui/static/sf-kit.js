@@ -20,14 +20,9 @@
     });
   }
   // The set-up page. Each step has a button for what it does; Enter in a field must not walk past it.
-  // Every step is optional; the kit's own `jump` stops before one that was not seen yet.
   function steps(form) {
-    var made = UI.steps(form, { onFinish: function () { global.location.assign('/'); } });
+    UI.steps(form, { jump: 'all', onFinish: function () { global.location.assign('/'); } });
     form.addEventListener('keydown', function (e) { if (e.key === 'Enter' && e.target.matches('input')) e.preventDefault(); });
-    form.querySelector('.ui-steps__list').addEventListener('click', function (e) {
-      var item = e.target.closest('li');
-      if (item) made.go(Array.prototype.indexOf.call(item.parentElement.children, item));
-    });
   }
 
   function start() {

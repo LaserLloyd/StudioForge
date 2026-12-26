@@ -111,7 +111,7 @@ def test_the_login_page_offers_a_username_and_a_key(client: TestClient) -> None:
     text = client.get(LOGIN_PATH).text
     assert "Sign in to StudioForge" in text
     # ThemeForge's lock draws the fields and posts them under the names the route reads.
-    assert "username: name.value, credential: secret" in text
+    assert "username: given.user, credential: secret" in text
     assert "/sf-theme/parts/ui-lock.js?v=" in text
     assert "API key" in text
 
