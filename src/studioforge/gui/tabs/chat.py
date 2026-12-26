@@ -49,6 +49,7 @@ from studioforge.gui.tabs import (
     GuiContext,
     busy,
     element_alive,
+    kit,
     notify_error,
     single_flight,
     viewer_may_change_box,
@@ -233,9 +234,6 @@ def render(  # noqa: C901, PLR0915 - one screen, one flow
             clear_button.tooltip("Remove every message (nothing is saved)")
         with ui.element("div").classes("sfc-wrap"):
             window = ui.element("div").classes("sfc-window")
-            ui.button("Latest", icon="arrow_downward").props(
-                "unelevated dense rounded no-caps size=sm color=primary"
-            ).classes("sfc-latest").on("click", js_handler="() => window.sfChat.bottom()")
 
         # --- composer ------------------------------------------------------
         thumbs = ui.row().classes("gap-2 flex-wrap sfc-none")
@@ -373,6 +371,7 @@ def render(  # noqa: C901, PLR0915 - one screen, one flow
             block.body = ui.html(render_markdown(body_text(message)), sanitize=False).classes(
                 "ui-markdown sfc-body w-full"
             )
+            block.wait = None if user else ui.element("div")
             block.editor_slot = ui.column().classes("w-full gap-1")
             block.error = ui.label("").classes("sfc-error")
             block.error.set_visibility(False)
@@ -819,6 +818,14 @@ def render(  # noqa: C901, PLR0915 - one screen, one flow
             if element_alive(block.status):
                 block.status.set_text(text)
 
+        def waiting(**options: Any) -> None:
+            if element_alive(block.wait):
+                kit.show_wait(block.wait, **options)
+
+        def answering() -> None:
+            waiting()
+            status("streaming…")
+
         run["active"] = True
         run["stop"] = False
         sync()
@@ -832,9 +839,8 @@ def render(  # noqa: C901, PLR0915 - one screen, one flow
             status(note)
 
         try:
-            ticker = None
             if not was_ready:
-                ticker = asyncio.create_task(_tick_loading(block.status, clicked_at))
+                waiting(state="model", stall=0)
             # Stop during a cold load abandons only *this* wait: the load is
             # shielded, so it finishes (or fails) for every other client
             # queued on it, and the manager never sees a cancel mid-start.
@@ -847,9 +853,6 @@ def render(  # noqa: C901, PLR0915 - one screen, one flow
                 fail(reply, block, f"load failed after {st.format_latency(elapsed)}", exc)
                 notify_error(exc, what="chat")
                 return
-            finally:
-                if ticker is not None:
-                    ticker.cancel()
             if loaded is _STOPPED:
                 stopped_early("stopped · the model is still loading")
                 return
@@ -868,7 +871,7 @@ def render(  # noqa: C901, PLR0915 - one screen, one flow
                 fail(reply, block, "not serving", RuntimeError(f"'{serving_id}' has no port"))
                 return
             payload["model"] = serving_id
-            status("waiting for the first token…")
+            waiting(state="thinking", stall=0)
             # A task, so Stop can cancel it even while the engine is still
             # reading the prompt and nothing arrives to check the flag against.
             result = await _stoppable(
@@ -879,8 +882,8 @@ def render(  # noqa: C901, PLR0915 - one screen, one flow
                     payload,
                     painter,
                     run,
-                    on_first=lambda: status("streaming…"),
-                    on_progress=status,
+                    on_first=answering,
+                    on_progress=lambda text: waiting(state="reading", detail=text),
                     n_ctx=limit,
                 ),
                 run,
@@ -913,6 +916,7 @@ def render(  # noqa: C901, PLR0915 - one screen, one flow
             fail(reply, block, "failed", exc)
             notify_error(exc, what="chat")
         finally:
+            waiting()
             # The last paint lands before the block can be edited or deleted.
             await block.renderer.drain()
             run["active"] = False
@@ -1219,14 +1223,6 @@ async def _ensure(ctx: GuiContext, model_id: str) -> tuple[Any, Any]:
     """
     record, instance = await ctx.manager.ensure_loaded(model_id, priority=1, source="gui:chat")
     return record, instance
-
-
-async def _tick_loading(label: Any, started: float) -> None:
-    """Count the seconds of a cold load in the reply's status line."""
-    while True:
-        if element_alive(label):
-            label.set_text(f"loading the model… {time.perf_counter() - started:.0f} s")
-        await asyncio.sleep(0.5)
 
 
 def _render_thumbs(container: Any, images: list[dict[str, str]]) -> None:

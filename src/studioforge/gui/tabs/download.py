@@ -28,7 +28,7 @@ from typing import Any
 from nicegui import ui
 
 from studioforge.gui import state as st
-from studioforge.gui.tabs import GuiContext, busy, notify_error, require_local_admin
+from studioforge.gui.tabs import GuiContext, busy, kit, notify_error, require_local_admin
 from studioforge.logging import get_logger
 
 log = get_logger(__name__)
@@ -119,7 +119,7 @@ def _deep_link_panel(ctx: GuiContext, params: Mapping[str, Any]) -> None:
         ui.label("Choose which version to download.").classes("text-xs opacity-70")
         body = ui.column().classes("w-full gap-1")
         with body:
-            ui.spinner(size="sm")
+            kit.mark()
             ui.label(f"fetching {repo_id} from HuggingFace…").classes("text-xs opacity-60")
 
         async def load() -> None:
@@ -782,7 +782,8 @@ def _queue_panel(ctx: GuiContext) -> None:
     disk = ui.label("").classes(_DISK_CLASSES)
     show_finished = ui.checkbox("show finished", value=False)
     stale = ui.label("").classes("text-xs text-warning")
-    rows = ui.column().classes("w-full gap-2")
+    empty = ui.label("nothing queued").classes("text-xs opacity-60")
+    rows = kit.JobList(lambda action, group_id: _control(ctx, action, group_id))
 
     def paint_disk() -> None:
         report = _disk(ctx)
@@ -820,13 +821,8 @@ def _queue_panel(ctx: GuiContext) -> None:
             stale.set_text(f"download list is stale: {exc}")
             return
         stale.set_text("")
-        rows.clear()
-        with rows:
-            if not groups:
-                ui.label("nothing queued").classes("text-xs opacity-60")
-                return
-            for group in groups:
-                _download_row(ctx, group, note=notes.get(group.group_id))
+        empty.set_visibility(not groups)
+        rows.show([_download_row(g, note=notes.get(g.group_id)) for g in groups])
 
     refresh()
     show_finished.on_value_change(lambda _: refresh())
@@ -870,30 +866,29 @@ def _queue_notes(payloads: list[dict[str, Any]]) -> dict[str, str]:
     return notes
 
 
-def _download_row(ctx: GuiContext, group: st.DownloadGroupRow, *, note: str | None = None) -> None:
-    with ui.card().classes("w-full"), ui.column().classes("w-full gap-1"):
-        with ui.row().classes("w-full items-center gap-2 no-wrap"):
-            ui.label(group.label).classes("text-sm grow truncate")
-            ui.badge(group.status, color=st.download_status_colour(group.status)).classes("text-xs")
-            # Only the controls that can do something for this status: a
-            # completed row gets none (see ``state.download_actions``).
-            specs = {
-                "pause": ("pause", "Pause"),
-                "resume": ("play_arrow", "Resume"),
-                "cancel": ("close", "Cancel (deletes the partial file)"),
-            }
-            for action in st.download_actions(group.status):
-                icon, tooltip = specs[action]
-                ui.button(
-                    icon=icon,
-                    on_click=lambda a=action, g=group.group_id: _control(ctx, a, g),
-                ).props("flat dense").tooltip(tooltip)
-        ui.linear_progress(value=group.fraction, show_value=False, size="12px").props("rounded")
-        ui.label(group.detail).classes("text-xs font-mono opacity-70")
-        if note:
-            ui.label(note).classes("text-xs text-warning whitespace-pre-wrap")
-        if group.error:
-            ui.label(group.error[:300]).classes("text-xs text-negative whitespace-pre-wrap")
+#: How a row looks for the page: everything else is still going on, or waiting to.
+_JOB_STATES = {"failed": "failed", "canceled": "cancelled", "completed": "done"}
+
+_JOB_ACTIONS = {
+    "pause": "Pause",
+    "resume": "Resume",
+    "cancel": "Cancel (deletes the partial file)",
+}
+
+
+def _download_row(group: st.DownloadGroupRow, *, note: str | None = None) -> dict[str, Any]:
+    """One download for the page (``kit.JobList``)."""
+    lines = [f"{group.status} · {group.detail}", note, group.error and group.error[:300]]
+    return {
+        "id": group.group_id,
+        "label": group.label,
+        "value": group.fraction,
+        "detail": "\n".join(line for line in lines if line),
+        "state": _JOB_STATES.get(group.status, "running"),
+        # Only the controls that can do something for this status: a
+        # completed row gets none (see ``state.download_actions``).
+        "actions": [[a, _JOB_ACTIONS[a]] for a in st.download_actions(group.status)],
+    }
 
 
 async def _control(ctx: GuiContext, action: str, group_id: str) -> None:

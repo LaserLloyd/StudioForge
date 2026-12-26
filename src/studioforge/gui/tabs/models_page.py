@@ -34,6 +34,7 @@ from studioforge.gui.tabs import (
     GuiContext,
     admin_control,
     engines,
+    kit,
     notify_error,
     panel_guard,
     require_local_admin,
@@ -661,7 +662,7 @@ class ModelsPage:
     def _state_cell(self, record: Any, state: mv.RowState, instance: Any = None) -> None:
         with ui.row().classes("items-center gap-1 flex-wrap"):
             if state.primary == mv.STATE_LOADING:
-                ui.spinner(size="xs").props(f'aria-label="Loading {_attr(record.id)}"')
+                kit.mark("model", label=f"Loading {record.id}")
             ui.badge(state.primary, color=state.colour).classes("text-xs")
             for text, colour, tooltip in state.badges:
                 ui.badge(text, color=colour).classes("text-xs").tooltip(tooltip)
@@ -933,7 +934,7 @@ class ModelDrawer:
         with ui.card().classes("w-full sf-well gap-1"):
             with ui.row().classes("items-center gap-2"):
                 if state.primary == mv.STATE_LOADING:
-                    ui.spinner(size="sm")
+                    kit.mark("model")
                 ui.badge(state.primary, color=state.colour).classes("text-sm")
                 for text, colour, tooltip in state.badges:
                     ui.badge(text, color=colour).classes("text-xs").tooltip(tooltip)

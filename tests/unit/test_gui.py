@@ -304,7 +304,7 @@ def test_theme_assets_are_served_with_no_long_cache(config: Config) -> None:
     assert response.headers["cache-control"] == "public, max-age=0"
 
 
-def test_theme_head_html_has_the_six_tags_in_order_with_version_hashes() -> None:
+def test_theme_head_html_has_its_tags_in_order_with_version_hashes() -> None:
     from studioforge.gui.app import _THEME_HEAD_HTML
 
     js_at = _THEME_HEAD_HTML.index("/sf-theme/ui-theme.js?v=")
@@ -318,7 +318,17 @@ def test_theme_head_html_has_the_six_tags_in_order_with_version_hashes() -> None
     )
 
     hashes = re.findall(r"\?v=([0-9a-f]+)", _THEME_HEAD_HTML)
-    assert len(hashes) == 6
+    parts = [
+        _THEME_HEAD_HTML.index(f"/sf-theme/{name}")
+        for name in ("ui-components.js", "parts/ui-waits.js", "parts/ui-chat.js")
+    ]
+    assert js_at < parts[0] < parts[1] < parts[2], "a part needs the components, chat needs waits"
+    styles = [
+        _THEME_HEAD_HTML.index(f"/sf-theme/{name}")
+        for name in ("ui-components.css", "parts/ui-chat.css")
+    ]
+    assert base_at < styles[0] < styles[1] < css_at
+    assert len(hashes) == _THEME_HEAD_HTML.count("?v=")
     assert all(len(h) == 10 for h in hashes), hashes
 
 

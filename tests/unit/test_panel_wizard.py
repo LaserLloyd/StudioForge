@@ -187,8 +187,10 @@ def test_the_setup_page_shows_the_eight_steps(config: Config, state: _FakeState)
         "Who can reach it",
     ):
         assert title in text, title
-    for control in ("Create owner account", "Detect hardware", "Back", "Next", "Skip", "Finish"):
+    for control in ("Create owner account", "Detect hardware"):
         assert control in text, control
+    # ThemeForge's steps make Back, Next and Finish from the eight fieldsets (sf-kit.js).
+    assert "sf-steps" in text and text.count("data-step") == len(STEPS)
     assert "Only this computer (recommended)" in text
     assert PEER_LABEL in text and "Coming in a later release" in text
 

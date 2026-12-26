@@ -548,8 +548,8 @@ def _accounts_card(ctx: GuiContext, refresh: Any) -> None:
 
         with ui.expansion("Create an account", icon="person_add").classes("w-full"):
             username = ui.input("Username").props('dense outlined autocomplete="off"')
-            password = ui.input("Password", password=True, password_toggle_button=True).props(
-                'dense outlined autocomplete="new-password"'
+            password = ui.input("Password", password=True).props(
+                'dense outlined autocomplete="new-password" data-ui-secret'
             )
             again = ui.input("Type the password again", password=True).props(
                 'dense outlined autocomplete="new-password"'
@@ -577,8 +577,8 @@ def _accounts_card(ctx: GuiContext, refresh: Any) -> None:
                 who = ui.select(
                     [row["username"] for row in rows], value=rows[0]["username"], label="Account"
                 ).props("dense outlined")
-                new = ui.input("New password", password=True, password_toggle_button=True).props(
-                    'dense outlined autocomplete="new-password"'
+                new = ui.input("New password", password=True).props(
+                    'dense outlined autocomplete="new-password" data-ui-secret'
                 )
                 repeat = ui.input("Type the new password again", password=True).props(
                     'dense outlined autocomplete="new-password"'

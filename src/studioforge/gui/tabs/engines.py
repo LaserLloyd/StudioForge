@@ -29,6 +29,7 @@ from studioforge.gui.tabs import (
     busy,
     element_alive,
     error_text,
+    kit,
     notify_error,
     panel_guard,
     remote_viewer_banner,
@@ -377,7 +378,7 @@ def library_panel(ctx: GuiContext) -> Callable[[], Awaitable[None]] | None:
         stale = ui.label("").classes("text-xs text-warning")
         body = ui.column().classes("w-full gap-2")
         with body:
-            ui.spinner(size="sm")
+            kit.mark()
     with ui.card().classes("w-full"):
         rules_box = ui.column().classes("w-full gap-2")
 
@@ -753,7 +754,7 @@ def _details_dialog(ctx: GuiContext, tag: str, refresh: Any) -> None:
             )
         body = ui.column().classes("w-full gap-2")
         with body:
-            ui.spinner(size="sm")
+            kit.mark()
 
     async def fill() -> None:
         try:
@@ -1220,7 +1221,7 @@ def model_section(
             return
         box = ui.column().classes("w-full gap-1")
         with box:
-            ui.spinner(size="sm")
+            kit.mark()
 
     async def paint() -> None:
         fresh = ctx.registry.resolve(record.id) or record

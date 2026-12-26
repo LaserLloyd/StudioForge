@@ -31,6 +31,7 @@ from studioforge.gui.tabs import (
     run_blocking,
     viewer_may_change_box,
 )
+from studioforge.gui.tabs.kit import LogView
 
 SERVER_SOURCE = "StudioForge server"
 #: Failures listed above the server's own log.
@@ -139,10 +140,8 @@ def render(ctx: GuiContext) -> None:
             failure_title = ui.label("").classes("text-sm font-medium")
             failure_body = ui.label("").classes("text-xs whitespace-pre-wrap")
         failure_box.set_visibility(False)
-        body = ui.label("").classes(
-            "w-full font-mono text-xs whitespace-pre-wrap sf-well "
-            "p-2 rounded overflow-auto max-h-[60vh]"
-        )
+        view = LogView()
+        body = view.element
 
     async def refresh() -> None:
         # Driven by the Follow timer, so a panel_guard card would stack one per
@@ -188,12 +187,12 @@ def render(ctx: GuiContext) -> None:
             wanted = None if level.value == "ALL" else str(level.value)
             entries = RING_BUFFER.tail(lines, wanted)
             path_label.set_text(f"in-memory ring buffer · {len(entries)} line(s)")
-            body.set_text("\n".join(st.log_line_text(entry) for entry in entries) or "(empty)")
+            view.show([st.log_line_text(entry) for entry in entries], what=(None, wanted, lines))
             return
         model_id = str(source.value)
         supervisor = ctx.supervisor
         if supervisor is None:
-            body.set_text("(supervisor unavailable)")
+            view.show(["(supervisor unavailable)"], what=None)
             return
         # File I/O off the event loop: a 100k-line log would otherwise stall
         # every other viewer of the panel.
@@ -202,7 +201,7 @@ def render(ctx: GuiContext) -> None:
         if not element_alive(body):
             return
         path_label.set_text(str(path) if path else "(no log file yet)")
-        body.set_text("\n".join(text_lines) or "(empty)")
+        view.show(text_lines, what=(model_id, lines))
 
     async def tick() -> None:
         if follow.value:

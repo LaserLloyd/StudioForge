@@ -1,6 +1,6 @@
 """The first-run wizard as a page: ``/setup``.
 
-Eight steps in a stepper that mirror :mod:`studioforge.setup_wizard`, the same
+Eight steps, drawn by ThemeForge's ``steps``, that mirror :mod:`studioforge.setup_wizard`, the same
 orchestration ``studioforge setup`` runs in a terminal. The panel runs *inside*
 the server, so the wizard talks to the live objects directly through
 :class:`PanelServices` (an in-process implementation of the wizard's
@@ -56,7 +56,7 @@ from studioforge.setup_wizard import (
 
 log = get_logger(__name__)
 
-#: ``(key, title shown in the stepper)`` in order; the keys are the wizard's own.
+#: ``(key, title shown above the steps)`` in order; the keys are the wizard's own.
 STEPS: tuple[tuple[str, str], ...] = (
     ("account", "1. Owner account"),
     ("hardware", "2. Detect hardware"),
@@ -448,23 +448,8 @@ def show_result(box: Any, result: StepResult) -> None:
         status_row(icon, colour, f"{result.title}: {result.status}", result.detail)
 
 
-def _nav(stepper: Any, *, back: bool = True, last: bool = False) -> None:
-    with ui.stepper_navigation():
-        if back:
-            ui.button("Back", icon="arrow_back", on_click=stepper.previous).props("flat")
-        if last:
-            ui.button("Finish", icon="check", on_click=lambda: ui.navigate.to("/")).props(
-                "color=primary"
-            )
-        else:
-            ui.button("Skip", on_click=stepper.next).props("flat").tooltip(
-                "Leave this step for later"
-            )
-            ui.button("Next", icon="arrow_forward", on_click=stepper.next).props("color=primary")
-
-
 class WizardPage:
-    """The stepper and the state the steps share (the wizard, its services, the loop)."""
+    """The steps and the state they share (the wizard, its services, the loop)."""
 
     def __init__(self, ctx: GuiContext) -> None:
         self.ctx = ctx
@@ -475,7 +460,6 @@ class WizardPage:
         self.services = PanelServices(ctx, loop=loop, actor=viewer_actor())
         self.options = WizardOptions(interactive=False, start_server=True)
         self.wizard = SetupWizard(self.services, self.options)
-        self.stepper: Any = None
 
     async def run(self, key: str, what: str, *, message: str, box: Any) -> StepResult | None:
         """Gate, then run one step on a worker thread with a spinner; show the outcome."""
@@ -511,8 +495,7 @@ class WizardPage:
             password = ui.input(
                 f"Password (at least {self.services.password_minimum()} characters)",
                 password=True,
-                password_toggle_button=True,
-            ).props('dense outlined autocomplete="new-password"')
+            ).props('dense outlined autocomplete="new-password" data-ui-secret')
             again = ui.input("Type the password again", password=True).props(
                 'dense outlined autocomplete="new-password"'
             )
@@ -544,7 +527,6 @@ class WizardPage:
             ui.button("Create owner account", icon="person_add", on_click=create).props(
                 "color=primary"
             )
-        _nav(self.stepper, back=False)
 
     def step_hardware(self) -> None:
         ui.label(
@@ -566,7 +548,6 @@ class WizardPage:
                     )
 
         ui.button("Detect hardware", icon="memory", on_click=detect).props("color=primary")
-        _nav(self.stepper)
 
     def step_engine(self) -> None:
         state = self.services.engine_state()
@@ -618,7 +599,6 @@ class WizardPage:
             "color=primary"
         )
         ui.label("This downloads several hundred megabytes.").classes("text-xs opacity-70")
-        _nav(self.stepper)
 
     def step_library(self) -> None:
         ui.label(
@@ -663,7 +643,6 @@ class WizardPage:
         with ui.row().classes("gap-2"):
             ui.button("Look for model libraries", icon="search", on_click=look).props("outline")
             ui.button("Use this library", icon="folder", on_click=use).props("color=primary")
-        _nav(self.stepper)
 
     def step_model(self) -> None:
         starter = starter_for(self.services)
@@ -733,7 +712,6 @@ class WizardPage:
         with ui.row().classes("gap-2"):
             ui.button("Get this model ready", icon="play_arrow", on_click=go).props("color=primary")
             ui.button("Stop the download", icon="stop", on_click=stop).props("flat")
-        _nav(self.stepper)
 
     def step_chat(self) -> None:
         ui.label(
@@ -762,7 +740,6 @@ class WizardPage:
                 reply.set_text(f"Reply: {result.data['reply']}")
 
         ui.button("Send a test message", icon="chat", on_click=send).props("color=primary")
-        _nav(self.stepper)
 
     def _loaded_model(self) -> str | None:
         try:
@@ -798,7 +775,6 @@ class WizardPage:
                 ).classes("text-xs opacity-70")
 
         ui.button("Show the connection details", icon="link", on_click=show).props("color=primary")
-        _nav(self.stepper)
 
     def step_exposure(self) -> None:
         ui.label("Who should be able to reach this server?").classes("text-sm")
@@ -837,26 +813,26 @@ class WizardPage:
                     ).classes("text-sm text-warning")
 
         ui.button("Apply", icon="public", on_click=apply).props("color=primary")
-        _nav(self.stepper, last=True)
 
     # -- layout ------------------------------------------------------------
 
     def render(self) -> None:
         builders = [
-            ("account", "person", self.step_account),
-            ("hardware", "memory", self.step_hardware),
-            ("engine", "settings_suggest", self.step_engine),
-            ("library", "folder", self.step_library),
-            ("model", "psychology", self.step_model),
-            ("chat", "chat", self.step_chat),
-            ("connect", "link", self.step_connect),
-            ("exposure", "public", self.step_exposure),
+            ("account", self.step_account),
+            ("hardware", self.step_hardware),
+            ("engine", self.step_engine),
+            ("library", self.step_library),
+            ("model", self.step_model),
+            ("chat", self.step_chat),
+            ("connect", self.step_connect),
+            ("exposure", self.step_exposure),
         ]
         titles = dict(STEPS)
-        with ui.stepper().props("vertical header-nav").classes("w-full") as stepper:
-            self.stepper = stepper
-            for key, icon, build in builders:
-                with ui.step(titles[key], icon=icon), panel_guard(titles[key]):
+        with ui.element("form").classes("ui-steps sf-steps"):
+            for key, build in builders:
+                step = ui.element("fieldset").classes("w-full")
+                step.props["data-step"] = titles[key].partition(". ")[2]  # the kit counts them
+                with step, ui.column().classes("w-full gap-2"), panel_guard(titles[key]):
                     build()
 
 

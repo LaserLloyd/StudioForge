@@ -18,6 +18,7 @@ from studioforge.gui import state as st
 from studioforge.gui.tabs import (
     GuiContext,
     admin_control,
+    kit,
     notify_error,
     panel_guard,
     require_local_admin,
@@ -285,7 +286,7 @@ def disk_dialog(ctx: GuiContext, open_model: Callable[[str], Any]) -> None:
             )
         body = ui.column().classes("w-full gap-2")
         with body:
-            ui.spinner(size="sm")
+            kit.mark()
 
     async def fill() -> None:
         try:

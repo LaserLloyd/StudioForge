@@ -5,7 +5,7 @@ only from the theme bundle's tokens (``--surface-*``, ``--text-*``,
 ``--accent``, ``--syn-*``), so every theme -- light, dark, OLED black -- paints
 the conversation without a rule here knowing which one is active.
 
-The script is page-global and idempotent (``window.sfChat``). It does three
+The script is page-global and idempotent (``window.sfChat``). It does two
 things the server cannot do well:
 
 * **Copying.** ``navigator.clipboard`` exists only in a secure context, and
@@ -13,10 +13,6 @@ things the server cannot do well:
   therefore falls back to ``document.execCommand('copy')`` with a one-shot
   ``copy`` listener that sets ``text/html`` + ``text/plain`` itself (so
   "copy formatted" keeps its formatting there too), then to a hidden textarea.
-* **Following the stream.** A MutationObserver keeps a conversation window
-  pinned to the bottom while text arrives -- but only while the reader is
-  already near the bottom -- and shows the "Latest" button otherwise. The same
-  rule keeps a thinking fold's small scroll box on its newest line.
 * **Code blocks.** Each ``<pre>`` in a rendered reply gets a small "copy"
   button that copies the raw code text.
 """
@@ -44,15 +40,6 @@ CHAT_CSS = """
   background: var(--surface-sunken);
   border: 1px solid var(--border-subtle);
 }
-.sfc-latest {
-  position: absolute;
-  right: 1.25rem;
-  bottom: .75rem;
-  display: none !important;
-  box-shadow: var(--shadow-2);
-}
-.sfc-wrap[data-away="1"] .sfc-latest { display: inline-flex !important; }
-
 .sfc-msg {
   width: 100%;
   padding: .45rem .75rem .6rem;
@@ -178,7 +165,6 @@ CHAT_CSS = """
 CHAT_JS = r"""
 (function () {
   if (window.sfChat) return;
-  const NEAR = 48;
 
   function toast(ok) {
     try {
@@ -272,28 +258,9 @@ CHAT_JS = r"""
     return ok;
   }
 
-  function flag(win, near) {
-    const wrap = win.parentElement;
-    if (wrap && wrap.classList.contains('sfc-wrap')) wrap.dataset.away = near ? '0' : '1';
-  }
-
-  // Was the reader at the bottom *before* this growth? Measured against the
-  // height last seen, not the current one, so a scroll-up whose scroll event
-  // has not been dispatched yet still counts as "reading above".
-  function pin(box, isWindow) {
-    const seen = box._sfcH === undefined ? box.scrollHeight : box._sfcH;
-    const near = seen - box.scrollTop - box.clientHeight < NEAR;
-    if (near) box.scrollTop = box.scrollHeight;
-    box._sfcH = box.scrollHeight;
-    if (isWindow) flag(box, near);
-  }
-
+  // ThemeForge follows the end (sf-kit.js); after sending, the reader goes there too.
   function bottom() {
-    document.querySelectorAll('.sfc-window').forEach((win) => {
-      win.scrollTop = win.scrollHeight;
-      win._sfcH = win.scrollHeight;
-      flag(win, true);
-    });
+    document.querySelectorAll('.sfc-window').forEach((win) => win.sfEnd && win.sfEnd.toEnd());
   }
 
   function decorate(win) {
@@ -307,21 +274,6 @@ CHAT_JS = r"""
       pre.appendChild(button);
     });
   }
-
-  function follow(win) {
-    decorate(win);
-    win.querySelectorAll('.sfc-think-body').forEach((box) => pin(box, false));
-    pin(win, true);
-  }
-
-  document.addEventListener('scroll', (event) => {
-    const el = event.target;
-    if (!el || !el.classList) return;
-    const isWindow = el.classList.contains('sfc-window');
-    if (!isWindow && !el.classList.contains('sfc-think-body')) return;
-    el._sfcH = el.scrollHeight;
-    if (isWindow) flag(el, el.scrollHeight - el.scrollTop - el.clientHeight < NEAR);
-  }, true);
 
   document.addEventListener('click', (event) => {
     const button = event.target && event.target.closest && event.target.closest('.sfc-code-copy');
@@ -366,7 +318,7 @@ CHAT_JS = r"""
       }
     }
     if (shown) { fit(); setTimeout(fit, 350); }  // tab panels animate in
-    windows.forEach(follow);
+    windows.forEach(decorate);
   });
 
   // Files picked with the paperclip travel exactly like a pasted image.
@@ -384,7 +336,7 @@ CHAT_JS = r"""
 
   function start() {
     observer.observe(document.body, { childList: true, subtree: true, characterData: true });
-    document.querySelectorAll('.sfc-window').forEach(follow);
+    document.querySelectorAll('.sfc-window').forEach(decorate);
     fit();
     setTimeout(fit, 300);  // after web fonts settle the header's height
   }

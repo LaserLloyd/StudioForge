@@ -650,6 +650,12 @@ def _asset_version(name: str) -> str:
     return digest[:10]
 
 
+#: The parts of ThemeForge the panel uses, in loading order, on top of its components.
+_THEME_PARTS: tuple[str, ...] = (
+    "ui-components",
+    *(f"parts/ui-{name}" for name in _FORGEUI_MANIFEST.get("parts", ())),
+)
+
 _THEME_JS_VERSION = _asset_version("ui-theme.js")
 _THEME_BASE_CSS_VERSION = _asset_version("ui-theme-base.css")
 _THEME_CSS_VERSION = _asset_version("ui-theme.css")
@@ -689,15 +695,18 @@ def _theme_link_tag(name: str, version: str) -> str:
 #: Injected once into every page's <head> (see _register_theme_assets and
 #: _login_html), in this order: the runtime script -- blocking, so the
 #: palette is on the page before first paint, and carrying THEME_SETTINGS --
-#: then the Quasar adapter's script (it needs the runtime), the element
-#: layer (loaded before the app's own CSS so its rules keep priority), the
+#: then the Quasar adapter's script (it needs the runtime), the components and
+#: the parts named in forgeui.json, the element layer with their styles
+#: (loaded before the app's own CSS so its rules keep priority), the
 #: contract tokens (loaded after it so they beat any same-named legacy
 #: value), then the Quasar adapter's CSS, which maps the tokens onto
 #: Quasar's components, and last the app-owned overlay(s) from forgeui.json.
 _THEME_HEAD_HTML = (
     _theme_script_tag("ui-theme.js", _THEME_JS_VERSION, _theme_settings_attrs())
     + _theme_script_tag("adapters/quasar.js", _QUASAR_JS_VERSION)
+    + "".join(_theme_script_tag(f"{p}.js", _asset_version(f"{p}.js")) for p in _THEME_PARTS)
     + _theme_link_tag("ui-theme-base.css", _THEME_BASE_CSS_VERSION)
+    + "".join(_theme_link_tag(f"{p}.css", _asset_version(f"{p}.css")) for p in _THEME_PARTS)
     + _theme_link_tag("ui-theme.css", _THEME_CSS_VERSION)
     + _theme_link_tag("adapters/quasar.css", _QUASAR_CSS_VERSION)
     + "".join(_theme_link_tag(rel, _asset_version(rel)) for rel in _THEME_OVERLAY_CSS)
@@ -707,6 +716,9 @@ _THEME_HEAD_HTML = (
 _PANEL_HEAD_HTML = (
     f'<link rel="stylesheet" href="{_STATIC_URL_PREFIX}sf-a11y.css'
     f'?v={_static_version("sf-a11y.css")}">'
+    f'<link rel="stylesheet" href="{_STATIC_URL_PREFIX}sf-kit.css'
+    f'?v={_static_version("sf-kit.css")}">'
+    f'<script src="{_STATIC_URL_PREFIX}sf-kit.js?v={_static_version("sf-kit.js")}"></script>'
     f'<script defer src="{_STATIC_URL_PREFIX}sf-i18n.js'
     f'?v={_static_version("sf-i18n.js")}"></script>'
 )
@@ -769,47 +781,59 @@ def _register_theme_assets() -> None:
     ui.add_head_html(_PANEL_HEAD_HTML, shared=True)
 
 
+#: ThemeForge's ``lock`` part asks; the POST route below checks, counts and refuses as for any form.
+#: Its hidden name field, there for password managers, is shown: the owner has a username.
 _LOGIN_PAGE = """<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>StudioForge — sign in</title>
 {theme_head}
 <style>
- body {{ font-family: var(--font-sans); display: grid; place-items: center;
-        min-height: 100vh; margin: 0; background: var(--surface-0); color: var(--text-primary); }}
- form {{ background: var(--surface-1); padding: 2rem; border-radius: var(--radius-lg);
-        width: min(24rem, 90vw); box-shadow: var(--shadow-3);
-        border: 1px solid var(--border-subtle); }}
- h1 {{ font-size: 1.1rem; margin: 0 0 .25rem; }}
- p {{ font-size: .8rem; color: var(--text-secondary); margin: 0 0 1.25rem; }}
- label {{ display: block; font-size: .8rem; margin: .9rem 0 .25rem;
-         color: var(--text-secondary); }}
- input {{ width: 100%; padding: .6rem .7rem; font-size: 1rem; border-radius: var(--radius-sm);
-         border: 1px solid var(--border-strong); background: var(--surface-sunken);
-         color: var(--text-primary); box-sizing: border-box; }}
- input:focus-visible {{ outline: var(--focus-ring-width) solid var(--focus-ring);
-         outline-offset: var(--focus-ring-offset); }}
- button {{ margin-top: 1rem; width: 100%; padding: .6rem; font-size: 1rem; border: 0;
-          border-radius: var(--radius-sm); background: var(--accent); color: var(--on-accent);
-          cursor: pointer; }}
- button:hover {{ background: var(--accent-hover); }}
- button:focus-visible {{ outline: var(--focus-ring-width) solid var(--focus-ring);
-         outline-offset: var(--focus-ring-offset); }}
- .error {{ color: var(--danger-text); font-size: .8rem; margin-top: .75rem; }}
+ body {{ margin: 0; background: var(--surface-0); color: var(--text-primary);
+        font-family: var(--font-sans); }}
+ .ui-lock .ui-lock__field {{ font-size: 1rem; letter-spacing: normal; }}
+ .ui-lock p {{ margin: 0; }}
 </style></head>
-<body><form method="post" action="{login_path}">
- <h1>Sign in to StudioForge</h1>
- <p>Use the owner username and password, or leave the username empty and paste an admin
-    API key.</p>
- <label for="username">Username (leave empty to use an API key)</label>
- <input id="username" type="text" name="username" autocomplete="username"
-        autocapitalize="none" spellcheck="false">
- <label for="credential">Password or API key</label>
- <input id="credential" type="password" name="credential" autofocus
-        autocomplete="current-password" required>
- <button type="submit">Sign in</button>
- <div class="error" role="alert">{error}</div>
-</form></body></html>
+<body><main id="signin"></main>
+<p class="error" role="alert" hidden>{error}</p>
+<noscript>Signing in needs JavaScript, like the panel itself.</noscript>
+<script>
+(function () {{
+  var UI = window.UIComponents, name;
+  var lock = UI.lock({{
+    kind: 'password', title: 'Sign in to StudioForge', hint: 'Password or API key',
+    mount: document.getElementById('signin'),
+    verify: async function (secret) {{
+      var answer = await fetch('{login_path}', {{
+        method: 'POST', credentials: 'same-origin', redirect: 'manual',
+        body: new URLSearchParams({{ username: name.value, credential: secret }})
+      }});
+      if (answer.type === 'opaqueredirect') return true;
+      if (answer.status === 429)
+        return {{ ok: false, retryAfter: +answer.headers.get('Retry-After') || 5 }};
+      if (answer.status !== 401 && answer.status !== 403)
+        throw new Error('the server answered ' + answer.status);
+      var page = new DOMParser().parseFromString(await answer.text(), 'text/html');
+      return {{ ok: false, message: page.querySelector('.error').textContent }};
+    }},
+    onUnlock: function () {{ location.replace('/'); }}
+  }});
+  name = lock.node.querySelector('[name="username"]');
+  ['readonly', 'tabindex', 'aria-hidden'].forEach(function (a) {{ name.removeAttribute(a); }});
+  name.className = 'ui-input ui-lock__field';
+  name.id = 'username';
+  name.value = '';
+  name.setAttribute('autocapitalize', 'none');
+  name.setAttribute('spellcheck', 'false');
+  name.before(
+    UI.node('p', {{ class: 'ui-lock__label', text: 'Use the owner username and password, or '
+      + 'leave the username empty and paste an admin API key.' }}),
+    UI.node('label', {{ class: 'ui-lock__label', for: 'username',
+      text: 'Username (leave empty to use an API key)' }}));
+  lock.node.querySelector('.ui-lock__go').textContent = 'Sign in';
+  lock.node.querySelector('[type="password"]').focus();
+}})();
+</script></body></html>
 """
 
 

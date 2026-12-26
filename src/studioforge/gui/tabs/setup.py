@@ -45,6 +45,7 @@ from studioforge.gui.tabs import (
     badge,
     busy,
     element_alive,
+    kit,
     notify_error,
     panel_guard,
     require_local_admin,
@@ -237,9 +238,9 @@ def _widget(
         # Masked by default, revealable by the person sitting in front of it --
         # and what is drawn is the redacted placeholder, never the secret, so
         # revealing it shows "abcd...yz" until something new is typed.
-        widget = ui.input(
-            caption, value=str(value or ""), password=True, password_toggle_button=True
-        ).props("dense outlined")
+        widget = ui.input(caption, value=str(value or ""), password=True).props(
+            "dense outlined data-ui-secret"
+        )
         widget.tooltip(
             "Shown masked. Leave it as-is to keep the current value; type a new one to replace it."
         )
@@ -983,7 +984,7 @@ def _engine_body(ctx: GuiContext, refresh: Any) -> None:
     async def check() -> None:
         update_row.clear()
         with update_row:
-            ui.spinner(size="sm")
+            kit.mark()
             ui.label("checking GitHub for a newer engine…").classes("text-xs opacity-60")
         try:
             payload = await manager.check_update(limit=5)
