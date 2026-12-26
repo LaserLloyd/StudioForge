@@ -802,6 +802,7 @@ _LOGIN_PAGE = """<!doctype html>
   var UI = window.UIComponents, name;
   var lock = UI.lock({{
     kind: 'password', title: 'Sign in to StudioForge', hint: 'Password or API key',
+    openLabel: 'Sign in',
     mount: document.getElementById('signin'),
     verify: async function (secret) {{
       var answer = await fetch('{login_path}', {{
@@ -830,7 +831,6 @@ _LOGIN_PAGE = """<!doctype html>
       + 'leave the username empty and paste an admin API key.' }}),
     UI.node('label', {{ class: 'ui-lock__label', for: 'username',
       text: 'Username (leave empty to use an API key)' }}));
-  lock.node.querySelector('.ui-lock__go').textContent = 'Sign in';
   lock.node.querySelector('[type="password"]').focus();
 }})();
 </script></body></html>

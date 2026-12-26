@@ -3,10 +3,8 @@
 .sf-jobs { width: 100%; }
 .sf-jobs .ui-progress-row__cancel { display: none; } /* the panel's own buttons stand there */
 .sf-jobs .ui-progress-row__detail { white-space: pre-wrap; overflow-wrap: anywhere; }
-.sf-job__acts { display: inline-flex; flex: none; gap: var(--space-1); }
 .sf-steps { width: 100%; }
 .sf-steps .q-field { width: min(100%, 360px); }
-.q-field:has(.ui-secret) .q-field__label { max-width: calc(100% - var(--target-min)); }
 .q-field .ui-secret { flex: 1 1 auto; }
 .sf-steps .ui-steps__item { cursor: pointer; }
 .sf-mark { --ui-wait-size: 20px; display: inline-flex; }

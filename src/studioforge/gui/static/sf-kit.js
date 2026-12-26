@@ -20,6 +20,7 @@
     });
   }
   // The set-up page. Each step has a button for what it does; Enter in a field must not walk past it.
+  // Every step is optional; the kit's own `jump` stops before one that was not seen yet.
   function steps(form) {
     var made = UI.steps(form, { onFinish: function () { global.location.assign('/'); } });
     form.addEventListener('keydown', function (e) { if (e.key === 'Enter' && e.target.matches('input')) e.preventDefault(); });
@@ -49,31 +50,23 @@
       if (lines.length) log.add(lines);
     },
 
-    /* rows: [{ id, label, value, detail, state, actions: [[name, words]] }]. The buttons are the
-       panel's own: the kit has one per row, a download has two. */
+    // rows: [{ id, label, value, detail, state, actions: [[name, words]] }]
     jobs: function (id, rows) {
       var host = at(id);
       if (!host) return;
-      var jobs = host.sfJobs || (host.sfJobs = { view: UI.jobs(host), rows: new Map() });
+      var jobs = host.sfJobs;
+      if (!jobs) {
+        jobs = host.sfJobs = { acts: new Map() };
+        jobs.view = UI.jobs(host, {
+          actions: function (key) { return jobs.acts.get(key) || []; },
+          onAction: function (action, key) { host.dispatchEvent(new CustomEvent('sfjob', { detail: { action: action, id: key } })); }
+        });
+      }
       var listed = new Set(rows.map(function (r) { return r.id; }));
-      jobs.rows.forEach(function (row, key) { if (!listed.has(key)) { jobs.view.remove(key); jobs.rows.delete(key); } });
+      Array.from(jobs.acts.keys()).forEach(function (key) { if (!listed.has(key)) { jobs.view.remove(key); jobs.acts.delete(key); } });
       rows.forEach(function (r) {
+        jobs.acts.set(r.id, r.actions.map(function (a) { return { id: a[0], label: a[1], icon: ICONS[a[0]] }; }));
         jobs.view.set(r.id, { label: r.label, value: r.value, detail: r.detail, state: r.state });
-        var row = jobs.rows.get(r.id);
-        if (!row) {
-          row = { acts: UI.node('span', { class: 'sf-job__acts' }), told: '' };
-          host.lastElementChild.append(row.acts);
-          jobs.rows.set(r.id, row);
-        }
-        var told = JSON.stringify(r.actions);
-        if (told === row.told) return;
-        row.told = told;
-        row.acts.replaceChildren.apply(row.acts, r.actions.map(function (a) {
-          return UI.node('button', {
-            class: 'ui-btn ui-btn--ghost ui-btn--icon ui-btn--sm', type: 'button', title: a[1], 'aria-label': a[1] + ': ' + r.label,
-            on: { click: function () { host.dispatchEvent(new CustomEvent('sfjob', { detail: { action: a[0], id: r.id } })); } }
-          }, UI.icon(ICONS[a[0]]));
-        }));
       });
     },
 

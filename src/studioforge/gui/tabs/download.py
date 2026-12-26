@@ -867,7 +867,12 @@ def _queue_notes(payloads: list[dict[str, Any]]) -> dict[str, str]:
 
 
 #: How a row looks for the page: everything else is still going on, or waiting to.
-_JOB_STATES = {"failed": "failed", "canceled": "cancelled", "completed": "done"}
+_JOB_STATES = {
+    "paused": "paused",
+    "failed": "failed",
+    "canceled": "cancelled",
+    "completed": "done",
+}
 
 _JOB_ACTIONS = {
     "pause": "Pause",
