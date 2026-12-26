@@ -1,10 +1,10 @@
 {
   "note": "Written by python -m forgeui refresh. Do not edit.",
   "version": "2.4.2",
-  "commit": "30b04a5fccb7",
+  "commit": "dcbae3eb9cc7",
   "kind": "dev",
-  "date": "2026-12-27T00:36:34+09:00",
-  "hash": "dc2ee06985e4",
+  "date": "2026-12-27T02:53:23+09:00",
+  "hash": "04247a70bc11",
   "parts": [
     "core",
     "lock",
@@ -19,11 +19,11 @@
   "files": {
     "scripts/themeforge/check.py": "5536b315469a105c3dbb9a29ecd89a016f71b49d7e70f4fce50bdc242a02a081",
     "src/studioforge/gui/theme/README.md": "15097907c18744bb3f59a0f4252ce7ff6390d84206381ec5bd7b43857de88c01",
-    "src/studioforge/gui/theme/VERSION": "282db6ee60a2db1d747a413abe81d584ea9d139a9938d6435f921d36d20c439d",
+    "src/studioforge/gui/theme/VERSION": "b9b35623c13345fd90c005b8e07287577aa742b7a37b9b02e8e79bedcf8f3936",
     "src/studioforge/gui/theme/adapters/quasar.css": "c52dd5bc85cda1e2a5c3cb69608e3e0988614508c439cca85ac383fe1bd44609",
     "src/studioforge/gui/theme/adapters/quasar.js": "7746ec935fefc5210f69104dc9258871fc0cdede8ccdd489c725572a98073bca",
     "src/studioforge/gui/theme/app.json": "c28bd9c0c4ab011739af3df250f41e2823b098c28423144547c51fb639ce17ba",
-    "src/studioforge/gui/theme/files.json": "74aef1adb87a4b177d3cbc945768f8f3ff46f418abe08d42f850d9532026a585",
+    "src/studioforge/gui/theme/files.json": "f8ab8da0467ce71e126342ef5e4672922d4ddfc75e5f3ca827fe8a5c3da1fdf6",
     "src/studioforge/gui/theme/icons-LICENSE.txt": "0978fe25be7223b058e8183a442a1f82010c452c1ef96698197e8a988df19065",
     "src/studioforge/gui/theme/icons.json": "b71eb9de7d5e1e7ec848e0e21cf695687fdc19d08fa4b0c4921654a5b24e7791",
     "src/studioforge/gui/theme/icons.svg": "949d68c49ecdc912174d6a346fc1c689af6037ceaaa8742fd6e72995edc0e61f",
@@ -60,7 +60,7 @@
     "src/studioforge/gui/theme/ui-layered.css": "a0216e1913ff5eeea936ecebf4847da3c44fa754786305bf46c07f81f2bb5c81",
     "src/studioforge/gui/theme/ui-theme-base.css": "d59dc80c9e496c6db38a529d9a8e93a6a5c001eed3ae09a6992736f4ece26142",
     "src/studioforge/gui/theme/ui-theme.css": "0603abd5c62bd390e061e8a17717d5f65878d5ea8f71dcedcab15ccdb731364c",
-    "src/studioforge/gui/theme/ui-theme.d.ts": "b45dedc4188f25f35e652a5b39a4c2f22db6738fc87b2789fde5337368350ded",
+    "src/studioforge/gui/theme/ui-theme.d.ts": "d87a26e2c50dea82b90e84cbff9f901d8b8d28cedb58476ead3efb93e574b607",
     "src/studioforge/gui/theme/ui-theme.js": "eb1e72db863e04864060de738ff82a5329a60e9b2b8add72cf34521c55b40177",
     "src/studioforge/gui/theme/update.py": "266d8566f78f75b79dbb2145b081c86d1d28183d26c67767a787b34a52ec540c"
   },

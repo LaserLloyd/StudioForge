@@ -254,9 +254,9 @@ declare global {
       keys(id: string, keys: string | string[] | null): boolean;
       /** Keys as people read them: 'mod+k' is Ctrl+K, or Command+K on a Mac. */
       show(keys: string): string;
-      open(options?: { source?: (query: string) => UIPickItem[] | Promise<UIPickItem[]>; label?: string; placeholder?: string }): Promise<string | null>;
+      open(options?: { source?: (query: string) => UIPickItem[] | Promise<UIPickItem[]>; label?: string; placeholder?: string; recent?: boolean | number }): Promise<string | null>;
       help(): HTMLDialogElement;
-      standard(options?: { palette?: string; help?: string; source?: (query: string) => UIPickItem[] | Promise<UIPickItem[]> }): () => void;
+      standard(options?: { palette?: string; help?: string; recent?: boolean | number; source?: (query: string) => UIPickItem[] | Promise<UIPickItem[]> }): () => void;
       field(field: HTMLElement, options?: { value?: string; onChange?: (keys: string) => void }): { value: string; set(keys: string): void };
     };
     /** Part panes: two panes and a divider people drag. */
@@ -277,12 +277,12 @@ declare global {
     /** Part picker: the bar to choose a character, a voice, a model or an account with. */
     picker?(host: HTMLElement, options: { items: UIPickerItem[]; value?: string | number; label?: string; name?: string; size?: 'sm' | 'md' | 'lg'; orientation?: 'horizontal' | 'vertical' | 'grid'; groups?: boolean; face?: (item: UIPickerItem) => Node | null | undefined; dot?: (item: UIPickerItem) => Node | null | undefined; order?: boolean | 'keep'; tab?: 'one' | 'each'; search?: boolean | 'auto'; recent?: number; addLabel?: string; addTile?: 'start' | 'end'; add?: () => void; menu?: (item: UIPickerItem) => UIMenuList; onPick?: (item: UIPickerItem, before: string | number | undefined) => void; onOrder?: (ids: (string | number)[]) => void }): { value: string | number; items: UIPickerItem[]; update(id: string | number, change: Partial<UIPickerItem>): void; next(by?: number): void; orientation: 'horizontal' | 'vertical' | 'grid'; search(): Promise<void>; destroy(): void };
     /** Part files: files dropped, pasted or chosen. */
-    dropZone?(zone: HTMLElement | null, options?: { accept?: string; strict?: boolean; multiple?: boolean; maxSize?: number; maxFiles?: number; page?: boolean; paste?: boolean | Element; button?: Element; targets?: { id: string; label: string; accept?: string }[]; onFiles?: (files: File[], target?: string) => void; onRefused?: (list: { file: File; why: 'type' | 'size' | 'many' }[]) => void }): { choose(): void; take(files: Iterable<File>, target?: string): void; disabled: boolean; destroy(): void };
+    dropZone?(zone: HTMLElement | null, options?: { accept?: string; strict?: boolean; multiple?: boolean; maxSize?: number; maxFiles?: number; page?: boolean; paste?: boolean | Element; button?: Element; targets?: { id: string; label: string; detail?: string; icon?: UIIconName; accept?: string }[]; onFiles?: (files: File[], target?: string) => void; onRefused?: (list: { file: File; why: 'type' | 'size' | 'many' }[]) => void }): { choose(): void; take(files: Iterable<File>, target?: string): void; disabled: boolean; destroy(): void };
     /** Part files: what waits to be sent. */
     attachments?(tray: HTMLElement, options?: { maxFiles?: number; send?: (file: File, on: { progress(part: number): void; signal: AbortSignal }) => unknown; onChange?: (items: UIAttachment[]) => void; thumbs?: boolean; failed?: string | ((error: unknown, file: File) => string); retry?: string }): { add(files: Iterable<File>): void; have(files: Iterable<{ name: string; size?: number; type?: string; url?: string; result?: unknown }>): void; remove(id: number): void; clear(): void; destroy(): void; readonly items: UIAttachment[]; readonly busy: boolean };
     fileSize?(bytes: number): string;
     /** Part files: a file dropped outside every zone no longer replaces the page. Returns what undoes it. */
-    dropGuard?(): () => void;
+    dropGuard?(options?: { /** There a dragged link is stopped too: an element, a selector, or true for the page. */ links?: Element | string | boolean | null }): () => void;
     /** Part live: a log that follows its end until the person scrolls up. */
     logView?(host: HTMLElement, options?: { max?: number; label?: string; wrap?: boolean; levels?: boolean }): { add(text: string | { text: string; level?: string }[], level?: 'debug' | 'info' | 'warning' | 'error'): void; clear(): void; text(): string; readonly following: boolean; flush(): void; destroy(): void };
     /** Part live: running work with its progress. */
@@ -327,7 +327,7 @@ declare global {
   type UISceneLoop = { kind?: 'drift' | 'sway' | 'pulse'; seconds?: number; from?: number };
   interface UIScene { format: 'forge-scene'; version: 1; size: [number, number]; parts: unknown[]; name?: string; layer?: 'back' | 'front'; states?: string[]; palette?: Record<string, string>; loops?: Record<string, UISceneLoop>; images?: Record<string, string>; [more: string]: any }
   type UISceneSource = UIScene | HTMLElement | string | null;
-  interface UIStageOptions { back?: UISceneSource; front?: UISceneSource; avatar?: UIRig | string | null; audio?: UIStageSound | null; lips?: UILipsReader | null; name?: string; still?: string; ring?: boolean; size?: number; seed?: number; /** A button on the character when the browser holds sound back: true, or your own words. */ unmute?: boolean | string; clock?: 'page' | 'manual' | UIStageClock; personality?: { energy?: number; curiosity?: number; sleepiness?: number; sleep?: boolean } }
+  interface UIStageOptions { back?: UISceneSource; front?: UISceneSource; avatar?: UIRig | string | null; audio?: UIStageSound | null; lips?: UILipsReader | null; name?: string; still?: string; ring?: boolean; size?: number; seed?: number; /** A button on the character when the browser holds sound back: true, or your own words. */ unmute?: boolean | string; clock?: 'page' | 'manual' | UIStageClock; /** Drawings a second at most: one number, or one for each state, such as { idle: 8 }. */ fps?: number | Partial<Record<UIStageState, number>>; personality?: { energy?: number; curiosity?: number; sleepiness?: number; sleep?: boolean } }
   interface UILipsReader { open(node: AudioNode): void; read(seconds: number): string | number | Record<string, number> | null; close(): void }
   interface UILips extends UILipsReader { readonly on: boolean; readonly why: string; ready?: Promise<boolean> }
   interface UISpeech { words?: Array<{ text: string; start: number; end: number }>; visemes?: Array<[number, string | number]>; from?: number }
@@ -338,6 +338,8 @@ declare global {
   interface UIStageVoice { add(chunk: string): UIStageVoice; end(): UIStageVoice; stop(): void }
   interface UIStage {
     readonly el: HTMLElement; readonly canvas: HTMLCanvasElement; readonly ready: Promise<boolean>;
+    /** Why there is no character, after `ready` gave false; else null. The event `error` carries the same. */
+    readonly problem: { where: 'avatar' | 'drawing'; word: 'format' | 'version' | 'large' | 'address' | 'load' | 'canvas' | 'drawing'; error: Error } | null;
     state(state: UIStageState | 'auto' | (string & {})): string; mood(mood: string, amount?: number): string;
     level(v: number): UIStage; hear(v: number): UIStage; viseme(v: string | number | Record<string, number>): UIStage; say(speech: UISpeech, time?: () => number): boolean; stop(): UIStage;
     /** Talks a text without sound while it arrives in pieces. `pace` is words a second (2.5), `behind` how many ms may wait to be spoken (3000; Infinity speaks all). */
@@ -363,7 +365,8 @@ declare global {
     create(host: HTMLElement, options?: UIStageOptions): UIStage;
     clock(): UIStageClock;
     readonly contract: 1;
-    check(rig: unknown): { rig: UIRig; notes: string[] };
+    /** `dataOnly`: every picture has to be inside the package. For one that came from a person. */
+    check(rig: unknown, options?: { dataOnly?: boolean }): { rig: UIRig; notes: string[] };
     open(file: Blob): Promise<UIRig>;
     rigs: Record<string, UIRig>;
     scenes: Record<string, UIScene>;
@@ -392,8 +395,24 @@ declare global {
   type UIMakerSeen = 'present' | 'covered' | 'none';
   type UIMakerSheet = 'base' | 'body' | 'mouths' | 'eyes';
   type UIMakerSlots = Record<'base' | 'body' | 'eyes' | 'brows' | 'mouth', { from: 'drawn' | 'own' | 'none'; why?: string }>;
+  /** The maker's texts (docs/parts/maker.words.md). `{name}` places take the values. */
+  interface UIMakerWords {
+    choose?: string; mark?: string; find?: string; finding?: string; marked?: string; unsure?: string; head?: string;
+    eyeL?: string; eyeR?: string; browL?: string; browR?: string; mouth?: string; kind?: string; eyes?: string; brows?: string;
+    present?: string; covered?: string; none?: string; open?: string; tryIt?: string; talk?: string; listen?: string;
+    think?: string; happy?: string; sad?: string; better?: string; cost?: string; costPlan?: string; costNone?: string;
+    goes?: string; go?: string; cancel?: string; stop?: string; drawing?: string; drawn?: string; own?: string; noneSlot?: string;
+    again?: string; drawIt?: string; sendIt?: string; use?: string; save?: string; base?: string; body?: string; failed?: string;
+    bill?: string; slotWhy?: string; provider?: string; fileName?: string; faceFront?: string; faceWide?: string;
+    faceBeak?: string; sheetBase?: string; sheetBody?: string; sheetMouths?: string; sheetEyes?: string; notPicture?: string;
+    emptyPicture?: string; longPicture?: string; cantOpen?: string; cantRead?: string; elsewhere?: string; notRead?: string;
+    noPicture?: string; whyFlat?: string; whyOther?: string; whyColours?: string; whyFaceFirst?: string; whyOtherBody?: string;
+    whyNoBody?: string; whyHair?: string; whyEyesEmpty?: string; whyEyesFull?: string; whyEyesOver?: string; whyNotPair?: string;
+    whyFew?: string; whyOurs?: string; whyLips?: string; whyPeeled?: string; whyStillOpen?: string;
+    [more: string]: string | undefined;
+  }
   interface UIMakerOptions {
-    picture?: string | Blob; name?: string; price?: number; plan?: boolean; provider?: string; template?: string; templates?: Record<string, unknown>; size?: number; words?: Record<string, string>;
+    picture?: string | Blob; name?: string; price?: number; plan?: boolean; provider?: string; template?: string; templates?: Record<string, unknown>; size?: number; words?: UIMakerWords;
     look?: ((request: { picture: string; prompt: string; signal: AbortSignal }) => Promise<string | object>) | null;
     edit?: ((request: { slot: UIMakerSheet; pictures: string[]; prompt: string; aspect: string; area: string; signal: AbortSignal }) => Promise<string | Blob | { b64_json: string }>) | null;
     onAccept?: (made: { rig: UIRig; slots: UIMakerSlots; marks: UIMakerMarks }) => void; onChange?: (made: { rig: UIRig; slots: UIMakerSlots }) => void;
