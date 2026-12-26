@@ -723,7 +723,7 @@ class ParallelBenchmarker:
         result = LevelResult(n_streams=n_streams)
         before = await self._metrics(base)
 
-        self.manager.supervisor.mark_request_start(instance.model_id)
+        request_id = self.manager.supervisor.mark_request_start(instance.model_id)
         started = time.perf_counter()
         try:
             results = await asyncio.gather(
@@ -735,7 +735,7 @@ class ParallelBenchmarker:
                 ]
             )
         finally:
-            self.manager.supervisor.mark_request_end(instance.model_id)
+            self.manager.supervisor.mark_request_end(instance.model_id, request_id=request_id)
         result.wall_s = time.perf_counter() - started
         after = await self._metrics(base)
 

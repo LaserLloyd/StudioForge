@@ -38,7 +38,7 @@ from typing import Any
 
 import httpx
 from fastapi import APIRouter, HTTPException, Query, Request
-from fastapi.responses import JSONResponse, Response, StreamingResponse
+from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, ConfigDict
 
 from studioforge.api.auth import is_admin_caller, require_admin_action
@@ -46,6 +46,8 @@ from studioforge.api.identity import autoload_requested, enforce_autoload, note_
 from studioforge.api.openai_routes import (
     CRASH_RETRY_AFTER_S,
     SSE_HEADERS,
+    EndedStreamingResponse,
+    InFlight,
     _exc_text,
     _interruption,
     _json_body,
@@ -280,23 +282,33 @@ async def _forward_stream(
     """A streamed native answer, bytes untouched (no ``[DONE]`` is added).
 
     The upstream is opened first so a child refusal (a 400 for a bad grammar) is
-    a real status the client can read; the request is counted in flight inside the
-    generator, which is the only place a disconnect is guaranteed to reach.
+    a real status the client can read. The request is counted in flight from before
+    that: the engine answers only once it has read the prompt, which can take minutes.
     """
+    held = InFlight(state, serving.id, client)
     manager = state.client.stream(
         "POST", url, json=payload, timeout=state.config.server.request_timeout_s
     )
     try:
         upstream = await manager.__aenter__()
     except httpx.HTTPError as exc:
+        held.end()
         raise await _upstream_failure(state, serving, exc) from exc
+    except BaseException:
+        held.end()
+        raise
+
+    async def ended() -> None:
+        held.end()
+        with contextlib.suppress(Exception):
+            await manager.__aexit__(None, None, None)
+
     content_type = upstream.headers.get("content-type") or "text/event-stream"
     if upstream.status_code >= 400:
         try:
             body = await upstream.aread()
         finally:
-            with contextlib.suppress(Exception):
-                await manager.__aexit__(None, None, None)
+            await ended()
         return Response(
             content=body,
             status_code=upstream.status_code,
@@ -304,7 +316,6 @@ async def _forward_stream(
         )
 
     async def relay() -> Any:
-        request_id = state.supervisor.mark_request_start(serving.id, client=client)
         usage_call = begin_upstream(serving.id)
         try:
             async for chunk in upstream.aiter_raw():
@@ -318,12 +329,11 @@ async def _forward_stream(
             # body is the signal, the log has the reason.
             log.warning("native stream failed", model_id=serving.id, error=_exc_text(exc))
         finally:
-            state.supervisor.mark_request_end(serving.id, request_id=request_id)
-            with contextlib.suppress(Exception):
-                await manager.__aexit__(None, None, None)
+            await ended()
 
-    return StreamingResponse(
+    return EndedStreamingResponse(
         relay(),
+        on_end=ended,
         status_code=upstream.status_code,
         media_type=content_type,
         headers=SSE_HEADERS,

@@ -969,6 +969,9 @@ class ModelManager:
         self._unload_marks: dict[str, int] = {}
         # The same count as it was when the load now running for an id was asked for.
         self._load_marks: dict[str, int] = {}
+        # The last on-demand load of an id that failed to start, for the requests that
+        # were waiting for it. Dropped with the last of them.
+        self._shared_failures: dict[str, ModelLoadError] = {}
         #: instance id -> ``{at, lease_id, why}`` for lease instances that ended
         #: (D91), newest last, bounded: what a request naming one is told.
         self._released_instances: OrderedDict[str, dict[str, Any]] = OrderedDict()
@@ -1867,6 +1870,7 @@ class ModelManager:
             return record, instance
 
         unloads = self._unload_marks.get(serving.id, 0)
+        failed_before = self._shared_failures.get(serving.id)
         lock = await self._lock_for(serving.id)
         self._load_waiters[serving.id] = self._load_waiters.get(serving.id, 0) + 1
         try:
@@ -1880,6 +1884,14 @@ class ModelManager:
                     # Unloaded by somebody while this request queued behind the load:
                     # loading it now would undo that with a request older than it.
                     raise self._unloaded_while_queued(serving.id)
+                failure = self._shared_failures.get(serving.id)
+                if failure is not None and failure is not failed_before:
+                    # The very load this request was waiting for did not start. Each
+                    # of a burst used to try again in turn: minutes apiece, with
+                    # every other model's load held up behind them.
+                    shared = ModelLoadError(failure.message, details=dict(failure.details))
+                    shared.failure = failure.failure
+                    raise shared
                 # Re-resolved under the lock: an explicit load that tiered this
                 # model while we queued must not be undone by a JIT reload
                 # cold-loading it at the stale background tier.
@@ -1892,18 +1904,24 @@ class ModelManager:
                 # turn cold-loads the chat model at tier 3 and it stays there
                 # for its whole residency, with no path back.
                 load_tier = standing if requested is None else min(requested, standing)
-                instance = await self._load_locked(
-                    serving,
-                    source=source,
-                    priority=load_tier,
-                    hold=load_tier < PRIORITY_BACKGROUND,
-                )
+                try:
+                    instance = await self._load_locked(
+                        serving,
+                        source=source,
+                        priority=load_tier,
+                        hold=load_tier < PRIORITY_BACKGROUND,
+                    )
+                except ModelLoadError as exc:
+                    if not exc.details.get("cancelled"):
+                        self._shared_failures[serving.id] = exc
+                    raise
                 self.registry.touch(record.id)
                 return record, instance
         finally:
             remaining = self._load_waiters.get(serving.id, 1) - 1
             if remaining <= 0:
                 self._load_waiters.pop(serving.id, None)
+                self._shared_failures.pop(serving.id, None)
                 self._prune_lock(serving.id)
             else:
                 self._load_waiters[serving.id] = remaining
@@ -2307,6 +2325,7 @@ class ModelManager:
         # B.6: named in the lease before the plan, so the planner lets it onto
         # the lease's cards; taken back out below if this load does not land.
         newly_bound = self.leases.bind_models(bound.id, [record.id]) if bound is not None else []
+        unloads = self._unload_marks.get(record.id, 0)
         lock = await self._lock_for(record.id)
         self._load_waiters[record.id] = self._load_waiters.get(record.id, 0) + 1
         try:
@@ -2345,6 +2364,9 @@ class ModelManager:
                         )
                         return existing
                     reload_of = record.id
+                elif self._unload_marks.get(record.id, 0) != unloads:
+                    # The same as for a request that queued here (D99).
+                    raise self._unloaded_while_queued(record.id)
                 instance = await self._load_locked(
                     record,
                     ctx_size=ctx_size,
@@ -2376,6 +2398,7 @@ class ModelManager:
             remaining = self._load_waiters.get(record.id, 1) - 1
             if remaining <= 0:
                 self._load_waiters.pop(record.id, None)
+                self._shared_failures.pop(record.id, None)
                 self._prune_lock(record.id)
             else:
                 self._load_waiters[record.id] = remaining
@@ -4755,6 +4778,12 @@ class ModelManager:
         priority: int = PRIORITY_BACKGROUND,
         kv_unified: bool = False,
     ) -> InstanceInfo:
+        teardowns = getattr(self.supervisor, "teardowns_finished", None)
+        if teardowns is not None:
+            # First, because nothing between the checks below and the stop of a
+            # resident may yield.
+            await teardowns()
+            self._refuse_if_unloaded(record.id)
         existing = self.supervisor.get(record.id)
         if require_resident and (existing is None or existing.state != "ready"):
             # A relocation of a model that is no longer resident is not a
@@ -4787,17 +4816,7 @@ class ModelManager:
             # here, where nothing between this line and supervisor.stop()
             # yields to the event loop; evict_busy alone cannot do it,
             # because the planner never sees the resident it is replacing.
-            raise ModelBusyError(
-                f"'{record.id}' is serving {existing.active_requests} request(s); "
-                f"reloading it now would interrupt them. Wait for the stream(s) to "
-                f"finish, or pass force=true to load_model to do it anyway.",
-                details={
-                    "busy": self.busy_snapshot(),
-                    "busy_models": _busy_rows([existing]),
-                    "retry_after_s": BUSY_RETRY_AFTER_S,
-                    "loaded_by": existing.loaded_by,
-                },
-            )
+            raise self._busy_reload(existing)
         if existing is not None and existing.state == "loading" and reload_of is None:
             # The supervisor is already bringing this child up -- its crash
             # watcher relaunching it after an exit. Planning again would launch
@@ -4810,6 +4829,17 @@ class ModelManager:
             settled = await self._await_settled(record.id)
             if settled is not None:
                 return settled
+            # Unloaded meanwhile: say so before anybody is evicted for it.
+            self._refuse_if_unloaded(record.id)
+            still = self.supervisor.get(record.id)
+            if still is not None and still.state == "loading":
+                # Between two tries of a crash loop, or a load that hangs. A new
+                # start would hand this very child back as if it were ready.
+                raise ModelBusyError(
+                    f"'{record.id}' crashed and is still being started again. Retry "
+                    f"shortly, or unload it to give up on that.",
+                    details={"busy": self.busy_snapshot(), "retry_after_s": BUSY_RETRY_AFTER_S},
+                )
 
         # D66 backstop, behind the gate and before the lease profile, the planner
         # and any eviction: every internal caller (pin reconciler, rebalancer,
@@ -4916,10 +4946,15 @@ class ModelManager:
         # these (D87, A-10): a lease grant elsewhere need not wait for it.
         self._loading_devices[record.id] = frozenset(int(d) for d in plan.devices)
         victims = list(plan.evict_model_ids)
-        if reload_of is not None and reload_of not in victims:
-            victims.insert(0, reload_of)
+        if reload_of is not None:
+            # Last: each stop yields, and a victim that became busy meanwhile refuses
+            # the load below. A refusal must leave this model serving (D30).
+            victims = [v for v in victims if v != reload_of] + [reload_of]
         for victim in victims:
             if victim == reload_of:
+                resident = self.supervisor.get(victim)
+                if resident is not None and resident.active_requests > 0 and not interrupt_ok:
+                    raise self._busy_reload(resident)
                 log.info("stopping the running instance for a forced reload", model_id=victim)
             else:
                 # The plan chose this victim while it was idle, but each stop
@@ -5018,6 +5053,19 @@ class ModelManager:
         actual = self._record_actual_vram(record, instance.plan or plan, instance)
         await self._enforce_post_load_headroom(record, instance.plan or plan, actual)
         return instance
+
+    def _busy_reload(self, resident: InstanceInfo) -> ModelBusyError:
+        return ModelBusyError(
+            f"'{resident.model_id}' is serving {resident.active_requests} request(s); "
+            f"reloading it now would interrupt them. Wait for the stream(s) to "
+            f"finish, or pass force=true to load_model to do it anyway.",
+            details={
+                "busy": self.busy_snapshot(),
+                "busy_models": _busy_rows([resident]),
+                "retry_after_s": BUSY_RETRY_AFTER_S,
+                "loaded_by": resident.loaded_by,
+            },
+        )
 
     async def _enforce_post_load_headroom(
         self, record: ModelRecord, plan: LoadPlan, actual_bytes: int | None
@@ -5270,9 +5318,7 @@ class ModelManager:
         """Wait for an in-flight start of ``model_id`` to reach a terminal state.
 
         Returns the instance once it is ``ready``; ``None`` when it failed,
-        vanished, or is still loading after the configured load timeout (in
-        which case the caller plans a fresh load and the supervisor's own
-        limits decide what happens to the straggler).
+        vanished, or is still loading after the configured load timeout.
         """
         deadline = time.monotonic() + float(self.config.gateway.load_timeout_s) + 5.0
         while time.monotonic() < deadline:
@@ -5281,7 +5327,7 @@ class ModelManager:
                 return instance if instance is not None and instance.state == "ready" else None
             await asyncio.sleep(self.SETTLE_POLL_S)
         log.warning(
-            "an in-flight start never settled; planning a fresh load",
+            "an in-flight start has not settled",
             model_id=model_id,
             waited_s=round(float(self.config.gateway.load_timeout_s) + 5.0),
         )
@@ -5405,6 +5451,8 @@ class ModelManager:
                 priority=priority,
             )
         except ModelLoadError as exc:
+            # Unloaded while the dead child was being cleared away: no second try.
+            self._refuse_if_unloaded(record.id)
             stderr = exc.details.get("stderr")
             tail = [str(line) for line in stderr] if isinstance(stderr, list) else []
             kind = classify_load_failure(tail)
@@ -5460,6 +5508,7 @@ class ModelManager:
             # the process is gone. Without the settle a re-plan on an empty
             # card was a 507 insufficient_vram (audit 2026-09-09, F6).
             await self._settle_vram()
+            self._refuse_if_unloaded(record.id)
 
         # Re-plan: free VRAM has changed, so placement and context may too.
         # The caller's explicit overrides (ctx_size/kv/parallel) must survive
@@ -5490,12 +5539,27 @@ class ModelManager:
         # residents on its chosen cards (D46). Launching without stopping
         # them spawns the child into VRAM the plan only imagined free.
         for victim in replanned.evict_model_ids:
-            if self.supervisor.get(victim) is None:
+            inst = self.supervisor.get(victim)
+            if inst is None:
                 continue
+            if inst.active_requests > 0:
+                # As for the first plan's victims: idle when the plan chose it, and
+                # each stop yields (D36). This plan never had the licence to interrupt.
+                raise ModelBusyError(
+                    f"'{victim}' picked up {inst.active_requests} request(s) after "
+                    f"the plan chose it for eviction; loading '{record.id}' now "
+                    f"would interrupt them. Retry shortly.",
+                    details={
+                        "busy": self.busy_snapshot(),
+                        "busy_models": _busy_rows([inst]),
+                        "retry_after_s": BUSY_RETRY_AFTER_S,
+                    },
+                )
             self._note_displaced(record, victim, priority=priority)
             self._record_eviction(victim, reason="oom-retry", evicted_by=record.id)
             log.info("evicting to make room on the retry", victim=victim, for_model=record.id)
             await self.supervisor.stop(victim)
+        self._refuse_if_unloaded(record.id)
         instance = await self.supervisor.start(
             record,
             replanned,
@@ -6061,17 +6125,22 @@ class ModelManager:
         if deliberate and caller is not None:
             name = self.unload_target(name, caller, force=force)
         waived = force if lease_ok is None else bool(lease_ok)
-        if deliberate and not waived:
-            self.require_lease_clear([name], f"to unload '{name}'")
         record = self.registry.resolve(name)
-        model_id = record.id if record is not None else name
+        # A persona is served by its base's instance, and loading one loads that: so
+        # does unloading one unload it, instead of answering "was not loaded" about a
+        # model every listing shows as loaded.
+        model_id = self.serving_record(record).id if record is not None else name
+        if deliberate and not waived:
+            self.require_lease_clear([model_id], f"to unload '{name}'")
         if deliberate and lease_ok is not None and not force:
             self._refuse_cutting_others(model_id, caller)
         if deliberate:
             # An explicit unload also cancels a pending priority restore:
             # whoever called this wants the model DOWN, not down-for-a-moment.
             self._restore_entries.pop(model_id, None)
-            self._mark_unloaded([model_id])
+            if record is not None or self.supervisor.get(model_id) is not None:
+                # Not for a name nobody knows: the marks are kept for good.
+                self._mark_unloaded([model_id])
         instance = self.supervisor.get(model_id)
         if instance is None and model_id in self._crash_retries:
             # Between a crashed launch and its second try there is no child to
@@ -6139,7 +6208,16 @@ class ModelManager:
         )
 
     def _refuse_if_unloaded(self, model_id: str) -> None:
-        """End a load that has no child yet when somebody unloaded the model meanwhile (D99)."""
+        """End a load that has no child yet when somebody unloaded the model meanwhile (D99).
+
+        A shutdown is the same wish for every model: its drain has stopped, or is
+        about to stop, every child, and a load behind the gate then started one more.
+        """
+        if self._draining:
+            raise ModelLoadError(
+                f"'{model_id}' was not loaded: the server is shutting down.",
+                details={"cancelled": True},
+            )
         now = self._unload_marks.get(model_id, 0)
         if self._load_marks.get(model_id, now) != now:
             raise self._unloaded_while_queued(model_id)
@@ -6183,6 +6261,11 @@ class ModelManager:
         # Those queued behind a load as well: "every model" includes the next one.
         self._mark_unloaded({*ids, *retrying, *self._loading, *self._load_waiters})
         self._pin_suppressed.update([*ids, *retrying, *self._loading, *self._load_waiters])
+        # And the pinned ones that are down: whoever loads the pinned models one after
+        # the other would go on with the next.
+        self._pin_suppressed.update(
+            self.serving_record(r).id for r in self.registry.all() if r.settings.pinned
+        )
         self._restore_entries.clear()
         for instance in residents:
             # One line per resident (D70): the busy ones say what they are
@@ -6824,7 +6907,9 @@ class ModelManager:
                 return record.id
             raise instance_held(record.id, lease, what=f"to unload '{record.id}'")
         own = self._claimed_instance_for(record, caller, what=f"to unload '{name}'")
-        return own if own is not None else name
+        if own is not None:
+            return own
+        return self.serving_record(record).id if record.is_virtual else name
 
     def _refuse_cutting_others(self, model_id: str, caller: Caller | None) -> None:
         """409 ``instance_in_use`` when an unload would cut another client's requests (8a).
@@ -8607,6 +8692,8 @@ class ModelManager:
         for serving_id in wanted:
             if self._draining:
                 return
+            if serving_id in self._pin_suppressed:
+                continue  # unloaded by somebody since the list was made
             try:
                 await self.load(serving_id, source="pin-reconcile", hold_traffic=False)
                 log.info("reloaded pinned model", model_id=serving_id)
@@ -8878,6 +8965,9 @@ class ModelManager:
                     error=f"{type(exc).__name__}: {exc}",
                 )
                 return
+            if isinstance(exc, ModelLoadError) and exc.details.get("cancelled"):
+                log.info("rebalance ended: the model was unloaded during it", model_id=model_id)
+                return
             await self._restore_after_failed_rebalance(model_id, before, reason, exc)
 
     async def _restore_after_failed_rebalance(
@@ -9143,6 +9233,8 @@ class ModelManager:
 
         for model_id in wanted:
             record = self.registry.resolve(model_id)
+            if record is not None and self.serving_record(record).id in self._pin_suppressed:
+                continue  # everything was unloaded while the ones before it loaded
             if record is not None and self._arch_skip(self.serving_record(record), what="autoload"):
                 continue  # D66: logged once; the reconciler keeps skipping it quietly
             try:
@@ -9898,6 +9990,7 @@ class ModelManager:
                 source="mcp:test_model",
                 hold_traffic=False,
             )
+        put_back = not was_loaded and not keep_loaded
         instance = self.supervisor.get(serving.id)
         if instance is None or instance.state != "ready":
             raise ModelLoadError(f"model '{record.id}' is not serving")
@@ -9925,24 +10018,23 @@ class ModelManager:
             }
             url = f"{base}/v1/chat/completions"
 
-        self.supervisor.mark_request_start(serving_id)
+        request_id = self.supervisor.mark_request_start(serving_id)
         try:
             async with httpx.AsyncClient(timeout=120.0) as client:
                 response = await client.post(url, json=payload)
                 response.raise_for_status()
                 data = response.json()
-        finally:
-            self.supervisor.mark_request_end(serving_id)
+        except BaseException:
+            self.supervisor.mark_request_end(serving_id, request_id=request_id)
+            if put_back:
+                await self._end_test_load(serving_id)
+            raise
+        self.supervisor.mark_request_end(serving_id, request_id=request_id)
 
         elapsed = time.perf_counter() - started
         # Leave the rig as found. Only ever unloads what this call loaded, and
         # only when the caller did not ask to keep it.
-        unloaded = False
-        if not was_loaded and not keep_loaded:
-            # Housekeeping, not a choice to take the model down: a pinned
-            # model found unloaded (reconcile backoff, a fresh pin) must stay
-            # wanted by the reconciler after the test (D41).
-            unloaded = await self.unload(serving.id, deliberate=False)
+        unloaded = await self._end_test_load(serving_id) if put_back else False
 
         result: dict[str, Any] = {
             "model_id": record.id,
@@ -9972,6 +10064,21 @@ class ModelManager:
         )
         result.update(draft_stats(data.get("timings")))
         return result
+
+    async def _end_test_load(self, serving_id: str) -> bool:
+        """Unload what a smoke test loaded, unless somebody is being answered by it."""
+        instance = self.supervisor.get(serving_id)
+        if instance is not None and instance.active_requests > 0:
+            log.info(
+                "the tested model stays loaded: it is serving a request",
+                model_id=serving_id,
+                active_requests=instance.active_requests,
+            )
+            return False
+        # Housekeeping, not a choice to take the model down: a pinned
+        # model found unloaded (reconcile backoff, a fresh pin) must stay
+        # wanted by the reconciler after the test (D41).
+        return await self.unload(serving_id, deliberate=False)
 
     def smoke_test_ctx(self, record: ModelRecord) -> int:
         """Context a smoke test loads at: the server floor, capped at the window.

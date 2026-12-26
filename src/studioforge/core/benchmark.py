@@ -953,7 +953,7 @@ class Benchmarker:
         usage: dict[str, Any] | None = None
         ttft: float | None = None
 
-        self.manager.supervisor.mark_request_start(serving_id)
+        request_id = self.manager.supervisor.mark_request_start(serving_id)
         started = time.perf_counter()
         try:
             async with (
@@ -972,7 +972,7 @@ class Benchmarker:
                     if ttft is None and _has_content(chunk):
                         ttft = time.perf_counter() - started
         finally:
-            self.manager.supervisor.mark_request_end(serving_id)
+            self.manager.supervisor.mark_request_end(serving_id, request_id=request_id)
         wall = time.perf_counter() - started
 
         result.ttft_s = round(ttft, 4) if ttft is not None else None

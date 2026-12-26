@@ -48,7 +48,7 @@ import sys
 import time
 import uuid
 from collections import deque
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Coroutine, Iterable, Sequence
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import IO, TYPE_CHECKING, Any
@@ -1569,6 +1569,9 @@ class _Instance:
         #: Crashes since the last stable run (:data:`STABLE_RUN_S`); what the
         #: restart limit and the backoff count. ``info.restarts`` is the total.
         self.crash_streak = 0
+        #: Ids of the requests counted in ``info.active_requests``, so that one of
+        #: an earlier child of this model is not counted out of this one.
+        self.request_ids: set[str] = set()
         self._log_file: IO[str] | None = None
 
     # --- logging -------------------------------------------------------
@@ -1707,6 +1710,9 @@ class Supervisor:
         # Why each model last failed to start or went down (D99). Kept past the
         # instance, which a failed start drops from the table.
         self._failures: dict[str, LoadFailure] = {}
+        # Teardowns under way. Each runs to its end even when whoever asked for it
+        # is cancelled (:meth:`_to_the_end`).
+        self._teardowns: set[asyncio.Task[Any]] = set()
         # Set by aclose(): the job object that ties children to this process is
         # about to close, so nothing may be started any more.
         self._closing = False
@@ -2549,6 +2555,29 @@ class Supervisor:
         if lock is not None and not lock.locked() and model_id not in self._instances:
             del self._locks[model_id]
 
+    async def _to_the_end[T](self, work: Coroutine[Any, Any, T]) -> T:
+        """Await a teardown that finishes even if this call is cancelled.
+
+        anyio, which runs the MCP tools, cancels a task again at every ``await``
+        until it has left the cancelled scope. The clean-up of a cancelled load was
+        itself cut at its first ``await``: the model stayed listed with its port
+        and its log file taken, and nothing said whether the process had gone.
+        """
+        task = asyncio.ensure_future(work)
+        self._teardowns.add(task)
+        task.add_done_callback(self._teardowns.discard)
+        return await asyncio.shield(task)
+
+    async def teardowns_finished(self) -> None:
+        """Wait for the children that are being stopped at this moment.
+
+        For whoever is about to plan: such a child is no eviction candidate any more
+        and still holds its memory, so a plan made now refuses a load that fits a
+        moment later, or evicts somebody else for it.
+        """
+        if self._teardowns:
+            await asyncio.wait(set(self._teardowns))
+
     async def start(
         self,
         record: ModelRecord,
@@ -2575,7 +2604,10 @@ class Supervisor:
         a forced reload asking "did somebody already do the restart I queued
         for?", and a crash is not somebody doing it.
         """
-        async with self._lock(record.id):
+        lock = self._lock(record.id)
+        await lock.acquire()
+        cleaning = False
+        try:
             existing = self._instances.get(record.id)
             if existing is not None and existing.info.state in ("ready", "loading"):
                 # A concurrent caller already started this model.
@@ -2634,23 +2666,8 @@ class Supervisor:
                     inst.info.last_error = exc.message
                     if not cancelled:
                         self._note_failure(inst, exc)
-                await self._teardown(inst, timeout=5.0, force=True)
-                # A child that crashed during startup was logged by
-                # _await_ready; one torn down here (a health timeout, a port
-                # squatter, a cancelled load) ends now, and says so (D64).
-                self._log_child_exit(
-                    inst, phase="startup", cause=f"torn down after a failed start ({_why(exc)})"
-                )
-                if not await self._confirm_gone(inst):
-                    # Still holding its VRAM after every signal: it stays in
-                    # the table as ``failed``, like an unload that could not be
-                    # verified, so it is visible and the next start or unload
-                    # of this model deals with it first (D99).
-                    raise
-                # Only live children stay in the table; the diagnostics travel
-                # with the raised ModelLoadError (stderr tail + argv).
-                self._instances.pop(record.id, None)
-                self._give_port_back(inst)
+                cleaning = True
+                await self._to_the_end(self._end_failed_start(inst, exc, lock))
                 raise
 
             inst.info.state = "ready"
@@ -2677,6 +2694,34 @@ class Supervisor:
                 **extra,
             )
             return inst.info
+        finally:
+            if not cleaning:
+                lock.release()
+
+    async def _end_failed_start(
+        self, inst: _Instance, exc: BaseException, lock: asyncio.Lock
+    ) -> None:
+        """Take down the child of a start that failed; releases the model's lock."""
+        try:
+            await self._teardown(inst, timeout=5.0, force=True)
+            # A child that crashed during startup was logged by
+            # _await_ready; one torn down here (a health timeout, a port
+            # squatter, a cancelled load) ends now, and says so (D64).
+            self._log_child_exit(
+                inst, phase="startup", cause=f"torn down after a failed start ({_why(exc)})"
+            )
+            if not await self._confirm_gone(inst):
+                # Still holding its VRAM after every signal: it stays in
+                # the table as ``failed``, like an unload that could not be
+                # verified, so it is visible and the next start or unload
+                # of this model deals with it first (D99).
+                return
+            # Only live children stay in the table; the diagnostics travel
+            # with the raised ModelLoadError (stderr tail + argv).
+            self._instances.pop(inst.record.id, None)
+            self._give_port_back(inst)
+        finally:
+            lock.release()
 
     async def _spawn(self, inst: _Instance) -> None:
         """Create the child process and start pumping its output."""
@@ -3724,38 +3769,54 @@ class Supervisor:
         a lie.
         """
         self._abandon_start(model_id)
-        async with self._lock(model_id):
-            inst = self._instances.get(model_id)
-            if inst is not None:
-                inst.stopping = True
-                inst.info.state = "unloading"
-                pid = inst.info.pid
-                before = self._vram_used_bytes(inst.plan.devices)
-                await self._teardown(inst, timeout=timeout, force=False)
-                report = await self._verify_unloaded(inst, pid, before)
-                if not report.pid_gone:
-                    # Keep the instance in the table: it is still real, still
-                    # holding VRAM, and hiding it would make the leak invisible.
-                    inst.info.state = "failed"
-                    inst.info.last_error = (
-                        f"unload could not be verified: pid {pid} is still running"
-                    )
-                    raise ModelUnloadError(
-                        f"Unloaded '{model_id}' but its llama-server process (pid {pid}) is "
-                        "still alive, so its VRAM has not been reclaimed. Kill it manually "
-                        "before loading anything else.",
-                        details={"pid": pid, "model_id": model_id},
-                    )
-                inst.info.state = "stopped"
-                inst.info.pid = None
-                self._instances.pop(model_id, None)
-                self._give_port_back(inst)
-                log.info(
-                    "model_stopped",
-                    model_id=model_id,
-                    vram_reclaimed_mb=round(report.vram_reclaimed_bytes / (1024 * 1024)),
-                )
+        lock = self._lock(model_id)
+        await lock.acquire()
+        inst = self._begin_stop(model_id)
+        if inst is None:
+            lock.release()
+        else:
+            await self._to_the_end(self._stop_held(inst, lock, timeout_s=timeout))
         self._prune_lock(model_id)
+
+    def _begin_stop(self, model_id: str) -> _Instance | None:
+        """Say that a child is going, in the same step that decided it: no request may be
+        sent to it from here on. ``None`` when there is none. The caller holds the lock."""
+        inst = self._instances.get(model_id)
+        if inst is not None:
+            inst.stopping = True
+            inst.info.state = "unloading"
+        return inst
+
+    async def _stop_held(self, inst: _Instance, lock: asyncio.Lock, *, timeout_s: float) -> None:
+        """The body of :meth:`stop`; releases the model's lock."""
+        model_id = inst.record.id
+        try:
+            pid = inst.info.pid
+            before = self._vram_used_bytes(inst.plan.devices)
+            await self._teardown(inst, timeout=timeout_s, force=False)
+            report = await self._verify_unloaded(inst, pid, before)
+            if not report.pid_gone:
+                # Keep the instance in the table: it is still real, still
+                # holding VRAM, and hiding it would make the leak invisible.
+                inst.info.state = "failed"
+                inst.info.last_error = f"unload could not be verified: pid {pid} is still running"
+                raise ModelUnloadError(
+                    f"Unloaded '{model_id}' but its llama-server process (pid {pid}) is "
+                    "still alive, so its VRAM has not been reclaimed. Kill it manually "
+                    "before loading anything else.",
+                    details={"pid": pid, "model_id": model_id},
+                )
+            inst.info.state = "stopped"
+            inst.info.pid = None
+            self._instances.pop(model_id, None)
+            self._give_port_back(inst)
+            log.info(
+                "model_stopped",
+                model_id=model_id,
+                vram_reclaimed_mb=round(report.vram_reclaimed_bytes / (1024 * 1024)),
+            )
+        finally:
+            lock.release()
 
     async def stop_all(
         self,
@@ -3816,28 +3877,35 @@ class Supervisor:
         forgotten while it still holds VRAM.
         """
         killed = self._abandon_start(model_id)
-        async with self._lock(model_id):
-            inst = self._instances.get(model_id)
-            if inst is not None:
-                killed = False
-                inst.stopping = True
-                inst.info.state = "unloading"
-                pid = inst.info.pid
-                before = self._vram_used_bytes(inst.plan.devices)
-                await self._teardown(inst, timeout=0.0, force=True)
-                report = await self._verify_unloaded(inst, pid, before)
-                if not report.pid_gone:
-                    inst.info.state = "failed"
-                    inst.info.last_error = f"kill could not be verified: pid {pid} is still running"
-                else:
-                    inst.info.state = "stopped"
-                    inst.info.pid = None
-                    self._instances.pop(model_id, None)
-                    self._give_port_back(inst)
-                    log.warning("model_killed", model_id=model_id)
-                    killed = True
+        lock = self._lock(model_id)
+        await lock.acquire()
+        inst = self._begin_stop(model_id)
+        if inst is None:
+            lock.release()
+        else:
+            killed = await self._to_the_end(self._kill_held(inst, lock))
         self._prune_lock(model_id)
         return killed
+
+    async def _kill_held(self, inst: _Instance, lock: asyncio.Lock) -> bool:
+        """The body of :meth:`kill`; releases the model's lock."""
+        try:
+            pid = inst.info.pid
+            before = self._vram_used_bytes(inst.plan.devices)
+            await self._teardown(inst, timeout=0.0, force=True)
+            report = await self._verify_unloaded(inst, pid, before)
+            if not report.pid_gone:
+                inst.info.state = "failed"
+                inst.info.last_error = f"kill could not be verified: pid {pid} is still running"
+                return False
+            inst.info.state = "stopped"
+            inst.info.pid = None
+            self._instances.pop(inst.record.id, None)
+            self._give_port_back(inst)
+            log.warning("model_killed", model_id=inst.record.id)
+            return True
+        finally:
+            lock.release()
 
     async def aclose(self) -> None:
         # Before anything is stopped: a load that was queued behind another one
@@ -4010,6 +4078,7 @@ class Supervisor:
         inst.info.total_requests += 1
         inst.info.last_activity_at = now
         request_id = uuid.uuid4().hex[:12]
+        inst.request_ids.add(request_id)
         if len(inst.info.in_flight) < IN_FLIGHT_RECORDS_MAX:
             inst.info.in_flight.append(
                 InFlightRequest(id=request_id, started_at=now, client=client)
@@ -4030,11 +4099,23 @@ class Supervisor:
         row would name a client that is long gone. ``request_id`` removes the
         exact record; a caller without one (the older signature) leaves the
         window to the invariant below, which trims from the oldest end.
+
+        An id this child never counted is not counted out either: the request ran
+        on an earlier child of the same model (its client read slowly, and the model
+        was reloaded meanwhile), or has already ended. Taking it off this child's
+        count made a model that was answering look idle, and an idle model is
+        unloaded and evicted.
         """
         inst = self._instances.get(model_id)
         if inst is None:
             return
+        if request_id is not None:
+            if request_id not in inst.request_ids:
+                return
+            inst.request_ids.discard(request_id)
         inst.info.active_requests = max(0, inst.info.active_requests - 1)
+        if inst.info.active_requests == 0:
+            inst.request_ids.clear()
         inst.info.last_activity_at = time.time()
         if tokens_per_second is not None:
             inst.info.last_tokens_per_second = tokens_per_second
