@@ -105,6 +105,8 @@ def raised_codes(*, broker: bool = False) -> dict[str, list[str]]:
 def test_every_code_in_src_is_catalogued() -> None:
     # What ``sfctl`` says itself about the broker's commands; no server sends these.
     own = {"broker_unavailable", "needs_scope", "other_tenant", "unsupported_by_server", "usage"}
+    # OpenAI's own word inside a failed response object; the error frame after it has our code.
+    own.add("server_error")
     missing = {c: where for c, where in raised_codes().items() if c not in {*CATALOG, *own}}
     assert not missing, (
         "error codes raised in src/ but missing from studioforge/error_catalog.py "

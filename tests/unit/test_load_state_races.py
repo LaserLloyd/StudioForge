@@ -316,12 +316,20 @@ async def test_an_unload_cancelled_by_its_client_still_finishes(
     config: Config,  # noqa: F811
     tmp_path: Path,
     fake_binary: Path,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """The same for a stop, an eviction's included: ``unloading`` for ever, port taken."""
     supervisor = fake_sup(config, fake_binary)
     record = make_record(tmp_path)
     try:
         info = await supervisor.start(record, make_plan())
+        verify = supervisor._verify_unloaded
+
+        async def slowly(*args: Any) -> Any:
+            await asyncio.sleep(0.5)  # a killed process is gone before anybody can look
+            return await verify(*args)
+
+        monkeypatch.setattr(supervisor, "_verify_unloaded", slowly)
         await _cancel_when(lambda: supervisor.stop(record.id), lambda: info.state == "unloading")
         assert await wait_for(lambda: supervisor.list() == [], timeout=5)
         assert supervisor._ports_in_use == set()

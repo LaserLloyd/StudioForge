@@ -5597,6 +5597,8 @@ class ModelManager:
                 priority=priority,
             )
         except ModelLoadError as exc:
+            if exc.details.get("cancelled"):
+                raise  # it says itself that the model was unloaded while it was loading
             # Unloaded while the dead child was being cleared away: no second try.
             self._refuse_if_unloaded(record.id)
             stderr = exc.details.get("stderr")

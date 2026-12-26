@@ -778,6 +778,11 @@ async def create_lease(
         raise BadRequestError(
             'devices must be a list of CUDA indices, "auto", or omitted', param="devices"
         )
+    # "Until released": FastAPI puts the default in place of an explicit null.
+    with contextlib.suppress(ValueError):  # a body that is no JSON gave every default
+        sent = await request.json()
+        if isinstance(sent, dict) and sent.get("idle_ttl_s", idle_ttl_s) is None:
+            idle_ttl_s = None
     client_label = (request.headers.get("x-sf-client") or "").strip()
     # The registering peer is the holder's proof on the open unload routes
     # (D55, ``may_unload_lease_held``): stored on the lease, never shown.

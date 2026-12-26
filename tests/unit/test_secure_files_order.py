@@ -142,6 +142,6 @@ def test_an_integrity_label_is_not_an_access_entry(
     monkeypatch.setattr(
         secure_files.subprocess,
         "run",
-        lambda *a, **k: SimpleNamespace(returncode=0, stdout=listing, stderr=""),
+        lambda *a, **k: SimpleNamespace(returncode=0, stdout=listing.encode("oem"), stderr=b""),
     )
     assert secure_files.is_owner_only(target) is owner_only
