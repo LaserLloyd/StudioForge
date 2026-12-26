@@ -1,7 +1,7 @@
-/* GENERATED part ui-lock.css: ThemeForge 2.4.0, drop-in bundle (ui-theme/).
+/* GENERATED part ui-lock.css: ThemeForge 2.4.2, drop-in bundle (ui-theme/).
    https://github.com/LaserLloyd/ThemeForge . Do not edit this copy: update the whole
    folder (python ui-theme/update.py) and keep app styles in the app.
-   body sha256: c725db7da23ac35f */
+   body sha256: 08f0439c6d6a3dcb */
 /* ui-lock.css: how ui-lock.js looks (optional part of ThemeForge). Directions: docs/parts/lock.md */
 
 .ui-lock { inset: 0; width: 100%; max-width: none; height: 100%; max-height: none; margin: 0; padding: max(var(--space-4), env(safe-area-inset-top)) var(--space-4) max(var(--space-4), env(safe-area-inset-bottom)); overflow: auto; border: 0; background: var(--surface-0); color: var(--text-primary); }
@@ -14,6 +14,7 @@ html[data-ui-locked] body > :not(.ui-lock) { visibility: hidden; }
 .ui-lock__icon { display: grid; place-items: center; width: 56px; height: 56px; border-radius: var(--radius-pill); background: var(--accent-subtle); color: var(--text-primary); --ui-icon-size: 24px; }
 .ui-lock__title { margin: 0; font-size: var(--fs-lg); }
 .ui-lock__label { color: var(--text-secondary); font-size: var(--fs-control); }
+.ui-lock__user { width: 100%; min-height: var(--control-h-lg); text-align: center; }
 .ui-lock__entry { position: relative; width: 100%; }
 .ui-lock__field { width: 100%; min-height: var(--control-h-lg); font-size: 1.25rem; text-align: center; letter-spacing: .25em; }
 /* With a known length the dots stand for the digits; the field stays there, for the keyboard,
@@ -38,4 +39,4 @@ html[data-ui-locked] body > :not(.ui-lock) { visibility: hidden; }
 @keyframes ui-lock-shake { 25% { translate: -8px 0; } 75% { translate: 8px 0; } }
 @media (forced-colors: active) { .ui-lock__dots > [data-ui-on] { background: Highlight; } }
 
-:root { --ui-file-lock: "2.4.0"; }
+:root { --ui-file-lock: "2.4.2"; }

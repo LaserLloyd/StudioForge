@@ -1,7 +1,7 @@
-/* GENERATED part ui-lock.js: ThemeForge 2.4.0, drop-in bundle (ui-theme/).
+/* GENERATED part ui-lock.js: ThemeForge 2.4.2, drop-in bundle (ui-theme/).
    https://github.com/LaserLloyd/ThemeForge . Do not edit this copy: update the whole
    folder (python ui-theme/update.py) and keep app styles in the app.
-   body sha256: 361d1ca2f1f7dba4 */
+   body sha256: 07aac20fe220162b */
 /* ui-lock.js: the PIN or password page that covers the app, and locking after a while
    (optional part of ThemeForge; needs ui-components.js). Directions: docs/parts/lock.md
 
@@ -19,27 +19,39 @@
   const { node, t } = UI;
   let up = null;                     // the lock that covers the page now
 
-  /* lock({ kind, length, title, hint, icon, remember, verify, onUnlock, mount })
-     verify(secret, { remember }) → { ok, retryAfter, message } or a promise of it; throw when the
+  /* lock({ kind, length, title, hint, icon, user, userField, save, openLabel, remember, verify, onUnlock, mount })
+     verify(secret, { remember, user }) → { ok, retryAfter, message } or a promise of it; throw when the
      server cannot be reached. Returns { node, unlock(), closed: promise }. */
   function lock(options) {
     if (up && !options.mount) return up;
-    const o = Object.assign({ kind: 'pin', length: 0, icon: 'lock' }, options);
+    const o = Object.assign({ kind: 'pin', length: 0, icon: 'lock', save: true }, options);
     if (typeof o.verify !== 'function') throw new Error('UIComponents.lock: verify is needed; UIComponents.lock.server(url) makes one');
     const pin = o.kind === 'pin', cover = !o.mount;
-    let busy = false, open = true, wait = 0, timer = 0, done = null;
+    let asked = null, pressed = false, busy = false, open = true, wait = 0, timer = 0, done = null;
     const closed = new Promise((ok) => { done = ok; });
     const id = 'ui-lock-' + Math.random().toString(36).slice(2, 8);
 
-    const field = node('input', {
-      class: 'ui-input ui-lock__field', id: id + '-f', type: 'password', name: pin ? 'pin' : 'password', autofocus: true,
-      autocomplete: 'current-password', inputmode: pin ? (global.matchMedia && global.matchMedia('(pointer: coarse)').matches ? 'none' : 'numeric') : null,
+    // The visible name field, where the app asks who it is; `user` is what it starts with.
+    const who = o.userField ? node('input', { class: 'ui-input ui-lock__user', id: id + '-u', type: 'text', name: 'username', autocomplete: 'username', value: o.user || '', dir: 'auto', 'aria-describedby': id + '-m', autocapitalize: 'off', spellcheck: 'false', enterkeyhint: 'next' }) : null;
+    const whoWords = who && (typeof o.userField === 'string' ? o.userField : t('lockUser'));
+    const named = () => !who || !!who.value.trim();
+    const first = () => (named() ? field : who);
+    // save: false asks password managers to leave the secret alone. Browsers offer to save any
+    // password field whatever it says, so where CSS can mask a text field, it is one. The mask is set
+    // here, on the field itself: it must hold even without the part's stylesheet.
+    const masked = !o.save && !!(global.CSS && global.CSS.supports('-webkit-text-security', 'disc'));
+    const field = node('input', Object.assign({
+      class: 'ui-input ui-lock__field', id: id + '-f', type: masked ? 'text' : 'password', name: !o.save ? 'code' : pin ? 'pin' : 'password',
+      autocomplete: o.save ? 'current-password' : 'off', inputmode: pin ? (global.matchMedia && global.matchMedia('(pointer: coarse)').matches ? 'none' : 'numeric') : null,
       maxlength: pin ? String(o.length || 32) : null, 'aria-describedby': id + '-m', autocapitalize: 'off', spellcheck: 'false', enterkeyhint: 'go'
-    });
+    }, o.save ? null : { autocorrect: 'off', 'data-1p-ignore': '', 'data-lpignore': 'true', 'data-bwignore': '', 'data-protonpass-ignore': '', 'data-form-type': 'other' }));
+    // A password field cannot be copied from; a masked text field could, in some browsers in plain digits.
+    if (masked) { field.style.setProperty('-webkit-text-security', 'disc'); ['copy', 'cut', 'dragstart'].forEach((type) => field.addEventListener(type, (e) => e.preventDefault())); }
+    first().setAttribute('autofocus', '');
     const row = () => (pin && o.length ? node('div', { class: 'ui-lock__dots', 'aria-hidden': 'true' }, Array.from({ length: o.length }, () => node('i'))) : null);
     let dots = row();
     const note = node('p', { class: 'ui-lock__note', id: id + '-m', role: 'alert' });
-    const go = node('button', { class: 'ui-btn ui-btn--primary ui-lock__go', type: 'submit' }, t('lockOpen'));
+    const go = node('button', { class: 'ui-btn ui-btn--primary ui-lock__go', type: 'submit' }, o.openLabel || t('lockOpen'));
     const label = node('label', { class: 'ui-lock__label', for: id + '-f', text: o.hint || t(pin ? 'lockPin' : 'lockPassword') });
     const stay = o.remember ? node('input', { type: 'checkbox', class: 'ui-checkbox', name: 'remember' }) : null;
     const press = (k) => {
@@ -54,7 +66,8 @@
       o.icon && node('span', { class: 'ui-lock__icon' }, UI.icon(o.icon)),
       node('h1', { class: 'ui-lock__title', id: id + '-t', text: o.title || t('lockTitle') }),
       // For password managers, which want to know whose secret it is.
-      node('input', { type: 'text', name: 'username', autocomplete: 'username', value: o.user || o.title || 'app', class: 'ui-visually-hidden', tabindex: -1, 'aria-hidden': 'true', readonly: true }),
+      !who && o.save && node('input', { type: 'text', name: 'username', autocomplete: 'username', value: o.user || o.title || 'app', class: 'ui-visually-hidden', tabindex: -1, 'aria-hidden': 'true', readonly: true }),
+      who && node('label', { class: 'ui-lock__label', for: id + '-u', text: whoWords }), who,
       label, node('div', { class: 'ui-lock__entry' }, field, dots), note, keys,
       stay && node('label', { class: 'ui-lock__stay' }, stay, node('span', { text: typeof o.remember === 'string' ? o.remember : t('lockRemember') })), go);
     const root = cover
@@ -65,9 +78,11 @@
       if (pin) { const clean = field.value.replace(/[０-９]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xfee0)).replace(/\D/g, ''); if (clean !== field.value) field.value = clean; }
       if (dots) [...dots.children].forEach((d, i) => d.toggleAttribute('data-ui-on', i < field.value.length));
       if (field.value && !wait) say('');
-      if (pin && o.length && field.value.length === o.length) send();
+      complete();
     }
-    const say = (words) => { note.textContent = words; field.setAttribute('aria-invalid', words ? 'true' : 'false'); };
+    // A PIN of a known length sends itself, once it is known whose it is.
+    const complete = () => { if (pin && o.length && field.value.length === o.length && named()) send(); };
+    const say = (words, at = field) => { note.textContent = words; [field, who].forEach((i) => { if (i) i.setAttribute('aria-invalid', words && i === at ? 'true' : 'false'); }); };
     const setBusy = (now) => { busy = now; go.setAttribute('aria-busy', String(now)); form.toggleAttribute('data-ui-busy', now); };
     function hold(seconds) {
       wait = Math.ceil(seconds);
@@ -78,7 +93,7 @@
         // Spoken once, not each second; what is read on the screen counts down.
         note.setAttribute('aria-live', 'off');
         say(wait ? t('lockWait', null, { time: Math.floor(wait / 60) + ':' + String(wait % 60).padStart(2, '0') }) : '');
-        if (wait) timer = global.setTimeout(tick, 1000); else { note.removeAttribute('aria-live'); if (open) field.focus(); }
+        if (wait) timer = global.setTimeout(tick, 1000); else { note.removeAttribute('aria-live'); if (open && (!who || doc.activeElement !== who)) field.focus(); }
       };
       UI.announce(t('lockWait', null, { time: wait + ' s' }), form);
       tick();
@@ -86,10 +101,13 @@
     async function send() {
       if (busy || wait || !open) return;
       const secret = field.value;
+      // Enter in the name field with nothing to send yet goes on to the secret.
+      if (who && doc.activeElement === who && named() && !secret) { field.focus(); return; }
+      if (!named()) { say(whoWords, who); who.focus(); return; }
       if (!secret) { say(t(pin ? 'lockPin' : 'lockPassword')); field.focus(); return; }
-      setBusy(true);
+      setBusy(true); asked = who ? who.value.trim() : '';
       let got;
-      try { got = await o.verify(secret, { remember: !!(stay && stay.checked) }); }
+      try { got = await o.verify(secret, Object.assign({ remember: !!(stay && stay.checked) }, who && { user: who.value.trim() })); }
       catch (e) { global.console.error('UIComponents.lock: verify failed', e); got = { ok: false, message: t('lockOffline'), keep: true }; }
       setBusy(false);
       if (!open) return;
@@ -122,10 +140,16 @@
       done(result);
     }
     // Nothing but the right secret closes it: not Escape, not the phone's Back, not other code.
-    const again = () => { if (open && root.isConnected) { root.showModal(); field.focus(); } };
+    const again = () => { if (open && root.isConnected) { root.showModal(); first().focus(); } };
     const me = { node: root, closed, unlock: () => finish({ ok: true }), get locked() { return open; } };
     field.addEventListener('input', changed);
-    if (pin) form.addEventListener('keydown', (e) => { if (e.target !== field && /^\d$/.test(e.key) && !e.ctrlKey && !e.metaKey && !e.altKey) { e.preventDefault(); press(e.key); field.focus(); } });
+    // Leaving the name (not the window) and not each letter: the first one is not the name. Enter and the button send by themselves, and only once.
+    if (who) {
+      who.addEventListener('input', () => { if (!wait) say(''); });
+      go.addEventListener('pointerdown', () => { pressed = true; global.setTimeout(() => { pressed = false; }); });
+      who.addEventListener('focusout', (e) => { if (!pressed && e.relatedTarget !== go && doc.activeElement !== who && who.value.trim() !== asked) complete(); });
+    }
+    if (pin) form.addEventListener('keydown', (e) => { if (e.target !== field && e.target !== who && /^\d$/.test(e.key) && !e.ctrlKey && !e.metaKey && !e.altKey) { e.preventDefault(); press(e.key); field.focus(); } });
     if (cover) {
       up = me;
       // What lies over the page goes first, so nothing of it shows through or takes the focus.
@@ -136,7 +160,7 @@
       root.addEventListener('close', again);
       doc.body.append(root);
       root.showModal();
-      field.focus();
+      first().focus();
     } else o.mount.replaceChildren(root);
     return me;
   }
@@ -147,7 +171,7 @@
     return async (secret, extra) => {
       const answer = await global.fetch(url, {
         method: 'POST', credentials: 'same-origin', headers: Object.assign({ 'Content-Type': 'application/json' }, options.headers),
-        body: JSON.stringify({ [options.field || 'pin']: secret, remember: extra.remember })
+        body: JSON.stringify({ [options.field || 'pin']: secret, [options.userField || 'user']: extra.user, remember: extra.remember })
       });
       let body = {};
       try { body = await answer.json(); } catch (e) { /* no words from the server */ }
@@ -202,5 +226,5 @@
 
   UI.lock = lock;
   UI.autoLock = autoLock;
-  UI.part('lock', /*@version*/'2.4.0', true);
+  UI.part('lock', /*@version*/'2.4.2', true);
 })(window);

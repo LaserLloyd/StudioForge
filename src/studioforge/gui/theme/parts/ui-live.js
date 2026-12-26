@@ -1,7 +1,7 @@
-/* GENERATED part ui-live.js: ThemeForge 2.4.0, drop-in bundle (ui-theme/).
+/* GENERATED part ui-live.js: ThemeForge 2.4.2, drop-in bundle (ui-theme/).
    https://github.com/LaserLloyd/ThemeForge . Do not edit this copy: update the whole
    folder (python ui-theme/update.py) and keep app styles in the app.
-   body sha256: 890dee166265e3b2 */
+   body sha256: 05b14d24394fe2e9 */
 /* ui-live.js: what is going on now: a log that follows, jobs with progress, and what to do when
    the connection drops (optional part of ThemeForge; needs ui-components.js).
    Directions: docs/parts/live.md
@@ -86,8 +86,14 @@
 
   /* ---- Jobs --------------------------------------------------------------------- */
 
-  /* jobs(host, { onCancel, onRetry, keep }): set(id, { label, value: 0..1 or null, detail, state })
-     with state 'running', 'done', 'failed' or 'cancelled'. */
+  // What each state says; running says how far it is. A state that is not listed here is 'unknown':
+  // never say "Done" about a job nobody knows about.
+  const JOB_WORDS = { done: 'jobDone', failed: 'jobFailed', cancelled: 'jobCancelled', paused: 'jobPaused', unknown: 'jobUnknown' };
+  const FINISHED = ['done', 'failed', 'cancelled'];
+
+  /* jobs(host, { onCancel, onRetry, actions, onAction }): set(id, { label, value: 0..1 or null,
+     detail, state }) with state 'running', 'paused', 'done', 'failed', 'cancelled' or 'unknown'.
+     actions: [{ id, label, icon, danger }] or (id, job) => that list: the app's own buttons in a row. */
   function jobs(host, options = {}) {
     const all = new Map();
     host.classList.add('ui-jobs');
@@ -95,33 +101,58 @@
       let j = all.get(id);
       if (!j) {
         const key = 'ui-job-' + Math.random().toString(36).slice(2, 8);
-        j = { data: { label: String(id), value: null, detail: '', state: 'running' } };
+        j = { data: { label: String(id), value: null, detail: '', state: 'running' }, shown: 'running', drawn: '' };
         j.label = node('span', { class: 'ui-progress-row__label', id: key }); j.value = node('span', { class: 'ui-progress-row__value' });
         j.bar = node('progress', { class: 'ui-progress', max: 1, 'aria-labelledby': key }); j.detail = node('p', { class: 'ui-progress-row__detail' });
         j.act = node('button', { class: 'ui-btn ui-btn--ghost ui-btn--sm ui-progress-row__cancel', type: 'button', on: { click: () => {
-          const s = j.data.state;
-          if (s === 'running') { if (options.onCancel) options.onCancel(id); } else if (s === 'failed' && options.onRetry) options.onRetry(id); else remove(id);
+          const s = j.shown;
+          if (s === 'running' || (s === 'paused' && options.onCancel)) { if (options.onCancel) options.onCancel(id); } else if (s === 'failed' && options.onRetry) options.onRetry(id); else remove(id);
         } } });
-        j.el = node('div', { class: 'ui-progress-row' }, node('div', { class: 'ui-progress-row__body' }, node('div', { class: 'ui-progress-row__head' }, j.label, j.value), j.bar, j.detail), j.act);
+        j.more = node('div', { class: 'ui-progress-row__actions', hidden: true });
+        j.el = node('div', { class: 'ui-progress-row' }, node('div', { class: 'ui-progress-row__body' }, node('div', { class: 'ui-progress-row__head' }, j.label, j.value), j.bar, j.detail), j.more, j.act);
         all.set(id, j); host.append(j.el);
       }
-      const was = j.data.state;
+      const was = j.shown;
       const d = Object.assign(j.data, change), run = d.state === 'running';
+      const state = run || JOB_WORDS[d.state] ? d.state : 'unknown';
+      j.shown = state;
       j.label.textContent = d.label;
       const known = typeof d.value === 'number' && Number.isFinite(d.value);
       if (known) j.bar.value = Math.max(0, Math.min(1, d.value)); else j.bar.removeAttribute('value');
-      j.bar.hidden = !run;
-      j.value.textContent = !run ? t({ done: 'jobDone', failed: 'jobFailed', cancelled: 'jobCancelled' }[d.state] || 'jobDone', host) : known ? Math.floor(d.value * 100) + '%' : '';
+      // A paused bar stays where it is; without a value it would run to and fro, so it goes.
+      j.bar.hidden = !(run || (state === 'paused' && known));
+      j.value.textContent = !run ? t(JOB_WORDS[state], host) : known ? Math.floor(d.value * 100) + '%' : '';
       j.detail.textContent = d.detail || ''; j.detail.hidden = !d.detail;
       j.el.setAttribute('aria-busy', String(run));
-      if (run) j.el.removeAttribute('data-state'); else j.el.setAttribute('data-state', d.state);
-      const act = run ? 'cancel' : d.state === 'failed' && options.onRetry ? 'viewerRetry' : 'dismiss';
+      if (run) j.el.removeAttribute('data-state'); else j.el.setAttribute('data-state', d.state);                 // the app's own word stays for its CSS
+      const cancels = run || (state === 'paused' && !!options.onCancel);
+      const act = cancels ? 'cancel' : state === 'failed' && options.onRetry ? 'viewerRetry' : 'dismiss';
       j.act.textContent = t(act, host); j.act.setAttribute('aria-label', t(act, host) + ': ' + d.label);
-      j.act.hidden = run && !options.onCancel;
-      if (was !== d.state && !run) UI.announce(d.label + ': ' + j.value.textContent, host);
+      // A paused job is unfinished: it is not put away from under the person.
+      j.act.hidden = (run && !options.onCancel) || (state === 'paused' && !options.onCancel);
+      draw(id, j);
+      if (was !== state && !run) UI.announce(d.label + ': ' + j.value.textContent, host);
+    }
+    // The app's buttons are made again only when the list changes: progress must not move the focus.
+    function draw(id, j) {
+      let list = options.actions;
+      if (typeof list === 'function') { try { list = list(id, Object.assign({}, j.data)); } catch (e) { global.console.error(e); list = []; } }
+      list = (Array.isArray(list) ? list : []).filter((a) => a && a.id && a.label);
+      const next = JSON.stringify([j.data.label, list.map((a) => [a.id, a.label, a.icon, !!a.danger])]);
+      if (next === j.drawn) return;
+      j.drawn = next;
+      const had = [...j.more.children].indexOf(doc.activeElement), focused = had >= 0 ? doc.activeElement.getAttribute('data-action') : null;
+      j.more.replaceChildren(...list.map((a) => node('button', { class: 'ui-btn ui-btn--ghost ui-btn--sm' + (a.danger ? ' ui-btn--danger' : ''), type: 'button', 'data-action': a.id, 'aria-label': a.label + ': ' + j.data.label,
+        on: { click: () => { if (options.onAction) options.onAction(a.id, id, Object.assign({}, j.data)); } } }, a.icon && UI.icon(a.icon), a.label)));
+      j.more.hidden = !list.length;
+      if (focused !== null) {
+        // Resume where Pause was: never on to Cancel while the app has a button there.
+        const now = [...j.more.children], again = now.find((b) => b.getAttribute('data-action') === focused) || now[Math.min(had, now.length - 1)] || (j.act.hidden ? null : j.act);
+        if (again) again.focus();
+      }
     }
     function remove(id) { const j = all.get(id); if (j) { j.el.remove(); all.delete(id); } }
-    return { set, remove, get: (id) => { const j = all.get(id); return j ? Object.assign({}, j.data) : null; }, get running() { return [...all.values()].filter((j) => j.data.state === 'running').length; }, clear: () => [...all].forEach(([id, j]) => { if (j.data.state !== 'running') remove(id); }) };
+    return { set, remove, get: (id) => { const j = all.get(id); return j ? Object.assign({}, j.data) : null; }, get running() { return [...all.values()].filter((j) => j.shown === 'running').length; }, clear: () => [...all].forEach(([id, j]) => { if (FINISHED.includes(j.shown)) remove(id); }) };
   }
 
   /* ---- Connection ------------------------------------------------------------------ */
@@ -187,5 +218,5 @@
   UI.retry = retry;
   UI.connection = connection;
   UI.connection.sums = { pause, levelOf };
-  UI.part('live', /*@version*/'2.4.0', true);
+  UI.part('live', /*@version*/'2.4.2', true);
 })(window);

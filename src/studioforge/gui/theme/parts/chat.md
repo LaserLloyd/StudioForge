@@ -11,6 +11,8 @@ const chat = UIComponents.chat(document.querySelector('#chat'), {   // give #cha
 });
 chat.add({ role: 'user', text });
 const reply = chat.add({ role: 'assistant' }).wait('thinking');
+reply.wait({ id: 'web', state: 'searching' }).wait({ id: 'db', state: 'reading' });  // calls at once: a line each
+reply.wait({ id: 'web', state: 'done' });                          // ends that one only
 reply.think('The user wants ...');                                  // folds away when the answer starts
 reply.step({ id: 't1', label: 'Read notes.txt', detail: args, state: 'ask' });   // running, done, failed, denied
 reply.append(piece);                                                // Markdown, as it comes in
@@ -26,8 +28,9 @@ send.onclick = () => { ask(textarea.value); textarea.value = ''; kept.clear(); }
 | `chat(host, options)` | also `label`, `markdown`: false for plain text, or your own `(element, text, open) => {}`; `highlight(code, language)`; `images: true` to load pictures; `breaks: true` keeps single line breaks |
 | the chat | `add(message)`, `messages`, `get(id)`, `cut(message)` removes what follows, `clear()`, `end.toEnd()`, `destroy()` |
 | `add({ id, role, text, versions, meta })` | `role` `user` `assistant` `note`. Versions: a list of texts, the last one shows |
-| a message | `append` `think` `step` `sources` `wait(state)` `done(meta)` `fail(message, retry)` `again()` `version(n)` `edit()` `remove()`, `text`, `versions`, `open` |
-| `followEnd(scroller)` | the following alone, for a thread you draw yourself: `toEnd()`, `grew(count)`, `following`, `destroy()` |
+| a message | `append` `think` `step` `sources` `wait(state)` `done(meta)` `fail(message, retry)` `again()` `version(n)` `edit()` `remove()`, `text`, `versions`, `open`, `waiting`: the [wait](waits.md) without an `id`, else the newest with one, or null, for a [character](stage.md) to `follow` |
+| `wait({ id, state, ... })` | a line of its own, started or changed by `id`; `state: 'done'` ends it. The first words end only the line without an `id`; `done()`, `fail()` and `remove()` end all |
+| `followEnd(scroller)` | the following alone, for a thread you draw yourself: `toEnd()`, `grew(count)`, `following`, `destroy()`. A box the browser puts back right after a jump to the end (WebKit can) is not taken for the reader going up |
 | `markdown(element, options)` | the text alone: `set(text, open)`; `open` while more is coming |
 
 **Built in, do not write again:** following the end until someone scrolls up, and a button back with the number of new messages; half a code block, table or bold word drawn well while it grows; redrawing only the last piece; versions of an answer; copy, answer again, edit; tokens per second and how full the context is; a reply read out once, when it is whole.

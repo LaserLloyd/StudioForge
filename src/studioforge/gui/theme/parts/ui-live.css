@@ -1,7 +1,7 @@
-/* GENERATED part ui-live.css: ThemeForge 2.4.0, drop-in bundle (ui-theme/).
+/* GENERATED part ui-live.css: ThemeForge 2.4.2, drop-in bundle (ui-theme/).
    https://github.com/LaserLloyd/ThemeForge . Do not edit this copy: update the whole
    folder (python ui-theme/update.py) and keep app styles in the app.
-   body sha256: 3a4dc794bf640a60 */
+   body sha256: 6250b76d0235391e */
 /* ui-live.css: how ui-live.js looks (optional part of ThemeForge). Directions: docs/parts/live.md */
 
 .ui-log { position: relative; display: flex; flex-direction: column; gap: var(--space-2); min-width: 0; min-height: 0; height: 360px; }
@@ -19,6 +19,16 @@
 .ui-log__end { position: absolute; inset-block-end: var(--space-3); inset-inline-end: var(--space-5); box-shadow: var(--shadow-3); }
 .ui-log__end[hidden] { display: none; }
 .ui-jobs { display: flex; flex-direction: column; gap: var(--space-2); }
+.ui-progress-row__actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--space-1); }
+.ui-progress-row__actions[hidden] { display: none; }
+/* With the app's own buttons the row may break, so that the name keeps room on a phone. */
+.ui-jobs .ui-progress-row:has(.ui-progress-row__actions:not([hidden])) { flex-wrap: wrap; }
+.ui-jobs .ui-progress-row:has(.ui-progress-row__actions:not([hidden])) .ui-progress-row__body { flex-basis: 14rem; }
+/* On a phone all buttons of a row stand together under it. */
+@media (max-width: 40rem) {
+  .ui-jobs .ui-progress-row:has(.ui-progress-row__actions:not([hidden])) { justify-content: flex-end; }
+  .ui-jobs .ui-progress-row:has(.ui-progress-row__actions:not([hidden])) .ui-progress-row__body { flex-basis: 100%; }
+}
 .ui-link { position: sticky; inset-block-start: 0; z-index: var(--z-toast); }
 
-:root { --ui-file-live: "2.4.0"; }
+:root { --ui-file-live: "2.4.2"; }

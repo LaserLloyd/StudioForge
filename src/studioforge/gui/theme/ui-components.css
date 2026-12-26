@@ -1,7 +1,7 @@
-/* GENERATED component layer: ThemeForge 2.4.0, drop-in bundle (ui-theme/).
+/* GENERATED component layer: ThemeForge 2.4.2, drop-in bundle (ui-theme/).
    https://github.com/LaserLloyd/ThemeForge . Do not edit this copy: update the whole
    folder (python ui-theme/update.py) and keep app styles in the app.
-   body sha256: 1730973c1ac02d79 */
+   body sha256: 18960e009a61d3c0 */
 /* ============================================================================
    components.css — the component layer. Theme-agnostic.
    ----------------------------------------------------------------------------
@@ -2168,7 +2168,8 @@ dialog.ui-dialog:not([open])::backdrop { opacity: 0; }
    </div>
 
    When the length is unknown, put a .ui-spinner in the head instead of the bar. data-state
-   ("done", "failed", "cancelled") marks how a finished row ended, by an edge as well as colour. */
+   ("done", "failed", "cancelled", "paused", "unknown") marks a row that is not running, by an edge as
+   well as colour. */
 
 .ui-progress-row {
   display: flex;
@@ -2182,6 +2183,8 @@ dialog.ui-dialog:not([open])::backdrop { opacity: 0; }
 .ui-progress-row[data-state="done"] { border-inline-start: 3px solid var(--success); }
 .ui-progress-row[data-state="failed"] { border-inline-start: 3px solid var(--danger); }
 .ui-progress-row[data-state="cancelled"] { border-inline-start: 3px dashed var(--border-strong); }
+.ui-progress-row[data-state="paused"] { border-inline-start: 3px solid var(--warning); }
+.ui-progress-row[data-state="unknown"] { border-inline-start: 3px dotted var(--border-strong); }
 .ui-progress-row__body { flex: 1 1 auto; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
 .ui-progress-row__head {
   display: flex;
@@ -2867,7 +2870,7 @@ select[data-ui-theme-picker]:empty { display: none; }
   .ui-app { display: block; min-height: 0; }
   .ui-app__header { position: static; }
   .ui-app__nav, .ui-toasts, .ui-menu, .ui-drawer, [data-ui-tooltip]::after,
-  .ui-setting__reset, .ui-savebar, .ui-copy__button, .ui-progress-row__cancel,
+  .ui-setting__reset, .ui-savebar, .ui-copy__button, .ui-progress-row__cancel, .ui-progress-row__actions,
   .ui-tabbar, .ui-composer, .ui-jump, .ui-banner .ui-btn { display: none !important; }
   .ui-card, .ui-table-wrap, .ui-callout, .ui-codeblock, .ui-bubble { break-inside: avoid; box-shadow: none; }
   .ui-table-wrap--scroll, .ui-thread { max-height: none; overflow: visible; }
@@ -3055,4 +3058,4 @@ select[data-ui-theme-picker]:empty { display: none; }
 
 :where(svg.ui-icon:dir(rtl):not(.ui-icon--no-mirror):has(> :is(use[href$="#undo-2"], use[href$="#ui-icon-undo-2"], use[href$="#redo-2"], use[href$="#ui-icon-redo-2"], use[href$="#reply"], use[href$="#ui-icon-reply"], use[href$="#external-link"], use[href$="#ui-icon-external-link"], use[href$="#chevron-right"], use[href$="#ui-icon-chevron-right"], use[href$="#chevron-left"], use[href$="#ui-icon-chevron-left"], use[href$="#arrow-left"], use[href$="#ui-icon-arrow-left"], use[href$="#arrow-right"], use[href$="#ui-icon-arrow-right"], use[href$="#send"], use[href$="#ui-icon-send"], use[href$="#log-out"], use[href$="#ui-icon-log-out"]))) { transform: scaleX(-1); }
 
-:root { --ui-file-components: "2.4.0"; }
+:root { --ui-file-components: "2.4.2"; }

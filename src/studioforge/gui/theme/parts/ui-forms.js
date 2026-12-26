@@ -1,7 +1,7 @@
-/* GENERATED part ui-forms.js: ThemeForge 2.4.0, drop-in bundle (ui-theme/).
+/* GENERATED part ui-forms.js: ThemeForge 2.4.2, drop-in bundle (ui-theme/).
    https://github.com/LaserLloyd/ThemeForge . Do not edit this copy: update the whole
    folder (python ui-theme/update.py) and keep app styles in the app.
-   body sha256: c179a9352e6e5b0b */
+   body sha256: bb7281d46983ffae */
 /* ui-forms.js: a field for a secret, and a form in steps (optional part of ThemeForge; needs
    ui-components.js). Directions: docs/parts/forms.md
 
@@ -48,12 +48,14 @@
     return me;
   }
 
-  /* steps(form, { onStep, onFinish, check, finish }): each [data-step="Name"] inside is one step. Next
-     checks the fields of the step, Back never loses what was typed, Enter goes on. */
+  /* steps(form, { onStep, onFinish, check, finish, jump }): each [data-step="Name"] inside is one step. Next
+     checks the fields of the step, Back never loses what was typed, Enter goes on. jump: the list's
+     steps are buttons. */
   function steps(form, options = {}) {
     if (forms.has(form)) return forms.get(form);
     const all = [...form.querySelectorAll('[data-step]')];
     let at = 0, busy = false;
+    const seen = new WeakSet();          // shown once: a jump may go there
     const list = node('ol', { class: 'ui-steps__list' });
     const back = node('button', { class: 'ui-btn', type: 'button', on: { click: () => go(at - 1) } });
     const next = node('button', { class: 'ui-btn ui-btn--primary', type: 'submit' });
@@ -67,8 +69,13 @@
       const now = usable();
       at = Math.max(0, Math.min(at, now.length - 1));
       all.forEach((s) => { s.hidden = s !== now[at]; });
-      list.replaceChildren(...now.map((s, i) => node('li', { class: 'ui-steps__item', 'aria-current': i === at ? 'step' : null, 'data-state': i < at ? 'done' : i === at ? 'now' : 'next' },
-        node('span', { class: 'ui-steps__mark', 'aria-hidden': 'true' }, i < at ? UI.icon('check') : String(i + 1)), node('span', { class: 'ui-steps__name', text: s.dataset.step }), i < at && node('span', { class: 'ui-visually-hidden', text: t('jobDone', form) }))));
+      if (now[at]) seen.add(now[at]);
+      list.replaceChildren(...now.map((s, i) => {
+        const bits = [node('span', { class: 'ui-steps__mark', 'aria-hidden': 'true' }, i < at ? UI.icon('check') : String(i + 1)), node('span', { class: 'ui-steps__name', text: s.dataset.step }), i < at && node('span', { class: 'ui-visually-hidden', text: t('jobDone', form) })];
+        return node('li', { class: 'ui-steps__item', 'aria-current': i === at && !options.jump ? 'step' : null, 'data-state': i < at ? 'done' : i === at ? 'now' : 'next' },
+          // The name is given to the button too: a narrow screen hides it.
+          options.jump ? node('button', { class: 'ui-steps__jump', type: 'button', disabled: i > at && !seen.has(s), 'aria-current': i === at ? 'step' : null, 'aria-label': s.dataset.step + (i < at ? ', ' + t('jobDone', form) : ''), on: { click: () => jump(s) } }, bits.filter(Boolean)) : bits);
+      }));
       back.textContent = t('back', form); back.hidden = at === 0;
       next.textContent = at === now.length - 1 ? options.finish || t('stepsFinish', form) : t('stepsNext', form);
       if (!focus) return;
@@ -97,6 +104,27 @@
       at = n; draw(true);
       if (options.onStep) options.onStep(at);
     }
+    // Back is free. Forward passes every step between, in order, each shown while it is checked,
+    // and stays at the first that does not pass.
+    async function jump(step) {
+      let n = usable().indexOf(step);
+      if (busy || n < 0 || n === at) return;
+      if (n < at) return go(n);
+      busy = true; next.setAttribute('aria-busy', 'true');
+      const from = at; let stopped = null;
+      try {
+        for (let now = usable(); at < now.indexOf(step); now = usable()) {
+          const s = now[at];
+          if (![...s.querySelectorAll('input, select, textarea')].every((f) => !f.willValidate || f.checkValidity()) ||
+              (options.check && (await options.check(s.dataset.key || s.dataset.step, form)) === false)) { stopped = s; break; }
+          at++; draw(false);
+        }
+      } catch (e) { global.console.error('UIComponents.steps', e); UI.toast(e.message || String(e), { kind: 'danger' }); }
+      finally { busy = false; next.removeAttribute('aria-busy'); }
+      draw(true);
+      if (stopped) sound(stopped);
+      if (at !== from && options.onStep) options.onStep(at);
+    }
     const send = (e) => { e.preventDefault(); e.stopImmediatePropagation(); go(at + 1); }, speak = () => { if (form.isConnected) draw(false); };
     form.addEventListener('submit', send, true);
     doc.addEventListener('ui-strings', speak);
@@ -110,5 +138,5 @@
   UI.secret = secret;
   UI.steps = steps;
   UI.wire('input[data-ui-secret]', (el) => secret(el));
-  UI.part('forms', /*@version*/'2.4.0', true);
+  UI.part('forms', /*@version*/'2.4.2', true);
 })(window);

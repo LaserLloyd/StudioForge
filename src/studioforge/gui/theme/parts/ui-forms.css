@@ -1,11 +1,18 @@
-/* GENERATED part ui-forms.css: ThemeForge 2.4.0, drop-in bundle (ui-theme/).
+/* GENERATED part ui-forms.css: ThemeForge 2.4.2, drop-in bundle (ui-theme/).
    https://github.com/LaserLloyd/ThemeForge . Do not edit this copy: update the whole
    folder (python ui-theme/update.py) and keep app styles in the app.
-   body sha256: 9fd86fd2e972db71 */
+   body sha256: dfdb13ed9f7cc972 */
 /* ui-forms.css: how ui-forms.js looks (optional part of ThemeForge). Directions: docs/parts/forms.md */
 
 .ui-secret { display: flex; align-items: center; gap: var(--space-1); min-width: 0; }
 .ui-secret > .ui-input { flex: 1 1 auto; min-width: 0; font-family: var(--font-mono); }
+.ui-secret > .ui-btn { flex: none; }
+/* How much of the field's end the buttons take, for a label of the app's own that floats over the field: it has to end before them. */
+:where(label, div, span, p, td, fieldset):has(> .ui-secret) { --ui-secret-room: calc(var(--control-h-md) + var(--space-1)); }
+:where(label, div, span, p, td, fieldset):has(> .ui-secret > .ui-btn ~ .ui-btn) { --ui-secret-room: calc(2 * (var(--control-h-md) + var(--space-1))); }
+/* Quasar's label lies beside the field in the same box; floating, it is drawn at three quarters. */
+.q-field .ui-secret ~ .q-field__label { max-inline-size: calc(100% - var(--ui-secret-room, 0px)); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.q-field--float .ui-secret ~ .q-field__label { max-inline-size: calc((100% - var(--ui-secret-room, 0px)) / .75); }
 .ui-steps { display: flex; flex-direction: column; gap: var(--space-5); }
 .ui-steps > [data-step] { min-width: 0; margin: 0; padding: 0; border: 0; }
 .ui-steps > [data-step][hidden] { display: none; }
@@ -14,9 +21,12 @@
 .ui-steps__item[data-state="done"] { border-color: var(--success); color: var(--text-secondary); }
 .ui-steps__item[data-state="now"] { border-color: var(--selected); color: var(--text-primary); font-weight: var(--fw-semibold); }
 .ui-steps__mark { flex: none; }
+.ui-steps__jump { flex: 1 1 auto; display: flex; align-items: center; gap: var(--space-2); min-width: 0; min-height: var(--target-min); padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: start; cursor: pointer; }
+.ui-steps__jump:disabled { cursor: default; }
+.ui-steps__jump:not(:disabled):hover .ui-steps__name { text-decoration: underline; }
 .ui-steps__name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ui-steps__foot { display: flex; justify-content: flex-end; gap: var(--space-2); }
 .ui-steps__foot > [hidden] { display: none; }
 @media (max-width: 480px) { .ui-steps__item:not([data-state="now"]) .ui-steps__name { display: none; } .ui-steps__item[data-state="now"] { flex-grow: 3; } }
 
-:root { --ui-file-forms: "2.4.0"; }
+:root { --ui-file-forms: "2.4.2"; }

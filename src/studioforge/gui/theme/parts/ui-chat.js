@@ -1,7 +1,7 @@
-/* GENERATED part ui-chat.js: ThemeForge 2.4.0, drop-in bundle (ui-theme/).
+/* GENERATED part ui-chat.js: ThemeForge 2.4.2, drop-in bundle (ui-theme/).
    https://github.com/LaserLloyd/ThemeForge . Do not edit this copy: update the whole
    folder (python ui-theme/update.py) and keep app styles in the app.
-   body sha256: 9f97b10e6537b906 */
+   body sha256: 88e27978680a95bd */
 /* ui-chat.js: a conversation with a model: replies that grow while they are written, following the
    end, thinking to fold away, tools to allow, versions of a reply (optional part of ThemeForge; needs
    ui-components.js and ui-waits.js).
@@ -176,14 +176,16 @@
   /* followEnd(scroller, { jump }): keeps the newest in view until the person scrolls up, and again once they
      are back. Growing content, a picture that loads and a keyboard that opens are all noticed by themselves. */
   function followEnd(scroller, options = {}) {
-    let on = true, last = scroller.scrollTop, fresh = 0, mine = false;
+    let on = true, last = scroller.scrollTop, fresh = 0, mine = false, jumped = null;
+    // Where the last jump to the end started, and when. WebKit can put a box that has only just begun to scroll back there.
+    const clock = () => global.performance.now();
     const near = () => scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < (options.near || 48);
     const count = node('span', { class: 'ui-count ui-count--accent', hidden: true });
     const jump = options.jump === false ? null : node('button', { class: 'ui-jump ui-chat__jump', type: 'button', hidden: true, on: { click: () => me.toEnd(true) } }, UI.icon('arrow-down'), count);
     if (jump) scroller.after(jump);
     const show = () => { if (!jump) return; jump.hidden = on || near(); count.hidden = !fresh; count.textContent = fresh ? UI.formatNumber(fresh) : ''; jump.setAttribute('aria-label', fresh ? t('chatNew', scroller, { count: fresh }) : t('logEnd', scroller)); };
-    const stick = () => { if (on) { mine = true; scroller.scrollTop = scroller.scrollHeight; last = scroller.scrollTop; } show(); };
-    const moved = () => { const top = scroller.scrollTop; if (mine && Math.abs(top - last) < 2) { mine = false; return; } mine = false; const left = scroller.scrollHeight - top - scroller.clientHeight; if (top < last - 1 && left > 2) on = false; else if (left <= 2 || (top > last && near())) { on = true; fresh = 0; } last = top; show(); if (options.onFollow) options.onFollow(on); };
+    const stick = () => { if (on) { const from = scroller.scrollTop; mine = true; scroller.scrollTop = scroller.scrollHeight; last = scroller.scrollTop; if (last - from > 2) jumped = { from, at: clock() }; } show(); };
+    const moved = () => { const top = scroller.scrollTop; if (mine && Math.abs(top - last) < 2) { mine = false; return; } mine = false; if (on && jumped && Math.abs(top - jumped.from) < 1 && clock() - jumped.at < 100) { jumped = null; stick(); return; } const left = scroller.scrollHeight - top - scroller.clientHeight; if (top < last - 1 && left > 2) on = false; else if (left <= 2 || (top > last && near())) { on = true; fresh = 0; } last = top; show(); if (options.onFollow) options.onFollow(on); };
     // A wheel or a finger that goes up lets go at once, even while words pour in.
     // Not when it is a box inside the thread that scrolls.
     const within = (e) => { for (let n = e.target; n && n !== scroller; n = n.parentElement) if (n.scrollTop > 0) return true; return false; };
@@ -288,30 +290,47 @@
         const kept = v().steps = v().steps || [], n = kept.findIndex((q) => String(q.id) === key); if (n < 0) kept.push(it.s); else kept[n] = it.s;
       }
       function sources(list) { const old = el.querySelector('.ui-chat__sources'); if (old) old.remove(); if (!list || !list.length) return; bubble.after(node('ol', { class: 'ui-chat__sources', 'aria-label': t('chatSources', el) }, ...list.map((s) => node('li', null, link(s.url, [s.title || s.url]))))); }
+      /* Besides the one line without a name (waiting), a line for each id, for calls that run at once. */
+      const named = new Map(), lines = () => [...named.values()].concat(waiting || []);
       const stopWait = () => { if (waiting) { waiting.destroy(); waiting = null; } };
+      const stopLines = () => { stopWait(); named.forEach((w) => w.destroy()); };
+      /* One line goes and the others go on: its room closes slowly, so that what is below does not jump. */
+      function fold(w) {
+        const room = node('div', { 'aria-hidden': 'true' }), high = w.el.getBoundingClientRect().height; w.el.before(room); w.destroy();
+        if (!room.animate || doc.documentElement.dataset.motion === 'reduce' || (global.matchMedia && global.matchMedia('(prefers-reduced-motion: reduce)').matches)) room.remove();
+        else room.animate([{ height: high + 'px' }, { height: '0px' }], { duration: 180, easing: 'ease-out' }).onfinish = () => room.remove();
+      }
+      function line({ id, ...q }) {
+        const key = String(id), w = named.get(key);
+        if (q.state === 'done') { if (w) fold(w); return; }
+        begin(); if (w) { w.set(q); return; }
+        const made = UI.wait(slot, q); named.set(key, made); made.on('end', () => named.delete(key));
+      }
 
       const me = {
         id, role, el,
         get text() { return v().text; }, set text(value) { v().text = String(value); if (open) soon(); else { now(); foots(); } },
         get versions() { return versions.map((x) => x.text); }, get open() { return open; },
-        /* wait(state or options): what it is doing before the first word . */
-        wait(w) { const q = typeof w === 'string' ? { state: w } : w || { state: 'thinking' }; begin(); if (waiting) waiting.set(q); else waiting = UI.wait(slot, q); return me; },
+        /* The waiting line without a name, else the newest named one, or null: for something that follows it, such as a character. */
+        get waiting() { return waiting && waiting.el.parentNode ? waiting : [...named.values()].pop() || null; },
+        /* wait(state or options): what it is doing before the first word. With an id, a line of its own until state 'done'. */
+        wait(w) { const q = typeof w === 'string' ? { state: w } : w || { state: 'thinking' }; if (q.id !== undefined && q.id !== null) { line(q); return me; } begin(); if (waiting && waiting.el.parentNode) waiting.set(q); else waiting = UI.wait(slot, q); return me; },
         append(piece) { begin(); stopWait(); if (thought && thought.el.hasAttribute('data-ui-live')) think('', true); v().text += piece; soon(); return me; },
         think(piece) { begin(); stopWait(); think(piece, false); return me; },
-        step(s) { if (waiting) waiting.beat(); step(s); return me; },
+        step(s) { lines().forEach((w) => w.beat()); step(s); return me; },
         sources(list) { v().sources = list; sources(list); return me; },
         done(m) { if (m) v().meta = Object.assign({}, v().meta, m); finish(); return me; },
-        fail(message, retry) { finish(); clearError(); el.dataset.uiState = 'failed'; el.append(node('div', { class: 'ui-callout ui-callout--danger ui-chat__error', role: 'alert' }, node('span', { text: message || t('waitFailed', el) }), retry && node('button', { class: 'ui-btn ui-btn--sm', type: 'button', text: t('viewerRetry', el), on: { click: () => { clearError(); retry(me); } } }))); return me; },
+        fail(message, retry) { lines().forEach((w) => w.fail(message)); finish(); clearError(); el.dataset.uiState = 'failed'; el.append(node('div', { class: 'ui-callout ui-callout--danger ui-chat__error', role: 'alert' }, node('span', { text: message || t('waitFailed', el) }), retry && node('button', { class: 'ui-btn ui-btn--sm', type: 'button', text: t('viewerRetry', el), on: { click: () => { clearError(); retry(me); } } }))); return me; },
         /* again(): a new, empty version of this reply to write into; the older ones stay to look at. */
         again() { clearError(); versions.push({ text: '', steps: [] }); at = versions.length - 1; paint(); begin(); return me; },
         version(n) { if (n === undefined) return at; if (open || !versions[n]) return me; at = n; paint(); if (o.onVersion) o.onVersion(me, n); const b = foot.querySelector('.ui-chat__versions button:not(:disabled)'); if (b) b.focus(); return me; },
-        edit, remove() { stopWait(); global.cancelAnimationFrame(frame); relabel.delete(reword); el.remove(); forget(me); if (open) { open = false; if (o.onBusy) o.onBusy(false, me); } }
+        edit, remove() { stopLines(); global.cancelAnimationFrame(frame); relabel.delete(reword); el.remove(); forget(me); if (open) { open = false; if (o.onBusy) o.onBusy(false, me); } }
       };
       const reword = () => { if (!open && !editing) paint(); };
       const clearError = () => { delete el.dataset.uiState; const e = el.querySelector('.ui-chat__error'); if (e) e.remove(); };
       // While a reply grows it is busy, so a screen reader hears it once, whole.
       function begin() { if (open) return; clearError(); open = true; el.setAttribute('aria-busy', 'true'); foots(); if (o.onBusy) o.onBusy(true, me); }
-      function finish() { stopWait(); const was = open; open = false; if (thought) think('', true); global.cancelAnimationFrame(frame); now(); el.removeAttribute('aria-busy'); foots(); if (was && o.onBusy) o.onBusy(false, me); }
+      function finish() { stopLines(); const was = open; open = false; if (thought) think('', true); global.cancelAnimationFrame(frame); now(); el.removeAttribute('aria-busy'); foots(); if (was && o.onBusy) o.onBusy(false, me); }
       relabel.add(reword);
       all.push(me); paint(); thread.append(el); end.grew(1); if (mine) end.toEnd();
       return me;
@@ -332,5 +351,5 @@
   UI.markdown = markdown;
   UI.draft = draft;
   UI.chat.sums = { blocks, address };
-  UI.part('chat', /*@version*/'2.4.0', true);
+  UI.part('chat', /*@version*/'2.4.2', true);
 })(window);

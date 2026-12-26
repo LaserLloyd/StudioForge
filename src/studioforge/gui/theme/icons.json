@@ -1,6 +1,6 @@
 {
   "name": "ThemeForge",
-  "version": "2.4.0",
+  "version": "2.4.2",
   "sprite": "icons.svg",
   "source": {
     "name": "ThemeForge",
@@ -954,6 +954,17 @@
         "bookmark",
         "bookmark_border",
         "bookmark_add"
+      ]
+    },
+    "star": {
+      "group": "areas",
+      "label": "Favorite",
+      "use": "favorite, rating, important",
+      "emoji": [],
+      "material": [
+        "star",
+        "star_border",
+        "grade"
       ]
     },
     "git-branch": {
