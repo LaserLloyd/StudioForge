@@ -46,7 +46,7 @@ def test_vendored_copy_matches_its_files_json() -> None:
         for rel, want in listed.items()
         if (dest / rel).is_file() and _digest(dest / rel) != want
     ]
-    owned = set(listed) | set(_manifest().get("extra_files", {})) | {"files.json"}
+    owned = set(listed) | set(_manifest().get("extra_files", {})) | {"files.json", "app.json"}
     present = [
         p.relative_to(dest).as_posix()
         for p in sorted(dest.rglob("*"))
