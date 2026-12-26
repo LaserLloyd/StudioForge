@@ -21,7 +21,8 @@
                 "type": "null"
               }
             ],
-            "default": null
+            "default": null,
+            "title": "Ctx Size"
           },
           "max_tokens": {
             "anyOf": [
@@ -32,7 +33,8 @@
                 "type": "null"
               }
             ],
-            "default": null
+            "default": null,
+            "title": "Max Tokens"
           },
           "mode": {
             "anyOf": [
@@ -43,20 +45,24 @@
                 "type": "null"
               }
             ],
-            "default": null
+            "default": null,
+            "title": "Mode"
           },
           "model_id": {
+            "title": "Model Id",
             "type": "string"
           }
         },
         "required": [
           "model_id"
         ],
+        "title": "benchmark_parallelArguments",
         "type": "object"
       },
       "name": "benchmark_parallel",
       "output_schema": {
         "additionalProperties": true,
+        "title": "benchmark_parallelDictOutput",
         "type": "object"
       },
       "server": "gateway"
@@ -73,24 +79,29 @@
         "properties": {
           "confirm": {
             "default": false,
+            "title": "Confirm",
             "type": "boolean"
           },
           "delete_partial": {
             "default": true,
+            "title": "Delete Partial",
             "type": "boolean"
           },
           "group_id": {
+            "title": "Group Id",
             "type": "string"
           }
         },
         "required": [
           "group_id"
         ],
+        "title": "cancel_downloadArguments",
         "type": "object"
       },
       "name": "cancel_download",
       "output_schema": {
         "additionalProperties": true,
+        "title": "cancel_downloadDictOutput",
         "type": "object"
       },
       "server": "gateway"
@@ -107,6 +118,7 @@
         "properties": {
           "audio": {
             "default": false,
+            "title": "Audio",
             "type": "boolean"
           },
           "min_params": {
@@ -124,7 +136,8 @@
                 "type": "null"
               }
             ],
-            "default": null
+            "default": null,
+            "title": "Min Params"
           },
           "tags": {
             "anyOf": [
@@ -141,30 +154,37 @@
                 "type": "null"
               }
             ],
-            "default": null
+            "default": null,
+            "title": "Tags"
           },
           "thinking": {
             "default": false,
+            "title": "Thinking",
             "type": "boolean"
           },
           "tools": {
             "default": false,
+            "title": "Tools",
             "type": "boolean"
           },
           "uncensored": {
             "default": false,
+            "title": "Uncensored",
             "type": "boolean"
           },
           "vision": {
             "default": false,
+            "title": "Vision",
             "type": "boolean"
           }
         },
+        "title": "check_loaded_modelArguments",
         "type": "object"
       },
       "name": "check_loaded_model",
       "output_schema": {
         "additionalProperties": true,
+        "title": "check_loaded_modelDictOutput",
         "type": "object"
       },
       "server": "gateway"
@@ -179,11 +199,13 @@
       "description": "Is there a newer llama.cpp engine this box can install, and is StudioForge current?\n\nRead-only; one GitHub listing (cached briefly). Use it when a model fails\nin the engine itself -- a template or parser error, an architecture the\nbuild cannot load -- to see whether a newer build exists before asking\nfor ``update_engine``.\n\nReturns:\n    ``engine``: ``active`` / ``pinned`` tag, ``installed`` tags,\n    ``update_channel`` (``stable`` = upstream's blessed build, ``latest``\n    = newest build), ``recommended_tag`` and ``update_recommended`` (the\n    channel's verdict; what ``update_engine`` installs by default),\n    ``latest`` / ``update_available`` (newest installable build),\n    ``recommended_variant`` (``source`` means no prebuilt asset fits this\n    box, which ``update_engine`` refuses), ``filter_summary``, and\n    ``children_on_other_builds`` (loaded models still running another\n    build). ``app``: StudioForge's own release check (``configured:\n    false`` when no release repo is set -- a source checkout updates by\n    git, not here).",
       "input_schema": {
         "properties": {},
+        "title": "check_updatesArguments",
         "type": "object"
       },
       "name": "check_updates",
       "output_schema": {
         "additionalProperties": true,
+        "title": "check_updatesDictOutput",
         "type": "object"
       },
       "server": "gateway"
@@ -200,14 +222,17 @@
         "properties": {
           "prefer": {
             "default": "auto",
+            "title": "Prefer",
             "type": "string"
           }
         },
+        "title": "connection_infoArguments",
         "type": "object"
       },
       "name": "connection_info",
       "output_schema": {
         "additionalProperties": true,
+        "title": "connection_infoDictOutput",
         "type": "object"
       },
       "server": "gateway"
@@ -224,24 +249,29 @@
         "properties": {
           "confirm": {
             "default": false,
+            "title": "Confirm",
             "type": "boolean"
           },
           "delete_files": {
             "default": false,
+            "title": "Delete Files",
             "type": "boolean"
           },
           "model_id": {
+            "title": "Model Id",
             "type": "string"
           }
         },
         "required": [
           "model_id"
         ],
+        "title": "delete_modelArguments",
         "type": "object"
       },
       "name": "delete_model",
       "output_schema": {
         "additionalProperties": true,
+        "title": "delete_modelDictOutput",
         "type": "object"
       },
       "server": "gateway"
@@ -265,7 +295,8 @@
                 "type": "null"
               }
             ],
-            "default": null
+            "default": null,
+            "title": "File"
           },
           "group_id": {
             "anyOf": [
@@ -276,10 +307,12 @@
                 "type": "null"
               }
             ],
-            "default": null
+            "default": null,
+            "title": "Group Id"
           },
           "include_mmproj": {
             "default": true,
+            "title": "Include Mmproj",
             "type": "boolean"
           },
           "quant": {
@@ -291,20 +324,24 @@
                 "type": "null"
               }
             ],
-            "default": null
+            "default": null,
+            "title": "Quant"
           },
           "repo_id": {
+            "title": "Repo Id",
             "type": "string"
           }
         },
         "required": [
           "repo_id"
         ],
+        "title": "download_modelArguments",
         "type": "object"
       },
       "name": "download_model",
       "output_schema": {
         "additionalProperties": true,
+        "title": "download_modelDictOutput",
         "type": "object"
       },
       "server": "gateway"
@@ -319,11 +356,13 @@
       "description": "Read the effective configuration, with secrets redacted.\n\n``server.api_key``, ``mcp.pin`` and ``hf.token`` are never returned in\nfull -- only a short fingerprint -- so this is safe to read into a\ntranscript. Use it to discover the exact dotted key names that\n``set_config`` accepts.\n\nReturns:\n    The whole config tree, the path of the file it came from, and the\n    list of keys that only take effect after a restart.",
       "input_schema": {
         "properties": {},
+        "title": "get_configArguments",
         "type": "object"
       },
       "name": "get_config",
       "output_schema": {
         "additionalProperties": true,
+        "title": "get_configDictOutput",
         "type": "object"
       },
       "server": "gateway"
@@ -340,24 +379,29 @@
         "properties": {
           "include_text": {
             "default": true,
+            "title": "Include Text",
             "type": "boolean"
           },
           "max_chars": {
             "default": 20000,
+            "title": "Max Chars",
             "type": "integer"
           },
           "model_id": {
+            "title": "Model Id",
             "type": "string"
           }
         },
         "required": [
           "model_id"
         ],
+        "title": "get_model_templateArguments",
         "type": "object"
       },
       "name": "get_model_template",
       "output_schema": {
         "additionalProperties": true,
+        "title": "get_model_templateDictOutput",
         "type": "object"
       },
       "server": "gateway"
@@ -372,11 +416,13 @@
       "description": "Every standing GPU lease, with its clocks and class -- read-only (D77).\n\nThe same records ``GET /api/leases`` publishes and ``server_status``\ncarries under ``leases``, on their own so a tenant-aware agent can read\nthe lease book without the rest of the status payload. Each row has\n``id``, ``devices``, ``holder``, ``holder_family``, ``kind``\n(``benchmark`` / ``render`` / ``agent`` / ``other`` -- descriptive, not\npolicy), ``priority`` (the D46 class of the claim), ``state``\n(``active`` / ``idle`` / ``expiring`` / ``vacating``), ``idle_s``,\n``expires_at`` and ``retry_after_s``. A holder's ``vacate_url`` is\nnever in this view (``vacate_registered`` says whether one exists) and\nits token is never shown to anyone.\n\nBranch on ``kind`` the way docs/OPENCLAW-RIG.md says: ``benchmark``\nmeans stand down; ``render`` and ``agent`` mean wait ``retry_after_s``\nand re-ask; ``vacating`` means that holder has been asked to leave.\n\nReturns:\n    ``{\"ok\": true, \"leases\": [...], \"count\": n}``.",
       "input_schema": {
         "properties": {},
+        "title": "gpu_leasesArguments",
         "type": "object"
       },
       "name": "gpu_leases",
       "output_schema": {
         "additionalProperties": true,
+        "title": "gpu_leasesDictOutput",
         "type": "object"
       },
       "server": "gateway"
@@ -391,11 +437,13 @@
       "description": "Who shares this rig's GPUs, and whether each one is up -- read-only (D77).\n\nThe tenant registry: every program the operator declared in\n``tenants.registry`` plus every one that registered itself through\n``POST /api/tenants/register`` (the VRAM Tenant Protocol, vt.1,\ndocs/TENANTS.md). Per row: ``name``, ``family`` (the ``holder_family``\nits leases carry, so you can match it against ``gpu_leases``), ``kind``\n(``module`` = an optional add-on this server may be asked to warm,\n``tenant`` = anything else that leases cards here), ``registered`` and\n``version`` (from its own registration), ``capabilities``,\n``default_priority`` (the D46 class its claims normally carry),\n``health`` (``state`` is ``healthy`` / ``unhealthy`` / ``unreachable`` /\n``unpolled``, with ``checked_at``, ``status_code``, ``latency_ms`` and a\nbounded ``summary`` of its health body), ``last_seen``, its standing\n``leases`` and the ``devices`` they cover.\n\nWhat this never does: start or stop a tenant (D79). A tenant whose\nhealth is ``unreachable`` is simply not running, and starting it is the\noperator's. URLs are withheld in this view, as ``server_status``\nwithholds a lease's ``vacate_url``; ``health_target`` gives the\n``host:port`` of the health endpoint.\n\nReturns:\n    ``{\"ok\": true, \"tenants\": [...], \"count\": n, \"protocol\": \"vt.1\"}``.",
       "input_schema": {
         "properties": {},
+        "title": "gpu_tenantsArguments",
         "type": "object"
       },
       "name": "gpu_tenants",
       "output_schema": {
         "additionalProperties": true,
+        "title": "gpu_tenantsDictOutput",
         "type": "object"
       },
       "server": "gateway"
@@ -412,14 +460,17 @@
         "properties": {
           "active_only": {
             "default": false,
+            "title": "Active Only",
             "type": "boolean"
           }
         },
+        "title": "list_downloadsArguments",
         "type": "object"
       },
       "name": "list_downloads",
       "output_schema": {
         "additionalProperties": true,
+        "title": "list_downloadsDictOutput",
         "type": "object"
       },
       "server": "gateway"
@@ -436,6 +487,7 @@
         "properties": {
           "full": {
             "default": false,
+            "title": "Full",
             "type": "boolean"
           },
           "kind": {
@@ -447,7 +499,8 @@
                 "type": "null"
               }
             ],
-            "default": null
+            "default": null,
+            "title": "Kind"
           },
           "limit": {
             "anyOf": [
@@ -458,22 +511,27 @@
                 "type": "null"
               }
             ],
-            "default": 25
+            "default": 25,
+            "title": "Limit"
           },
           "loaded_only": {
             "default": false,
+            "title": "Loaded Only",
             "type": "boolean"
           },
           "refresh": {
             "default": false,
+            "title": "Refresh",
             "type": "boolean"
           }
         },
+        "title": "list_modelsArguments",
         "type": "object"
       },
       "name": "list_models",
       "output_schema": {
         "additionalProperties": true,
+        "title": "list_modelsDictOutput",
         "type": "object"
       },
       "server": "gateway"
@@ -500,7 +558,8 @@
                 "type": "null"
               }
             ],
-            "default": null
+            "default": null,
+            "title": "Allowed Devices"
           },
           "ctx_size": {
             "anyOf": [
@@ -511,7 +570,8 @@
                 "type": "null"
               }
             ],
-            "default": null
+            "default": null,
+            "title": "Ctx Size"
           },
           "devices": {
             "anyOf": [
@@ -525,10 +585,12 @@
                 "type": "null"
               }
             ],
-            "default": null
+            "default": null,
+            "title": "Devices"
           },
           "force": {
             "default": false,
+            "title": "Force",
             "type": "boolean"
           },
           "kv_cache_type": {
@@ -540,7 +602,8 @@
                 "type": "null"
               }
             ],
-            "default": null
+            "default": null,
+            "title": "Kv Cache Type"
           },
           "kv_cache_type_v": {
             "anyOf": [
@@ -551,7 +614,8 @@
                 "type": "null"
               }
             ],
-            "default": null
+            "default": null,
+            "title": "Kv Cache Type V"
           },
           "lease_id": {
             "anyOf": [
@@ -562,9 +626,11 @@
                 "type": "null"
               }
             ],
-            "default": null
+            "default": null,
+            "title": "Lease Id"
           },
           "model_id": {
+            "title": "Model Id",
             "type": "string"
           },
           "monitor": {
@@ -586,7 +652,8 @@
                 "type": "null"
               }
             ],
-            "default": null
+            "default": null,
+            "title": "Monitor"
           },
           "parallel": {
             "anyOf": [
@@ -597,7 +664,8 @@
                 "type": "null"
               }
             ],
-            "default": null
+            "default": null,
+            "title": "Parallel"
           },
           "priority": {
             "anyOf": [
@@ -608,17 +676,20 @@
                 "type": "null"
               }
             ],
-            "default": null
+            "default": null,
+            "title": "Priority"
           }
         },
         "required": [
           "model_id"
         ],
+        "title": "load_modelArguments",
         "type": "object"
       },
       "name": "load_model",
       "output_schema": {
         "additionalProperties": true,
+        "title": "load_modelDictOutput",
         "type": "object"
       },
       "server": "gateway"
@@ -645,9 +716,11 @@
                 "type": "null"
               }
             ],
-            "default": null
+            "default": null,
+            "title": "Allowed Devices"
           },
           "ctx_size": {
+            "title": "Ctx Size",
             "type": "integer"
           },
           "kv_min": {
@@ -659,7 +732,8 @@
                 "type": "null"
               }
             ],
-            "default": null
+            "default": null,
+            "title": "Kv Min"
           },
           "kv_unified": {
             "anyOf": [
@@ -670,7 +744,8 @@
                 "type": "null"
               }
             ],
-            "default": null
+            "default": null,
+            "title": "Kv Unified"
           },
           "lease_id": {
             "anyOf": [
@@ -681,7 +756,8 @@
                 "type": "null"
               }
             ],
-            "default": null
+            "default": null,
+            "title": "Lease Id"
           },
           "max_slots": {
             "anyOf": [
@@ -692,7 +768,8 @@
                 "type": "null"
               }
             ],
-            "default": null
+            "default": null,
+            "title": "Max Slots"
           },
           "min_slots": {
             "anyOf": [
@@ -703,13 +780,16 @@
                 "type": "null"
               }
             ],
-            "default": null
+            "default": null,
+            "title": "Min Slots"
           },
           "model_id": {
+            "title": "Model Id",
             "type": "string"
           },
           "persist": {
             "default": false,
+            "title": "Persist",
             "type": "boolean"
           },
           "prefer_mode": {
@@ -721,7 +801,8 @@
                 "type": "null"
               }
             ],
-            "default": null
+            "default": null,
+            "title": "Prefer Mode"
           },
           "priority": {
             "anyOf": [
@@ -732,18 +813,21 @@
                 "type": "null"
               }
             ],
-            "default": null
+            "default": null,
+            "title": "Priority"
           }
         },
         "required": [
           "model_id",
           "ctx_size"
         ],
+        "title": "load_recommendedArguments",
         "type": "object"
       },
       "name": "load_recommended",
       "output_schema": {
         "additionalProperties": true,
+        "title": "load_recommendedDictOutput",
         "type": "object"
       },
       "server": "gateway"
@@ -759,17 +843,20 @@
       "input_schema": {
         "properties": {
           "model_id": {
+            "title": "Model Id",
             "type": "string"
           }
         },
         "required": [
           "model_id"
         ],
+        "title": "model_infoArguments",
         "type": "object"
       },
       "name": "model_info",
       "output_schema": {
         "additionalProperties": true,
+        "title": "model_infoDictOutput",
         "type": "object"
       },
       "server": "gateway"
@@ -785,21 +872,25 @@
       "input_schema": {
         "properties": {
           "model_id": {
+            "title": "Model Id",
             "type": "string"
           },
           "refresh": {
             "default": false,
+            "title": "Refresh",
             "type": "boolean"
           }
         },
         "required": [
           "model_id"
         ],
+        "title": "model_optionsArguments",
         "type": "object"
       },
       "name": "model_options",
       "output_schema": {
         "additionalProperties": true,
+        "title": "model_optionsDictOutput",
         "type": "object"
       },
       "server": "gateway"
@@ -816,6 +907,7 @@
         "properties": {
           "check_now": {
             "default": false,
+            "title": "Check Now",
             "type": "boolean"
           },
           "model_id": {
@@ -827,14 +919,17 @@
                 "type": "null"
               }
             ],
-            "default": null
+            "default": null,
+            "title": "Model Id"
           }
         },
+        "title": "monitor_statusArguments",
         "type": "object"
       },
       "name": "monitor_status",
       "output_schema": {
         "additionalProperties": true,
+        "title": "monitor_statusDictOutput",
         "type": "object"
       },
       "server": "gateway"
@@ -850,21 +945,25 @@
       "input_schema": {
         "properties": {
           "model_id": {
+            "title": "Model Id",
             "type": "string"
           },
           "pinned": {
             "default": true,
+            "title": "Pinned",
             "type": "boolean"
           }
         },
         "required": [
           "model_id"
         ],
+        "title": "pin_modelArguments",
         "type": "object"
       },
       "name": "pin_model",
       "output_schema": {
         "additionalProperties": true,
+        "title": "pin_modelDictOutput",
         "type": "object"
       },
       "server": "gateway"
@@ -891,7 +990,8 @@
                 "type": "null"
               }
             ],
-            "default": null
+            "default": null,
+            "title": "Allowed Devices"
           },
           "ctx_size": {
             "anyOf": [
@@ -902,7 +1002,8 @@
                 "type": "null"
               }
             ],
-            "default": null
+            "default": null,
+            "title": "Ctx Size"
           },
           "devices": {
             "anyOf": [
@@ -916,7 +1017,8 @@
                 "type": "null"
               }
             ],
-            "default": null
+            "default": null,
+            "title": "Devices"
           },
           "kv_cache_type": {
             "anyOf": [
@@ -927,7 +1029,8 @@
                 "type": "null"
               }
             ],
-            "default": null
+            "default": null,
+            "title": "Kv Cache Type"
           },
           "kv_cache_type_v": {
             "anyOf": [
@@ -938,9 +1041,11 @@
                 "type": "null"
               }
             ],
-            "default": null
+            "default": null,
+            "title": "Kv Cache Type V"
           },
           "model_id": {
+            "title": "Model Id",
             "type": "string"
           },
           "parallel": {
@@ -952,7 +1057,8 @@
                 "type": "null"
               }
             ],
-            "default": null
+            "default": null,
+            "title": "Parallel"
           },
           "priority": {
             "anyOf": [
@@ -963,17 +1069,20 @@
                 "type": "null"
               }
             ],
-            "default": null
+            "default": null,
+            "title": "Priority"
           }
         },
         "required": [
           "model_id"
         ],
+        "title": "plan_loadArguments",
         "type": "object"
       },
       "name": "plan_load",
       "output_schema": {
         "additionalProperties": true,
+        "title": "plan_loadDictOutput",
         "type": "object"
       },
       "server": "gateway"
@@ -989,21 +1098,25 @@
       "input_schema": {
         "properties": {
           "lease_id": {
+            "title": "Lease Id",
             "type": "string"
           },
           "unload": {
             "default": true,
+            "title": "Unload",
             "type": "boolean"
           }
         },
         "required": [
           "lease_id"
         ],
+        "title": "release_gpusArguments",
         "type": "object"
       },
       "name": "release_gpus",
       "output_schema": {
         "additionalProperties": true,
+        "title": "release_gpusDictOutput",
         "type": "object"
       },
       "server": "gateway"
@@ -1019,17 +1132,20 @@
       "input_schema": {
         "properties": {
           "lease_id": {
+            "title": "Lease Id",
             "type": "string"
           }
         },
         "required": [
           "lease_id"
         ],
+        "title": "renew_leaseArguments",
         "type": "object"
       },
       "name": "renew_lease",
       "output_schema": {
         "additionalProperties": true,
+        "title": "renew_leaseDictOutput",
         "type": "object"
       },
       "server": "gateway"
@@ -1045,21 +1161,25 @@
       "input_schema": {
         "properties": {
           "repo_id": {
+            "title": "Repo Id",
             "type": "string"
           },
           "with_context": {
             "default": true,
+            "title": "With Context",
             "type": "boolean"
           }
         },
         "required": [
           "repo_id"
         ],
+        "title": "repo_detailsArguments",
         "type": "object"
       },
       "name": "repo_details",
       "output_schema": {
         "additionalProperties": true,
+        "title": "repo_detailsDictOutput",
         "type": "object"
       },
       "server": "gateway"
@@ -1086,7 +1206,8 @@
                 "type": "null"
               }
             ],
-            "default": null
+            "default": null,
+            "title": "Avoid"
           },
           "count": {
             "anyOf": [
@@ -1097,7 +1218,8 @@
                 "type": "null"
               }
             ],
-            "default": null
+            "default": null,
+            "title": "Count"
           },
           "devices": {
             "anyOf": [
@@ -1114,10 +1236,12 @@
                 "type": "null"
               }
             ],
-            "default": null
+            "default": null,
+            "title": "Devices"
           },
           "force": {
             "default": false,
+            "title": "Force",
             "type": "boolean"
           },
           "holder": {
@@ -1129,7 +1253,8 @@
                 "type": "null"
               }
             ],
-            "default": null
+            "default": null,
+            "title": "Holder"
           },
           "idle_ttl_s": {
             "anyOf": [
@@ -1140,7 +1265,8 @@
                 "type": "null"
               }
             ],
-            "default": 3600.0
+            "default": 3600.0,
+            "title": "Idle Ttl S"
           },
           "instances": {
             "anyOf": [
@@ -1155,7 +1281,8 @@
                 "type": "null"
               }
             ],
-            "default": null
+            "default": null,
+            "title": "Instances"
           },
           "min_free_gib": {
             "anyOf": [
@@ -1166,7 +1293,8 @@
                 "type": "null"
               }
             ],
-            "default": null
+            "default": null,
+            "title": "Min Free Gib"
           },
           "model_id": {
             "anyOf": [
@@ -1177,7 +1305,8 @@
                 "type": "null"
               }
             ],
-            "default": null
+            "default": null,
+            "title": "Model Id"
           },
           "model_ids": {
             "anyOf": [
@@ -1191,7 +1320,8 @@
                 "type": "null"
               }
             ],
-            "default": null
+            "default": null,
+            "title": "Model Ids"
           },
           "prefer": {
             "anyOf": [
@@ -1205,7 +1335,8 @@
                 "type": "null"
               }
             ],
-            "default": null
+            "default": null,
+            "title": "Prefer"
           },
           "priority": {
             "anyOf": [
@@ -1216,10 +1347,12 @@
                 "type": "null"
               }
             ],
-            "default": null
+            "default": null,
+            "title": "Priority"
           },
           "reason": {
             "default": "",
+            "title": "Reason",
             "type": "string"
           },
           "vacate_token": {
@@ -1231,7 +1364,8 @@
                 "type": "null"
               }
             ],
-            "default": null
+            "default": null,
+            "title": "Vacate Token"
           },
           "vacate_url": {
             "anyOf": [
@@ -1242,14 +1376,17 @@
                 "type": "null"
               }
             ],
-            "default": null
+            "default": null,
+            "title": "Vacate Url"
           }
         },
+        "title": "reserve_gpusArguments",
         "type": "object"
       },
       "name": "reserve_gpus",
       "output_schema": {
         "additionalProperties": true,
+        "title": "reserve_gpusDictOutput",
         "type": "object"
       },
       "server": "gateway"
@@ -1273,14 +1410,17 @@
                 "type": "null"
               }
             ],
-            "default": null
+            "default": null,
+            "title": "Author"
           },
           "date_field": {
             "default": "updated",
+            "title": "Date Field",
             "type": "string"
           },
           "limit": {
             "default": 10,
+            "title": "Limit",
             "type": "integer"
           },
           "newer_than_days": {
@@ -1292,24 +1432,29 @@
                 "type": "null"
               }
             ],
-            "default": null
+            "default": null,
+            "title": "Newer Than Days"
           },
           "query": {
+            "title": "Query",
             "type": "string"
           },
           "sort": {
             "default": "downloads",
+            "title": "Sort",
             "type": "string"
           }
         },
         "required": [
           "query"
         ],
+        "title": "search_modelsArguments",
         "type": "object"
       },
       "name": "search_models",
       "output_schema": {
         "additionalProperties": true,
+        "title": "search_modelsDictOutput",
         "type": "object"
       },
       "server": "gateway"
@@ -1324,11 +1469,13 @@
       "description": "Live snapshot: VRAM, who is holding it, loaded models, queue, engine.\n\nThe first thing to call when deciding whether a model will fit, or when\nsomething is slow: ``gpus[].free_gib`` is the real constraint on this\nGPU-only host, and ``queue_depth`` shows how many requests are waiting\non a model that is still loading.\n\n**When VRAM is missing, read ``engine_processes``.** Every llama-server\non this box is classified: ``ours`` (started by this server),\n``child_of_live_process`` (someone else's -- another install, a test run\n-- and never killed automatically), and ``orphan`` (our binary, parent\ngone, pure leak). ``vram_orphan_count`` above zero is recoverable\nmemory: the watchdog's ``reclaim_orphan_engines`` tool kills exactly\nthose and nothing else. Both counts are ``null`` if the process table\ncould not be read, which is not the same as zero.\n\n**Before load_model or test_model on a shared server, read ``busy``.**\nIt carries ``active_requests`` (and which models are serving),\n``loading`` (model ids whose load is in flight), ``testing`` (the\nmodel a smoke test has claimed, or null) and ``priority_hold`` (the\nchat/agent load currently holding worse-tier traffic off, as\n``{\"model_id\", \"priority\"}``, or null -- the standing hold, read here\n*before* a `priority_hold` refusal rather than after one). A load that\nwould have to evict a model mid-request is refused rather than granted,\nand ``test_model`` refuses outright while any of those is non-zero --\nso checking here first turns a refusal into a short wait.\n\nReturns:\n    Per-GPU VRAM and utilization, every loaded model with its port,\n    remaining TTL, who loaded it (``loaded_by``), the tier it loaded at\n    (``priority``: 1 active chat, 2 dispatched agent, 3 background) and\n    its resolved ``speculative`` block (``null`` = not decided yet,\n    ``{\"type\": \"none\", \"reason\": ...}`` = considered and declined, so\n    ``reason`` says why drafting is off), the active llama.cpp engine\n    tag, the total number of models in the library, queue depth, what\n    the server is busy with, active downloads, engine-process\n    attribution and whether the server is draining. ``leases[]`` rows\n    carry ``kind``/``holder_family`` (D53) plus ``priority`` (the D46\n    class of the claim), ``state`` -- ``vacating`` means a better\n    class has asked that holder to leave (D56) -- and\n    ``vacate_registered``/``vacate_deadline``. Each loaded row\n    also carries ``effective`` (the prompt-cache / batching / KV\n    settings the child was really launched with -- a ``null``\n    per-model setting means inherit, not off) and ``prompt_cache``\n    (lifetime ``processed_total`` / ``cached_total`` / ``hit_ratio``\n    from the child's own counters, ``null`` until sampled).",
       "input_schema": {
         "properties": {},
+        "title": "server_statusArguments",
         "type": "object"
       },
       "name": "server_status",
       "output_schema": {
         "additionalProperties": true,
+        "title": "server_statusDictOutput",
         "type": "object"
       },
       "server": "gateway"
@@ -1345,17 +1492,20 @@
         "properties": {
           "updates": {
             "additionalProperties": true,
+            "title": "Updates",
             "type": "object"
           }
         },
         "required": [
           "updates"
         ],
+        "title": "set_configArguments",
         "type": "object"
       },
       "name": "set_config",
       "output_schema": {
         "additionalProperties": true,
+        "title": "set_configDictOutput",
         "type": "object"
       },
       "server": "gateway"
@@ -1371,6 +1521,7 @@
       "input_schema": {
         "properties": {
           "model_id": {
+            "title": "Model Id",
             "type": "string"
           },
           "reasoning_format": {
@@ -1382,10 +1533,12 @@
                 "type": "null"
               }
             ],
-            "default": null
+            "default": null,
+            "title": "Reasoning Format"
           },
           "reset": {
             "default": false,
+            "title": "Reset",
             "type": "boolean"
           },
           "template": {
@@ -1397,17 +1550,20 @@
                 "type": "null"
               }
             ],
-            "default": null
+            "default": null,
+            "title": "Template"
           }
         },
         "required": [
           "model_id"
         ],
+        "title": "set_model_templateArguments",
         "type": "object"
       },
       "name": "set_model_template",
       "output_schema": {
         "additionalProperties": true,
+        "title": "set_model_templateDictOutput",
         "type": "object"
       },
       "server": "gateway"
@@ -1424,6 +1580,7 @@
         "properties": {
           "enabled": {
             "default": true,
+            "title": "Enabled",
             "type": "boolean"
           },
           "fixes": {
@@ -1438,7 +1595,8 @@
                 "type": "null"
               }
             ],
-            "default": null
+            "default": null,
+            "title": "Fixes"
           },
           "interval_s": {
             "anyOf": [
@@ -1449,7 +1607,8 @@
                 "type": "null"
               }
             ],
-            "default": null
+            "default": null,
+            "title": "Interval S"
           },
           "min_ctx_per_slot": {
             "anyOf": [
@@ -1460,7 +1619,8 @@
                 "type": "null"
               }
             ],
-            "default": null
+            "default": null,
+            "title": "Min Ctx Per Slot"
           },
           "min_gen_tps": {
             "anyOf": [
@@ -1471,7 +1631,8 @@
                 "type": "null"
               }
             ],
-            "default": null
+            "default": null,
+            "title": "Min Gen Tps"
           },
           "min_slots": {
             "anyOf": [
@@ -1482,20 +1643,24 @@
                 "type": "null"
               }
             ],
-            "default": null
+            "default": null,
+            "title": "Min Slots"
           },
           "model_id": {
+            "title": "Model Id",
             "type": "string"
           }
         },
         "required": [
           "model_id"
         ],
+        "title": "set_monitorArguments",
         "type": "object"
       },
       "name": "set_monitor",
       "output_schema": {
         "additionalProperties": true,
+        "title": "set_monitorDictOutput",
         "type": "object"
       },
       "server": "gateway"
@@ -1512,9 +1677,11 @@
         "properties": {
           "keep_loaded": {
             "default": false,
+            "title": "Keep Loaded",
             "type": "boolean"
           },
           "model_id": {
+            "title": "Model Id",
             "type": "string"
           },
           "prompt": {
@@ -1526,17 +1693,20 @@
                 "type": "null"
               }
             ],
-            "default": null
+            "default": null,
+            "title": "Prompt"
           }
         },
         "required": [
           "model_id"
         ],
+        "title": "test_modelArguments",
         "type": "object"
       },
       "name": "test_model",
       "output_schema": {
         "additionalProperties": true,
+        "title": "test_modelDictOutput",
         "type": "object"
       },
       "server": "gateway"
@@ -1552,17 +1722,20 @@
       "input_schema": {
         "properties": {
           "lease_id": {
+            "title": "Lease Id",
             "type": "string"
           }
         },
         "required": [
           "lease_id"
         ],
+        "title": "touch_leaseArguments",
         "type": "object"
       },
       "name": "touch_lease",
       "output_schema": {
         "additionalProperties": true,
+        "title": "touch_leaseDictOutput",
         "type": "object"
       },
       "server": "gateway"
@@ -1578,17 +1751,20 @@
       "input_schema": {
         "properties": {
           "model_id": {
+            "title": "Model Id",
             "type": "string"
           }
         },
         "required": [
           "model_id"
         ],
+        "title": "unload_modelArguments",
         "type": "object"
       },
       "name": "unload_model",
       "output_schema": {
         "additionalProperties": true,
+        "title": "unload_modelDictOutput",
         "type": "object"
       },
       "server": "gateway"
@@ -1605,10 +1781,12 @@
         "properties": {
           "activate": {
             "default": false,
+            "title": "Activate",
             "type": "boolean"
           },
           "confirm": {
             "default": false,
+            "title": "Confirm",
             "type": "boolean"
           },
           "tag": {
@@ -1620,14 +1798,17 @@
                 "type": "null"
               }
             ],
-            "default": null
+            "default": null,
+            "title": "Tag"
           }
         },
+        "title": "update_engineArguments",
         "type": "object"
       },
       "name": "update_engine",
       "output_schema": {
         "additionalProperties": true,
+        "title": "update_engineDictOutput",
         "type": "object"
       },
       "server": "gateway"
@@ -1642,11 +1823,13 @@
       "description": "Read config.yaml directly from disk, with secrets redacted.\n\nThis reads the FILE, not the running server's memory, so it works when\nthe main server is wedged or dead -- which is the point: when a bad\nsetting stops the server from starting, this is how you see it. If the\nfile is currently invalid, the error is reported in `config_error`\nalongside the raw contents, so you can tell exactly what to fix.\n\n`server.api_key`, `mcp.pin` and `hf.token` come back as short\nfingerprints, never in full.\n\nReturns:\n    The parsed config, the raw file text, the file path, any validation\n    error, and which keys need a restart to take effect.",
       "input_schema": {
         "properties": {},
+        "title": "get_configArguments",
         "type": "object"
       },
       "name": "get_config",
       "output_schema": {
         "additionalProperties": true,
+        "title": "get_configDictOutput",
         "type": "object"
       },
       "server": "watchdog"
@@ -1661,11 +1844,13 @@
       "description": "Read per-GPU VRAM, utilization and temperature.\n\nRead by the watchdog itself via NVML, NOT by asking the main server --\nso you can still see which GPU is full when the server is dead, which is\nexactly when you need to know whether a leaked llama-server child is\nholding VRAM. If NVML is unavailable it falls back to parsing\nnvidia-smi, and if that fails too it returns a clear error rather than\npretending there are no GPUs.\n\nReturns:\n    `source` (nvml or nvidia-smi) and one entry per GPU with total /\n    free / used VRAM in bytes and MiB, utilization, temperature and\n    compute capability.",
       "input_schema": {
         "properties": {},
+        "title": "gpu_statusArguments",
         "type": "object"
       },
       "name": "gpu_status",
       "output_schema": {
         "additionalProperties": true,
+        "title": "gpu_statusDictOutput",
         "type": "object"
       },
       "server": "watchdog"
@@ -1680,11 +1865,13 @@
       "description": "Check whether StudioForge is up, degraded, wedged or down.\n\nAlways call this first. It probes the main server's /health AND finds\nevery llama-server child process itself with psutil, probing each\nchild's own /health too -- so it does not depend on the main server\nbeing able to tell the truth about its children.\n\nThe four statuses mean different actions:\n\n  up       - everything answers. Nothing to do.\n  degraded - main server and children disagree; check `children` for\n             which one is unresponsive, and consider kill_model on it.\n  wedged   - the main server PROCESS EXISTS but does not answer within\n             the health timeout, on several consecutive attempts. It\n             will not recover on its own: use restart_server(confirm=true).\n  down     - no main server process exists. A restart cannot help\n             something that is not running; it must be started (by the\n             service manager, or restart_server which will also spawn a\n             fresh one).\n\nReturns:\n    Overall status and summary, plus a `main` block (URL probed, attempt\n    count, pid, uptime, why it failed) and a `children` list (pid,\n    alias, port, healthy).",
       "input_schema": {
         "properties": {},
+        "title": "healthArguments",
         "type": "object"
       },
       "name": "health",
       "output_schema": {
         "additionalProperties": true,
+        "title": "healthDictOutput",
         "type": "object"
       },
       "server": "watchdog"
@@ -1700,17 +1887,20 @@
       "input_schema": {
         "properties": {
           "model_name": {
+            "title": "Model Name",
             "type": "string"
           }
         },
         "required": [
           "model_name"
         ],
+        "title": "kill_modelArguments",
         "type": "object"
       },
       "name": "kill_model",
       "output_schema": {
         "additionalProperties": true,
+        "title": "kill_modelDictOutput",
         "type": "object"
       },
       "server": "watchdog"
@@ -1727,14 +1917,17 @@
         "properties": {
           "confirm": {
             "default": false,
+            "title": "Confirm",
             "type": "boolean"
           }
         },
+        "title": "nuke_all_modelsArguments",
         "type": "object"
       },
       "name": "nuke_all_models",
       "output_schema": {
         "additionalProperties": true,
+        "title": "nuke_all_modelsDictOutput",
         "type": "object"
       },
       "server": "watchdog"
@@ -1751,14 +1944,17 @@
         "properties": {
           "dry_run": {
             "default": false,
+            "title": "Dry Run",
             "type": "boolean"
           }
         },
+        "title": "reclaim_orphan_enginesArguments",
         "type": "object"
       },
       "name": "reclaim_orphan_engines",
       "output_schema": {
         "additionalProperties": true,
+        "title": "reclaim_orphan_enginesDictOutput",
         "type": "object"
       },
       "server": "watchdog"
@@ -1775,18 +1971,22 @@
         "properties": {
           "confirm": {
             "default": false,
+            "title": "Confirm",
             "type": "boolean"
           },
           "timeout_s": {
             "default": 120.0,
+            "title": "Timeout S",
             "type": "number"
           }
         },
+        "title": "restart_serverArguments",
         "type": "object"
       },
       "name": "restart_server",
       "output_schema": {
         "additionalProperties": true,
+        "title": "restart_serverDictOutput",
         "type": "object"
       },
       "server": "watchdog"
@@ -1803,18 +2003,22 @@
         "properties": {
           "confirm": {
             "default": false,
+            "title": "Confirm",
             "type": "boolean"
           },
           "timeout_s": {
             "default": 120.0,
+            "title": "Timeout S",
             "type": "number"
           }
         },
+        "title": "rollback_updateArguments",
         "type": "object"
       },
       "name": "rollback_update",
       "output_schema": {
         "additionalProperties": true,
+        "title": "rollback_updateDictOutput",
         "type": "object"
       },
       "server": "watchdog"
@@ -1831,17 +2035,20 @@
         "properties": {
           "updates": {
             "additionalProperties": true,
+            "title": "Updates",
             "type": "object"
           }
         },
         "required": [
           "updates"
         ],
+        "title": "set_configArguments",
         "type": "object"
       },
       "name": "set_config",
       "output_schema": {
         "additionalProperties": true,
+        "title": "set_configDictOutput",
         "type": "object"
       },
       "server": "watchdog"
@@ -1865,18 +2072,22 @@
                 "type": "null"
               }
             ],
-            "default": null
+            "default": null,
+            "title": "Model Id"
           },
           "n": {
             "default": 200,
+            "title": "N",
             "type": "integer"
           }
         },
+        "title": "tail_logsArguments",
         "type": "object"
       },
       "name": "tail_logs",
       "output_schema": {
         "additionalProperties": true,
+        "title": "tail_logsDictOutput",
         "type": "object"
       },
       "server": "watchdog"
