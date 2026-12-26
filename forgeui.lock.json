@@ -1,10 +1,10 @@
 {
   "note": "Written by python -m forgeui refresh. Do not edit.",
   "version": "2.4.3",
-  "commit": "65da455d5759",
+  "commit": "eabf53926d6e",
   "kind": "dev",
-  "date": "2026-12-27T07:14:17+09:00",
-  "hash": "35ef618435b7",
+  "date": "2026-12-27T08:13:50+09:00",
+  "hash": "f4a531940a21",
   "parts": [
     "core",
     "lock",
@@ -19,11 +19,11 @@
   "files": {
     "scripts/themeforge/check.py": "5536b315469a105c3dbb9a29ecd89a016f71b49d7e70f4fce50bdc242a02a081",
     "src/studioforge/gui/theme/README.md": "a5bb1563e673b551ce6dd471276a572ce67453cda386e18b3a57b0b8c3491681",
-    "src/studioforge/gui/theme/VERSION": "e5170db3946f4ef72f58bfcf93ddb90a986236156667da9537323543722d9e2a",
+    "src/studioforge/gui/theme/VERSION": "1b9e6cfe84bb1f290b0d194b44fcb0a414715677d6da0cabadf57ba3a12eb948",
     "src/studioforge/gui/theme/adapters/quasar.css": "a014ab4b6d8b96d21892dd0be2e1ad2d54982c5f92a9e9490604678e0c7b6c3d",
     "src/studioforge/gui/theme/adapters/quasar.js": "e79a0912cda1143dc8073341e5eb0f66e6e2bd55bd488f6fc5cd39fe9b4169e1",
     "src/studioforge/gui/theme/app.json": "9c01cffce0dc3a2474630bb65230ec9dc7a13763d798b08ebf25bafd168da64b",
-    "src/studioforge/gui/theme/files.json": "0c30b144437cbd6bf06fc11da787b9a40e4fa4bc604788ae53bf2a9d53a16daf",
+    "src/studioforge/gui/theme/files.json": "5896a1338fa6ddebdb599d3b27e72bb3e683ac954c144733eb91405f0a6f59be",
     "src/studioforge/gui/theme/icons-LICENSE.txt": "0978fe25be7223b058e8183a442a1f82010c452c1ef96698197e8a988df19065",
     "src/studioforge/gui/theme/icons.json": "45212827554824c50fb1fa118d44978d208b22326add0da612dbad342417ed84",
     "src/studioforge/gui/theme/icons.svg": "afdd101132cd6ab2d400597c296fb79ef56827edfd36db000678a28e93bda86a",
