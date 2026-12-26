@@ -265,7 +265,7 @@ declare global {
     resizable?(element: HTMLElement, options?: { name?: string; minWidth?: number; minHeight?: number; centred?: boolean; edges?: string[] }): { readonly size: { width: number; height: number } | null; set(width: number, height: number): void; reset(): void; full(on?: boolean): void; destroy(): void };
     /** Part lock: the PIN or password page. It only asks: the server has to keep the data back (docs/parts/lock.md). */
     lock?: {
-      (options: { verify: (secret: string, extra: { remember: boolean; user?: string }) => UIUnlock | boolean | Promise<UIUnlock | boolean>; kind?: 'pin' | 'password'; length?: number; title?: string; hint?: string; icon?: UIIconName; user?: string; userField?: boolean | string; save?: boolean; openLabel?: string; remember?: boolean | string; mount?: Element; onUnlock?: (result: UIUnlock) => void }): { node: HTMLElement; closed: Promise<UIUnlock>; readonly locked: boolean; unlock(): void };
+      (options: { verify: (secret: string, extra: { remember: boolean; user?: string }) => UIUnlock | boolean | Promise<UIUnlock | boolean>; kind?: 'pin' | 'password'; length?: number; title?: string; hint?: string; icon?: UIIconName; user?: string; userField?: boolean | string; userOptional?: boolean; save?: boolean; openLabel?: string; remember?: boolean | string; mount?: Element; onUnlock?: (result: UIUnlock) => void }): { node: HTMLElement; closed: Promise<UIUnlock>; readonly locked: boolean; unlock(): void };
       server(url: string, options?: { headers?: Record<string, string>; field?: string; userField?: string }): (secret: string, extra: { remember: boolean; user?: string }) => Promise<UIUnlock>;
     };
     /** Part lock: runs onLock when nobody did anything in any tab for that long. */
@@ -306,7 +306,7 @@ declare global {
     /** Part forms: a field for a key or password: hidden, shown for a moment, copied. */
     secret?(input: HTMLInputElement, options?: { copy?: boolean; hideAfter?: number }): { show(): void; hide(): void; destroy(): void };
     /** Part forms: a form in steps, one fieldset[data-step] at a time. */
-    steps?(form: HTMLFormElement, options?: { check?: (step: string, form: HTMLFormElement) => boolean | Promise<boolean>; skip?: (step: string) => boolean; onStep?: (n: number) => void; finish?: string; jump?: boolean; onFinish?: (data: FormData, form: HTMLFormElement) => void | Promise<void> }): { go(n: number): void; next(): void; back(): void; readonly step: number; readonly total: number; update(): void; destroy(): void };
+    steps?(form: HTMLFormElement, options?: { check?: (step: string, form: HTMLFormElement) => boolean | Promise<boolean>; skip?: (step: string) => boolean; onStep?: (n: number) => void; finish?: string; jump?: boolean | 'all'; onFinish?: (data: FormData, form: HTMLFormElement) => void | Promise<void> }): { go(n: number): void; next(): void; back(): void; readonly step: number; readonly total: number; update(): void; destroy(): void };
     /** Part board: things to arrange by hand. */
     board?(host: HTMLElement, options: UIBoardOptions): UIBoard;
     /** Part motion: a movement for any character, made with sliders and a time line. */

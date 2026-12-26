@@ -22,6 +22,7 @@ const idle = UIComponents.autoLock({ minutes: 15, busy: () => recording, onLock:
 | `verify(secret, { remember, user })` | your check: true, or `{ ok, message, retryAfter, length }`; `length` when the PIN has a new one | required |
 | `title` `hint` `icon` `user` | words, an icon name, the name password managers save it under | "Locked" |
 | `userField` | a field for the user name (true, or your own label): `user` is what it starts with, the focus goes to it while empty, nothing is sent without a name, and `verify` gets `user` | off |
+| `userOptional` | the name may stay empty, for an app where a key alone signs in: `verify` gets `user: ''` and decides. The focus starts on the secret, and a PIN of a known `length` without a name waits for Enter or the button | off |
 | `openLabel` | your words on the button that sends (not `open`, which would read as a switch) | "Unlock" |
 | `save` | false: ask password managers not to save the secret (below) | true |
 | `remember` | shows "Remember this device" (true, or your own words) | off |
