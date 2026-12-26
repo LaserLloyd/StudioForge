@@ -1,38 +1,189 @@
 {
   "name": "ThemeForge",
-  "version": "2.1.0",
-  "hash": "2e6685983f03",
+  "version": "2.4.0",
+  "hash": "285f704a29bb",
   "repo": "LaserLloyd/ThemeForge",
+  "parts": {
+    "core": {
+      "needs": [],
+      "use": "themes, buttons, fields, lists, dialogs, menus, toasts, settings"
+    },
+    "layers": {
+      "needs": [],
+      "use": "the phone's Back button, dragging and swiping for your own panels"
+    },
+    "windows": {
+      "needs": [
+        "layers"
+      ],
+      "use": "windows people keep open, docked beside the page or minimised to pills"
+    },
+    "viewer": {
+      "needs": [
+        "layers"
+      ],
+      "use": "full-screen pictures and videos with swipe, zoom and details"
+    },
+    "menus": {
+      "needs": [],
+      "use": "menus from a list, right-click menus, search and pick, a command palette, shortcuts"
+    },
+    "panes": {
+      "needs": [
+        "layers"
+      ],
+      "use": "a divider between two panes, dialogs and panels people can resize"
+    },
+    "lock": {
+      "needs": [],
+      "use": "a PIN or password page, locking after a time of quiet"
+    },
+    "lists": {
+      "needs": [
+        "layers"
+      ],
+      "use": "lists put in order by dragging, tables that sort and filter"
+    },
+    "picker": {
+      "needs": [
+        "layers",
+        "menus",
+        "lists"
+      ],
+      "use": "a bar of characters, voices, models or accounts to choose from"
+    },
+    "files": {
+      "needs": [],
+      "use": "files dropped, pasted or chosen, with small pictures, progress and retry"
+    },
+    "live": {
+      "needs": [],
+      "use": "a log that follows, jobs with progress, a lost connection"
+    },
+    "waits": {
+      "needs": [],
+      "use": "what to show while something takes time: thinking, drafting, loading, queued"
+    },
+    "chat": {
+      "needs": [
+        "waits"
+      ],
+      "use": "a conversation with a model: growing replies, tools, versions, following the end"
+    },
+    "forms": {
+      "needs": [],
+      "use": "a field for a secret, a form in steps"
+    },
+    "board": {
+      "needs": [
+        "layers",
+        "menus"
+      ],
+      "use": "a surface to arrange things on: drag, resize, line up, undo"
+    },
+    "frames": {
+      "needs": [
+        "menus"
+      ],
+      "use": "a frame editor on a picture: panels, crops, regions"
+    },
+    "stage": {
+      "needs": [],
+      "use": "a character in a circle that listens, thinks and talks, from a picture or a rig"
+    },
+    "rigs": {
+      "needs": [
+        "stage"
+      ],
+      "use": "two ready characters for the stage: a person and a pixel frog"
+    },
+    "animals": {
+      "needs": [
+        "stage"
+      ],
+      "use": "eleven more characters for the stage: owl, penguin, tortoise, bee, bat, octopus, lobster, duck, cat, dog, robot"
+    },
+    "scenes": {
+      "needs": [
+        "stage"
+      ],
+      "use": "backgrounds and overlays for the stage: meadow, night, under water, room, code; rain, snow, confetti, thinking, asleep"
+    },
+    "motion": {
+      "needs": [
+        "layers",
+        "stage"
+      ],
+      "use": "a movement for any character made with sliders and a time line, no code"
+    },
+    "lips": {
+      "needs": [
+        "stage"
+      ],
+      "use": "mouth shapes read from the voice itself, for speech without word timings"
+    },
+    "maker": {
+      "needs": [
+        "stage"
+      ],
+      "use": "make such a character from one picture, with or without an image service"
+    }
+  },
   "files": {
-    "README.md": "ec497d51f0f7de8753551b1fd98d787b62e4fbd81a9bb6d9a81bbba6bc917d22",
-    "VERSION": "aaf04a60ce2472ad8ca2aab23f73a1f209cda6b1c55de6193c75f662c87e8fd8",
-    "adapters/quasar.css": "6e609088f12e8d63707e31ace4cdd86646365c9317d3ef977a77f8593f1e94e2",
-    "adapters/quasar.js": "0eb72ee6b8223d82266cf110b299e1381af2205caff7a1cdd607d921bc0bfba0",
+    "README.md": "f9df2750c75b61ae535e401e31c3496049b9bdd29b5ced55d6a75f9bd1848328",
+    "VERSION": "fd082a37bc63d683fd225c25ac9d783b51088febf3db534dd0bf3ceeb49301f2",
+    "adapters/quasar.css": "d1dc94fd9dd4f8698a1c66768c5bec0ac76d99a011194ff9967e281f1c0b656c",
+    "adapters/quasar.js": "6dd2b80b138d5987d08ce590fc6598646a00cfcfbd3eb1c2b3603cb22ed6f6b1",
     "icons-LICENSE.txt": "0978fe25be7223b058e8183a442a1f82010c452c1ef96698197e8a988df19065",
-    "icons.json": "77dc96ca60f95cbf70c8b5690be193e4006420f4f39a240a9d75d24e40c112d8",
-    "icons.svg": "87e196603ccc093a7ae6a6497e205301d40dbc62a98bf3187709ebdb0c69103b",
-    "locales/ar.json": "5089872c6ffda78d95645ce6e8a7a763c68554f22c063ff32e931e31af371a57",
-    "locales/de.json": "d6624a775728afdd0dc460c3151ebaeecaca15363c27573b7486ae36f350ad42",
-    "locales/en.json": "75b8e666489a22346c416ff85d10792c4067eeaeb4f2f20a3e7aaf789a67f069",
-    "locales/es.json": "eac3cf1c0d1b9ee76602a3dd5bbf8632d1dfffe783d632f8021f9627d3078924",
-    "locales/fr.json": "8e73f3048f5fef296beacdbf57be6fe713a713c72d3ca7010630f3df4adea9d3",
-    "locales/ja.json": "68375c434f21d6a62e0949a8ec38773b99c1f94cf0dd6ca6b051d4ccffa7dc15",
-    "locales/pt.json": "46bc8401b4e738ffb47ff103c17a4fa945f614a5892895315d2f2a8216e3e858",
-    "locales/zh.json": "646816529bc51040bd3d9fb84c790a4bda2886cb048a03f41711167585beaf2c",
-    "themes.json": "680c606887c83096b9b316e7773a2ad4f5392f831e217493575b852edefc0b1d",
-    "ui-components.css": "c7dacbc370c165826026fe33bd8c064ff28ca79730ff38b3ff3f584c29c80bd4",
-    "ui-components.js": "b45303aafc2f621f55f241dceffe47a2d830243b1a18c31df2fa05bbae23bcbd",
-    "ui-icon-masks.css": "797c753a16117ce49bc9b4132a7456abd9e95c2a7c7fbda40135e7745adc1a6b",
-    "ui-layered.css": "d5a114c47a97f7162a4bd328752e4076b042ba0f8547a7f50871721eaf5957c4",
-    "ui-theme-base.css": "8652a175ee34933abe281cb1a07638db67d74a830cb4a8e9cf91b518ec794a3a",
-    "ui-theme.css": "33cd2016a8ce8b442883a2e1ced4a9345c411379902eac24b248229285ebe2a9",
-    "ui-theme.d.ts": "35dea3bbd5053f80c242a08abaf8780156f79ccee8df8aa76b2f825a786d31cc",
-    "ui-theme.js": "b2add5ce61bffc8fab79f621114e9e62a786229db3da99bfa20116319735aecd",
-    "update.py": "9f56e303aaf24727efd1b48c0a4f9ca09af09bd4c23b3d563d02bc9e5042f83f"
+    "icons.json": "8e8c0dda49db6a01a0e5d39647aff83d19d97566ba747e797a5945ef27adb010",
+    "icons.svg": "1cdf730549896feb7197553310e514288253e57138edd7d38c48ae31e2c8f3b4",
+    "locales/ar.json": "2003a4597372e6f9f2d591eeb846a24f23f71971064b056654c3949c1f76a7c1",
+    "locales/de.json": "238a00a72528c6f072779b3c8b25c674dc77ef4d1f23bef0b623ecc14b577e04",
+    "locales/en.json": "efff23572985b0f1977f84ef41f34c2657a7d303350f158cba037e3c0e3af30c",
+    "locales/es.json": "7c403cb74158c09e3e91ab45bcbe0933a04401738824f5b9ba93e680c6af399b",
+    "locales/fr.json": "d08cc3e06afc7ac68b9b7d81246796a189539d231acf446fc2eaca797fcdb172",
+    "locales/ja.json": "627af08034fc7a3cfe1bb4e72b18ce3c2866ec16eedad7c8d9bbba45aafcc566",
+    "locales/pt.json": "dbda9d082ddedf6931ec4226ddbebbc409af3bda3aeecf65af033bba4bae34eb",
+    "locales/zh.json": "4132b80af0b17f6d25e7e1fa4d86bdf11e235073a95a91a2343d0784bb632cbd",
+    "parts/chat.md": "9a157fe4f27a5dfcb8b26cbfed2e7416ff57b55eb78e067c8f2871ce10775475",
+    "parts/core.md": "349fa70466533d6a4ed670b7c17fbc3f44b1d5c404b2500a08b2e513f90ce6b6",
+    "parts/forms.md": "998dc58835b79fb6917b08da923b86d3ca5d84daa18b55f2604741b3842a8303",
+    "parts/index.md": "bdc1d63ee5915f184bd90102636bc92462b25264272a081dbf09c955bec75495",
+    "parts/live.md": "5276f87038ab36110e7c02a78d1e3ed520e158a810a03f81633345adb5afb4f4",
+    "parts/lock.md": "f040e969101f8b0b20e087e4ad281496e955c1ab3e13f6e7a51033b5f2cd1999",
+    "parts/ui-chat.css": "a6a6aaaa770edf331da23364dd43d3e2d2d640514dbcbdf424b3bafb992d261f",
+    "parts/ui-chat.js": "6de835c35017b773ea4e116527caa4fd95938716670c3197e2909179c09bd0df",
+    "parts/ui-forms.css": "9b52a8bcb5fc2a806819aaf5455246d4d245dae8684c605b939598b98ccd6de5",
+    "parts/ui-forms.js": "5baa5ee6946b5ab2676f996f0166c1547836e55b0d8a9ee19b6a71a769155c36",
+    "parts/ui-live.css": "b4671b92ba44d2303dfd89fc5813e8f9c3a534a770a652f70cf29e15875750df",
+    "parts/ui-live.js": "975dbb440305fc4ea4e59319986ad2301628e53dd4a9d21314a222a81a42b6ff",
+    "parts/ui-lock.css": "b547b54203078ab5ad7b848de782760c4c1a616890dde8131b894e550782af02",
+    "parts/ui-lock.js": "d559546432d821fd42773e235a933674f7073594f364a2a146df8a7f453349fe",
+    "parts/ui-waits.css": "4f0741480146a697245158a643d4c55886811eeadca781eaa1b1ac7d1f3da67a",
+    "parts/ui-waits.js": "42fe34849c57afb6f63a709af6e8417dabd4b5288607d0e7ed8ccba438d3cc2c",
+    "parts/waits.md": "9d84d37f6a76b90ca304df8e45df3bc24dc20530e0f9289a80cb6182e587e0f3",
+    "themes.json": "77675f2e77e62a1088449ce6a1e83866f9c09188315f203aaada0b1b9c099d4b",
+    "ui-components.css": "415df716bbba9bfb653c2e4b9d9862591d939ec49681a0c3cd37b8759ad994ff",
+    "ui-components.js": "baa35853a21d7b8c73ab76c23b0c60de003f797888b1d4cf8655f5a7149d8f4a",
+    "ui-icon-masks.css": "880868063d6ed955a4b060a907341acc3ca32f7af6a8adeba02f98739b2948b9",
+    "ui-layered-nobase.css": "1003b1eb4742af3fad7f495321fa6c207f6814ceae9a7cdf8c31b871a7354c45",
+    "ui-layered.css": "7ebcafd7416d5e08c009796bbd0f9a7504f29b7c59564dc5820c7d34a965004a",
+    "ui-theme-base.css": "db8837fabd7c9d7f118587e6f2b05d3a7a36b677b3d47c706e4da86db3c07ce9",
+    "ui-theme.css": "840c6abc89674d62ad4a272584fcb810c6f01f9b0a7685ef0efd130838aee626",
+    "ui-theme.d.ts": "b992915e9fe924ad13f2c89ad4a71eba6c05bd3c452beed570566620cec10e31",
+    "ui-theme.js": "022660db9c83978668b054242b2a98706c0676f4c4b08e688239868353cfeed9",
+    "update.py": "266d8566f78f75b79dbb2145b081c86d1d28183d26c67767a787b34a52ec540c"
   },
   "subset": {
     "adapters": [
       "quasar"
+    ],
+    "parts": [
+      "chat",
+      "forms",
+      "live",
+      "lock",
+      "waits"
     ]
   }
 }

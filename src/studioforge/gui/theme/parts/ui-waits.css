@@ -1,0 +1,89 @@
+/* GENERATED part ui-waits.css: ThemeForge 2.4.0, drop-in bundle (ui-theme/).
+   https://github.com/LaserLloyd/ThemeForge . Do not edit this copy: update the whole
+   folder (python ui-theme/update.py) and keep app styles in the app.
+   body sha256: 0837a50114055d25 */
+/* ui-waits.css: how ui-waits.js looks and moves (optional part of ThemeForge). Directions: docs/parts/waits.md
+   One little picture for each state, made of plain <i> pieces in a square of --ui-wait-size. */
+
+.ui-wait { --ui-wait-size: 24px; --ui-wait-level: 0; display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-1) var(--space-3); min-height: 32px; color: var(--text-secondary); font-size: var(--fs-sm); }
+.ui-wait--inline { display: inline-flex; --ui-wait-size: 18px; gap: var(--space-2); min-height: 0; vertical-align: middle; }
+.ui-wait:not(.ui-wait--block) > .ui-wait__words { max-width: calc(100% - var(--ui-wait-size) - var(--space-3)); }
+.ui-wait--block { flex-direction: column; justify-content: center; text-align: center; --ui-wait-size: 48px; gap: var(--space-3); min-height: 160px; padding: var(--space-5); border: 1px solid var(--border); border-radius: var(--radius-container); background: var(--surface-sunken); }
+/* The first second says nothing, but its place is already kept. */
+.ui-wait[data-ui-phase="quiet"] > * { visibility: hidden; }
+.ui-wait > * { transition: opacity .2s var(--ease-standard); }
+.ui-wait__words { display: flex; flex-direction: column; min-width: 0; }
+.ui-wait__text { color: var(--text-primary); overflow-wrap: anywhere; }
+.ui-wait__detail { font-size: var(--fs-xs); overflow-wrap: anywhere; }
+.ui-wait__detail:empty, .ui-wait__time:empty, .ui-wait [hidden] { display: none; }
+.ui-wait__time { font-size: var(--fs-xs); font-variant-numeric: tabular-nums; }
+.ui-wait__bar { flex: 1 0 100%; width: 100%; max-width: 320px; }
+.ui-wait--block .ui-wait__bar { flex: none; }
+.ui-wait__acts { display: inline-flex; gap: var(--space-2); }
+.ui-wait[data-ui-phase="stalled"] .ui-wait__text { color: var(--warning-text); }
+.ui-wait[data-ui-phase="failed"] .ui-wait__text { color: var(--danger-text); }
+
+.ui-wait__mark { --u: calc(var(--ui-wait-size, 24px) / 24); position: relative; flex: none; display: inline-block; width: var(--ui-wait-size, 24px); height: var(--ui-wait-size, 24px); color: var(--accent-text); direction: ltr; vertical-align: middle; }
+.ui-wait__mark > i { position: absolute; display: block; background: currentColor; }
+[data-ui-phase="stalled"] .ui-wait__mark { color: var(--warning-text); }
+[data-ui-phase="failed"] .ui-wait__mark { color: var(--danger-text); }
+.ui-wait__mark > i:nth-child(1) { --i: 0; } .ui-wait__mark > i:nth-child(2) { --i: 1; } .ui-wait__mark > i:nth-child(3) { --i: 2; } .ui-wait__mark > i:nth-child(4) { --i: 3; } .ui-wait__mark > i:nth-child(5) { --i: 4; }
+.ui-wait__mark > i:nth-child(6) { --i: 5; } .ui-wait__mark > i:nth-child(7) { --i: 6; } .ui-wait__mark > i:nth-child(8) { --i: 7; } .ui-wait__mark > i:nth-child(9) { --i: 8; }
+
+/* Thinking, working, connecting: three round pieces. They orbit, hop, or reach across. */
+.ui-wait__mark:is([data-ui-mark="thinking"], [data-ui-mark="working"], [data-ui-mark="connecting"]) > i { width: calc(6 * var(--u)); height: calc(6 * var(--u)); border-radius: 50%; }
+[data-ui-mark="thinking"] > i { inset: calc(9 * var(--u)); transform: rotate(calc(var(--i) * 120deg)) translateX(calc(8 * var(--u))) scale(calc(1 - var(--i) * .2)); animation: ui-wait-orbit 2.4s cubic-bezier(.5, .15, .5, .85) infinite; }
+[data-ui-mark="working"] > i { top: calc(9 * var(--u)); left: calc((1 + var(--i) * 8) * var(--u)); animation: ui-wait-hop 1.2s var(--ease-standard) calc(var(--i) * .15s) infinite; }
+[data-ui-mark="connecting"] > i { top: calc(9 * var(--u)); left: calc(var(--i) * 9 * var(--u)); }
+[data-ui-mark="connecting"] > i:nth-child(2) { animation: ui-wait-reach 1.4s var(--ease-standard) infinite alternate; }
+
+/* Drafting and saving: lines being written, one under the other. Reading: a light passes over lines. */
+.ui-wait__mark:is([data-ui-mark="drafting"], [data-ui-mark="saving"], [data-ui-mark="reading"]) > i { left: calc(3 * var(--u)); height: calc(3 * var(--u)); width: calc((18 - var(--i) * 3) * var(--u)); top: calc((5 + var(--i) * 6) * var(--u)); border-radius: 99px; transform-origin: left; }
+[data-ui-mark="drafting"] > i { animation: ui-wait-write 2.4s var(--ease-standard) calc(var(--i) * .45s) infinite backwards; }
+[data-ui-mark="saving"] > i { animation: ui-wait-fade 1.4s ease-in-out calc(var(--i) * .2s) infinite; }
+.ui-wait__mark[data-ui-mark="reading"] > i { top: calc((3 + var(--i) * 5) * var(--u)); width: calc(18 * var(--u)); animation: ui-wait-fade 1.8s ease-in-out calc(var(--i) * .22s) infinite; }
+
+/* Searching: a glass that goes round over three small lines. */
+[data-ui-mark="searching"] > i { left: calc(2 * var(--u)); top: calc((5 + var(--i) * 6) * var(--u)); width: calc((12 + var(--i) * 3) * var(--u)); height: calc(2.5 * var(--u)); border-radius: 99px; opacity: .3; }
+[data-ui-mark="searching"] > i:last-child { left: calc(6 * var(--u)); top: calc(5 * var(--u)); box-sizing: border-box; width: calc(12 * var(--u)); height: calc(12 * var(--u)); border: calc(2.5 * var(--u)) solid; border-radius: 50%; background: none; opacity: 1; animation: ui-wait-look 2.6s ease-in-out infinite; }
+[data-ui-mark="searching"] > i:last-child::after { content: ""; position: absolute; left: calc(8 * var(--u)); top: calc(7.5 * var(--u)); width: calc(6 * var(--u)); height: calc(2.5 * var(--u)); border-radius: 99px; background: currentColor; transform: rotate(45deg); transform-origin: left; }
+
+/* Loading and a model: blocks that fill up from below. A tool: four teeth that turn. */
+.ui-wait__mark:is([data-ui-mark="loading"], [data-ui-mark="model"]) > i { left: calc(3 * var(--u)); width: calc(18 * var(--u)); height: calc(3.5 * var(--u)); top: calc((18 - var(--i) * 5) * var(--u)); border-radius: calc(1.5 * var(--u)); animation: ui-wait-stack 2.2s var(--ease-standard) calc(var(--i) * .22s) infinite backwards; }
+[data-ui-mark="model"] > i { width: calc((18 - var(--i) * 3.5) * var(--u)); left: calc((3 + var(--i) * 1.75) * var(--u)); }
+[data-ui-mark="tool"] { animation: ui-wait-turn 2.8s cubic-bezier(.6, 0, .4, 1) infinite; }
+[data-ui-mark="tool"] > i { left: calc(10 * var(--u)); top: calc(2 * var(--u)); width: calc(4 * var(--u)); height: calc(20 * var(--u)); border-radius: calc(2 * var(--u)); transform: rotate(calc(var(--i) * 45deg)); -webkit-mask: linear-gradient(currentColor 34%, transparent 0 66%, currentColor 0); mask: linear-gradient(currentColor 34%, transparent 0 66%, currentColor 0); }
+
+/* Queued: a line of people moves up by one. */
+[data-ui-mark="queued"] > i { left: calc((-5 + var(--i) * 8) * var(--u)); top: calc(9 * var(--u)); width: calc(5 * var(--u)); height: calc(5 * var(--u)); border-radius: 50%; animation: ui-wait-line 2s cubic-bezier(.7, 0, .3, 1) infinite; opacity: .55; }
+[data-ui-mark="queued"] { overflow: clip; }
+
+/* A picture: nine tiles come up out of order, as a picture does out of noise. */
+[data-ui-mark="picture"] > i { left: calc((2 + var(--x, 0) * 7) * var(--u)); top: calc((2 + var(--y, 0) * 7) * var(--u)); width: calc(6 * var(--u)); height: calc(6 * var(--u)); border-radius: calc(1.5 * var(--u)); animation: ui-wait-tile 2.2s ease-in-out calc(var(--i) * -.86s) infinite; }
+[data-ui-mark="picture"] > i:nth-child(3n + 2) { --x: 1; } [data-ui-mark="picture"] > i:nth-child(3n) { --x: 2; }
+[data-ui-mark="picture"] > i:nth-child(n + 4) { --y: 1; } [data-ui-mark="picture"] > i:nth-child(n + 7) { --y: 2; }
+
+/* Listening and speaking: bars. With a level from the app they follow the sound; without one they move by themselves. */
+.ui-wait__mark:is([data-ui-mark="listening"], [data-ui-mark="speaking"]) > i { left: calc((1.5 + var(--i) * 4.5) * var(--u)); bottom: calc(2 * var(--u)); width: calc(3 * var(--u)); height: calc(20 * var(--u)); border-radius: 99px; transform: scaleY(.2); }
+[data-ui-mark="listening"] > i { transform: scaleY(calc(.18 + var(--ui-wait-level, 0) * (1 - max(var(--i) - 2, 2 - var(--i)) * .22))); transition: transform .09s linear; animation: ui-wait-fade 2.4s ease-in-out calc(var(--i) * .12s) infinite; }
+[data-ui-mark="speaking"] > i { transform-origin: center; animation: ui-wait-talk 1.05s ease-in-out calc(var(--i) * -.23s) infinite alternate; }
+[data-ui-heard] [data-ui-mark="speaking"] > i { animation: none; transform: scaleY(calc(.18 + var(--ui-wait-level, 0) * (1 - max(var(--i) - 2, 2 - var(--i)) * .16))); transition: transform .09s linear; }
+
+@keyframes ui-wait-orbit { to { transform: rotate(calc(var(--i) * 120deg + 360deg)) translateX(calc(8 * var(--u))) scale(calc(1 - var(--i) * .2)); } }
+@keyframes ui-wait-hop { 0%, 60%, 100% { transform: none; opacity: .45; } 30% { transform: translateY(calc(-5 * var(--u))); opacity: 1; } }
+@keyframes ui-wait-reach { from { transform: translateX(calc(-7 * var(--u))) scale(.7); opacity: .4; } to { transform: translateX(calc(7 * var(--u))) scale(.7); opacity: 1; } }
+@keyframes ui-wait-write { 0%, 4% { transform: scaleX(0); } 30%, 78% { transform: scaleX(1); opacity: 1; } 92%, 100% { transform: scaleX(1); opacity: 0; } }
+@keyframes ui-wait-fade { 0%, 100% { opacity: .35; } 45% { opacity: 1; } }
+@keyframes ui-wait-look { 0%, 100% { transform: translate(calc(-4 * var(--u)), calc(-3 * var(--u))); } 25% { transform: translate(calc(2 * var(--u)), calc(-1 * var(--u))); } 50% { transform: translate(calc(-2 * var(--u)), calc(4 * var(--u))); } 75% { transform: translate(calc(3 * var(--u)), calc(3 * var(--u))); } }
+@keyframes ui-wait-stack { 0% { transform: translateY(calc(-14 * var(--u))); opacity: 0; } 22%, 72% { transform: none; opacity: 1; } 92%, 100% { transform: none; opacity: 0; } }
+@keyframes ui-wait-turn { to { transform: rotate(180deg); } }
+@keyframes ui-wait-line { 0%, 25% { transform: none; } 75%, 100% { transform: translateX(calc(8 * var(--u))); } }
+@keyframes ui-wait-tile { 0%, 100% { opacity: .15; transform: scale(.75); } 50% { opacity: 1; transform: none; } }
+@keyframes ui-wait-talk { 0% { transform: scaleY(.2); } 35% { transform: scaleY(.75); } 60% { transform: scaleY(.35); } 100% { transform: scaleY(1); } }
+
+/* Less motion: the same pictures standing still; the words and the time say the rest. */
+@media (prefers-reduced-motion: reduce) { .ui-wait__mark.ui-wait__mark, .ui-wait__mark.ui-wait__mark.ui-wait__mark > i { animation: none; } }
+html[data-motion="reduce"] :is(.ui-wait__mark, .ui-wait__mark > i) { animation: none; }
+@media (forced-colors: active) { .ui-wait__mark > i { forced-color-adjust: none; background: CanvasText; } [data-ui-mark="searching"] > i:last-child { border-color: CanvasText; background: none; } }
+
+:root { --ui-file-waits: "2.4.0"; }

@@ -1,0 +1,41 @@
+/* GENERATED part ui-lock.css: ThemeForge 2.4.0, drop-in bundle (ui-theme/).
+   https://github.com/LaserLloyd/ThemeForge . Do not edit this copy: update the whole
+   folder (python ui-theme/update.py) and keep app styles in the app.
+   body sha256: c725db7da23ac35f */
+/* ui-lock.css: how ui-lock.js looks (optional part of ThemeForge). Directions: docs/parts/lock.md */
+
+.ui-lock { inset: 0; width: 100%; max-width: none; height: 100%; max-height: none; margin: 0; padding: max(var(--space-4), env(safe-area-inset-top)) var(--space-4) max(var(--space-4), env(safe-area-inset-bottom)); overflow: auto; border: 0; background: var(--surface-0); color: var(--text-primary); }
+.ui-lock[open], .ui-lock--page { display: grid; place-items: center; }
+.ui-lock--page { min-height: 100dvh; height: auto; }
+.ui-lock::backdrop { background: var(--surface-0); }
+html[data-ui-locked] { overflow: hidden; }
+html[data-ui-locked] body > :not(.ui-lock) { visibility: hidden; }
+.ui-lock__form { display: flex; flex-direction: column; align-items: center; gap: var(--space-3); width: min(100%, 320px); margin-block: auto; text-align: center; }
+.ui-lock__icon { display: grid; place-items: center; width: 56px; height: 56px; border-radius: var(--radius-pill); background: var(--accent-subtle); color: var(--text-primary); --ui-icon-size: 24px; }
+.ui-lock__title { margin: 0; font-size: var(--fs-lg); }
+.ui-lock__label { color: var(--text-secondary); font-size: var(--fs-control); }
+.ui-lock__entry { position: relative; width: 100%; }
+.ui-lock__field { width: 100%; min-height: var(--control-h-lg); font-size: 1.25rem; text-align: center; letter-spacing: .25em; }
+/* With a known length the dots stand for the digits; the field stays there, for the keyboard,
+   password managers and screen readers. */
+.ui-lock__entry:has(.ui-lock__dots) .ui-lock__field:not(:focus-visible) { border-color: transparent; background: transparent; }
+.ui-lock__entry:has(.ui-lock__dots) .ui-lock__field { color: transparent; caret-color: transparent; }
+.ui-lock__dots { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; gap: 14px; pointer-events: none; }
+.ui-lock__dots > i { width: 14px; height: 14px; border: 2px solid var(--border-strong); border-radius: 50%; transition: background-color var(--dur-fast) var(--ease-standard); }
+.ui-lock__dots > [data-ui-on] { border-color: var(--selected); background: var(--selected); }
+.ui-lock__note { min-height: 1.5em; margin: 0; color: var(--danger-text); font-size: var(--fs-control); font-variant-numeric: tabular-nums; }
+.ui-lock__keys { display: grid; grid-template-columns: repeat(3, 1fr); gap: var(--space-2); width: min(100%, 264px); }
+.ui-lock__key { display: grid; place-items: center; min-height: 60px; border: 1px solid var(--border); border-radius: var(--radius-container); background: var(--surface-2); color: var(--text-primary); font: var(--fw-medium) 1.375rem var(--font-sans); cursor: pointer; touch-action: manipulation; user-select: none; }
+.ui-lock__key:hover { background: var(--surface-3); }
+.ui-lock__key:active { background: var(--selected); color: var(--on-selected); }
+.ui-lock__stay { display: flex; align-items: center; gap: var(--space-2); min-height: var(--target-min); font-size: var(--fs-control); }
+.ui-lock__go { width: 100%; }
+.ui-lock [data-ui-busy] .ui-lock__keys { opacity: .6; }
+@media (max-height: 640px) { .ui-lock__icon { display: none; } .ui-lock__key { min-height: 46px; } }
+@media (prefers-reduced-motion: no-preference) {
+  html:not([data-motion="reduce"]) .ui-lock__form[data-ui-shake] .ui-lock__entry { animation: ui-lock-shake .3s var(--ease-standard); }
+}
+@keyframes ui-lock-shake { 25% { translate: -8px 0; } 75% { translate: 8px 0; } }
+@media (forced-colors: active) { .ui-lock__dots > [data-ui-on] { background: Highlight; } }
+
+:root { --ui-file-lock: "2.4.0"; }

@@ -1,0 +1,24 @@
+/* GENERATED part ui-live.css: ThemeForge 2.4.0, drop-in bundle (ui-theme/).
+   https://github.com/LaserLloyd/ThemeForge . Do not edit this copy: update the whole
+   folder (python ui-theme/update.py) and keep app styles in the app.
+   body sha256: 3a4dc794bf640a60 */
+/* ui-live.css: how ui-live.js looks (optional part of ThemeForge). Directions: docs/parts/live.md */
+
+.ui-log { position: relative; display: flex; flex-direction: column; gap: var(--space-2); min-width: 0; min-height: 0; height: 360px; }
+.ui-log__bar { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
+.ui-log__find { flex: 1 1 160px; width: auto; }
+.ui-log__level { flex: none; width: auto; }
+.ui-log__view { flex: 1 1 auto; min-height: 0; overflow: auto; padding: var(--space-2) var(--space-3); border: 1px solid var(--border); border-radius: var(--radius-container); background: var(--surface-sunken); color: var(--text-primary); font: var(--fs-xs)/1.6 var(--font-mono); direction: ltr; text-align: left; overscroll-behavior: contain; }
+.ui-log__line { white-space: pre; content-visibility: auto; contain-intrinsic-block-size: auto 1.6em; }
+.ui-log[data-ui-wrap] .ui-log__line { white-space: pre-wrap; overflow-wrap: anywhere; }
+.ui-log__line[hidden] { display: none; }
+.ui-log__line:empty::before { content: "\200b"; }
+.ui-log__line[data-level="debug"] { color: var(--text-tertiary); }
+.ui-log__line[data-level="warning"] { color: var(--warning-text); }
+.ui-log__line[data-level="error"] { color: var(--danger-text); }
+.ui-log__end { position: absolute; inset-block-end: var(--space-3); inset-inline-end: var(--space-5); box-shadow: var(--shadow-3); }
+.ui-log__end[hidden] { display: none; }
+.ui-jobs { display: flex; flex-direction: column; gap: var(--space-2); }
+.ui-link { position: sticky; inset-block-start: 0; z-index: var(--z-toast); }
+
+:root { --ui-file-live: "2.4.0"; }

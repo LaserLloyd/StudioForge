@@ -1,6 +1,6 @@
 {
   "name": "ThemeForge",
-  "version": "2.1.0",
+  "version": "2.4.0",
   "sprite": "icons.svg",
   "source": {
     "name": "ThemeForge",
@@ -182,6 +182,87 @@
         "restore"
       ],
       "mirror": true
+    },
+    "minus": {
+      "group": "actions",
+      "label": "Less",
+      "use": "zoom out, collapse, less",
+      "emoji": [
+        "➖"
+      ],
+      "material": [
+        "remove"
+      ]
+    },
+    "redo-2": {
+      "group": "actions",
+      "label": "Redo",
+      "use": "redo, do again",
+      "emoji": [
+        "↷"
+      ],
+      "material": [
+        "redo"
+      ],
+      "mirror": true
+    },
+    "scissors": {
+      "group": "actions",
+      "label": "Cut",
+      "use": "cut, split in two",
+      "emoji": [
+        "✂"
+      ],
+      "material": [
+        "content_cut"
+      ]
+    },
+    "crop": {
+      "group": "actions",
+      "label": "Crop",
+      "use": "crop, trim a picture",
+      "emoji": [],
+      "material": [
+        "crop"
+      ]
+    },
+    "combine": {
+      "group": "actions",
+      "label": "Merge",
+      "use": "merge, join two into one",
+      "emoji": [],
+      "material": [
+        "merge"
+      ]
+    },
+    "lasso": {
+      "group": "actions",
+      "label": "Draw around",
+      "use": "freehand selection",
+      "emoji": [],
+      "material": [
+        "gesture"
+      ]
+    },
+    "polygon": {
+      "group": "actions",
+      "label": "Frame",
+      "use": "a frame or shape with free corners",
+      "emoji": [],
+      "material": [
+        "polyline",
+        "format_shapes"
+      ]
+    },
+    "columns": {
+      "group": "actions",
+      "label": "Even gaps",
+      "use": "columns, even spacing, split view",
+      "emoji": [],
+      "material": [
+        "view_column",
+        "splitscreen"
+      ]
     },
     "reply": {
       "group": "actions",
@@ -862,6 +943,27 @@
         "menu_book",
         "library_books",
         "auto_stories"
+      ]
+    },
+    "bookmark": {
+      "group": "areas",
+      "label": "Bookmark",
+      "use": "save the place, keep for later",
+      "emoji": [],
+      "material": [
+        "bookmark",
+        "bookmark_border",
+        "bookmark_add"
+      ]
+    },
+    "git-branch": {
+      "group": "areas",
+      "label": "Branch",
+      "use": "another version, a side path, fork",
+      "emoji": [],
+      "material": [
+        "call_split",
+        "fork_right"
       ]
     },
     "clipboard-list": {

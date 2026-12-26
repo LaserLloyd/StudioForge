@@ -1,0 +1,79 @@
+{
+  "themeforge": "2.4.0",
+  "parts": [
+    "core",
+    "lock",
+    "live",
+    "forms",
+    "waits",
+    "chat"
+  ],
+  "adapters": [
+    "quasar"
+  ],
+  "files": [
+    "README.md",
+    "VERSION",
+    "adapters/quasar.css",
+    "adapters/quasar.js",
+    "files.json",
+    "icons-LICENSE.txt",
+    "icons.json",
+    "icons.svg",
+    "locales/ar.json",
+    "locales/de.json",
+    "locales/en.json",
+    "locales/es.json",
+    "locales/fr.json",
+    "locales/ja.json",
+    "locales/pt.json",
+    "locales/zh.json",
+    "parts/chat.md",
+    "parts/core.md",
+    "parts/forms.md",
+    "parts/index.md",
+    "parts/live.md",
+    "parts/lock.md",
+    "parts/ui-chat.css",
+    "parts/ui-chat.js",
+    "parts/ui-forms.css",
+    "parts/ui-forms.js",
+    "parts/ui-live.css",
+    "parts/ui-live.js",
+    "parts/ui-lock.css",
+    "parts/ui-lock.js",
+    "parts/ui-waits.css",
+    "parts/ui-waits.js",
+    "parts/waits.md",
+    "themes.json",
+    "ui-components.css",
+    "ui-components.js",
+    "ui-icon-masks.css",
+    "ui-layered-nobase.css",
+    "ui-layered.css",
+    "ui-theme-base.css",
+    "ui-theme.css",
+    "ui-theme.d.ts",
+    "ui-theme.js",
+    "update.py"
+  ],
+  "extra_files": [
+    "adapters/studioforge-extra.css"
+  ],
+  "settings": {
+    "themes": [
+      "purple",
+      "midnight-gold",
+      "glacier",
+      "forest",
+      "paper",
+      "daylight",
+      "slate",
+      "high-contrast",
+      "high-contrast-light",
+      "night-red"
+    ],
+    "default": "glacier",
+    "storage_key": "studioforge.theme"
+  }
+}

@@ -1,0 +1,37 @@
+# chat
+
+A conversation with a model. Files: `ui-chat.js`, `ui-chat.css`. Needs: core, `waits`.
+
+```js
+const chat = UIComponents.chat(document.querySelector('#chat'), {   // give #chat a height
+  onRegenerate: (reply) => { reply.again(); stream(reply); },
+  onEdit: (question, text) => { chat.cut(question); send(text); },
+  onAllow: (reply, step, yes) => post('/tool', { step, yes }),
+  onBusy: (busy) => { stopButton.hidden = !busy; }
+});
+chat.add({ role: 'user', text });
+const reply = chat.add({ role: 'assistant' }).wait('thinking');
+reply.think('The user wants ...');                                  // folds away when the answer starts
+reply.step({ id: 't1', label: 'Read notes.txt', detail: args, state: 'ask' });   // running, done, failed, denied
+reply.append(piece);                                                // Markdown, as it comes in
+reply.sources([{ title: 'Manual', url }]);
+reply.done({ model: 'Small 9', tokens: 812, seconds: 19, context: [6200, 32768] });
+
+const kept = UIComponents.draft(textarea, 'room-7');                // typed, not sent, there after a reload
+send.onclick = () => { ask(textarea.value); textarea.value = ''; kept.clear(); };
+```
+
+| | |
+|---|---|
+| `chat(host, options)` | also `label`, `markdown`: false for plain text, or your own `(element, text, open) => {}`; `highlight(code, language)`; `images: true` to load pictures; `breaks: true` keeps single line breaks |
+| the chat | `add(message)`, `messages`, `get(id)`, `cut(message)` removes what follows, `clear()`, `end.toEnd()`, `destroy()` |
+| `add({ id, role, text, versions, meta })` | `role` `user` `assistant` `note`. Versions: a list of texts, the last one shows |
+| a message | `append` `think` `step` `sources` `wait(state)` `done(meta)` `fail(message, retry)` `again()` `version(n)` `edit()` `remove()`, `text`, `versions`, `open` |
+| `followEnd(scroller)` | the following alone, for a thread you draw yourself: `toEnd()`, `grew(count)`, `following`, `destroy()` |
+| `markdown(element, options)` | the text alone: `set(text, open)`; `open` while more is coming |
+
+**Built in, do not write again:** following the end until someone scrolls up, and a button back with the number of new messages; half a code block, table or bold word drawn well while it grows; redrawing only the last piece; versions of an answer; copy, answer again, edit; tokens per second and how full the context is; a reply read out once, when it is whole.
+
+**Safe by itself:** HTML from the model shows as text, links open only as http, https or mailto, a picture is a link unless you set `images`, because loading one tells its server it was read. With your own `markdown` function this is your job. A step in state `ask` is only a question: the server must hold the tool until your `onAllow` call arrives.
+
+The composer is the core's `.ui-composer`; swap its Send for a Stop button in `onBusy`.

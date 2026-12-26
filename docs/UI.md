@@ -1,0 +1,27 @@
+# StudioForge: how the interface works
+
+## This app (written by hand)
+
+Not written yet: where the pages, styles and scripts are, what serves them, what only this app has, and how to test it.
+
+<!-- themeforge:start 2.4.0, generated: change ThemeForge, not this -->
+## Shared parts in this repository
+
+Copied from ThemeForge 2.4.0 into `src/studioforge/gui/theme/`. **Never edit files there.**
+
+| Part | Use it for | Directions |
+|---|---|---|
+| core | themes, buttons, fields, lists, dialogs, menus, toasts, settings | `src/studioforge/gui/theme/parts/core.md` |
+| lock | a PIN or password page, locking after a time of quiet | `src/studioforge/gui/theme/parts/lock.md` |
+| live | a log that follows, jobs with progress, a lost connection | `src/studioforge/gui/theme/parts/live.md` |
+| forms | a field for a secret, a form in steps | `src/studioforge/gui/theme/parts/forms.md` |
+| waits | what to show while something takes time: thinking, drafting, loading, queued | `src/studioforge/gui/theme/parts/waits.md` |
+| chat | a conversation with a model: growing replies, tools, versions, following the end | `src/studioforge/gui/theme/parts/chat.md` |
+
+- Read the one page above that you need, never the scripts and stylesheets themselves.
+- Something else needed? `src/studioforge/gui/theme/parts/index.md` lists every part; add its name to `parts` in `forgeui.json`.
+- Colours, sizes and order on the page: only the `var(--...)` names in `core.md`.
+- Wrong in a shared part? Fix it in ThemeForge, then refresh. Needed only here? This app's own files.
+- `python scripts/themeforge/check.py`: finds a copied file that was edited, is missing or is out of date.
+- Update: `python -m forgeui refresh <this folder>` from a ThemeForge checkout. Undo: revert that one commit. `forgeui.lock.json` says what is here.
+<!-- themeforge:end -->
