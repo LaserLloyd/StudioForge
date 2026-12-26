@@ -35,13 +35,13 @@ class LogView:
     """A log that follows. Only lines that are new are sent to the page."""
 
     def __init__(self) -> None:
-        self.element = ui.element("div").classes("ui-log sf-log")
+        self.element = ui.element("div").classes("ui-log sf-livelog")
         self._shown: list[str] = []
         self._what: Any = None
 
     def show(self, lines: Sequence[str], *, what: Any) -> None:
         """``what`` names the source and its filter; another one starts the log over."""
-        given = list(lines) or ["(empty)"]
+        given = list(lines) or ["Nothing written yet."]
         added, fresh = new_lines(self._shown if what == self._what else [], given)
         self._shown, self._what = given, what
         if added or fresh:

@@ -875,6 +875,16 @@ _JOB_STATES = {
     "completed": "done",
 }
 
+#: The same in plain words.
+_JOB_WORDS = {
+    "queued": "Waiting",
+    "running": "Downloading",
+    "paused": "Paused",
+    "failed": "Stopped",
+    "canceled": "Cancelled",
+    "completed": "Done",
+}
+
 _JOB_ACTIONS = {
     "pause": "Pause",
     "resume": "Resume",
@@ -884,7 +894,8 @@ _JOB_ACTIONS = {
 
 def _download_row(group: st.DownloadGroupRow, *, note: str | None = None) -> dict[str, Any]:
     """One download for the page (``kit.JobList``)."""
-    lines = [f"{group.status} · {group.detail}", note, group.error and group.error[:300]]
+    state = _JOB_WORDS.get(group.status, group.status)
+    lines = [f"{state} · {group.detail}", note, group.error and group.error[:300]]
     return {
         "id": group.group_id,
         "label": group.label,

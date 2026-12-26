@@ -97,7 +97,12 @@ def restart_pending(ctx: GuiContext) -> list[str]:
     if not boot:
         return []
     try:
-        return restart_required_for(boot, saved_values(ctx))
+        saved = saved_values(ctx)
+        waiting = restart_required_for(boot, saved)
+        if getattr(ctx.api_state, "broker", None) and saved["broker"]["mode"] != "off":
+            # A running broker follows the setting at once (broker_runtime.follow_config).
+            waiting = [key for key in waiting if key != "broker.mode"]
+        return waiting
     except Exception as exc:  # noqa: BLE001 - a notice is never worth the page
         log.debug("could not compare with the start-up settings", error=str(exc))
         return []

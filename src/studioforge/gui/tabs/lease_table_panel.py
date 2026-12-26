@@ -19,7 +19,7 @@ WORDS = {
     "unreadable": "The table of GPU leases cannot be read. Every GPU counts as leased: no model is "
     "loaded and no lease is given. Loaded models go on serving. The server tries again every 30 s.",
     "damaged_rows": "Stored GPU leases are damaged. Their GPUs count as leased by somebody unknown "
-    "(see the leases below); the other GPUs work as ever.",
+    "(see Settings, Graphics cards); the other GPUs work as ever.",
     "declared_empty": "The table of GPU leases cannot be read and was declared empty. Models load; "
     "leases do not survive a restart until it can be read again.",
 }

@@ -1,5 +1,5 @@
 /* Around ThemeForge's parts in the panel (sf-kit.js). */
-.sf-log { height: 60vh; width: 100%; }
+.sf-livelog { height: 60vh; width: 100%; }
 .sf-jobs { width: 100%; }
 .sf-jobs .ui-progress-row__cancel { display: none; } /* the panel's own buttons stand there */
 .sf-jobs .ui-progress-row__detail { white-space: pre-wrap; overflow-wrap: anywhere; }

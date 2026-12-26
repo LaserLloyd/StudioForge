@@ -6,7 +6,7 @@ default and a comment. This page names the keys most people change.
 
 Ways to change a key:
 
-- The panel: **Advanced** has a page for each area (serving and network, GPUs and placement, engines,
+- The panel: **Settings** has a page for each area (serving and network, GPUs and placement, engines,
   watchdog, config). Keys that need a restart say so.
 - From another machine: `sfctl config get [key]` and `sfctl config set key=value` (needs an `admin` key).
 - By hand, then `studioforge config check`, which validates the file exactly as `studioforge serve` will
@@ -75,7 +75,7 @@ studioforge backup restore settings.zip              # asks first; --yes for scr
 studioforge backup restore settings.zip --replace    # also remove what the backup does not have
 ```
 
-In the panel: **Advanced, Config, Backup and restore**. Over the API: [`API.md`](API.md#settings-backup-d102).
+In the panel: **Settings, Backup and restore**. Over the API: [`API.md`](API.md#settings-backup-d102).
 
 - **Not in the zip:** `server.api_key`, `mcp.pin`, `hf.token`, `notices.webhook_url`, API keys and accounts (their hashes),
   GPU leases, the `tenants` section, model files, engine builds, download history, usage totals. A
@@ -110,7 +110,7 @@ with **Send a test** on the Status card or `sfctl notices --test`.
 
 ## Configuration, data directory, accounts, launchers (moved from the README)
 
-Settings live in `config.yaml` in the data directory. Edit them in the panel (Advanced), with `sfctl config set key=value`, or by hand. [`config.example.yaml`](../config.example.yaml) lists every key with its default, and `studioforge config check` validates the file exactly as `serve` will load it. The keys you will touch first are `server.host` (a non-loopback bind needs an owner account or an admin key), `server.tls.mode`, `models.dir`, `models.default_model` and `models.ttl_by_priority`. [`docs/CONFIGURATION.md`](CONFIGURATION.md) has the table.
+Settings live in `config.yaml` in the data directory. Edit them in the panel (Settings), with `sfctl config set key=value`, or by hand. [`config.example.yaml`](../config.example.yaml) lists every key with its default, and `studioforge config check` validates the file exactly as `serve` will load it. The keys you will touch first are `server.host` (a non-loopback bind needs an owner account or an admin key), `server.tls.mode`, `models.dir`, `models.default_model` and `models.ttl_by_priority`. [`docs/CONFIGURATION.md`](CONFIGURATION.md) has the table.
 
 **Data directory.** Everything the app writes (`config.yaml`, `registry.sqlite3`, `engines/`, `logs/`, `downloads/`) lives in one directory: `SF_DATA_DIR` if set, else the folder of a `--config` file, else `<repo>/data` in a checkout, else the platform data directory. One directory serves one running instance. See [`docs/INSTALL.md`](INSTALL.md#data-directory).
 

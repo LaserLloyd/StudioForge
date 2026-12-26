@@ -28,6 +28,8 @@ from studioforge.config import Config
 from studioforge.gui import broker_view as bv
 from studioforge.gui import tabs
 from studioforge.gui.tabs import broker_panel
+from studioforge.gui.tabs import native as n
+from studioforge.gui.tabs.settings_form import restart_pending
 from tests.unit.broker.core_server import World
 
 SCHEMAS = Path(__file__).resolve().parents[2] / "docs" / "contracts" / "broker" / "schemas"
@@ -567,6 +569,26 @@ def test_a_section_on_a_page_that_is_not_shown_is_not_read(client: Client) -> No
     assert broker_panel.on_screen(first) and not broker_panel.on_screen(second)
     panels.set_value("two")
     assert broker_panel.on_screen(second) and not broker_panel.on_screen(first)
+
+
+def test_a_section_in_a_hidden_tab_of_the_shell_is_not_read(client: Client) -> None:
+    with client, n.Tag("div", cls="sf-tab", hidden=True) as box:
+        inside = ui.label("a")
+    assert not broker_panel.on_screen(inside)
+    box.attr("hidden", False)
+    assert broker_panel.on_screen(inside)
+
+
+def test_a_live_switch_of_the_broker_asks_for_no_restart(ctx: tabs.GuiContext) -> None:
+    ctx.boot_values = ctx.config.to_yaml_dict()
+    ctx.config.broker.mode = "enforce"
+    ctx.config.save()
+    assert restart_pending(ctx) == ["broker.mode"], "no broker runs, so it starts with the server"
+    ctx.api_state.broker = Runtime("enforce")
+    assert restart_pending(ctx) == []
+    ctx.config.broker.mode = "off"
+    ctx.config.save()
+    assert restart_pending(ctx) == ["broker.mode"], "off needs a restart"
 
 
 async def test_the_status_tab_warns_when_the_lease_table_cannot_be_read(

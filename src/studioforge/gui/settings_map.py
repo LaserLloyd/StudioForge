@@ -908,9 +908,10 @@ GPUS: Final[tuple[Item, ...]] = (
             Row(
                 "broker.mode",
                 "GPU broker (preview)",
-                "Watch only: it shows what it would decide and changes nothing.",
-                options={"off": "Off", "observe": "Watch only"},
-                keywords="broker mode observe",
+                "Watch only shows what it would decide and changes nothing. Let it decide: it "
+                "gives out the cards and may ask models and leases to leave, as soon as you save.",
+                options={"off": "Off", "observe": "Watch only", "enforce": "Let it decide"},
+                keywords="broker mode observe enforce decide",
             ),
             Row(
                 "broker.policy_file",

@@ -132,7 +132,7 @@ core/
   downloader.py    resumable HF downloads, one writer per .part
   gpu.py           NVML probe
 gui/           NiceGUI panel; nav.py is the four-tab registry (docs/panel.md); tabs/ is one
-               module per tab or Advanced page (status, models, chat, advanced, ...)
+               module per tab or Settings section (status, models, chat, settings, ...)
 mcp/           management-plane MCP server (33 tools)
 tray/          Windows notification-area app
 watchdog/      recovery sidecar: its own process, port and MCP server (10 tools)
@@ -157,7 +157,7 @@ depends on nothing above it. A change that makes `core` import from `api` is a c
    label in plain words, a help line and, for a menu, the words for its values. The control, its limits and how it
    saves follow from the key's type; Settings > All settings lists the key by itself. A rarely changed setting goes in
    a group with `more=True` (a named drop-down). `tests/unit/test_settings_map.py` fails until every key has exactly
-   one place (DECISIONS.md D26, D111; the sections are in [`panel.md`](panel.md)).
+   one place (DECISIONS.md D26, D113; the sections are in [`panel.md`](panel.md)).
 5. A key whose type is a mapping (`dict[int, int]`) or a list of nested models
    (`tenants.registry`) has no row of its own: it needs a table, like `planner.reserved_mb` has under
    Settings > Graphics cards. Build it in `gui/tabs/settings_panels.py` and list the key in `PANEL_KEYS`, or in

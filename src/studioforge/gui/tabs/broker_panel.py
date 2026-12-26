@@ -130,7 +130,7 @@ async def set_mode(ctx: GuiContext, mode: str) -> tuple[str, str] | None:
 
 
 def on_screen(element: Any) -> bool:
-    """Whether every tab panel around ``element`` is the one that is shown."""
+    """Whether every tab around ``element`` is the one that is shown."""
     node = element
     while node.parent_slot is not None:
         parent = node.parent_slot.parent
@@ -139,6 +139,8 @@ def on_screen(element: Any) -> bool:
             shown = shown.props.get("name") if isinstance(shown, ui.element) else shown
             if shown != node.props.get("name"):
                 return False
+        if "hidden" in parent.props:  # the shell's own tabs (shell.py)
+            return False
         node = parent
     return True
 
@@ -190,8 +192,17 @@ def draw_documents(
     ui.label(bv.counters_line(decisions.get("counters"))).classes("text-xs opacity-70")
 
 
-def render(ctx: GuiContext) -> None:
-    """Nothing at all on a server without a broker."""
+def render(
+    ctx: GuiContext,
+    *,
+    shown: Callable[[], bool] = lambda: True,
+    on_saved: Callable[[], None] = lambda: None,
+) -> None:
+    """Nothing at all on a server without a broker.
+
+    ``shown`` says whether the page around it shows this section; ``on_saved`` runs after
+    the switch saved ``broker.mode``.
+    """
     runtime = getattr(ctx.api_state, "broker", None)
     if runtime is None:
         return
@@ -241,7 +252,9 @@ def render(ctx: GuiContext) -> None:
             switch.set_enabled(head.can_turn_on)
 
     async def refresh(*, always: bool = False) -> None:
-        if in_flight["busy"] or not element_alive(section) or not on_screen(section):
+        if in_flight["busy"] or not element_alive(section):
+            return
+        if not shown() or not on_screen(section):
             return
         in_flight["busy"] = True
         try:
@@ -270,6 +283,7 @@ def render(ctx: GuiContext) -> None:
 
     async def apply(mode: str) -> None:
         said = await set_mode(ctx, mode)
+        on_saved()
         if not element_alive(section):
             return
         if said is not None:

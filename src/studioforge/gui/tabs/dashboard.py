@@ -144,10 +144,10 @@ def overview_panels(ctx: GuiContext) -> None:
     _loaded_panel(ctx)
 
 
-def placement_panels(ctx: GuiContext) -> None:
+def placement_panels(ctx: GuiContext, **broker: Any) -> None:
     """Who holds GPU memory on purpose: leases and registered tenants (the Placement page)."""
     _leases_panel(ctx)
-    _broker_panel(ctx)
+    _broker_panel(ctx, **broker)
     _tenants_panel(ctx)
 
 
@@ -360,10 +360,10 @@ def _release_lease(ctx: GuiContext, lease_id: str, refresh: Any) -> None:
     refresh()
 
 
-def _broker_panel(ctx: GuiContext) -> None:
+def _broker_panel(ctx: GuiContext, **broker: Any) -> None:
     """The broker's queue (docs/BROKER.md); nothing on a server without a broker."""
     with panel_guard("The GPU queue"):
-        broker_panel.render(ctx)
+        broker_panel.render(ctx, **broker)
 
 
 # ---------------------------------------------------------------------------

@@ -5,7 +5,7 @@ Everything StudioForge needs to be told is on the control panel's **Settings** t
 
 You should not have to edit `config.yaml` by hand. If you find yourself doing it, that is a gap
 worth reporting — Settings has every key of the configuration model, with a search over all of them
-(DECISIONS.md D26, D111).
+(DECISIONS.md D26, D113).
 
 ---
 

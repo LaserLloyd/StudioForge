@@ -656,8 +656,6 @@ _THEME_PARTS: tuple[str, ...] = (
 
 _THEME_JS_VERSION = _asset_version("ui-theme.js")
 _THEME_BASE_CSS_VERSION = _asset_version("ui-theme-base.css")
-_COMPONENTS_JS_VERSION = _asset_version("ui-components.js")
-_COMPONENTS_CSS_VERSION = _asset_version("ui-components.css")
 _THEME_CSS_VERSION = _asset_version("ui-theme.css")
 _QUASAR_JS_VERSION = _asset_version("adapters/quasar.js")
 _QUASAR_CSS_VERSION = _asset_version("adapters/quasar.css")
@@ -716,8 +714,7 @@ _THEME_HEAD_HTML = (
 
 #: The panel's own assets, injected after the theme (never on the login page).
 _PANEL_HEAD_HTML = (
-    _theme_script_tag("ui-components.js", _COMPONENTS_JS_VERSION, " defer")
-    + f'<link rel="stylesheet" href="{_STATIC_URL_PREFIX}sf-a11y.css'
+    f'<link rel="stylesheet" href="{_STATIC_URL_PREFIX}sf-a11y.css'
     f'?v={_static_version("sf-a11y.css")}">'
     f'<link rel="stylesheet" href="{_STATIC_URL_PREFIX}sf-kit.css'
     f'?v={_static_version("sf-kit.css")}">'

@@ -24,7 +24,7 @@ def _group(status: str, error: str | None = None) -> st.DownloadGroupRow:
 def test_a_download_keeps_its_buttons_and_reasons() -> None:
     paused = _download_row(_group("paused"))
     assert paused["state"] == "paused"
-    assert paused["detail"].startswith("paused · ")
+    assert paused["detail"].startswith("Paused · ")
     assert [name for name, _ in paused["actions"]] == ["resume", "cancel"]
     failed = _download_row(_group("failed", "no route"), note="Resume continues from 42 B")
     assert failed["state"] == "failed"

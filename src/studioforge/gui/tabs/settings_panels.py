@@ -591,8 +591,12 @@ def holders(page: SettingsPage) -> None:
 def leases(page: SettingsPage) -> None:
     from studioforge.gui.tabs import dashboard
 
+    def saved() -> None:
+        page.form.reread()
+        page.form.changed_elsewhere(["broker.mode"])
+
     with box():
-        dashboard.placement_panels(page.ctx)
+        dashboard.placement_panels(page.ctx, shown=lambda: page.current == "gpus", on_saved=saved)
 
 
 def affinity(page: SettingsPage) -> None:
