@@ -25,6 +25,7 @@ import threading
 import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
+from http.client import HTTPException
 from pathlib import Path
 from typing import Any, Protocol
 from urllib import error as urlerror
@@ -515,7 +516,10 @@ class HttpApiClient:
                 raw = response.read().decode("utf-8", "replace")
         except urlerror.HTTPError as exc:
             return ApiResult(False, error=_http_error_detail(exc))
-        except (OSError, ValueError) as exc:
+        except (OSError, ValueError, HTTPException) as exc:
+            # HTTPException is neither: a server that ended in the middle of its answer,
+            # or a port where something else speaks. It used to end the supervising
+            # thread, and nothing brought the server back after that.
             return ApiResult(False, error=f"the server is not answering ({exc})")
         try:
             data = json.loads(raw or "{}")
@@ -893,6 +897,13 @@ class TrayApp:
     def _supervise(self) -> None:
         """Watch the child, reflect crashes, and keep the status line fresh."""
         while not self._stop_event.is_set():
+            try:
+                self._supervise_once()
+            except Exception as exc:  # noqa: BLE001 - without this thread nothing is restarted
+                log.error("tray supervision step failed", error=f"{type(exc).__name__}: {exc}")
+
+    def _supervise_once(self) -> None:
+        while True:
             self._stop_event.wait(POLL_INTERVAL)
             if self._stop_event.is_set():
                 break

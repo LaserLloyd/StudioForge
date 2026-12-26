@@ -51,6 +51,7 @@ import tarfile
 import threading
 import time
 import zipfile
+import zlib
 from collections import deque
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
@@ -308,6 +309,17 @@ def normalize_flag_token(token: str) -> str:
     while len(text) >= 2 and text[0] == text[-1] and text[0] in "\"'":
         text = text[1:-1].strip()
     return text.translate(_DASH_LOOKALIKES)
+
+
+def unquote_token(token: str) -> str:
+    """``token`` without the one pair of quotes the Windows split leaves on it.
+
+    The program would get them as part of the value: a file name with a space in it,
+    or JSON in single quotes, could not be given to an engine on Windows at all.
+    """
+    if len(token) >= 2 and token[0] == token[-1] and token[0] in "\"'":
+        return token[1:-1]
+    return token
 
 
 def policy_family(token: str) -> FlagFamily | None:
@@ -1332,7 +1344,7 @@ def cached_engine_features(directory: Path, tag: str = "") -> EngineFeatures:
     help_path = directory / HELP_FILE
     if help_path.is_file():
         with contextlib.suppress(OSError):
-            text = help_path.read_text(encoding="utf-8")
+            text = help_path.read_text(encoding="utf-8", errors="replace")
             if text.strip():
                 features = parse_engine_features(text, tag)
                 if features.known:
@@ -1792,6 +1804,24 @@ def extract_engine_zip(zip_path: Path, dest: Path) -> Path | None:
     return _finish_links(dest, links, binary, kind="zip")
 
 
+#: How long a rename waits for a virus scanner to let go of freshly written files.
+RENAME_TRIES = 10
+RENAME_WAIT_S = 0.3
+
+
+def _rename_dir(source: Path, target: Path) -> None:
+    """Rename a folder, patiently: Windows refuses while anything in it is open, and a
+    scanner opens every library the moment it has been extracted."""
+    for attempt in range(RENAME_TRIES):
+        try:
+            source.rename(target)
+            return
+        except PermissionError:
+            if os.name != "nt" or attempt + 1 == RENAME_TRIES:
+                raise
+            time.sleep(RENAME_WAIT_S)
+
+
 def _swap_engine_dir(staged: Path, dest: Path) -> None:
     """Put a freshly extracted engine at ``dest``, moving any old one aside.
 
@@ -1809,7 +1839,7 @@ def _swap_engine_dir(staged: Path, dest: Path) -> None:
         backup = dest.parent / f"_{dest.name}.old-{int(time.time())}"
         shutil.rmtree(backup, ignore_errors=True)
         try:
-            dest.rename(backup)
+            _rename_dir(dest, backup)
         except OSError as exc:
             raise EngineError(
                 f"could not replace the existing engine at {dest}: {exc}. Something is "
@@ -1818,11 +1848,11 @@ def _swap_engine_dir(staged: Path, dest: Path) -> None:
                 "engine that was there is untouched"
             ) from exc
     try:
-        staged.rename(dest)
+        _rename_dir(staged, dest)
     except OSError as exc:
         if backup is not None:
             with contextlib.suppress(OSError):
-                backup.rename(dest)
+                _rename_dir(backup, dest)
         raise EngineError(f"could not move the new engine into {dest}: {exc}") from exc
     if backup is not None:
         shutil.rmtree(backup, ignore_errors=True)
@@ -1833,7 +1863,7 @@ def _fmt_bytes(value: int) -> str:
 
 
 def _is_tarball(path: Path) -> bool:
-    return path.name.endswith((".tar.gz", ".tgz"))
+    return path.name.lower().endswith((".tar.gz", ".tgz"))
 
 
 def extract_engine_archive(archive: Path, dest: Path) -> Path | None:
@@ -1930,10 +1960,70 @@ def _free_port() -> int:
 
 
 def _spawn_kwargs() -> dict[str, Any]:
-    """Detach the child into its own group so we can kill the whole tree."""
+    """Detach the child into its own group so we can kill the whole tree.
+
+    Without a window: under a server that has no console each one would open its own.
+    """
     if os.name == "nt":
-        return {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP}
+        return {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW}
     return {"start_new_session": True}
+
+
+#: For the short read-only tools (``nvidia-smi``, ``git describe``): no console flashes up.
+NO_WINDOW: int = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+
+_helper_job: Any = None
+_helper_job_lock = threading.Lock()
+
+
+def end_with_this_process(pid: int) -> None:
+    """Have Windows end ``pid`` when this process ends, however it ends.
+
+    What the supervisor does for a model, for a smoke test's ``llama-server``, a
+    benchmark or a compiler: killed in the middle of one, StudioForge used to leave
+    a program behind that held a graphics card. Best effort, and nothing on POSIX.
+    """
+    global _helper_job
+    if os.name != "nt":
+        return
+    from studioforge.core.supervisor import create_child_job  # it imports this module
+
+    with _helper_job_lock:
+        if _helper_job is None:
+            _helper_job = create_child_job()
+        if _helper_job is not None:
+            _helper_job.assign(pid)
+
+
+def no_error_dialogs() -> None:
+    """Have Windows report a missing DLL as an exit code instead of a message box.
+
+    The box is modal and the program waits for somebody to click it: a build without its
+    CUDA or C++ runtime made ``--version`` take two minutes and a load ten, on a machine
+    with nobody in front of it. Children inherit the setting. Only this box: crash
+    reports and dumps go on being written.
+    """
+    if sys.platform == "win32":
+        import ctypes
+
+        sem_failcriticalerrors = 0x0001
+        kernel32 = ctypes.windll.kernel32
+        kernel32.SetErrorMode(kernel32.GetErrorMode() | sem_failcriticalerrors)
+
+
+async def _in_thread[T](func: Callable[..., T], *args: Any) -> T:
+    """Run blocking file work beside the event loop, which streams every answer.
+
+    A cancelled caller waits for the thread: what it cleans up next must not still be
+    written to.
+    """
+    work = asyncio.ensure_future(asyncio.to_thread(func, *args))
+    try:
+        return await asyncio.shield(work)
+    except asyncio.CancelledError:
+        with contextlib.suppress(Exception):
+            await asyncio.wait([work])
+        raise
 
 
 def kill_process_tree(pid: int, *, timeout: float = 5.0) -> None:
@@ -1963,13 +2053,35 @@ def kill_process_tree(pid: int, *, timeout: float = 5.0) -> None:
         psutil.wait_procs(alive, timeout=timeout)
 
 
+#: ``--help`` is about 100 KB. A program that never stops printing is not an engine.
+CAPTURE_MAX_BYTES = 8 * 1024 * 1024
+
+
+async def _read_some(stream: asyncio.StreamReader | None) -> bytes:
+    """Everything ``stream`` says, keeping the first :data:`CAPTURE_MAX_BYTES`.
+
+    The rest is read and dropped: kept, two minutes of it filled the memory.
+    """
+    kept = bytearray()
+    while stream is not None:
+        chunk = await stream.read(65536)
+        if not chunk:
+            break
+        kept += chunk[: max(0, CAPTURE_MAX_BYTES - len(kept))]
+    return bytes(kept)
+
+
 async def _drain(stream: asyncio.StreamReader | None, sink: deque[str]) -> None:
     if stream is None:
         return
     while True:
         try:
             line = await stream.readline()
-        except (ValueError, OSError):  # pragma: no cover - oversized/closed pipe
+        except ValueError:
+            # Over 64 KiB without a line end. Reading on matters: a child whose pipe
+            # nobody empties stops at its next write.
+            continue
+        except OSError:  # pragma: no cover - closed pipe
             return
         if not line:
             return
@@ -2076,6 +2188,9 @@ class EngineManager:
         self._flag_cache: dict[str, set[str]] = {}
         self._removed_cache: dict[str, dict[str, str | None]] = {}
         self._help_cache: dict[str, str] = {}
+        #: The last ``active.json`` that could be read (:meth:`_active_record`).
+        self._active_seen: dict[str, Any] = {}
+        no_error_dialogs()
         self._features_cache: dict[str, EngineFeatures] = {}
         #: One lock per tag around install/build. Two installs of one tag at
         #: once -- the Setup tab's Install button clicked while boot is already
@@ -2987,23 +3102,36 @@ class EngineManager:
     # -- active marker --------------------------------------------------
 
     def _read_active(self) -> str | None:
-        path = self.engines_dir / ACTIVE_FILE
-        if not path.is_file():
-            return None
-        try:
-            data = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            return None
-        tag = data.get("tag") if isinstance(data, dict) else None
+        tag = self._active_record().get("tag")
         return tag if isinstance(tag, str) else None
 
     def _read_previous(self) -> str | None:
-        try:
-            data = json.loads((self.engines_dir / ACTIVE_FILE).read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            return None
-        tag = data.get("previous") if isinstance(data, dict) else None
+        tag = self._active_record().get("previous")
         return tag if isinstance(tag, str) else None
+
+    def _active_record(self) -> dict[str, Any]:
+        """``active.json``; ``{}`` when there is none or it is damaged.
+
+        Held by another program for a moment (a backup, a scanner, a write of ours) is
+        neither: read as "no default", the next load ran on the pinned or newest build
+        and the default could be removed. The last answer stands instead.
+        """
+        path = self.engines_dir / ACTIVE_FILE
+        for attempt in range(4):
+            try:
+                data = json.loads(path.read_text(encoding="utf-8"))
+            except (FileNotFoundError, NotADirectoryError, ValueError):
+                self._active_seen = {}
+                return {}
+            except OSError as exc:
+                if attempt == 3:
+                    log.warning("engine.active.unreadable", error=str(exc), using=self._active_seen)
+                    return self._active_seen
+                time.sleep(0.03)
+                continue
+            self._active_seen = data if isinstance(data, dict) else {}
+            return self._active_seen
+        return self._active_seen  # pragma: no cover - the loop always answers
 
     def forget_caches(self, tag: str) -> None:
         """Drop everything remembered about build ``tag``: its files changed or are gone."""
@@ -3060,7 +3188,14 @@ class EngineManager:
         if previous and previous != tag:
             payload["previous"] = previous
         tmp.write_text(json.dumps(payload, indent=2), encoding="utf-8")
-        tmp.replace(path)
+        for attempt in range(5):
+            try:
+                tmp.replace(path)
+                break
+            except PermissionError:  # Windows: somebody is reading it this instant
+                if attempt == 4:
+                    raise
+                time.sleep(0.05 * (attempt + 1))
         self._notify_engine_change(tag, "activate")
 
     def _notify_engine_change(self, tag: str, what: str) -> None:
@@ -3367,7 +3502,7 @@ class EngineManager:
         self.config.downloads_dir.mkdir(parents=True, exist_ok=True)
         archive = self.config.downloads_dir / asset.name
         await self._download(asset.url, archive, asset.size_bytes, "download", progress)
-        _verify_archive(archive)
+        await _in_thread(_verify_archive, archive)
         _emit(progress, "verify", 0.0)
         verification = await self._verify_download(asset, archive)
         _emit(progress, "verify", 1.0)
@@ -3381,20 +3516,20 @@ class EngineManager:
         shutil.rmtree(staging, ignore_errors=True)
         try:
             _emit(progress, "extract", 0.0)
-            extract_engine_archive(archive, staging)
+            await _in_thread(extract_engine_archive, archive, staging)
             _emit(progress, "extract", 1.0)
 
             if asset.needs_cudart and asset.cudart_url:
                 cudart = self.config.downloads_dir / Path(asset.cudart_url).name
                 await self._download(asset.cudart_url, cudart, 0, "cudart", progress)
-                _verify_zip(cudart)
+                await _in_thread(_verify_zip, cudart)
                 verification = await self._verify_companion(asset, cudart, verification)
-                extract_engine_zip(cudart, staging)
+                await _in_thread(extract_engine_zip, cudart, staging)
 
             _make_executable(staging)
             if find_server_binary(staging) is None:
                 raise EngineError(f"{asset.name} contained no {BIN_NAME}")
-            _swap_engine_dir(staging, dest)
+            await _in_thread(_swap_engine_dir, staging, dest)
         except BaseException:
             shutil.rmtree(staging, ignore_errors=True)
             raise
@@ -3644,7 +3779,7 @@ class EngineManager:
         as an unhandled exception and left a half-gigabyte ``.part`` on the
         volume that had just run out of room.
         """
-        if _reuse_completed_download(target, expected_bytes):
+        if await _in_thread(_reuse_completed_download, target, expected_bytes):
             log.info("engine.download.cached", name=target.name, bytes=expected_bytes)
             _emit(progress, phase, 1.0)
             return target
@@ -3734,6 +3869,13 @@ class EngineManager:
         """
         backend = backend or detected_backend(self._gpus())
         backend_flags = cmake_backend_flags(backend, arches)
+        holders = self._tag_holders(f"{tag}-local")
+        if holders:
+            raise EngineError(
+                f"engine {tag}-local is in use by {len(holders)} loaded model(s): "
+                f"{', '.join(holders)}. Building it again would replace the program they are "
+                "running. Unload them and try again"
+            )
 
         self.config.logs_dir.mkdir(parents=True, exist_ok=True)
         log_path = self.config.logs_dir / f"engine-build-{tag}.log"
@@ -3808,7 +3950,7 @@ class EngineManager:
         if code != 0:
             raise EngineError(f"cmake build failed (exit {code}); see {log_path}")
 
-        binary = self._install_built_binaries(build_dir, dest)
+        binary = await _in_thread(self._install_built_binaries, build_dir, dest)
         _make_executable(dest)
         smoke = await self._smoke(dest.name, None)
         if not smoke.ok and not smoke.no_model:
@@ -3832,7 +3974,7 @@ class EngineManager:
 
     async def _prepare_source(self, tag: str, log_path: Path, progress: ProgressFn | None) -> Path:
         vendor = self.vendor_dir
-        if vendor.is_dir() and self._git_at_tag(vendor, tag):
+        if vendor.is_dir() and await _in_thread(self._git_at_tag, vendor, tag):
             log.info("engine.build.reuse_vendor", path=str(vendor), tag=tag)
             return vendor
         src = self.engines_dir / f"src-{tag}"
@@ -3865,6 +4007,7 @@ class EngineManager:
                 text=True,
                 timeout=30,
                 check=False,
+                creationflags=NO_WINDOW,
             )
         except (OSError, subprocess.SubprocessError):
             return False
@@ -3876,15 +4019,27 @@ class EngineManager:
         source = next((c for c in candidates if c.is_dir()), None)
         if source is None:
             raise EngineError(f"build produced no bin directory under {build_dir}")
-        dest.mkdir(parents=True, exist_ok=True)
-        for item in source.iterdir():
-            if item.is_file():
-                shutil.copy2(item, dest / item.name)
-            elif item.is_dir():
-                shutil.copytree(item, dest / item.name, dirs_exist_ok=True)
+        # Beside, then swapped, like a download: written over in place, the libraries
+        # of a running model change under it (on Linux it dies on the next page it
+        # reads), and a copy that stops halfway leaves two builds mixed.
+        staging = dest.parent / f"_{dest.name}.new"
+        shutil.rmtree(staging, ignore_errors=True)
+        staging.mkdir(parents=True, exist_ok=True)
+        try:
+            for item in source.iterdir():
+                if item.is_file():
+                    shutil.copy2(item, staging / item.name)
+                elif item.is_dir():
+                    shutil.copytree(item, staging / item.name, dirs_exist_ok=True)
+            if find_server_binary(staging) is None:
+                raise EngineError(f"build produced no {BIN_NAME} in {source}")
+            _swap_engine_dir(staging, dest)
+        except BaseException:
+            shutil.rmtree(staging, ignore_errors=True)
+            raise
         binary = find_server_binary(dest)
-        if binary is None:
-            raise EngineError(f"build produced no {BIN_NAME} in {source}")
+        if binary is None:  # pragma: no cover - the swap just put one there
+            raise EngineError(f"{BIN_NAME} is missing from {dest} after the build")
         return binary
 
     async def _run_logged(
@@ -3899,27 +4054,47 @@ class EngineManager:
     ) -> int:
         """Run ``cmd``, tee-ing output to ``log_path`` and parsing ``[ NN%]``."""
         log.info("engine.build.run", phase=phase, cmd=list(cmd))
-        proc = await asyncio.create_subprocess_exec(
-            *cmd,
-            cwd=str(cwd) if cwd else None,
-            env=dict(env) if env is not None else None,
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.STDOUT,
-            **_spawn_kwargs(),
-        )
-        with log_path.open("a", encoding="utf-8", errors="replace") as sink:
-            sink.write(f"\n$ {' '.join(cmd)}\n")
-            assert proc.stdout is not None
-            while True:
-                raw = await proc.stdout.readline()
-                if not raw:
-                    break
-                line = raw.decode("utf-8", "replace").rstrip()
-                sink.write(line + "\n")
-                match = _PERCENT_RE.search(line)
-                if match:
-                    _emit(progress, phase, int(match.group(1)) / 100.0)
-        return await proc.wait()
+        try:
+            proc = await asyncio.create_subprocess_exec(
+                *cmd,
+                cwd=str(cwd) if cwd else None,
+                # git asks for a name and password when a repository does not exist, and
+                # nobody would ever answer.
+                env={**(os.environ if env is None else env), "GIT_TERMINAL_PROMPT": "0"},
+                stdin=asyncio.subprocess.DEVNULL,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.STDOUT,
+                **_spawn_kwargs(),
+            )
+        except OSError as exc:
+            raise EngineError(
+                f"could not run '{cmd[0]}' for the {phase} step: {exc}. Building from source "
+                "needs git, cmake and a compiler on the PATH"
+            ) from exc
+        try:
+            end_with_this_process(proc.pid)
+            with log_path.open("a", encoding="utf-8", errors="replace") as sink:
+                sink.write(f"\n$ {' '.join(cmd)}\n")
+                assert proc.stdout is not None
+                while True:
+                    try:
+                        raw = await proc.stdout.readline()
+                    except ValueError:  # a line over 64 KiB; the build goes on
+                        continue
+                    if not raw:
+                        break
+                    line = raw.decode("utf-8", "replace").rstrip()
+                    sink.write(line + "\n")
+                    match = _PERCENT_RE.search(line)
+                    if match:
+                        _emit(progress, phase, int(match.group(1)) / 100.0)
+            return await proc.wait()
+        except BaseException:
+            # Cancelled, or the log could not be written: a compiler must not run on
+            # for twenty minutes in the folder the next attempt uses.
+            if proc.returncode is None:
+                kill_process_tree(proc.pid)
+            raise
 
     # ------------------------------------------------------------------
     # First-run resolution
@@ -4235,7 +4410,7 @@ class EngineManager:
                 f"Output tail:\n{tail}",
             )
 
-        model = tiny_model or self.find_tiny_model()
+        model = tiny_model or await _in_thread(self.find_tiny_model)
         if model is None:
             # An empty library (a fresh install) cannot micro-load anything.
             # The binary-only checks are the whole smoke test then: --version
@@ -4310,6 +4485,7 @@ class EngineManager:
             )
         except OSError as exc:
             return False, f"could not launch {binary}: {exc}"
+        end_with_this_process(proc.pid)
 
         readers = [
             asyncio.create_task(_drain(proc.stdout, stdout_tail)),
@@ -4373,15 +4549,16 @@ class EngineManager:
         for directory in self.config.model_dirs():
             for relative in _PREFERRED_TINY_MODELS:
                 candidate = directory / relative
-                if candidate.is_file():
-                    return candidate
+                with contextlib.suppress(OSError):  # a drive that went away (WinError 433)
+                    if candidate.is_file():
+                        return candidate
         best: tuple[int, Path] | None = None
         for directory in self.config.model_dirs():
-            if not directory.is_dir():
-                continue
             try:
+                if not directory.is_dir():
+                    continue
                 entries = list(directory.rglob("*.gguf"))
-            except OSError:  # pragma: no cover - unreadable share
+            except OSError:
                 continue
             for path in entries:
                 name = path.name.lower()
@@ -4416,10 +4593,17 @@ class EngineManager:
         except OSError as exc:
             return 127, f"could not launch {binary}: {exc}"
         try:
-            out, err = await asyncio.wait_for(proc.communicate(), timeout=120)
+            out, err = await asyncio.wait_for(
+                asyncio.gather(_read_some(proc.stdout), _read_some(proc.stderr)), timeout=120
+            )
+            await asyncio.wait_for(proc.wait(), timeout=30)
         except TimeoutError:
             await asyncio.to_thread(kill_process_tree, proc.pid)
             return 124, f"'{binary.name} {' '.join(args)}' timed out"
+        except BaseException:  # the caller gave up; a build that hangs must not stay
+            if proc.returncode is None:
+                kill_process_tree(proc.pid)
+            raise
         text = out.decode("utf-8", "replace") + err.decode("utf-8", "replace")
         return proc.returncode if proc.returncode is not None else 0, text
 
@@ -4440,7 +4624,7 @@ class EngineManager:
         path = directory / HELP_FILE
         if path.is_file():
             with contextlib.suppress(OSError):
-                text = path.read_text(encoding="utf-8")
+                text = path.read_text(encoding="utf-8", errors="replace")
                 if text.strip():
                     self._help_cache[tag] = text
                     return text
@@ -4985,7 +5169,7 @@ def _verify_tar(path: Path) -> None:
         with tarfile.open(path, "r:*") as archive:
             for _member in archive:  # walks every header; a truncated gzip stream raises
                 pass
-    except (tarfile.TarError, OSError, EOFError) as exc:
+    except (tarfile.TarError, OSError, EOFError, zlib.error) as exc:
         raise EngineError(f"{path.name} is not a valid tar archive: {exc}") from exc
 
 
@@ -4995,8 +5179,10 @@ def _verify_zip(path: Path) -> None:
     try:
         with zipfile.ZipFile(path) as archive:
             bad = archive.testzip()
-    except (zipfile.BadZipFile, OSError) as exc:
-        raise EngineError(f"{path.name} could not be opened: {exc}") from exc
+    except (zipfile.BadZipFile, OSError, zlib.error, EOFError, RuntimeError) as exc:
+        # zlib.error is what a damaged member raises, not BadZipFile; RuntimeError (and
+        # NotImplementedError under it) an encrypted or unknown one.
+        raise EngineError(f"{path.name} could not be read: {exc}") from exc
     if bad is not None:
         raise EngineError(f"{path.name} is corrupt (bad member {bad})")
 
@@ -5120,6 +5306,7 @@ def _nvidia_smi_gpus() -> list[GpuInfo]:
             text=True,
             timeout=20,
             check=False,
+            creationflags=NO_WINDOW,
         )
     except (OSError, subprocess.SubprocessError):
         return []
@@ -5166,7 +5353,12 @@ def _detect_cuda_driver_version() -> tuple[int, int] | None:
         pass
     try:
         result = subprocess.run(  # noqa: S603 - fixed argv, no shell
-            ["nvidia-smi"], capture_output=True, text=True, timeout=20, check=False
+            ["nvidia-smi"],
+            capture_output=True,
+            text=True,
+            timeout=20,
+            check=False,
+            creationflags=NO_WINDOW,
         )
     except (OSError, subprocess.SubprocessError):
         return None

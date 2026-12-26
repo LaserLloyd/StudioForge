@@ -60,7 +60,6 @@ def _restrict_windows(path: Path, *, directory: bool) -> bool:
         result = subprocess.run(
             ["icacls", str(path), "/inheritance:r", "/grant:r", grant],
             capture_output=True,
-            text=True,
             timeout=_ICACLS_TIMEOUT_S,
             check=False,
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
@@ -68,6 +67,16 @@ def _restrict_windows(path: Path, *, directory: bool) -> bool:
     except (OSError, subprocess.SubprocessError):
         return False
     return result.returncode == 0
+
+
+def _oem_text(raw: bytes) -> str:
+    """What ``icacls`` printed. It writes the console's code page, not the ANSI one.
+
+    Decoded as ANSI, a name with a u-umlaut (0x81 in code pages 437 and 850, unassigned
+    in 1252) raised inside :mod:`subprocess`, and no private file could be saved below
+    such a folder.
+    """
+    return raw.decode("oem", "replace")
 
 
 def _windows_user() -> str:
@@ -177,7 +186,6 @@ def is_owner_only(path: Path) -> bool | None:
         result = subprocess.run(
             ["icacls", str(target)],
             capture_output=True,
-            text=True,
             timeout=_ICACLS_TIMEOUT_S,
             check=False,
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
@@ -186,12 +194,13 @@ def is_owner_only(path: Path) -> bool | None:
         return None
     if result.returncode != 0:
         return None
-    user = getpass.getuser().lower()
+    user = _oem_text(getpass.getuser().encode("oem", "replace")).lower()
     # "OWNER RIGHTS" is the placeholder principal for the file's owner (the current
     # user): some hosts, GitHub's Windows runners among them, list it beside the user.
     allowed = (user, "nt authority\\system", "builtin\\administrators", "owner rights")
     principals: list[str] = []
-    for line in result.stdout.splitlines():
+    shown = _oem_text(str(target).encode("oem", "replace"))
+    for line in _oem_text(result.stdout).splitlines():
         text = line.strip()
         # Only access entries ("principal:(perms)") count. The summary line is
         # localised ("Successfully processed 1 files" in English only), so it is
@@ -199,7 +208,7 @@ def is_owner_only(path: Path) -> bool | None:
         if ":(" not in text:
             continue
         # First line is "<path> <principal>:(perms)"; the rest are indented entries.
-        entry = text[len(str(target)) :].strip() if text.startswith(str(target)) else text
+        entry = text[len(shown) :].strip() if text.startswith(shown) else text
         if _is_integrity_label(entry):
             continue
         principal = entry.split(":(", 1)[0].strip().lower()

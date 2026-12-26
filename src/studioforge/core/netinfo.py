@@ -71,7 +71,14 @@ def tailscale_addresses() -> list[str]:
     if binary is None:
         return []
     try:
-        result = subprocess.run([binary, "ip", "-4"], capture_output=True, text=True, timeout=5)
+        result = subprocess.run(
+            [binary, "ip", "-4"],
+            capture_output=True,
+            text=True,
+            timeout=5,
+            # The tray asks too, and it has no console: a window flashed up.
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
     except (OSError, subprocess.TimeoutExpired):
         return []
     if result.returncode != 0:

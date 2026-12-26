@@ -1430,14 +1430,14 @@ def migrate_cmd(
     """Apply pending database migrations (after a backup), or preview them with --dry-run."""
     import sqlite3
 
-    from studioforge.db import SCHEMA_VERSION, Database, _migration_sources
+    from studioforge.db import SCHEMA_VERSION, Database, _migration_sources, readonly_uri
 
     config = _config(config_path, announce=True)
     path = Path(config.db_path)
     applied: set[int] = set()
     if path.is_file():
         try:
-            connection = sqlite3.connect(f"file:{path.as_posix()}?mode=ro", uri=True, timeout=3)
+            connection = sqlite3.connect(readonly_uri(path), uri=True, timeout=3)
             try:
                 applied = {
                     r[0] for r in connection.execute("SELECT version FROM schema_migrations")
@@ -1502,12 +1502,13 @@ def _backup_database(path: Path, version: int) -> Path:
     import sqlite3
 
     from studioforge import __version__
+    from studioforge.db import readonly_uri
 
     root = path.parent / "backups"
     folder = root / f"{__version__}-schema{version}-{time.strftime('%Y%m%d-%H%M%S')}"
     folder.mkdir(parents=True, exist_ok=True)
     target = folder / path.name
-    source = sqlite3.connect(f"file:{path.as_posix()}?mode=ro", uri=True, timeout=5)
+    source = sqlite3.connect(readonly_uri(path), uri=True, timeout=5)
     try:
         destination = sqlite3.connect(str(target))
         try:

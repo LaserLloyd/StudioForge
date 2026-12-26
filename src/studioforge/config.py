@@ -1646,11 +1646,13 @@ def tune_for_hardware(config: Config, gpus: Sequence[Any]) -> list[str]:
 
 
 def find_config_path(explicit: Path | str | None = None) -> Path:
+    """Always a full path: it is handed to other processes and compared with theirs,
+    and ``data\\config.yaml`` names another install's file from another folder."""
     if explicit is not None:
-        return Path(explicit).expanduser()
+        return Path(explicit).expanduser().absolute()
     env = os.environ.get("SF_CONFIG")
     if env:
-        return Path(env).expanduser()
+        return Path(env).expanduser().absolute()
     return default_data_dir() / "config.yaml"
 
 

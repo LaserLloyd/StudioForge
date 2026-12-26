@@ -32,6 +32,7 @@ from collections.abc import Iterable, Iterator, Sequence
 from importlib import resources
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote
 
 from studioforge.logging import get_logger
 
@@ -238,6 +239,18 @@ _DOWNLOAD_OPTIONAL_COLUMNS: tuple[str, ...] = (
     "verified",
     "revision",
 )
+
+
+def readonly_uri(path: Path) -> str:
+    """The address that opens a database for reading only and never creates one.
+
+    Quoted: in ``C:/C# apps/registry.sqlite3`` SQLite read ``#`` as the start of a
+    fragment, so ``mode=ro`` was lost with it, an empty ``C:/C`` was created, and the
+    copy made before a migration was a copy of that.
+    """
+    text = Path(path).absolute().as_posix()
+    # A network path starts with two slashes, which would otherwise name a host.
+    return f"file:{'//' if text.startswith('//') else ''}{quote(text, safe='/:')}?mode=ro"
 
 
 def _migration_sources() -> list[tuple[int, str, str]]:

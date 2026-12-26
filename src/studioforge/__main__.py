@@ -1670,6 +1670,10 @@ def main() -> None:
     if os.name != "nt":
         with contextlib.suppress(Exception):
             signal.signal(signal.SIGTERM, signal.default_int_handler)
+    # Redirected on Windows, stdout takes the ANSI code page only, and one model with a
+    # name outside it ended `studioforge scan > models.txt` in a traceback.
+    with contextlib.suppress(Exception):
+        sys.stdout.reconfigure(errors="backslashreplace")  # type: ignore[union-attr]
     app()
 
 

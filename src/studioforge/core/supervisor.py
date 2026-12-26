@@ -69,11 +69,13 @@ from studioforge.core.engine import (
     EngineFeatures,
     architecture_table,
     child_environment,
+    no_error_dialogs,
     normalize_flag_token,
     partial_offload_allowance,
     policy_family,
     probe_engine_features,
     refuse_policy_flags,
+    unquote_token,
 )
 from studioforge.core.gguf import is_mtp_draft
 from studioforge.core.gpu import llama_device_name
@@ -749,7 +751,8 @@ _TAIL_CHUNK = 64 * 1024
 # Interpreter-exit safety net
 # ---------------------------------------------------------------------------
 
-_TRACKED_PIDS: set[int] = set()
+#: Pid -> creation time of every child that may still run.
+_TRACKED_PIDS: dict[int, float | None] = {}
 _ATEXIT_REGISTERED = False
 
 
@@ -762,9 +765,12 @@ def _register_atexit() -> None:
 
 def _kill_tracked_pids() -> None:
     """Last-resort cleanup: an abrupt exit must not orphan a VRAM holder."""
-    for pid in list(_TRACKED_PIDS):
+    for pid, created in list(_TRACKED_PIDS.items()):
         with contextlib.suppress(Exception):
-            kill_process_tree(pid, timeout=2.0, force=True)
+            # A child that outlived its kill may have ended since, and its number may
+            # be another program's by now.
+            if process_is_alive(pid, create_time=created):
+                kill_process_tree(pid, timeout=2.0, force=True)
     _TRACKED_PIDS.clear()
 
 
@@ -878,6 +884,26 @@ class WindowsChildJob:
             return False
         return True
 
+    def left_by(self, pid: int) -> list[int]:
+        """Members started by ``pid``, which has ended: helpers nobody asks for any more.
+
+        Only the job can tell. A dead parent has no list of children, and by its number
+        alone they could be somebody else's.
+        """
+        if not self.available:
+            return []
+        members = self._win32job.QueryInformationJobObject(
+            self._handle, self._win32job.JobObjectBasicProcessIdList
+        )
+        if pid in members:
+            return []  # the number is a newer child's by now
+        found: list[int] = []
+        for member in members:
+            with contextlib.suppress(psutil.Error, ValueError):
+                if psutil.Process(member).ppid() == pid:
+                    found.append(member)
+        return found
+
     def close(self) -> None:
         """Close the job handle, killing anything still in it. Idempotent."""
         if self._closed:
@@ -952,6 +978,25 @@ def process_is_alive(pid: int, *, create_time: float | None = None) -> bool:
         return bool(proc.is_running())
     except (psutil.Error, ValueError):
         return False
+
+
+async def _exit_of(proc: asyncio.subprocess.Process) -> int:
+    """The exit code as soon as the process has ended.
+
+    ``proc.wait()`` also waits until its pipes are closed, and a helper it started keeps
+    them open: a model that crashed was then listed as ready, and not restarted, for as
+    long as the helper lived.
+    """
+    waiting = asyncio.ensure_future(proc.wait())
+    try:
+        while True:
+            done, _pending = await asyncio.wait([waiting], timeout=EXIT_POLL_S)
+            if done:
+                return waiting.result()
+            if proc.returncode is not None:
+                return proc.returncode
+    finally:
+        waiting.cancel()
 
 
 @dataclass(slots=True)
@@ -1581,9 +1626,19 @@ class _Instance:
         handle -- the rule ``tray-server.log`` follows (:mod:`studioforge.logfiles`).
         """
         if self._log_file is None:
-            self.log_path.parent.mkdir(parents=True, exist_ok=True)
-            rotate_if_large(self.log_path, max_bytes=max_bytes, backup_count=backup_count)
-            self._log_file = self.log_path.open("a", encoding="utf-8", errors="replace")
+            try:
+                self.log_path.parent.mkdir(parents=True, exist_ok=True)
+                rotate_if_large(self.log_path, max_bytes=max_bytes, backup_count=backup_count)
+                self._log_file = self.log_path.open("a", encoding="utf-8", errors="replace")
+            except OSError as exc:
+                # A full disk, a file another program holds, a path Windows refuses: the
+                # model can still serve, and its last lines are kept in memory as well.
+                log.warning(
+                    "model_log_unavailable",
+                    model_id=self.record.id,
+                    error=f"{type(exc).__name__}: {exc}",
+                    detail="the model is started without a log file",
+                )
 
     def write_log(self, line: str) -> None:
         if self._log_file is None:
@@ -1717,6 +1772,7 @@ class Supervisor:
         # supervisor's whole life: the guarantee IS the open handle.
         self._job = create_child_job()
         _register_atexit()
+        no_error_dialogs()
 
     # ------------------------------------------------------------------
     # Engine features
@@ -1936,7 +1992,7 @@ class Supervisor:
                         "extra_flags": redact_argv(extra),
                     },
                 )
-            argv += extra
+            argv += extra if os.name != "nt" else [unquote_token(token) for token in extra]
 
         # GPU-only: never conditional, never computed -- and LAST, after the
         # user's flags, so llama.cpp's last-wins rule can only ever land on
@@ -2791,8 +2847,13 @@ class Supervisor:
         suspended = os.name == "nt" and self._job is not None and self._job.available
         if os.name == "nt":
             # New process group so a console Ctrl+C does not race our own
-            # orderly shutdown, and so the whole group can be signalled.
-            kwargs["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP
+            # orderly shutdown, and so the whole group can be signalled. No window:
+            # a server without a console would get a visible one per model, and
+            # closing it ends the model; closing our own console would end every
+            # child before the drain.
+            kwargs["creationflags"] = (
+                subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW
+            )
             if suspended:
                 kwargs["creationflags"] |= CREATE_SUSPENDED
         else:
@@ -2805,6 +2866,9 @@ class Supervisor:
         # RUNPATH instead: upstream's ubuntu archives carry one, and the
         # source build (engine.build_from_source) bakes the same one in.
         engine_dir = Path(argv[0]).parent
+        cwd: str | None = None
+        with contextlib.suppress(OSError):  # its drive is gone: the launch says so
+            cwd = str(engine_dir) if engine_dir.is_dir() else None
         # The environment was built above, before the report (D72).
         if stripped:
             log.warning(
@@ -2832,7 +2896,7 @@ class Supervisor:
                 *full_argv,
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
-                cwd=str(engine_dir) if engine_dir.is_dir() else None,
+                cwd=cwd,
                 env=env,
                 **kwargs,
             )
@@ -2846,20 +2910,22 @@ class Supervisor:
             # Best-effort by design: assign() logs and returns False rather than
             # raising, because an unprotected child still serves inference.
             self._job.assign(proc.pid)
+        # Before the child may run: one that dies at once has no creation time to read
+        # any more, and without it a later unload cannot tell its pid from a stranger's.
+        inst.create_time = process_create_time(proc.pid)
         if suspended:
             self._resume(inst, proc)
 
         inst.proc = proc
         inst.info.pid = proc.pid
         inst.info.state = "loading"
-        inst.create_time = process_create_time(proc.pid)
-        _TRACKED_PIDS.add(proc.pid)
+        _TRACKED_PIDS[proc.pid] = inst.create_time
         inst.pumps = []
         if proc.stdout is not None:
             inst.pumps.append(asyncio.create_task(self._pump(inst, proc.stdout, stderr=False)))
         if proc.stderr is not None:
             inst.pumps.append(asyncio.create_task(self._pump(inst, proc.stderr, stderr=True)))
-        inst.wait_task = asyncio.create_task(proc.wait(), name=f"sf-wait-{inst.record.id}")
+        inst.wait_task = asyncio.create_task(_exit_of(proc), name=f"sf-wait-{inst.record.id}")
         # The engine stamps its lines with seconds since its own start, so this
         # is the one place the file says when that was.
         inst.write_log(f"=== studioforge started pid {proc.pid} at {_log_stamp()}")
@@ -3333,7 +3399,8 @@ class Supervisor:
                 what += " while it was serving"
                 inst.info.last_error = self._failure_message(inst, what, code=code, phase=phase)
             relaunch_failed = False
-            _TRACKED_PIDS.discard(inst.info.pid or -1)
+            _TRACKED_PIDS.pop(inst.info.pid or -1, None)
+            await self._end_helpers(inst.info.pid)
             self._ledger_release(inst)
             self._log_child_exit(inst, phase=phase, code=code)
             if served_since is not None and time.time() - served_since >= STABLE_RUN_S:
@@ -3443,14 +3510,34 @@ class Supervisor:
         if inst.wait_task is not None:
             with contextlib.suppress(Exception):
                 await asyncio.wait_for(asyncio.shield(inst.wait_task), timeout=5.0)
+        if proc is not None and proc.returncode is not None:
+            await self._end_helpers(proc.pid)
         await self._drain_pumps(inst)
         for pump in inst.pumps:
             pump.cancel()
         inst.pumps = []
         if inst.info.pid is not None:
-            _TRACKED_PIDS.discard(inst.info.pid)
+            _TRACKED_PIDS.pop(inst.info.pid, None)
         self._ledger_release(inst)
         inst.close_log()
+
+    async def _end_helpers(self, pid: int | None) -> None:
+        """End what a child that has ended by itself left running.
+
+        An unload ends the whole tree, but a crash leaves no tree to walk. A helper that
+        still holds the card takes the memory the relaunch needs.
+        """
+        job = self._job
+        if job is None or pid is None:
+            return
+
+        def end() -> None:
+            for helper in job.left_by(pid):
+                log.warning("child_helper_left_behind", pid=helper, parent_pid=pid)
+                kill_process_tree(helper, timeout=5.0, force=True)
+
+        with contextlib.suppress(Exception):  # tidying up is never why a model stays down
+            await asyncio.to_thread(end)
 
     # ------------------------------------------------------------------
     # Fake VRAM ledger (no-GPU staging, D85)
@@ -3535,8 +3622,14 @@ class Supervisor:
         13.4 GiB" can be verified instead of assumed.
         """
         escalated = False
-        alive = pid is not None and await asyncio.to_thread(
-            process_is_alive, pid, create_time=inst.create_time
+        # Its end was reported and nothing tells its pid from a later process's: the
+        # kill below must not find out the hard way.
+        ended = inst.proc is not None and inst.proc.returncode is not None
+        nameless = ended and inst.create_time is None
+        alive = (
+            pid is not None
+            and not nameless
+            and await asyncio.to_thread(process_is_alive, pid, create_time=inst.create_time)
         )
         if alive and pid is not None:
             escalated = True
@@ -3630,7 +3723,7 @@ class Supervisor:
             return True
         if not await self._linger(inst, pid):
             return True
-        _TRACKED_PIDS.add(pid)
+        _TRACKED_PIDS[pid] = inst.create_time
         inst.info.last_error = (
             f"llama-server for '{inst.record.id}' (pid {pid}) failed to start and is still "
             "running after being killed, so its VRAM is still held. Unload the model to try "

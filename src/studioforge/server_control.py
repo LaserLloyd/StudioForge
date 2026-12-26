@@ -99,11 +99,10 @@ def start_server(config: Config, *, wait_s: float = 90.0) -> ServerStatus:
     argv = [sys.executable, "-m", "studioforge", "serve", "--config", str(config.config_path)]
     kwargs: dict[str, Any] = {}
     if os.name == "nt":
-        kwargs["creationflags"] = (
-            subprocess.CREATE_NEW_PROCESS_GROUP
-            | subprocess.CREATE_NO_WINDOW
-            | getattr(subprocess, "DETACHED_PROCESS", 0)
-        )
+        # Without DETACHED_PROCESS, which cancels CREATE_NO_WINDOW: below a venv's
+        # launcher the real interpreter then opened a window whose closing ended the
+        # server.
+        kwargs["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW
     else:
         kwargs["start_new_session"] = True
     log_path = config.logs_dir / "server-start.log"
@@ -150,8 +149,6 @@ def stop_server(config: Config, *, wait_s: float | None = None, client: Any = No
     margin; ending it sooner cuts the answer it is waiting for, loses its last
     writes and leaves its watchdog running).
     """
-    import psutil
-
     if wait_s is None:
         wait_s = config.server.drain_timeout_s + STOP_MARGIN_S
     current = server_status(config)
@@ -161,21 +158,46 @@ def stop_server(config: Config, *, wait_s: float | None = None, client: Any = No
         with contextlib.suppress(CliError):
             client.post("/api/server/stop", {"confirm": True})
     pid = current.pid
+    stopped = _wait_until_stopped(config, pid, wait_s)
+    _stop_left_over_watchdog(config)
+    return stopped
+
+
+def _stop_left_over_watchdog(config: Config) -> None:
+    """End the watchdog when the server did not start it itself.
+
+    A server ends the watchdog it started. One that was restarted by it, or found it
+    running after a crash, only took it over, and stopping such a server left it behind.
+    The tray's "Stop server" does the same (D28); only one with our ``--config``.
+    """
+    from studioforge.core.engine import kill_process_tree
+    from studioforge.core.ports import find_watchdog_pids
+
+    if server_status(config, timeout_s=1.5).running:
+        return  # not stopped, or a tray brought it back: it needs its watchdog
+    for pid in find_watchdog_pids(config):
+        with contextlib.suppress(Exception):
+            kill_process_tree(pid)
+
+
+def _wait_until_stopped(config: Config, pid: int | None, wait_s: float) -> bool:
+    import psutil
+
     if pid is not None and psutil.pid_exists(pid):
-        process = psutil.Process(pid)
         try:
-            process.wait(timeout=wait_s)
-        except psutil.TimeoutExpired:
-            with contextlib.suppress(psutil.Error):
+            process = psutil.Process(pid)
+            try:
+                process.wait(timeout=wait_s)
+            except psutil.TimeoutExpired:
                 process.terminate()
                 process.wait(timeout=10)
-            if process.is_running():
-                raise CliError(
-                    f"The server (pid {pid}) did not stop and could not be ended.",
-                    "End it from the account that started it.",
-                ) from None
         except psutil.NoSuchProcess:
             pass
+        except psutil.Error as exc:  # not allowed to end it, or it will not go
+            raise CliError(
+                f"The server (pid {pid}) is still running: {type(exc).__name__}.",
+                "End it from the account that started it, or as an administrator.",
+            ) from exc
         return True
     deadline = time.monotonic() + wait_s
     while time.monotonic() < deadline:

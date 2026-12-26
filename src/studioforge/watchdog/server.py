@@ -65,6 +65,7 @@ import math
 import os
 import re
 import shlex
+import shutil
 import socket
 import subprocess
 import sys
@@ -94,6 +95,7 @@ from studioforge.authkeys import (
 from studioforge.config import (
     RESTART_REQUIRED_KEYS,
     Config,
+    _keep_previous,
     apply_overrides,
     find_config_path,
     refuse_local_only_writes,
@@ -191,7 +193,12 @@ def safe_log_name(model_id: str) -> str:
 
 
 def kill_process_tree(
-    pid: int, *, timeout: float = 10.0, force: bool = True, exclude: Iterable[int] | None = None
+    pid: int,
+    *,
+    timeout: float = 10.0,
+    force: bool = True,
+    exclude: Iterable[int] | None = None,
+    create_time: float | None = None,
 ) -> list[int]:
     """Kill ``pid`` and every descendant; returns the pids that were signalled.
 
@@ -209,11 +216,18 @@ def kill_process_tree(
     wrong -- after one watchdog-driven restart the *new main server* is a child
     of the watchdog, and the next restart must still be able to kill it. See
     DECISIONS.md D21.
+
+    ``create_time`` is that of the process the caller looked at. Several are found
+    at once and killed one after another, each for up to fifteen seconds, and
+    Windows hands a free pid out again at once: a process born at another moment
+    is a stranger and is left alone.
     """
     protected = set(exclude or ())
     try:
         parent = psutil.Process(pid)
-    except (psutil.NoSuchProcess, ValueError):
+        if create_time is not None and abs(float(parent.create_time()) - create_time) > 1.0:
+            return []
+    except (psutil.Error, ValueError):
         return []
     try:
         procs: list[psutil.Process] = parent.children(recursive=True)
@@ -237,6 +251,17 @@ def kill_process_tree(
     if alive:
         psutil.wait_procs(alive, timeout=5.0)
     return pids
+
+
+def _is_gone(pid: int, create_time: float | None) -> bool:
+    """Whether the process we found is gone, whoever has its number now."""
+    try:
+        created = float(psutil.Process(pid).create_time())
+    except psutil.NoSuchProcess:
+        return True
+    except (psutil.Error, ValueError):
+        return False
+    return create_time is not None and abs(created - create_time) > 1.0
 
 
 def tail_file(path: Path, n: int) -> list[str]:
@@ -333,6 +358,10 @@ class ChildProcess:
     port: int | None
     create_time: float | None = None
     cmdline: list[str] = field(default_factory=list)
+    #: It holds the server's port and nothing about it says StudioForge.
+    foreign: bool = False
+    #: A ``llama-server`` run from somewhere other than our engines folder.
+    elsewhere: bool = False
 
     @property
     def attributable(self) -> bool:
@@ -344,8 +373,11 @@ class ChildProcess:
         ``LLAMA_ARG_PORT`` from the environment -- cannot be attributed, so it
         is *reported* as a VRAM holder but must never be killed: destroying a
         neighbour's loaded model to recover our own is not recovery.
+
+        Nor can one that runs from another folder than our engines': every install
+        starts with the same port range, so a second one's models are inside ours.
         """
-        return self.port is not None
+        return self.port is not None and not self.elsewhere
 
     def as_dict(self) -> dict[str, Any]:
         return {
@@ -432,6 +464,7 @@ def find_llama_children(config: Config) -> list[ChildProcess]:
     """
     low = config.gateway.child_port_start
     high = config.gateway.child_port_end
+    engines_root = _engines_root(config)
     found: list[ChildProcess] = []
     for info in _iter_processes():
         cmdline = cast(list[str], info["cmdline"])
@@ -455,10 +488,30 @@ def find_llama_children(config: Config) -> list[ChildProcess]:
                 port=port,
                 create_time=info.get("create_time"),
                 cmdline=cmdline,
+                elsewhere=_looks_like_llama_server(cmdline[0], [])
+                and Path(cmdline[0]).is_absolute()
+                and not _is_below(cmdline[0], engines_root),
             )
         )
     found.sort(key=lambda c: c.pid)
     return found
+
+
+def _comparable(path: str | Path) -> str:
+    try:
+        return os.path.normcase(os.path.normpath(str(Path(path).resolve())))
+    except (OSError, ValueError):  # pragma: no cover - unresolvable path
+        return os.path.normcase(os.path.normpath(str(path)))
+
+
+def _engines_root(config: Config) -> str:
+    return _comparable(config.engines_dir)
+
+
+def _is_below(path: str, root: str) -> bool:
+    """Whether ``path`` is ``root`` (already :func:`_comparable`) or inside it."""
+    text = _comparable(path)
+    return text == root or text.startswith(root.rstrip(os.sep) + os.sep)
 
 
 def engine_orphan_state(child: ChildProcess, engines_root: str) -> dict[str, Any]:
@@ -481,13 +534,7 @@ def engine_orphan_state(child: ChildProcess, engines_root: str) -> dict[str, Any
     survives every sweep.
     """
     exe = child.cmdline[0] if child.cmdline else ""
-    try:
-        exe_norm = os.path.normcase(os.path.normpath(str(Path(exe).resolve())))
-    except (OSError, ValueError):  # pragma: no cover - unresolvable path
-        exe_norm = os.path.normcase(os.path.normpath(exe))
-    under_engines = bool(exe) and (
-        exe_norm == engines_root or exe_norm.startswith(engines_root.rstrip(os.sep) + os.sep)
-    )
+    under_engines = bool(exe) and _is_below(exe, engines_root)
 
     parent_pid: int | None = None
     parent_name: str | None = None
@@ -495,6 +542,8 @@ def engine_orphan_state(child: ChildProcess, engines_root: str) -> dict[str, Any
     parent_recycled = False
     try:
         parent_pid = int(psutil.Process(child.pid).ppid())
+    except psutil.AccessDenied:
+        parent_alive = True  # cannot tell, and only a certain orphan may be killed
     except (psutil.Error, ValueError):
         parent_pid = None
     if parent_pid:
@@ -504,6 +553,8 @@ def engine_orphan_state(child: ChildProcess, engines_root: str) -> dict[str, Any
                 created = float(parent.create_time())
                 parent_name = str(parent.name())
                 parent_alive = parent.status() != psutil.STATUS_ZOMBIE
+        except psutil.AccessDenied:
+            parent_alive = True  # it exists, under another account
         except (psutil.Error, ValueError):
             parent_alive = False
         else:
@@ -520,16 +571,14 @@ def engine_orphan_state(child: ChildProcess, engines_root: str) -> dict[str, Any
         "parent_name": parent_name,
         "parent_alive": parent_alive,
         "parent_recycled": parent_recycled,
+        "create_time": child.create_time,
         "orphan": under_engines and not parent_alive,
     }
 
 
 def find_orphan_engines(config: Config) -> list[dict[str, Any]]:
     """Every discovered llama-server, classified for orphan reclamation."""
-    try:
-        engines_root = os.path.normcase(os.path.normpath(str(config.engines_dir.resolve())))
-    except (OSError, ValueError):  # pragma: no cover - unresolvable path
-        engines_root = os.path.normcase(os.path.normpath(str(config.engines_dir)))
+    engines_root = _engines_root(config)
     return [engine_orphan_state(child, engines_root) for child in find_llama_children(config)]
 
 
@@ -677,11 +726,25 @@ def _config_matches(cmdline: Sequence[str], config_path: Path | None) -> bool:
         return value == str(config_path)
 
 
+def _is_our_server(name: str, cmdline: Sequence[str], config_path: Path | None) -> bool:
+    """Whether the holder of the server's port is StudioForge, by its command line.
+
+    Port 1234 is LM Studio's default too, so "whoever listens there" is not proof
+    enough to kill it. One that names our config file is ours whatever it is called
+    (a wrapper, a test double).
+    """
+    if "studioforge" in " ".join([name, *cmdline]).lower():
+        return True
+    named = _flag_value(cmdline, "--config") or _flag_value(cmdline, "-c")
+    return bool(named) and _config_matches(cmdline, config_path)
+
+
 def find_main_process(config: Config, *, exclude_pid: int | None = None) -> ChildProcess | None:
     """Locate the main StudioForge server process for *this* configuration.
 
     Port ownership is authoritative and is tried first: whoever holds a LISTEN
-    socket on ``server.port`` is the server, regardless of how it was launched.
+    socket on ``server.port`` is the server, regardless of how it was launched --
+    marked ``foreign`` when nothing about it says so, which a restart respects.
     Crucially, a *successful* enumeration that finds no such listener is also
     authoritative -- it means this instance is not running, and the search stops
     there. Falling through to an argv heuristic at that point is how a watchdog
@@ -711,6 +774,7 @@ def find_main_process(config: Config, *, exclude_pid: int | None = None) -> Chil
                     port=port,
                     create_time=proc.create_time(),
                     cmdline=cmdline,
+                    foreign=not _is_our_server(proc.name(), cmdline, config_path),
                 )
         except (psutil.NoSuchProcess, psutil.AccessDenied, psutil.Error):
             pass
@@ -837,6 +901,7 @@ def read_gpus_smi(timeout: float = 10.0) -> list[dict[str, Any]]:
         text=True,
         timeout=timeout,
         check=True,
+        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
     )
     gpus: list[dict[str, Any]] = []
     for line in completed.stdout.splitlines():
@@ -912,12 +977,14 @@ class Watchdog:
         importantly, an operator hand-editing the file to escape a bad setting
         must see their edit reflected immediately.
         """
-        if not self.config_path.is_file():
-            return {}, f"config file {self.config_path} does not exist"
         try:
-            text = self.config_path.read_text(encoding="utf-8")
+            if not self.config_path.is_file():
+                return {}, f"config file {self.config_path} does not exist"
+            text = self.config_path.read_text(encoding="utf-8-sig")
         except OSError as exc:
             return {}, f"cannot read {self.config_path}: {exc}"
+        except UnicodeDecodeError as exc:  # saved by an editor in another encoding
+            return {}, f"{self.config_path} is not UTF-8 text: {exc}"
         try:
             loaded = yaml.safe_load(text)
         except yaml.YAMLError as exc:
@@ -972,7 +1039,15 @@ class Watchdog:
             # config.yaml carries server.api_key / mcp.pin: owner-only, like
             # Config.save() writes it.
             write_private(tmp, payload)
-            tmp.replace(target)
+            _keep_previous(target)
+            for attempt in range(5):
+                try:
+                    tmp.replace(target)
+                    break
+                except PermissionError:  # Windows: the server or a scanner is reading it
+                    if attempt == 4:
+                        raise
+                    time.sleep(0.05 * (attempt + 1))
         finally:
             with contextlib.suppress(OSError):
                 if tmp.exists():
@@ -1230,9 +1305,10 @@ class Watchdog:
         transition is in the log.
         """
         while True:
-            config, _ = self.load_config()
-            interval = max(1.0, config.watchdog.poll_interval_s)
+            interval = 30.0
             try:
+                config, _ = self.load_config()
+                interval = max(1.0, config.watchdog.poll_interval_s)
                 previous = self.last_status
                 result = await self.health()
                 current = result["status"]
@@ -1248,6 +1324,10 @@ class Watchdog:
 
     # -- restart ---------------------------------------------------------
 
+    def _custom_restart(self) -> bool:
+        """Whether the server is started by a command of the owner's, whatever it is called."""
+        return bool(self._restart_command or os.environ.get(ENV_RESTART_CMD))
+
     def restart_command(self, config: Config) -> list[str]:
         """The argv used to start a fresh main app.
 
@@ -1259,7 +1339,14 @@ class Watchdog:
             return list(self._restart_command)
         override = os.environ.get(ENV_RESTART_CMD)
         if override:
-            return shlex.split(override, posix=os.name != "nt")
+            if os.name != "nt":
+                return shlex.split(override)
+            # The Windows split keeps backslashes, and the quotes too: passed on, a
+            # program under "C:\\Program Files" was not found, after the kill.
+            return [
+                t[1:-1] if len(t) >= 2 and t[0] == t[-1] == '"' else t
+                for t in shlex.split(override, posix=False)
+            ]
         return [
             sys.executable,
             "-m",
@@ -1280,13 +1367,16 @@ class Watchdog:
         argv = self.restart_command(config)
         kwargs: dict[str, Any] = {}
         if os.name == "nt":
-            # Windows has no fork/setsid. DETACHED_PROCESS gives the child no
-            # console at all and CREATE_NEW_PROCESS_GROUP takes it out of our
-            # Ctrl+C group; CREATE_BREAKAWAY_FROM_JOB is deliberately omitted
+            # Windows has no fork/setsid. CREATE_NO_WINDOW gives the child a
+            # console of its own that nobody sees and CREATE_NEW_PROCESS_GROUP takes
+            # it out of our Ctrl+C group. Not DETACHED_PROCESS: a venv's python.exe
+            # starts the real one as its child, which then got a new, visible
+            # console, and closing that window ended the server and every model.
+            # CREATE_BREAKAWAY_FROM_JOB is deliberately omitted
             # because it fails when the job object forbids breakaway (common
             # under CI and some service wrappers).
             kwargs["creationflags"] = (
-                subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.DETACHED_PROCESS
+                subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW
             )
         else:
             kwargs["start_new_session"] = True
@@ -1369,6 +1459,17 @@ class Watchdog:
             )
         config, config_error = self.load_config()
         process = find_main_process(config)
+        if process is not None and process.foreign and not self._custom_restart():
+            return _error(
+                f"Port {config.server.port} is held by {process.name} (pid {process.pid}), "
+                "which does not look like StudioForge, so nothing was killed. Quit that "
+                "program, or give StudioForge another server.port with set_config, and "
+                "restart again.",
+                "port_in_use",
+                port=config.server.port,
+                pid=process.pid,
+                process_name=process.name,
+            )
         # A tray that launched the server respawns it itself; see _spawn below.
         tray_pid = supervising_tray_pid(process.pid) if process is not None else None
         self._restart_in_progress = {
@@ -1437,6 +1538,19 @@ class Watchdog:
         # our own pid is inside that tree. Without the exclusion this call
         # killed the watchdog in the middle of the restart it was performing,
         # and no fresh server was ever spawned (D21).
+        if tray_pid is None:
+            program = self.restart_command(config)[0]
+            if shutil.which(program) is None:
+                # Asked before anything is killed: a slow server is worth more than none.
+                result["error"] = {
+                    "message": (
+                        f"Nothing was stopped: the command that starts the server again names "
+                        f"'{program}', which is not there. Check {ENV_RESTART_CMD}."
+                    ),
+                    "code": "spawn_failed",
+                    "type": "watchdog_error",
+                }
+                return result
         keep_alive = own_launcher_chain(process.pid) if process is not None else {os.getpid()}
         if process is not None:
             log.warning("restarting the main server: killing pid %s", process.pid)
@@ -1452,7 +1566,11 @@ class Watchdog:
                 # so it survives the sweep. See ChildProcess.attributable.
                 continue
             killed_child = await asyncio.to_thread(
-                kill_process_tree, child.pid, timeout=10.0, exclude=keep_alive
+                kill_process_tree,
+                child.pid,
+                timeout=10.0,
+                exclude=keep_alive,
+                create_time=child.create_time,
             )
             result["killed_pids"] = list(result["killed_pids"]) + killed_child
         # Every port the replacement's own preflight will check, not just the
@@ -1562,7 +1680,7 @@ class Watchdog:
         (or an agent reading a truncated log line) rarely has the full id, and
         refusing a near-miss is unhelpful when there is exactly one candidate.
         """
-        children = find_llama_children(config)
+        children = [c for c in find_llama_children(config) if not c.elsewhere]
         exact = [c for c in children if c.alias == model_name]
         if exact:
             return exact
@@ -1603,8 +1721,10 @@ class Watchdog:
         before = self._vram_snapshot()
         killed: list[dict[str, Any]] = []
         for child in matches:
-            pids = await asyncio.to_thread(kill_process_tree, child.pid, timeout=10.0)
-            gone = not psutil.pid_exists(child.pid)
+            pids = await asyncio.to_thread(
+                kill_process_tree, child.pid, timeout=10.0, create_time=child.create_time
+            )
+            gone = _is_gone(child.pid, child.create_time)
             killed.append(
                 {
                     "pid": child.pid,
@@ -1651,14 +1771,16 @@ class Watchdog:
         before = self._vram_snapshot()
         killed: list[dict[str, Any]] = []
         for child in children:
-            pids = await asyncio.to_thread(kill_process_tree, child.pid, timeout=10.0)
+            pids = await asyncio.to_thread(
+                kill_process_tree, child.pid, timeout=10.0, create_time=child.create_time
+            )
             killed.append(
                 {
                     "pid": child.pid,
                     "alias": child.alias,
                     "port": child.port,
                     "tree_pids": pids,
-                    "gone": not psutil.pid_exists(child.pid),
+                    "gone": _is_gone(child.pid, child.create_time),
                 }
             )
         await asyncio.sleep(VRAM_SETTLE_S)
@@ -1698,10 +1820,11 @@ class Watchdog:
             if dry_run:
                 record["gone"] = False
             else:
+                created = entry["create_time"]
                 record["tree_pids"] = await asyncio.to_thread(
-                    kill_process_tree, entry["pid"], timeout=10.0
+                    kill_process_tree, entry["pid"], timeout=10.0, create_time=created
                 )
-                record["gone"] = not psutil.pid_exists(entry["pid"])
+                record["gone"] = _is_gone(entry["pid"], created)
             killed.append(record)
         if dry_run:
             return {
@@ -1764,7 +1887,8 @@ class Watchdog:
         root = config.releases_dir
         if not root.is_dir():
             return []
-        entries = [p for p in root.iterdir() if p.is_dir()]
+        # Not one that starts with a dot: an archive half unpacked when the server died.
+        entries = [p for p in root.iterdir() if p.is_dir() and not p.name.startswith(".")]
 
         def key(path: Path) -> tuple[float, str]:
             try:
@@ -2186,7 +2310,12 @@ def build_watchdog_mcp(watchdog: Watchdog, access: _Access | None = None) -> MCP
                 # no valid "before" to compare exposure against, and the server's
                 # own start-time check still refuses an exposed, credential-less
                 # config).
-                raw, _ = watchdog.read_raw_config()
+                raw, raw_error = watchdog.read_raw_config()
+                if raw_error is not None and raw_error.startswith("cannot read"):
+                    # Not damaged, only out of reach (a scanner or a backup holds it,
+                    # its drive is away). Merging onto nothing would replace every
+                    # other setting with its default.
+                    raise ValueError(f"{raw_error}. Try again in a moment.")
                 raw = {k: v for k, v in raw.items() if k != "data_dir"}
                 merged = _set_dotted(raw, updates, reference=Config().to_yaml_dict())
                 refuse_secret_writes(raw, merged)
