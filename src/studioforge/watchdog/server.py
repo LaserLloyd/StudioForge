@@ -358,6 +358,8 @@ class ChildProcess:
     cmdline: list[str] = field(default_factory=list)
     #: It holds the server's port and nothing about it says StudioForge.
     foreign: bool = False
+    #: A ``llama-server`` run from somewhere other than our engines folder.
+    elsewhere: bool = False
 
     @property
     def attributable(self) -> bool:
@@ -369,8 +371,11 @@ class ChildProcess:
         ``LLAMA_ARG_PORT`` from the environment -- cannot be attributed, so it
         is *reported* as a VRAM holder but must never be killed: destroying a
         neighbour's loaded model to recover our own is not recovery.
+
+        Nor can one that runs from another folder than our engines': every install
+        starts with the same port range, so a second one's models are inside ours.
         """
-        return self.port is not None
+        return self.port is not None and not self.elsewhere
 
     def as_dict(self) -> dict[str, Any]:
         return {
@@ -457,6 +462,7 @@ def find_llama_children(config: Config) -> list[ChildProcess]:
     """
     low = config.gateway.child_port_start
     high = config.gateway.child_port_end
+    engines_root = _engines_root(config)
     found: list[ChildProcess] = []
     for info in _iter_processes():
         cmdline = cast(list[str], info["cmdline"])
@@ -480,10 +486,30 @@ def find_llama_children(config: Config) -> list[ChildProcess]:
                 port=port,
                 create_time=info.get("create_time"),
                 cmdline=cmdline,
+                elsewhere=_looks_like_llama_server(cmdline[0], [])
+                and Path(cmdline[0]).is_absolute()
+                and not _is_below(cmdline[0], engines_root),
             )
         )
     found.sort(key=lambda c: c.pid)
     return found
+
+
+def _comparable(path: str | Path) -> str:
+    try:
+        return os.path.normcase(os.path.normpath(str(Path(path).resolve())))
+    except (OSError, ValueError):  # pragma: no cover - unresolvable path
+        return os.path.normcase(os.path.normpath(str(path)))
+
+
+def _engines_root(config: Config) -> str:
+    return _comparable(config.engines_dir)
+
+
+def _is_below(path: str, root: str) -> bool:
+    """Whether ``path`` is ``root`` (already :func:`_comparable`) or inside it."""
+    text = _comparable(path)
+    return text == root or text.startswith(root.rstrip(os.sep) + os.sep)
 
 
 def engine_orphan_state(child: ChildProcess, engines_root: str) -> dict[str, Any]:
@@ -506,13 +532,7 @@ def engine_orphan_state(child: ChildProcess, engines_root: str) -> dict[str, Any
     survives every sweep.
     """
     exe = child.cmdline[0] if child.cmdline else ""
-    try:
-        exe_norm = os.path.normcase(os.path.normpath(str(Path(exe).resolve())))
-    except (OSError, ValueError):  # pragma: no cover - unresolvable path
-        exe_norm = os.path.normcase(os.path.normpath(exe))
-    under_engines = bool(exe) and (
-        exe_norm == engines_root or exe_norm.startswith(engines_root.rstrip(os.sep) + os.sep)
-    )
+    under_engines = bool(exe) and _is_below(exe, engines_root)
 
     parent_pid: int | None = None
     parent_name: str | None = None
@@ -556,10 +576,7 @@ def engine_orphan_state(child: ChildProcess, engines_root: str) -> dict[str, Any
 
 def find_orphan_engines(config: Config) -> list[dict[str, Any]]:
     """Every discovered llama-server, classified for orphan reclamation."""
-    try:
-        engines_root = os.path.normcase(os.path.normpath(str(config.engines_dir.resolve())))
-    except (OSError, ValueError):  # pragma: no cover - unresolvable path
-        engines_root = os.path.normcase(os.path.normpath(str(config.engines_dir)))
+    engines_root = _engines_root(config)
     return [engine_orphan_state(child, engines_root) for child in find_llama_children(config)]
 
 
@@ -1661,7 +1678,7 @@ class Watchdog:
         (or an agent reading a truncated log line) rarely has the full id, and
         refusing a near-miss is unhelpful when there is exactly one candidate.
         """
-        children = find_llama_children(config)
+        children = [c for c in find_llama_children(config) if not c.elsewhere]
         exact = [c for c in children if c.alias == model_name]
         if exact:
             return exact

@@ -533,3 +533,31 @@ def test_stopping_the_server_also_ends_a_watchdog_it_had_only_taken_over(
     assert server_control.stop_server(Config(data_dir=tmp_path), wait_s=5.0) is True
     # A tray that brought the server back needs the watchdog again.
     assert ended == ([] if back_up else [777])
+
+
+@windows_only
+def test_an_engine_without_its_libraries_says_so_at_once(
+    manager: EngineManager, tmp_path: Path
+) -> None:
+    """Started from the desktop, Windows put up a message box and the engine waited for
+    somebody to click it: two minutes for ``--version``, ten for a load."""
+    import ctypes
+
+    # A real program whose DLL is not beside it, under a server started the ordinary way.
+    binary = tmp_path / "alone" / BIN_NAME
+    binary.parent.mkdir()
+    binary.write_bytes(Path(PYTHON).read_bytes())
+    system = os.environ["SYSTEMROOT"]
+    env = {"SystemRoot": system, "PATH": rf"{system}\System32"}
+    kernel32 = ctypes.windll.kernel32
+    before = kernel32.SetErrorMode(0)
+    try:
+        EngineManager(manager.config, probe=NoGpus())
+        proc = subprocess.Popen([str(binary), "--version"], env=env, cwd=binary.parent)
+        try:
+            assert proc.wait(10) & 0xFFFFFFFF == 0xC0000135  # STATUS_DLL_NOT_FOUND
+        finally:
+            proc.kill()
+            proc.wait(10)
+    finally:
+        kernel32.SetErrorMode(before)

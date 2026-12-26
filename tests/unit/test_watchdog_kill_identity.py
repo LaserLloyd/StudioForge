@@ -243,3 +243,32 @@ async def test_nothing_is_killed_when_the_server_could_not_be_started_again(
     result = await watchdog.restart_server(confirm=True, timeout_s=1.0)
     assert result["ok"] is False and "no-such-program" in result["error"]["message"]
     assert app.proc.poll() is None, "the running server was stopped for nothing"
+
+
+async def test_the_models_of_another_install_on_this_machine_are_left_alone(
+    harness: Harness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Both have the default port range, and "Stop all models" of one ended the other's."""
+    config = harness.config
+    port = config.gateway.child_port_start + 1
+    ours = str(config.engines_dir / "b1" / "llama-server.exe")
+    theirs = str(harness.tmp_path / "other" / "engines" / "b1" / "llama-server.exe")
+    table = [
+        {"pid": 11, "name": "llama-server.exe", "create_time": 1.0, "cmdline": [ours]},
+        {"pid": 12, "name": "llama-server.exe", "create_time": 1.0, "cmdline": [theirs]},
+    ]
+    for row in table:
+        row["cmdline"] += ["--alias", "same-model", "--port", str(port)]  # type: ignore[operator]
+    monkeypatch.setattr(wd_module, "_iter_processes", lambda: iter(table))
+    monkeypatch.setattr(wd_module, "VRAM_SETTLE_S", 0.0)
+    killed: list[int] = []
+    monkeypatch.setattr(
+        wd_module, "kill_process_tree", lambda pid, **_kw: (killed.append(pid), [pid])[1]
+    )
+    watchdog = Watchdog(harness.config_path)
+    result = await watchdog.nuke_all_models(confirm=True)
+    assert killed == [11]
+    assert [row["pid"] for row in result["spared"]] == [12]
+    killed.clear()
+    await watchdog.kill_model("same-model")
+    assert killed == [11]

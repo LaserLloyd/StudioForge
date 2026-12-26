@@ -1995,6 +1995,22 @@ def end_with_this_process(pid: int) -> None:
             _helper_job.assign(pid)
 
 
+def no_error_dialogs() -> None:
+    """Have Windows report a missing DLL as an exit code instead of a message box.
+
+    The box is modal and the program waits for somebody to click it: a build without its
+    CUDA or C++ runtime made ``--version`` take two minutes and a load ten, on a machine
+    with nobody in front of it. Children inherit the setting. Only this box: crash
+    reports and dumps go on being written.
+    """
+    if sys.platform == "win32":
+        import ctypes
+
+        sem_failcriticalerrors = 0x0001
+        kernel32 = ctypes.windll.kernel32
+        kernel32.SetErrorMode(kernel32.GetErrorMode() | sem_failcriticalerrors)
+
+
 async def _in_thread[T](func: Callable[..., T], *args: Any) -> T:
     """Run blocking file work beside the event loop, which streams every answer.
 
@@ -2174,6 +2190,7 @@ class EngineManager:
         self._help_cache: dict[str, str] = {}
         #: The last ``active.json`` that could be read (:meth:`_active_record`).
         self._active_seen: dict[str, Any] = {}
+        no_error_dialogs()
         self._features_cache: dict[str, EngineFeatures] = {}
         #: One lock per tag around install/build. Two installs of one tag at
         #: once -- the Setup tab's Install button clicked while boot is already

@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import os
 import sqlite3
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -48,3 +51,18 @@ def test_a_missing_database_is_not_created_by_reading_it(tmp_path: Path) -> None
 def test_a_network_path_keeps_its_host_out_of_the_address() -> None:
     text = readonly_uri(Path("//server/share/data/registry.sqlite3"))
     assert text.startswith("file:////") and text.endswith("/registry.sqlite3?mode=ro")
+
+
+@pytest.mark.parametrize("module", ["studioforge.__main__", "studioforge_companion.cli"])
+def test_a_name_outside_the_code_page_can_be_redirected(module: str) -> None:
+    """``studioforge scan > models.txt`` with one Japanese model name was a traceback."""
+    code = f"import sys, {module} as cli\ncli.app = lambda: print('\\u65e5\\u672c')\ncli.main()\n"
+    done = subprocess.run(
+        [sys.executable, "-c", code],
+        capture_output=True,
+        env={**os.environ, "PYTHONIOENCODING": "cp1252", "PYTHONUTF8": "0"},
+        timeout=60,
+        check=False,
+    )
+    assert done.returncode == 0, done.stderr.decode("utf-8", "replace")
+    assert done.stdout.strip() == rb"\u65e5\u672c"

@@ -159,6 +159,14 @@ class PortHolder:
 
     def describe(self) -> str:
         if self.pid is None:
+            if os.name == "nt":
+                # Windows names every holder, so a port with none is one it has set aside
+                # (Hyper-V, WSL and Docker reserve ranges, new ones at each start).
+                return (
+                    "could not identify a process holding it; Windows may have reserved it "
+                    "(`netsh interface ipv4 show excludedportrange protocol=tcp` lists those), "
+                    "and then only another port helps"
+                )
             return "could not identify the process holding it (try running as administrator)"
         who = self.name or "an unknown process"
         return f"held by {who} (pid {self.pid})"

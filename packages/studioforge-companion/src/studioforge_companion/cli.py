@@ -4119,6 +4119,10 @@ if __name__ != "__main__":
 
 
 def main() -> None:
+    # Redirected on Windows, stdout takes the ANSI code page only: a model with a name
+    # outside it must not end `sfctl models > models.txt` in a traceback.
+    with contextlib.suppress(Exception):
+        sys.stdout.reconfigure(errors="backslashreplace")  # type: ignore[union-attr]
     app()
 
 

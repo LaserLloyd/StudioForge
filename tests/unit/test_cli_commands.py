@@ -479,8 +479,9 @@ def test_server_stop_asks_the_running_server_first(
     import studioforge.server_control as control
 
     fake = server({("POST", "/api/server/stop"): {"stopping": True}})
-    states = iter([control.ServerStatus(True, "u", None), control.ServerStatus(False, "u", None)])
-    monkeypatch.setattr(control, "server_status", lambda config, **kw: next(states))
+    down = control.ServerStatus(False, "u", None)
+    states = iter([control.ServerStatus(True, "u", None)])
+    monkeypatch.setattr(control, "server_status", lambda config, **kw: next(states, down))
     monkeypatch.setattr(control.time, "sleep", lambda _s: None)
     result = invoke(scratch, "server", "stop")
     assert result.exit_code == 0 and "stopped" in result.output

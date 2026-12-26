@@ -69,6 +69,7 @@ from studioforge.core.engine import (
     EngineFeatures,
     architecture_table,
     child_environment,
+    no_error_dialogs,
     normalize_flag_token,
     partial_offload_allowance,
     policy_family,
@@ -883,6 +884,26 @@ class WindowsChildJob:
             return False
         return True
 
+    def left_by(self, pid: int) -> list[int]:
+        """Members started by ``pid``, which has ended: helpers nobody asks for any more.
+
+        Only the job can tell. A dead parent has no list of children, and by its number
+        alone they could be somebody else's.
+        """
+        if not self.available:
+            return []
+        members = self._win32job.QueryInformationJobObject(
+            self._handle, self._win32job.JobObjectBasicProcessIdList
+        )
+        if pid in members:
+            return []  # the number is a newer child's by now
+        found: list[int] = []
+        for member in members:
+            with contextlib.suppress(psutil.Error, ValueError):
+                if psutil.Process(member).ppid() == pid:
+                    found.append(member)
+        return found
+
     def close(self) -> None:
         """Close the job handle, killing anything still in it. Idempotent."""
         if self._closed:
@@ -957,6 +978,25 @@ def process_is_alive(pid: int, *, create_time: float | None = None) -> bool:
         return bool(proc.is_running())
     except (psutil.Error, ValueError):
         return False
+
+
+async def _exit_of(proc: asyncio.subprocess.Process) -> int:
+    """The exit code as soon as the process has ended.
+
+    ``proc.wait()`` also waits until its pipes are closed, and a helper it started keeps
+    them open: a model that crashed was then listed as ready, and not restarted, for as
+    long as the helper lived.
+    """
+    waiting = asyncio.ensure_future(proc.wait())
+    try:
+        while True:
+            done, _pending = await asyncio.wait([waiting], timeout=EXIT_POLL_S)
+            if done:
+                return waiting.result()
+            if proc.returncode is not None:
+                return proc.returncode
+    finally:
+        waiting.cancel()
 
 
 @dataclass(slots=True)
@@ -1729,6 +1769,7 @@ class Supervisor:
         # supervisor's whole life: the guarantee IS the open handle.
         self._job = create_child_job()
         _register_atexit()
+        no_error_dialogs()
 
     # ------------------------------------------------------------------
     # Engine features
@@ -2881,7 +2922,7 @@ class Supervisor:
             inst.pumps.append(asyncio.create_task(self._pump(inst, proc.stdout, stderr=False)))
         if proc.stderr is not None:
             inst.pumps.append(asyncio.create_task(self._pump(inst, proc.stderr, stderr=True)))
-        inst.wait_task = asyncio.create_task(proc.wait(), name=f"sf-wait-{inst.record.id}")
+        inst.wait_task = asyncio.create_task(_exit_of(proc), name=f"sf-wait-{inst.record.id}")
         # The engine stamps its lines with seconds since its own start, so this
         # is the one place the file says when that was.
         inst.write_log(f"=== studioforge started pid {proc.pid} at {_log_stamp()}")
@@ -3356,6 +3397,7 @@ class Supervisor:
                 inst.info.last_error = self._failure_message(inst, what, code=code, phase=phase)
             relaunch_failed = False
             _TRACKED_PIDS.pop(inst.info.pid or -1, None)
+            await self._end_helpers(inst.info.pid)
             self._ledger_release(inst)
             self._log_child_exit(inst, phase=phase, code=code)
             if served_since is not None and time.time() - served_since >= STABLE_RUN_S:
@@ -3465,6 +3507,8 @@ class Supervisor:
         if inst.wait_task is not None:
             with contextlib.suppress(Exception):
                 await asyncio.wait_for(asyncio.shield(inst.wait_task), timeout=5.0)
+        if proc is not None and proc.returncode is not None:
+            await self._end_helpers(proc.pid)
         await self._drain_pumps(inst)
         for pump in inst.pumps:
             pump.cancel()
@@ -3473,6 +3517,24 @@ class Supervisor:
             _TRACKED_PIDS.pop(inst.info.pid, None)
         self._ledger_release(inst)
         inst.close_log()
+
+    async def _end_helpers(self, pid: int | None) -> None:
+        """End what a child that has ended by itself left running.
+
+        An unload ends the whole tree, but a crash leaves no tree to walk. A helper that
+        still holds the card takes the memory the relaunch needs.
+        """
+        job = self._job
+        if job is None or pid is None:
+            return
+
+        def end() -> None:
+            for helper in job.left_by(pid):
+                log.warning("child_helper_left_behind", pid=helper, parent_pid=pid)
+                kill_process_tree(helper, timeout=5.0, force=True)
+
+        with contextlib.suppress(Exception):  # tidying up is never why a model stays down
+            await asyncio.to_thread(end)
 
     # ------------------------------------------------------------------
     # Fake VRAM ledger (no-GPU staging, D85)

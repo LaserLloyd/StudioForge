@@ -27,7 +27,7 @@ from studioforge import secure_files
 from studioforge.config import Config, find_config_path
 from studioforge.core import ports, vram_holders
 from studioforge.core import supervisor as supervisor_module
-from studioforge.core.supervisor import Supervisor
+from studioforge.core.supervisor import Supervisor, process_is_alive
 from studioforge.testing import stub_llama_server
 from studioforge.types import LoadPlan, ModelRecord, ModelSettings
 
@@ -377,3 +377,41 @@ def test_a_watchdog_that_answers_slowly_while_the_server_is_down_is_adopted(
         server.shutdown()
         server.server_close()
     assert presence.adoptable is True, presence.reason
+
+
+@windows_only
+def test_a_port_nobody_holds_is_explained_as_reserved() -> None:
+    """Hyper-V takes ranges of ports; "quit whatever owns the port" had no answer to that."""
+    conflict = ports.PortConflict(role="server", port=1234, host="0.0.0.0", setting="server.port")
+    assert "excludedportrange" in conflict.message()
+
+
+@windows_only
+async def test_a_crash_is_noticed_and_cleaned_up_when_a_helper_outlives_it(
+    config: Config, tmp_path: Path
+) -> None:
+    """The helper held the output pipe open, so the dead model stayed "ready" with it."""
+    said = tmp_path / "helper.txt"
+    helper = "import os, sys, time; open(sys.argv[1], 'a').write(f'{os.getpid()} '); time.sleep(90)"
+    script = child_script(
+        tmp_path,
+        "import subprocess, sys\n"
+        f"subprocess.Popen([{PYTHON!r}, '-c', {helper!r}, {str(said)!r}])\n" + RUN_STUB,
+    )
+    supervisor = supervisor_for(config, script)
+    if supervisor._job is None:  # noqa: SLF001
+        pytest.skip("no job object here")
+    first: int | None = None
+    try:
+        info = await supervisor.start(record_for(tmp_path), plan_for())
+        assert await until(lambda: said.is_file() and bool(said.read_text(encoding="utf-8")))
+        first = int(said.read_text(encoding="utf-8").split()[0])
+        crashed = info.pid
+        assert crashed is not None
+        psutil.Process(crashed).kill()
+        assert await until(lambda: info.state == "ready" and info.pid != crashed)
+        assert not process_is_alive(first), "the crashed model's helper is still there"
+    finally:
+        await supervisor.aclose()
+        if first is not None and psutil.pid_exists(first):
+            psutil.Process(first).kill()
