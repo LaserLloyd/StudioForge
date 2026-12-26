@@ -49,6 +49,12 @@ class Supervisor(FakeSupervisor):
     def base_url(self, model_id: str) -> str | None:
         return "http://127.0.0.1:1/fake"
 
+    def mark_request_start(self, model_id: str, **_kwargs: Any) -> str:
+        return "request"
+
+    def mark_request_end(self, model_id: str, **_kwargs: Any) -> None:
+        return None
+
 
 @pytest.fixture()
 def app(tmp_path: Path) -> Any:

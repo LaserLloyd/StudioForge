@@ -166,6 +166,12 @@ class SupervisorWithBaseUrl(FakeSupervisor):
     def base_url(self, model_id: str) -> str | None:
         return "http://127.0.0.1:1/fake"
 
+    def mark_request_start(self, model_id: str, **_kwargs: Any) -> str:
+        return "request"
+
+    def mark_request_end(self, model_id: str, **_kwargs: Any) -> None:
+        return None
+
 
 # ---------------------------------------------------------------------------
 # _largest_ready_instance -- pure unit tests, no app

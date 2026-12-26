@@ -158,7 +158,7 @@ def test_a_server_that_cannot_be_ended_is_not_reported_stopped(
     tmp_path: Path, draining: Process
 ) -> None:
     draining.survives = True
-    with pytest.raises(CliError, match="did not stop"):
+    with pytest.raises(CliError, match="is still running"):
         server_control.stop_server(config_at(tmp_path), wait_s=1.0)
 
 

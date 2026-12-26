@@ -134,7 +134,7 @@ class StubSupervisor:
     def mark_request_start(self, model_id: str) -> None:
         self.request_marks.append(f"start:{model_id}")
 
-    def mark_request_end(self, model_id: str, *, tokens_per_second: float | None = None) -> None:
+    def mark_request_end(self, model_id: str, **_kwargs: Any) -> None:
         self.request_marks.append(f"end:{model_id}")
 
 

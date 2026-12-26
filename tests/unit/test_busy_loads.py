@@ -288,7 +288,7 @@ class SmokeSupervisor(StubSupervisor):
     def mark_request_start(self, model_id: str) -> None:
         return None
 
-    def mark_request_end(self, model_id: str) -> None:
+    def mark_request_end(self, model_id: str, **_kwargs: Any) -> None:
         return None
 
 
