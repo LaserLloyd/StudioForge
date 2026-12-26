@@ -31,6 +31,6 @@
     "storage_key": "studioforge.theme"
   },
   "test": [
-    "python -m pytest tests/unit/test_forgeui_vendor.py tests/unit/test_gui.py -q -p no:cacheprovider"
+    "python -m pytest tests/unit/test_forgeui_vendor.py tests/unit/test_gui.py tests/unit/test_settings_map.py tests/unit/test_settings_form.py tests/unit/test_panel_four_tabs.py tests/unit/test_panel_i18n_a11y.py -q -p no:cacheprovider"
   ]
 }

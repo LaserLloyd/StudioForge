@@ -277,18 +277,18 @@ def test_every_route_is_registered_or_explicitly_exempt(
 
 
 def test_every_declared_panel_location_names_a_real_tab_or_page() -> None:
-    """``panel`` strings were never checked; the tab / Advanced page they name must exist."""
+    """``panel`` strings were never checked; the tab / Settings section they name must exist."""
     from studioforge.gui import nav
 
-    pages = {page.label for page in nav.ADVANCED_PAGES}
+    pages = {section.label for section in nav.SETTINGS_SECTIONS}
     tabs = set(nav.TOP_TABS)
     bad: list[str] = []
     for cap in CAPABILITIES:
         panel = cap.panel
         if panel is None or panel == "/setup page":
             continue
-        if panel.startswith("Advanced > "):
-            page = panel.removeprefix("Advanced > ").split(":", 1)[0]
+        if panel.startswith("Settings > "):
+            page = panel.removeprefix("Settings > ").split(":", 1)[0]
             ok = page in pages
         else:
             head = panel.split(":", 1)[0]

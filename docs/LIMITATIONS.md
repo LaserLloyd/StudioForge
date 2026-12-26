@@ -220,7 +220,7 @@ own:
 
 ## Who is holding the VRAM: what can and cannot be answered
 
-`GET /api/vram/holders`, the "VRAM holders" panel (Advanced > GPUs & placement) and `/api/status.vram_processes` name
+`GET /api/vram/holders`, the "VRAM holders" panel (Settings > Graphics cards) and `/api/status.vram_processes` name
 every process holding GPU memory and classify it (`ours`, `child-of-live-process`, `orphan`,
 `foreign`). Four honest limits (DECISIONS.md D23):
 
@@ -545,7 +545,7 @@ That guarantees a non-empty reply, but it means:
   setting still loads and saves, but it does nothing.
 * **Linux + NVIDIA has no prebuilt engine.** Upstream publishes no Linux CUDA archive at any tag
   (the `ubuntu` assets are cpu/vulkan/rocm/sycl/openvino), so every Linux install — first run,
-  Advanced > Engines, `engine --update`, the MCP tool — compiles the tag from source, which needs
+  Settings > Engines, `engine --update`, the MCP tool — compiles the tag from source, which needs
   `git`, `cmake` and a CUDA toolkit with `nvcc` matching the driver and takes minutes. The build
   is reused on a repeat install, smoke-tested like a download, and bakes `$ORIGIN` into the
   binary's RUNPATH so `engines/<tag>-local/` is self-contained (D2/D3, amended). The command
@@ -568,7 +568,7 @@ That guarantees a non-empty reply, but it means:
   refuses nesting — a WARNING is logged once and loads continue *without* the net.
 * Registering the `lmstudio://` handler rebinds `HKCU\Software\Classes\lmstudio`. If LM Studio
   updates or re-registers itself it may silently take the scheme back. Nothing re-asserts it; the
-  Advanced > Integrations shows the true current state.
+  Settings > Connect apps shows the true current state.
 
 ## Ports
 

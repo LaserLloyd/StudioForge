@@ -111,7 +111,7 @@ docker compose restart studioforge
 docker run --rm -v studioforge-data:/data alpine cat /data/RESET_LOGIN.password
 ```
 
-Sign in with the new password, change it under **Advanced > Accounts & keys**, and delete
+Sign in with the new password, change it under **Settings > Accounts and keys**, and delete
 `RESET_LOGIN.password`. The reset changes only that account's password (it re-enables the account
 if it was disabled); the other accounts, API keys, models and settings are kept. The start-up log
 shows one line, `RESET_LOGIN consumed: ...`, naming the account and never the password. If the file

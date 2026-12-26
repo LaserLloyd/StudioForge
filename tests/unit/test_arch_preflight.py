@@ -367,7 +367,7 @@ def test_the_plan_preview_reports_the_refusal_instead_of_a_fit() -> None:
 
     verdict = st.fit_verdict(preview)
     assert verdict.fits is False
-    assert verdict.headline == "Cannot load: unsupported architecture"
+    assert verdict.headline == "Cannot load: the engine does not know this kind of model"
     assert verdict.detail_lines == [preview["message"]]
     assert verdict.per_gpu == [] and verdict.suggestions == []
 

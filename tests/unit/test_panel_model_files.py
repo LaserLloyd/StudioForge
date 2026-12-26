@@ -56,8 +56,7 @@ def page(ctx: tabs.GuiContext, model: str | None = None) -> None:
 
 async def test_tags_are_saved_shown_and_filtered_by(ctx: tabs.GuiContext, state: Any) -> None:
     async with panel(ctx, lambda c: page(c, BASE)) as user:
-        await user.should_see("Files & notes", retries=50)
-        only(user, kind=ui.expansion, content="Files & notes").open()
+        await user.should_see("Files &amp; notes", retries=50)
         only(user, content="Tags, separated by commas").set_value("Coding, fast")
         only(user, kind=ui.textarea, content="Note").set_value("good at maths")
         user.find("Save tags and note").click()
@@ -65,14 +64,14 @@ async def test_tags_are_saved_shown_and_filtered_by(ctx: tabs.GuiContext, state:
         saved = ModelNotes(state.db).get(BASE)
         assert saved.tags == ("coding", "fast") and saved.note == "good at maths"
 
-        await user.should_see("2 model(s)", retries=50)
+        await user.should_see("2 models", retries=50)
         picker = next(
             e
             for e in user.find(kind=ui.select).elements
             if e.props.get("aria-label") == "Tag filter"
         )
         picker.set_value("coding")
-        await user.should_see("1 of 2 model(s)", retries=50)
+        await user.should_see("1 of 2 models", retries=50)
     assert state.registry.get(BASE).settings == ModelSettings(), "not a setting"
 
 
@@ -81,8 +80,7 @@ async def test_verify_from_the_drawer_shows_the_result(
 ) -> None:
     downloaded(state.db, tmp_path / "models" / f"{BASE}.gguf")
     async with panel(ctx, lambda c: page(c, BASE)) as user:
-        await user.should_see("Files & notes", retries=50)
-        only(user, kind=ui.expansion, content="Files & notes").open()
+        await user.should_see("Files &amp; notes", retries=50)
         await user.should_see("not verified yet", retries=50)
         user.find("Verify files").click()
         await user.should_see("Every file matches the sha256", retries=100)
@@ -94,7 +92,7 @@ async def test_the_disk_dialog_lists_models_and_folders(ctx: tabs.GuiContext) ->
         user.find("Disk use").click()
         await user.should_see("Largest first", retries=100)
         text = all_text(user)
-        assert "in 2 model(s)" in text and "free on" in text and OTHER in text
+        assert "in 2 models" in text and "free on" in text and OTHER in text
 
 
 async def test_the_delete_dialog_names_copies_and_drafts(
@@ -106,7 +104,10 @@ async def test_the_delete_dialog_names_copies_and_drafts(
     async with panel(ctx, lambda c: page(c, BASE)) as user:
         await user.should_see("Delete…", retries=50)
         user.find("Delete…").click()
-        await user.should_see("a rescan does not bring them back: v/p", retries=50)
+        await user.should_see(
+            "1 virtual model built on it also go. A rescan does not bring them back: v/p",
+            retries=50,
+        )
         only(user, content="also delete the GGUF files from disk").set_value(True)
         delete = [e for e in user.find(kind=ui.button).elements if e.text == "Delete"]
         _press(user, delete[0])

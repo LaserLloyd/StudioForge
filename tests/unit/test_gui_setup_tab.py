@@ -19,6 +19,7 @@ import yaml
 from fastapi.testclient import TestClient
 
 from studioforge.config import Config
+from studioforge.gui import settings_map as smap
 from studioforge.gui import state as st
 from studioforge.gui.app import create_gui_app
 from studioforge.types import GpuInfo
@@ -28,6 +29,14 @@ GIB = 1024**3
 API_KEY = "sf-setup-test-key-1234"
 HF_TOKEN = "hf_setupfaketoken0987654321"
 MCP_PIN = "11223344"
+
+#: Keys that are maps or lists of settings: drawn by hand, or edited in config.yaml.
+OWN_CONTROL = {
+    *smap.PANEL_KEYS,
+    *smap.COMPOSITE_KEYS,
+    *smap.FILE_ONLY_KEYS,
+    "server.tls",
+}
 
 
 # ---------------------------------------------------------------------------
@@ -179,7 +188,7 @@ def test_a_fresh_checkout_fails_every_required_check() -> None:
 def test_everything_configured_is_ready() -> None:
     checks = st.first_run_checks(**_ready_kwargs())
     assert st.checklist_is_ready(checks) is True
-    assert st.checklist_headline(checks).startswith("Ready to serve")
+    assert st.checklist_headline(checks).startswith("Ready. ")
     assert st.checklist_actions(checks) == []
     assert all(check.icon == "check_circle" for check in checks)
 
@@ -195,7 +204,7 @@ def test_optional_items_never_gate_readiness() -> None:
     assert by_key["hf_token"].colour == "grey"
     assert by_key["hf_token"].status_text == "optional"
     assert by_key["autostart"].required is False
-    assert "optional item(s) left" in st.checklist_headline(checks)
+    assert "optional left" in st.checklist_headline(checks)
 
 
 def test_the_pin_is_only_required_when_pairing_is_enforced() -> None:
@@ -206,15 +215,15 @@ def test_the_pin_is_only_required_when_pairing_is_enforced() -> None:
     assert st.checklist_is_ready(relaxed) is True
     by_key = {check.key: check for check in relaxed}
     assert by_key["mcp_pin"].ok is True
-    assert "API key is the credential" in by_key["mcp_pin"].detail
+    assert "agents use a key" in by_key["mcp_pin"].detail
 
 
 def test_the_headline_names_what_is_outstanding() -> None:
     checks = st.first_run_checks(**_ready_kwargs(engine_tag=None, gpu_count=0))
     headline = st.checklist_headline(checks)
-    assert "2 thing(s) to fix" in headline
+    assert "2 things to fix" in headline
     assert "llama.cpp engine" in headline
-    assert "GPUs" in headline
+    assert "Graphics cards" in headline
 
 
 def test_gpu_detail_carries_the_driver_and_the_exclusions() -> None:
@@ -229,7 +238,7 @@ def test_an_engine_that_was_never_smoke_tested_still_passes_but_says_so() -> Non
     checks = st.first_run_checks(**_ready_kwargs(engine_smoke_tested=False))
     detail = next(check.detail for check in checks if check.key == "engine")
     assert st.checklist_is_ready(checks) is True
-    assert "never smoke-tested" in detail
+    assert "not tested on this computer yet" in detail
 
 
 # ---------------------------------------------------------------------------
@@ -249,7 +258,7 @@ def test_field_specs_cover_every_top_level_config_section() -> None:
         and name not in {"source_path", "data_dir"}
     ]
     specs = st.config_field_specs()
-    assert st.config_sections(specs) == expected
+    assert list(dict.fromkeys(spec.section for spec in specs)) == expected
     for section in expected:
         assert any(spec.section == section for spec in specs), section
 
@@ -285,7 +294,7 @@ def test_field_specs_cover_every_scalar_key_of_every_section() -> None:
         "server.tls",
         "tenants.registry",
     ]
-    assert set(missing) <= st.CUSTOM_WIDGET_KEYS
+    assert set(missing) <= OWN_CONTROL
 
 
 def test_field_kinds_are_type_aware() -> None:
@@ -389,48 +398,8 @@ def test_every_help_entry_names_a_real_config_key() -> None:
     # ...and the generated specs are still the bulk of it: only the custom
     # widgets are allowed to be absent from them.
     assert set(st.CONFIG_FIELD_HELP) - {spec.key for spec in st.config_field_specs()} <= (
-        st.CUSTOM_WIDGET_KEYS
+        OWN_CONTROL
     )
-
-
-def test_advanced_excludes_covered_keys_secrets_and_mappings() -> None:
-    from studioforge.gui.tabs import setup as tab
-
-    specs = st.config_field_specs()
-    advanced = st.advanced_field_specs(specs, tab.COVERED_KEYS)
-    keys = {spec.key for spec in advanced}
-    for covered in tab.COVERED_KEYS:
-        assert covered not in keys, covered
-    for secret in st.SECRET_KEYS:
-        assert secret not in keys, secret
-    assert "planner.reserved_mb" not in keys
-    assert "planner.quant_affinity" not in keys
-    # And it is not empty: the whole point is that the long tail is reachable.
-    assert "gateway.max_restarts" in keys
-    assert "update.channel" in keys
-    assert "watchdog.poll_interval_s" in keys
-
-
-def test_every_covered_key_is_a_real_config_key() -> None:
-    """A typo in COVERED_KEYS would silently hide a key from both places."""
-    from studioforge.gui.tabs import setup as tab
-
-    known = {spec.key for spec in st.config_field_specs()}
-    assert set(tab.COVERED_KEYS) <= known
-
-
-def test_every_key_has_exactly_one_control_on_the_tab() -> None:
-    from studioforge.gui.tabs import setup as tab
-
-    specs = st.config_field_specs()
-    advanced = {spec.key for spec in st.advanced_field_specs(specs, tab.COVERED_KEYS)}
-    covered = set(tab.COVERED_KEYS)
-    assert covered & advanced == set()
-    # Secrets are the only keys that appear in neither list, and each has a
-    # hand-built masked control in its own section.
-    unplaced = {spec.key for spec in specs} - covered - advanced
-    assert unplaced == set(st.SECRET_KEYS) - covered
-    assert unplaced == set()
 
 
 # ---------------------------------------------------------------------------
@@ -449,56 +418,6 @@ def test_redacted_config_masks_all_three_secrets(config: Config) -> None:
     assert API_KEY not in yaml.safe_dump(payload)
     assert HF_TOKEN not in yaml.safe_dump(payload)
     assert MCP_PIN not in yaml.safe_dump(payload)
-
-
-def test_an_untouched_masked_secret_is_never_sent_back(config: Config) -> None:
-    """The bug this prevents: overwriting a working key with its placeholder."""
-    config.server.api_key = API_KEY
-    config.hf.token = HF_TOKEN
-    payload = st.redacted_config(config)
-    specs = [spec for spec in st.config_field_specs() if spec.key in {"server.api_key", "hf.token"}]
-    values = {spec.key: st.spec_display_value(payload, spec) for spec in specs}
-    assert st.config_updates_from_form(specs, payload, values) == {}
-
-
-def test_a_genuinely_new_secret_is_sent(config: Config) -> None:
-    config.server.api_key = API_KEY
-    payload = st.redacted_config(config)
-    specs = [spec for spec in st.config_field_specs() if spec.key == "server.api_key"]
-    updates = st.config_updates_from_form(specs, payload, {"server.api_key": "a-brand-new-key"})
-    assert updates == {"server.api_key": "a-brand-new-key"}
-
-
-def test_only_changed_keys_are_sent(config: Config) -> None:
-    payload = st.redacted_config(config)
-    specs = st.spec_by_key(st.config_field_specs())
-    chosen = [specs["models.default_ctx"], specs["models.auto_load_pinned"], specs["server.host"]]
-    unchanged = {spec.key: st.spec_display_value(payload, spec) for spec in chosen}
-    assert st.config_updates_from_form(chosen, payload, unchanged) == {}
-
-    changed = dict(unchanged)
-    changed["models.default_ctx"] = 16384
-    assert st.config_updates_from_form(chosen, payload, changed) == {"models.default_ctx": 16384}
-
-
-def test_a_number_typed_into_the_parallel_field_round_trips_as_an_int() -> None:
-    spec = st.spec_by_key(st.config_field_specs())["models.default_parallel"]
-    assert st.spec_form_value(spec, "auto") == "auto"
-    assert st.spec_form_value(spec, "4") == 4
-    assert st.spec_form_value(spec, "") is None
-
-
-def test_a_list_field_round_trips_through_the_comma_separated_widget(config: Config) -> None:
-    # The shipped default is now an empty allowlist (nothing may call from a
-    # browser until the owner says so); a configured one shows comma-separated.
-    config.server.cors_origins = ["*"]
-    payload = st.redacted_config(config)
-    spec = st.spec_by_key(st.config_field_specs())["server.cors_origins"]
-    assert st.spec_display_value(payload, spec) == "*"
-    updates = st.config_updates_from_form(
-        [spec], payload, {"server.cors_origins": "https://a.example, https://b.example"}
-    )
-    assert updates == {"server.cors_origins": ["https://a.example", "https://b.example"]}
 
 
 def test_mask_secrets_blanks_every_credential_in_a_snippet() -> None:
@@ -542,7 +461,7 @@ def test_lmstudio_candidate_lines_say_why_each_one_missed() -> None:
         ]
     )
     assert lines == [
-        "D:/models — 28 GGUF file(s)",
+        "D:/models — 28 GGUF files",
         "E:/gone — does not exist",
         "C:/empty — no GGUF files",
     ]
@@ -552,26 +471,6 @@ def test_lmstudio_detection_note_covers_all_three_outcomes() -> None:
     assert "No LM Studio library found" in st.lmstudio_detection_note(None, "D:/models")
     assert "already the configured library" in st.lmstudio_detection_note("D:/m", "D:/m")
     assert "Save to point models.dir at it" in st.lmstudio_detection_note("D:/new", "D:/old")
-
-
-def test_models_dir_status_line_reports_existence_count_and_disk() -> None:
-    assert "not set" in st.models_dir_status_line(None, exists=False, gguf_count=0)
-    assert "does not exist yet" in st.models_dir_status_line(
-        "D:/models", exists=False, gguf_count=0
-    )
-    line = st.models_dir_status_line(
-        "D:/models",
-        exists=True,
-        gguf_count=28,
-        disk={
-            "total_bytes": 4 * 1024**4,
-            "free_bytes": 412 * GIB,
-            "drive": "D:",
-            "queued_bytes": 0,
-        },
-    )
-    assert "28 GGUF file(s)" in line
-    assert "412.0 GiB free on D:" in line
 
 
 # ---------------------------------------------------------------------------
@@ -595,7 +494,7 @@ def test_gpu_rows_join_the_probe_with_the_planner_policy() -> None:
     assert "CUDA3" in summary
     assert "EXCLUDED" in summary
     assert "8192 MiB reserved" in summary
-    assert "1 process(es) holding 6.00 GiB" in summary
+    assert "1 program using 6.00 GiB" in summary
     assert "8.00 GiB free of 24.00 GiB" in summary
 
 
@@ -622,8 +521,8 @@ def test_a_split_model_is_counted_per_card_not_per_card_times_its_total() -> Non
             },
         ],
     )
-    assert "1 process(es) holding 16.00 GiB" in rows[0].summary()
-    assert "1 process(es) holding 14.00 GiB" in rows[1].summary()
+    assert "1 program using 16.00 GiB" in rows[0].summary()
+    assert "1 program using 14.00 GiB" in rows[1].summary()
     # Without a per-device figure the per-process total is still the fallback.
     rows = st.gpu_setup_rows(
         gpus[:1],
@@ -637,7 +536,7 @@ def test_a_split_model_is_counted_per_card_not_per_card_times_its_total() -> Non
             }
         ],
     )
-    assert "holding 30.00 GiB" in rows[0].summary()
+    assert "using 30.00 GiB" in rows[0].summary()
 
 
 def test_setup_tab_holder_dicts_carry_device_bytes(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -685,12 +584,10 @@ def test_a_holder_with_no_measurable_size_still_gets_named() -> None:
         _Probe().list_gpus()[:1],
         holders=[{"pid": 7, "name": "llama-server.exe", "used_bytes": 0, "gpu_indices": [0]}],
     )
-    assert "size unavailable" in rows[0].summary()
+    assert "is not known" in rows[0].summary()
 
 
-def test_excluded_and_reserved_are_built_from_the_per_gpu_widgets() -> None:
-    assert st.excluded_devices_list({0: False, 3: True, 2: True}) == [2, 3]
-    assert st.excluded_devices_list({}) == []
+def test_the_reserves_are_built_from_the_per_card_fields() -> None:
     # Zero is "no reservation", not "reserve nothing": it must not be written.
     assert st.reserved_mb_map({0: 0, 1: "", 2: None, 3: 8192}) == {3: 8192}
     assert st.parse_reserved_mb("not a number") == 0
@@ -738,34 +635,6 @@ def test_a_bad_ttl_box_refuses_the_whole_mapping_instead_of_dropping_a_tier() ->
     assert "'soon'" in both
 
 
-def test_the_setup_tab_refuses_the_save_and_keeps_the_note_live() -> None:
-    """Static guard on the two halves of the TTL fix.
-
-    The pure helper can only raise; whether the tab *catches* it (rather than
-    500-ing the click handler) and whether the summary line under the boxes
-    still describes what is in them are wiring, and this is where they break.
-    """
-    import inspect
-
-    from studioforge.gui.tabs import setup as setup_tab
-
-    source = inspect.getsource(setup_tab)
-    assert "except ValueError as exc:" in source
-    assert 'notify_error(exc, what="idle unload per load priority")' in source
-    # The note is recomputed from the widgets, not frozen at render time.
-    assert "widget.on_value_change(lambda _: refresh_note())" in source
-
-
-def test_the_per_tier_ttl_note_says_which_tiers_fall_back() -> None:
-    empty = st.ttl_by_priority_note({}, default_ttl_s=1800)
-    assert "No per-tier timers" in empty
-
-    partial = st.ttl_by_priority_note({1: 0}, default_ttl_s=1800)
-    assert "chat" in partial and "never" in partial
-    assert "agent" in partial and "background" in partial
-    assert "falls back to the default" in partial
-
-
 def test_the_gui_tier_vocabulary_matches_the_core_one() -> None:
     """``gui/state.py`` is pure presentation and imports nothing from core, so
     the 1/2/3 vocabulary is a hand-kept copy. This is what keeps the copy
@@ -781,56 +650,9 @@ def test_the_gui_tier_vocabulary_matches_the_core_one() -> None:
     assert st.priority_label(3) == "background"
 
 
-def test_the_device_policy_note_describes_both_knobs() -> None:
-    empty = st.device_policy_note([], {})
-    assert "No device policy set" in empty
-    set_note = st.device_policy_note([3], {2: 4096})
-    assert "CUDA3" in set_note
-    assert "4096 MiB held back on CUDA2" in set_note
-    assert "device override still wins" in set_note
-
-
-def test_the_device_recognition_note_explains_the_ordinals() -> None:
-    note = st.DEVICE_RECOGNITION_NOTE
-    assert "CUDA ordinal" in note
-    assert "CUDA_VISIBLE_DEVICES" in note
-    assert "re-probe" in note
-
-
 # ---------------------------------------------------------------------------
 # Engine and network wording
 # ---------------------------------------------------------------------------
-
-
-def test_cuda_variant_note_shows_the_driver_and_why_13_x() -> None:
-    auto = st.cuda_variant_note((13, 0), "auto")
-    assert "driver CUDA 13.0" in auto
-    assert "sm_120" in auto
-    pinned = st.cuda_variant_note((12, 4), "13.3")
-    assert "pinned to CUDA 13.3" in pinned
-    assert "12.4" in pinned
-    assert st.UNKNOWN in st.cuda_variant_note(None, "auto")
-
-
-def test_bind_and_port_notes_say_what_is_actually_exposed() -> None:
-    assert "every interface" in st.bind_note("0.0.0.0")
-    assert "this machine only" in st.bind_note("127.0.0.1")
-    assert "100.64.0.3" in st.bind_note("100.64.0.3")
-    assert "LM Studio's default too" in st.port_conflict_note(1234)
-    assert "1234" in st.port_conflict_note(1246)
-
-
-def test_reachable_lines_label_each_address() -> None:
-    lines = st.reachable_lines(
-        [
-            {"kind": "tailscale", "label": "Tailscale", "url": "http://100.64.0.3:1234"},
-            {"kind": "loopback", "label": "This machine", "url": "http://127.0.0.1:1234"},
-        ]
-    )
-    assert lines == [
-        "Tailscale  http://100.64.0.3:1234",
-        "This machine  http://127.0.0.1:1234",
-    ]
 
 
 def test_secret_state_text_never_returns_the_secret() -> None:
@@ -884,20 +706,21 @@ def _page(config: Config, path: str, **kwargs: Any) -> Any:
         return client.get(path, **kwargs)
 
 
-def _advanced(config: Config, slug: str, **kwargs: Any) -> Any:
-    return _page(config, f"/?section=Advanced&page={slug}", **kwargs)
+def _settings(config: Config, slug: str, **kwargs: Any) -> Any:
+    return _page(config, f"/?section=Settings&page={slug}", **kwargs)
 
 
-def test_the_setup_cards_render_on_their_advanced_pages(config: Config) -> None:
+def test_the_setup_parts_render_in_their_sections(config: Config) -> None:
     where = {
-        "catalog": ("Model library", "Downloads &amp; HuggingFace"),
-        "placement": ("GPUs &amp; memory",),
-        "engines": ("llama.cpp engine",),
-        "serving": ("Network &amp; access",),
-        "config": ("Startup &amp; service", "Where things live"),
+        "models": ("Where your models are", "Find and read models again"),
+        "gpus": ("Your cards", "How models are placed"),
+        "engines": ("Installed engines", "Install and update"),
+        "network": ("This server", "Reachable at"),
+        "recovery": ("Start by itself",),
+        "about": ("Where things are kept", "Is everything set up?"),
     }
     for slug, headings in where.items():
-        response = _advanced(config, slug)
+        response = _settings(config, slug)
         assert response.status_code == 200
         for heading in headings:
             assert heading in response.text, (slug, heading)
@@ -906,19 +729,18 @@ def test_the_setup_cards_render_on_their_advanced_pages(config: Config) -> None:
 def test_the_checklist_and_the_gpu_policy_controls_render(config: Config) -> None:
     config.planner.excluded_devices = [3]
     config.planner.reserved_mb = {3: 8192}
-    checklist = _advanced(config, "diagnostics").text
-    assert "Data directory" in checklist
-    assert "MCP pairing PIN" in checklist
-    text = _advanced(config, "placement").text
-    assert "never place models here" in text
-    assert "reserve (MiB)" in text
-    assert "CUDA3" in text
-    assert "8192 MiB reserved" in text
+    checklist = _settings(config, "about").text
+    assert "Data folder" in checklist
+    assert "PIN" in checklist
+    text = _settings(config, "gpus").text
+    assert "Let models use this card" in text
+    assert "Memory to leave alone" in text
+    assert "Card 3" in text
+    assert "8192" in text and "8 GiB" in text
 
 
-def test_the_config_page_renders_the_generated_long_tail(config: Config) -> None:
-    response = _advanced(config, "config")
-    assert "Advanced — every other setting" in response.text
+def test_all_settings_lists_the_long_tail(config: Config) -> None:
+    response = _settings(config, "all")
     assert "gateway.max_restarts" in response.text
     assert "update.health_check_timeout_s" in response.text
 
@@ -931,11 +753,11 @@ def test_no_secret_reaches_the_rendered_page(config: Config) -> None:
     for path in (
         "/",
         "/?section=Models",
-        "/?section=Advanced&page=serving",
-        "/?section=Advanced&page=catalog",
-        "/?section=Advanced&page=config",
-        "/?section=Advanced&page=watchdog",
-        "/?section=Advanced&page=integrations",
+        "/?section=Settings&page=network",
+        "/?section=Settings&page=models",
+        "/?section=Settings&page=all",
+        "/?section=Settings&page=recovery",
+        "/?section=Settings&page=connect",
     ):
         response = _page(config, path, headers={"Authorization": f"Bearer {API_KEY}"})
         assert response.status_code == 200, path
@@ -1134,8 +956,8 @@ def test_non_loopback_spellings(host: Any) -> None:
 def test_headline_does_not_call_a_safety_item_a_loading_blocker() -> None:
     checks = st.first_run_checks(**_ready_kwargs(bind_host="0.0.0.0", api_key_set=False))
     line = st.checklist_headline(checks)
-    assert "before this server can load a model" not in line
-    assert line.startswith("Ready to serve, but fix before exposing it: Network exposure")
+    assert "before a model can load" not in line
+    assert line.startswith("Ready, but fix this for safety: Sign-in for other computers")
     assert st.checklist_is_ready(checks) is False
 
 
@@ -1144,5 +966,5 @@ def test_headline_lists_safety_after_real_blockers() -> None:
         **_ready_kwargs(bind_host="0.0.0.0", api_key_set=False, engine_tag=None)
     )
     line = st.checklist_headline(checks)
-    assert "before this server can load a model" in line
-    assert "Also fix: Network exposure" in line
+    assert "before a model can load" in line
+    assert "Also fix: Sign-in for other computers" in line

@@ -30,26 +30,26 @@ def health_chip(
 ) -> Health:
     """One word for "is it fine", with the reason when it is not.
 
-    Order matters: a boot that has not finished or failed outranks everything (nothing else
+    Order matters: a start that has not finished or failed outranks everything (nothing else
     is trustworthy yet), a drain is deliberate, a failed child is a fault worth naming, and a
     box with no GPU probe still serves the API but cannot place anything.
     """
     if boot:
         if boot.get("error"):
-            return Health("Boot failed", "negative", str(boot["error"]))
+            return Health("Could not start", "negative", str(boot["error"]))
         if not boot.get("ready", True):
             phase = str(boot.get("phase") or "starting")
-            return Health("Starting", "warning", f"boot phase: {phase}")
+            return Health("Starting", "warning", f"Now: {phase}")
     if not manager_present:
-        return Health("Degraded", "warning", "the model manager is not running")
+        return Health("Not fully started", "warning", "The part that loads models is not running")
     if draining:
-        return Health("Draining", "warning", "finishing requests before a restart")
+        return Health("Finishing up", "warning", "Requests finish first, then it restarts")
     failed = [str(getattr(i, "model_id", "?")) for i in instances if _state(i) == "failed"]
     if failed:
-        return Health("Attention", "negative", "failed to load: " + ", ".join(failed))
+        return Health("Needs attention", "negative", "Did not load: " + ", ".join(failed))
     if not gpus_seen:
-        return Health("No GPU", "warning", "no GPU is reported; models cannot be placed")
-    return Health("Healthy", "positive", "ready to serve")
+        return Health("No graphics card", "warning", "None was found, so no model can load")
+    return Health("Ready", "positive", "")
 
 
 def _state(instance: Any) -> str:
@@ -105,16 +105,84 @@ def gpu_occupant_lines(gpu: Any, instances: Sequence[Any], leases: Sequence[Any]
         lines.append(f"{occupant.model_id}{size}{state}")
     other = other_programs_bytes(gpu, occupants)
     if other and other >= 256 * 1024 * 1024:
-        lines.append(f"other programs · {st.format_gib(other, precision=1)}")
+        lines.append(f"Other programs · {st.format_gib(other, precision=1)}")
     for lease in leases_on_gpu(index, leases):
-        lines.append(f"lease · {getattr(lease, 'holder', '?')}")
+        lines.append(f"Reserved for {getattr(lease, 'holder', '?')}")
     if not lines:
-        lines.append("nothing loaded")
+        lines.append("Nothing loaded")
     return lines
 
 
 def total_active_requests(instances: Iterable[Any]) -> int:
     return sum(int(getattr(i, "active_requests", 0) or 0) for i in instances)
+
+
+def health_sentence(health: Health, instances: Sequence[Any]) -> str:
+    """The line under the health word: the reason when something is wrong, else what runs."""
+    if health.detail:
+        return health.detail if health.detail.endswith(".") else f"{health.detail}."
+    loading = sum(1 for i in instances if _state(i) == "loading")
+    loaded = len(instances) - loading
+    if not instances:
+        return "No model is loaded. One loads when a program asks for it."
+    parts = [f"{st.count_of(loaded, 'model')} loaded"] if loaded else []
+    if loading:
+        parts.append(f"{loading} loading")
+    active = total_active_requests(instances)
+    parts.append(f"{st.count_of(active, 'request')} running" if active else "no request running")
+    return ", ".join(parts) + "."
+
+
+def speed_text(instance: Any) -> str:
+    """``"47.2 tokens a second"``, or nothing when no reply has been timed yet."""
+    speed = getattr(instance, "last_tokens_per_second", None)
+    return f"{speed} tokens a second" if speed else ""
+
+
+def loaded_sentence(
+    instance: Any, introspection: Mapping[str, Any] | None, *, pinned: bool = False
+) -> str:
+    """One plain line for a loaded model: what it is doing, how much it can read, how long
+    it stays."""
+    state = _state(instance)
+    if state == "loading":
+        return "Loading."
+    if state == "failed":
+        return "Did not load."
+    active = int(getattr(instance, "active_requests", 0) or 0)
+    parts = [f"Answering {st.count_of(active, 'request')}" if active else "Ready"]
+    actual = st.actual_ctx_text(introspection)
+    size: Any = actual if actual != st.UNKNOWN else None
+    size = size or getattr(getattr(instance, "plan", None), "ctx_size", None)
+    if size:
+        parts.append(f"up to {int(size):,} tokens")
+    speed = speed_text(instance)
+    if speed:
+        parts.append(f"last reply {speed}")
+    if pinned:
+        parts.append("always kept loaded")
+    else:
+        left = getattr(instance, "ttl_remaining_s", None)
+        parts.append(
+            "stays loaded" if left is None else f"unloads in {st.format_duration(left)} if idle"
+        )
+    return ", ".join(parts) + "."
+
+
+def gpu_memory_text(gpu: Any) -> str:
+    """``"15.6 GiB free of 24.0 GiB"``."""
+    free = st.format_gib(getattr(gpu, "free_bytes", None), precision=1)
+    return f"{free} free of {st.format_gib(getattr(gpu, 'total_bytes', None), precision=1)}"
+
+
+def gpu_quiet_line(gpu: Any) -> str:
+    """``"Card 2 · 10% busy · 42 °C"``, leaving out what the driver does not say."""
+    parts = [f"Card {gpu.index}"]
+    if getattr(gpu, "utilization_pct", None) is not None:
+        parts.append(f"{gpu.utilization_pct:.0f}% busy")
+    if getattr(gpu, "temperature_c", None) is not None:
+        parts.append(f"{gpu.temperature_c:.0f} °C")
+    return " · ".join(parts)
 
 
 def busy_label(instance: Any) -> tuple[str, str]:
@@ -133,10 +201,15 @@ __all__ = [
     "GpuOccupant",
     "Health",
     "busy_label",
+    "gpu_memory_text",
     "gpu_occupant_lines",
     "gpu_occupants",
+    "gpu_quiet_line",
     "health_chip",
+    "health_sentence",
     "leases_on_gpu",
+    "loaded_sentence",
     "other_programs_bytes",
+    "speed_text",
     "total_active_requests",
 ]

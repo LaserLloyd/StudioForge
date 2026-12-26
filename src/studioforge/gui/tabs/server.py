@@ -1,25 +1,10 @@
-"""Server tab: configuration, health and the llama.cpp engine.
+"""Work on the engines and on the links other programs open, shared by the panel's pages.
 
-Two things here are easy to get wrong and expensive to get wrong.
-
-**Restart-required keys.** Some config changes take effect immediately because
-the config object is shared by reference; others (ports, bind addresses, the
-data dir) cannot. ``RESTART_REQUIRED_KEYS`` drives a visible marker so a user
-does not sit waiting for a port change that will never happen.
-
-**Masked secrets.** The API key and HF token are displayed masked. Sending the
-mask back would overwrite the real secret with the placeholder and lock every
-client out, so a secret field is only included in the update when
-:func:`studioforge.gui.state.masked_secret_changed` says it really changed.
-
-**Shared with the Setup tab.** The engine actions (:func:`install_engine`,
-:func:`list_releases`, :func:`activate_engine`), the update-row painter
-(:func:`paint_engine_update`) and the OpenClaw snippet builders
-(:func:`openclaw_payload`, :func:`snippets`, :func:`snippet_block`) are public
-because :mod:`studioforge.gui.tabs.setup` renders the same controls. There is
-one implementation of each; two panels calling it is the point -- the two
-copies of the update row had already drifted into passing different refresh
-callbacks for the same button (D49-9).
+The engine actions (:func:`install_engine`, :func:`list_releases`, :func:`activate_engine`),
+the update-row painter (:func:`paint_engine_update`) and the OpenClaw snippet builders
+(:func:`openclaw_payload`, :func:`snippets`) are public because several pages use them. There
+is one implementation of each; two panels calling it is the point -- two copies of the update
+row had once drifted into passing different refresh callbacks for the same button (D49-9).
 """
 
 from __future__ import annotations
@@ -28,13 +13,11 @@ from typing import Any
 
 from nicegui import ui
 
-from studioforge import __version__
 from studioforge.gui import state as st
 from studioforge.gui.tabs import (
     GuiContext,
     admin_control,
     api_request,
-    apply_config_updates,
     busy,
     element_alive,
     notify_error,
@@ -44,16 +27,7 @@ from studioforge.gui.tabs import (
     single_flight,
     viewer_may_change_box,
 )
-
-
-def render(ctx: GuiContext) -> None:
-    with ui.column().classes("w-full gap-4 p-2"):
-        _setup_panel(ctx)
-        _protocol_panel(ctx)
-        _openclaw_panel(ctx)
-        _health_panel(ctx)
-        _config_panel(ctx)
-        _capabilities_panel(ctx)
+from studioforge.gui.tabs import native as n
 
 
 def engine_panels(ctx: GuiContext) -> None:
@@ -61,121 +35,9 @@ def engine_panels(ctx: GuiContext) -> None:
     _capabilities_panel(ctx)
 
 
-def integration_panels(ctx: GuiContext) -> None:
-    """Pointing other programs at this server (Integrations)."""
-    _openclaw_panel(ctx)
-    _protocol_panel(ctx)
-
-
-def health_panels(ctx: GuiContext) -> None:
-    """Version, uptime and what is loaded (Diagnostics)."""
-    _health_panel(ctx)
-
-
-def config_panels(ctx: GuiContext) -> None:
-    """The raw settings editor (Advanced)."""
-    _config_panel(ctx)
-
-
 # ---------------------------------------------------------------------------
 # First-run readiness
 # ---------------------------------------------------------------------------
-
-
-def _setup_panel(ctx: GuiContext) -> None:
-    """A compact readiness strip, so this tab never looks fine while it is not.
-
-    The **full** checklist -- nine items, including the optional ones, with the
-    button that fixes each -- lives on the Setup tab; this is the four-item
-    version that stops someone editing ports on a box with no engine installed.
-    Both read :func:`studioforge.gui.state.setup_status` and
-    :func:`~studioforge.gui.state.first_run_checks` respectively; neither
-    decides anything itself.
-    """
-    card = ui.card().classes("w-full")
-
-    def refresh() -> None:
-        card.clear()
-        with card, panel_guard("Setup"):
-            items = _setup_items(ctx)
-            ready = st.setup_is_ready(items)
-            with ui.row().classes("items-center gap-2"):
-                ui.icon(
-                    "check_circle" if ready else "build_circle",
-                    color="positive" if ready else "warning",
-                )
-                ui.label("Ready to serve" if ready else "Setup").classes("font-medium")
-                ui.space()
-                ui.label(
-                    "Advanced > Diagnostics has the full checklist, Config every setting"
-                ).classes("text-xs opacity-60")
-            for item in items:
-                with ui.row().classes("items-center gap-2 w-full no-wrap"):
-                    ui.icon(item.icon, color=item.colour, size="1rem")
-                    ui.label(f"{item.name}: {item.detail}").classes(
-                        "text-xs font-mono grow truncate"
-                    )
-                    if item.action == "scan":
-                        ui.button(
-                            "Scan models",
-                            icon="search",
-                            on_click=lambda: _scan_models(ctx, refresh),
-                        ).props("outline dense")
-                    elif item.action == "install-engine":
-                        # activate=True: this is the first-run bootstrap, and
-                        # the only engine on the box (D49-4). Leaving it
-                        # inactive would leave the checklist item red after the
-                        # install it names succeeded.
-                        ui.button(
-                            f"Install engine {ctx.config.engine.pinned_tag}",
-                            icon="download",
-                            on_click=lambda: install_engine(
-                                ctx, ctx.config.engine.pinned_tag, refresh, activate=True
-                            ),
-                        ).props("outline dense")
-
-    refresh()
-
-
-def _setup_items(ctx: GuiContext) -> list[st.SetupItem]:
-    model_count = 0
-    gpu_count = 0
-    engine_tag: str | None = None
-    try:
-        model_count = len(ctx.registry.all()) if ctx.registry is not None else 0
-    except Exception:  # noqa: BLE001
-        model_count = 0
-    try:
-        gpu_count = len(ctx.probe.list_gpus()) if ctx.probe is not None else 0
-    except Exception:  # noqa: BLE001
-        gpu_count = 0
-    try:
-        active = ctx.engine_manager.active() if ctx.engine_manager is not None else None
-        engine_tag = active.tag if active is not None else None
-    except Exception:  # noqa: BLE001
-        engine_tag = None
-    return st.setup_status(
-        model_dir=ctx.config.models.dir,
-        model_count=model_count,
-        gpu_count=gpu_count,
-        engine_tag=engine_tag,
-        pinned_tag=ctx.config.engine.pinned_tag,
-    )
-
-
-async def _scan_models(ctx: GuiContext, refresh: Any) -> None:
-    with busy(message="Scanning the model library…"):
-        try:
-            result = await run_blocking(ctx.registry.scan)
-        except Exception as exc:  # noqa: BLE001
-            notify_error(exc, what="scan")
-            return
-    ui.notify(
-        f"scan: {len(result.added)} added, {result.unchanged} unchanged, "
-        f"{len(result.errors)} errors",
-        type="positive",
-    )
-    refresh()
 
 
 # ---------------------------------------------------------------------------
@@ -183,85 +45,72 @@ async def _scan_models(ctx: GuiContext, refresh: Any) -> None:
 # ---------------------------------------------------------------------------
 
 
-def _protocol_panel(ctx: GuiContext) -> None:
-    """Register the URL schemes behind HuggingFace's download button.
+def protocol_body(ctx: GuiContext) -> None:
+    """Register the URL schemes behind Hugging Face's download button.
 
     Taking over ``lmstudio://`` changes the behaviour of *another installed
     application*, so it is a separate, explicitly confirmed action rather than
     part of the normal registration -- and the dialog says plainly what it does
     and that it is reversible.
     """
-    with ui.expansion("HuggingFace download button", icon="download_for_offline").classes("w-full"):
-        ui.label(
-            "HuggingFace model pages have a download button that opens a local app through a "
-            "URL scheme. Registering StudioForge lets that button open this panel's quant "
-            "picker instead of (or as well as) LM Studio."
-        ).classes("text-xs opacity-70")
-        body = ui.column().classes("w-full gap-1")
+    body = n.Tag("div", cls="sf-stack")
+    may_change = viewer_may_change_box(ctx)
 
-        def refresh() -> None:
-            body.clear()
-            with body, panel_guard("Protocol handler"):
-                from studioforge.core import protocol
+    def refresh() -> None:
+        body.clear()
+        with body, panel_guard("Download button"):
+            from studioforge.core import protocol
 
-                info: dict[str, Any] = dict(protocol.status(ctx.config))
-                own = info.get("studioforge")
-                lm = info.get("lmstudio")
-                raw_backup = info.get("backup")
-                backup: dict[str, Any] = raw_backup if isinstance(raw_backup, dict) else {}
-                taken_over = bool(backup.get("lmstudio_command"))
+            info: dict[str, Any] = dict(protocol.status(ctx.config))
+            own = info.get("studioforge")
+            lm = info.get("lmstudio")
+            raw_backup = info.get("backup")
+            backup: dict[str, Any] = raw_backup if isinstance(raw_backup, dict) else {}
+            taken_over = bool(backup.get("lmstudio_command"))
 
-                ui.label(f"platform: {info.get('platform')}").classes(
-                    "text-xs font-mono opacity-60"
-                )
-                with ui.row().classes("items-center gap-2"):
-                    ui.icon(
-                        "check_circle" if own else "radio_button_unchecked",
-                        color="positive" if own else "grey",
-                    )
-                    ui.label(f"studioforge:// {'registered' if own else 'not registered'}").classes(
-                        "text-xs font-mono"
-                    )
-                with ui.row().classes("items-center gap-2"):
-                    ui.icon(
-                        "check_circle" if taken_over else "radio_button_unchecked",
-                        color="warning" if taken_over else "grey",
-                    )
-                    ui.label(
-                        "lmstudio:// handled by StudioForge"
-                        if taken_over
-                        else "lmstudio:// left to LM Studio"
-                    ).classes("text-xs font-mono")
-                if lm:
-                    ui.label(f"current lmstudio:// command: {lm}").classes(
-                        "text-xs font-mono opacity-60 whitespace-pre-wrap"
-                    )
+            n.Tag(
+                "p",
+                "The button on Hugging Face opens "
+                + ("StudioForge" if taken_over else "LM Studio, if it is installed")
+                + (". studioforge:// links open StudioForge." if own else "."),
+                cls="sf-note",
+            )
+            with n.Tag("div", cls="sf-actions"):
+                n.button(
+                    "Open studioforge:// links here",
+                    lambda: _register_protocol(ctx, refresh, takeover=False),
+                    icon="link",
+                    title="Registers the studioforge:// links on this computer.",
+                ).set_enabled(may_change)
                 if taken_over:
-                    ui.label(
-                        f"LM Studio's original command is backed up and will be restored: "
-                        f"{backup.get('lmstudio_command')}"
-                    ).classes("text-xs opacity-60 whitespace-pre-wrap")
+                    n.button(
+                        "Give the button back to LM Studio",
+                        lambda: _restore_protocol(ctx, refresh),
+                        icon="undo-2",
+                    ).set_enabled(may_change)
+                else:
+                    n.button(
+                        "Use the button for StudioForge…",
+                        lambda: _takeover_dialog(ctx, refresh),
+                        icon="download",
+                        title="Takes over lmstudio:// links. LM Studio itself keeps working.",
+                    ).set_enabled(may_change)
+            if lm or taken_over:
+                with n.Tag("details", cls="ui-details"):
+                    n.markup("Details", tag="summary")
+                    with n.Tag("div", cls="ui-details__body sf-stack"):
+                        n.Tag("p", f"Platform: {info.get('platform')}", cls="sf-note")
+                        if lm:
+                            n.Tag("p", f"lmstudio:// now runs: {lm}", cls="sf-note sf-pre sf-mono")
+                        if taken_over:
+                            n.Tag(
+                                "p",
+                                "LM Studio's own command is backed up and will be put back: "
+                                f"{backup.get('lmstudio_command')}",
+                                cls="sf-note sf-pre sf-mono",
+                            )
 
-                with ui.row().classes("gap-2 flex-wrap"):
-                    ui.button(
-                        "Register studioforge:// handler",
-                        icon="link",
-                        on_click=lambda: _register_protocol(ctx, refresh, takeover=False),
-                    ).props("outline dense")
-                    if not taken_over:
-                        ui.button(
-                            "Also handle lmstudio:// links…",
-                            icon="warning",
-                            on_click=lambda: _takeover_dialog(ctx, refresh),
-                        ).props("outline dense color=warning")
-                    else:
-                        ui.button(
-                            "Restore LM Studio",
-                            icon="undo",
-                            on_click=lambda: _restore_protocol(ctx, refresh),
-                        ).props("outline dense")
-
-        refresh()
+    refresh()
 
 
 async def _register_protocol(ctx: GuiContext, refresh: Any, *, takeover: bool) -> None:
@@ -288,7 +137,7 @@ async def _register_protocol(ctx: GuiContext, refresh: Any, *, takeover: bool) -
 
 
 def _takeover_dialog(ctx: GuiContext, refresh: Any) -> None:
-    with ui.dialog() as dialog, ui.card().classes("min-w-[32rem]"):
+    with ui.dialog() as dialog, ui.card().classes("min-w-[min(32rem,95vw)]"):
         ui.label("Take over the LM Studio download button?").classes("font-medium")
         ui.label(
             "HuggingFace's button emits an lmstudio:// link. If StudioForge claims that "
@@ -298,7 +147,8 @@ def _takeover_dialog(ctx: GuiContext, refresh: Any) -> None:
         ui.label(
             "This changes the behaviour of another application you have installed. "
             "LM Studio itself keeps working normally — only the browser button changes. "
-            "The previous command is backed up first, and 'Restore LM Studio' puts it back."
+            "The previous command is backed up first, and 'Give the button back to LM Studio' "
+            "undoes it."
         ).classes("text-xs opacity-70")
         with ui.row().classes("justify-end w-full gap-2"):
             ui.button("Cancel", on_click=dialog.close).props("flat")
@@ -333,31 +183,6 @@ async def _restore_protocol(ctx: GuiContext, refresh: Any) -> None:
 # ---------------------------------------------------------------------------
 # OpenClaw setup snippets
 # ---------------------------------------------------------------------------
-
-
-def _openclaw_panel(ctx: GuiContext) -> None:
-    with ui.expansion("Point OpenClaw at this server", icon="link").classes("w-full"):
-        body = ui.column().classes("w-full gap-2")
-
-        async def load() -> None:
-            body.clear()
-            try:
-                payload = await openclaw_payload(ctx)
-            except Exception as exc:  # noqa: BLE001
-                with body:
-                    ui.label(f"could not build the snippets: {exc}").classes(
-                        "text-negative text-xs"
-                    )
-                return
-            with body:
-                ui.label(
-                    "Generated by the same endpoint sfctl and the MCP server use, so these are "
-                    "the exact values this instance is serving on."
-                ).classes("text-xs opacity-70")
-                for title, snippet in snippets(payload):
-                    snippet_block(title, snippet)
-
-        ui.timer(0.05, load, once=True)
 
 
 async def openclaw_payload(ctx: GuiContext) -> dict[str, Any]:
@@ -405,23 +230,6 @@ def snippets(payload: dict[str, Any]) -> list[tuple[str, str]]:
     return out
 
 
-def snippet_block(title: str, snippet: str) -> None:
-    with ui.column().classes("w-full gap-0"):
-        with ui.row().classes("items-center gap-2"):
-            ui.label(title).classes("text-xs font-medium")
-            ui.button(icon="content_copy", on_click=lambda: copy_text(snippet)).props(
-                "flat dense"
-            ).tooltip("Copy")
-        ui.label(snippet).classes(
-            "w-full font-mono text-xs whitespace-pre-wrap sf-well p-2 rounded"
-        )
-
-
-def copy_text(text: str) -> None:
-    ui.clipboard.write(text)
-    ui.notify("copied", type="positive")
-
-
 # ---------------------------------------------------------------------------
 # Health
 # ---------------------------------------------------------------------------
@@ -452,185 +260,9 @@ def listening_lines(ctx: GuiContext) -> list[str]:
     return [f"{where} · panel on port {config.gui.port}", auth]
 
 
-def _health_panel(ctx: GuiContext) -> None:
-    ui.label("Health").classes("text-lg font-medium")
-    body = ui.label("").classes("text-xs font-mono opacity-80 whitespace-pre-wrap")
-
-    def refresh() -> None:
-        try:
-            loaded = ctx.supervisor.list() if ctx.supervisor is not None else []
-            started = float(getattr(ctx.api_state, "started_at", 0.0) or 0.0)
-            import time as _time
-
-            uptime = st.format_duration(_time.time() - started) if started else st.UNKNOWN
-            draining = getattr(ctx.manager, "draining", False)
-            lines = [
-                f"version {__version__} · uptime {uptime} · draining {draining}",
-                *listening_lines(ctx),
-                f"config file {ctx.config.config_path}",
-                f"loaded: {', '.join(i.model_id for i in loaded) or 'none'}",
-            ]
-            body.set_text("\n".join(lines))
-        except Exception as exc:  # noqa: BLE001
-            body.set_text(f"health unavailable: {exc}")
-
-    refresh()
-    ui.timer(max(2.0, ctx.refresh_interval), refresh)
-
-
 # ---------------------------------------------------------------------------
 # Config
 # ---------------------------------------------------------------------------
-
-
-def _config_payload(ctx: GuiContext) -> dict[str, Any]:
-    """Config as the management API renders it, with secrets already masked.
-
-    Shared with the Setup tab so both forms are drawn from the same masked
-    values, and so the "did this secret really change" guard always compares
-    against the same placeholder shape.
-    """
-    return st.redacted_config(ctx.config)
-
-
-def _config_panel(ctx: GuiContext) -> None:
-    ui.label("Configuration").classes("text-lg font-medium")
-    ui.label("A ↻ marker means the change is saved but only takes effect after a restart.").classes(
-        "text-xs opacity-70"
-    )
-
-    with panel_guard("Configuration"):
-        payload = _config_payload(ctx)
-        widgets: dict[str, Any] = {}
-        originals: dict[str, Any] = {}
-
-        with ui.grid(columns=2).classes("w-full gap-3"):
-            for field in st.CONFIG_FIELDS:
-                value = st.config_value(payload, field.key)
-                originals[field.key] = value
-                with ui.row().classes("items-center gap-2 w-full no-wrap"):
-                    widgets[field.key] = _config_widget(field, value)
-                    if field.restart_required:
-                        ui.icon("restart_alt", color="warning").tooltip(
-                            "takes effect after a restart"
-                        )
-
-        affinity_table: dict[str, Any] = (payload.get("planner") or {}).get("quant_affinity") or {}
-        affinity_widgets: dict[str, Any] = {}
-        with ui.column().classes("w-full gap-0"):
-            ui.label("Planner quant affinity (hardware-tuned defaults)").classes(
-                "text-sm font-medium mt-2"
-            )
-            for line in st.quant_affinity_summary(affinity_table):
-                ui.label(line).classes("text-xs font-mono opacity-70")
-            for family, spec in sorted(affinity_table.items()):
-                if not isinstance(spec, dict):
-                    continue
-                with ui.row().classes("items-center gap-2"):
-                    ui.label(family).classes("text-xs font-mono w-20")
-                    widget = ui.toggle(
-                        ["prefer", "require"], value=str(spec.get("mode") or "prefer")
-                    ).props("dense")
-                    widget.tooltip(
-                        "prefer = try the faster GPUs first but use any of them; "
-                        "require = refuse to place this quant on an ineligible GPU"
-                    )
-                    affinity_widgets[f"planner.quant_affinity.{family}.mode"] = widget
-            ui.label(st.QUANT_AFFINITY_NOTE).classes("text-xs opacity-60")
-
-        result = ui.label("").classes("text-xs")
-
-        async def save() -> None:
-            updates: dict[str, Any] = {}
-            for key, widget in affinity_widgets.items():
-                family = key.split(".")[2]
-                current = (affinity_table.get(family) or {}).get("mode", "prefer")
-                if widget.value != current:
-                    updates[key] = widget.value
-            for field in st.CONFIG_FIELDS:
-                raw = widgets[field.key].value
-                if field.kind == "secret":
-                    # The guard that stops a redacted placeholder from being
-                    # written back over the real secret.
-                    if not st.masked_secret_changed(originals[field.key], raw):
-                        continue
-                    updates[field.key] = str(raw).strip()
-                    continue
-                coerced = st.coerce_config_value(field.kind, raw)
-                if coerced != originals[field.key]:
-                    updates[field.key] = coerced
-            if not updates:
-                result.set_text("nothing changed")
-                result.classes(replace="text-xs opacity-70")
-                return
-            try:
-                # One implementation of "change a setting", shared with the
-                # Setup tab and with PATCH /api/config: it validates through
-                # apply_overrides, writes config.yaml, applies live what can be
-                # applied live, and reports what still needs a restart.
-                payload = await apply_config_updates(ctx, updates)
-            except Exception as exc:  # noqa: BLE001
-                notify_error(exc, what="save config")
-                return
-            needs_restart = list(payload.get("restart_required") or [])
-            message = st.save_result_text(payload)
-            result.set_text(message)
-            result.classes(replace="text-xs text-warning" if needs_restart else "text-xs")
-            ui.notify(message, type="positive", multi_line=True)
-
-        with ui.row().classes("gap-2"):
-            ui.button("Save configuration", icon="save", on_click=save).props("color=primary")
-            ui.button(
-                "Unload all models",
-                icon="layers_clear",
-                on_click=lambda: _unload_all(ctx),
-            ).props("outline")
-
-
-def _config_widget(field: st.ConfigField, value: Any) -> Any:
-    widget: Any
-    if field.kind == "bool":
-        widget = ui.checkbox(field.label, value=bool(value))
-    elif field.kind in ("int", "float"):
-        widget = ui.number(
-            field.label, value=value, precision=0 if field.kind == "int" else None
-        ).props("dense outlined")
-    elif field.kind == "select":
-        widget = ui.select(list(field.options), value=value, label=field.label).props(
-            "dense outlined"
-        )
-    elif field.kind == "list":
-        text = ", ".join(str(v) for v in (value or []))
-        widget = ui.input(field.label, value=text).props("dense outlined")
-    elif field.kind == "secret":
-        widget = ui.input(field.label, value=str(value or ""), password=True).props(
-            "dense outlined"
-        )
-    else:
-        widget = ui.input(field.label, value="" if value is None else str(value)).props(
-            "dense outlined"
-        )
-    widget.classes("grow")
-    # One tooltip per widget: a secret's handling note is folded into the
-    # same string rather than nested as a second tooltip element.
-    parts = [field.help] if field.help else []
-    if field.kind == "secret":
-        parts.append(
-            "Shown masked. Leave it as-is to keep the current secret; type a new one to replace it."
-        )
-    if parts:
-        widget.tooltip(" ".join(parts))
-    return widget
-
-
-async def _unload_all(ctx: GuiContext) -> None:
-    with busy(message="Unloading every model…"):
-        try:
-            unloaded = await ctx.manager.unload_all(force=viewer_may_change_box(ctx), source="gui")
-        except Exception as exc:  # noqa: BLE001
-            notify_error(exc, what="unload all")
-            return
-    ui.notify(f"unloaded {len(unloaded)} model(s)", type="positive")
 
 
 # ---------------------------------------------------------------------------
@@ -849,7 +481,6 @@ def _capabilities_panel(ctx: GuiContext) -> None:
     refresh, because the latter talks to GitHub and this panel must paint at
     local speed.
     """
-    ui.label("Backend & what you can run").classes("text-lg font-medium")
     body = ui.column().classes("w-full gap-2")
     report_holder: dict[str, Any] = {"report": None}
 
@@ -879,7 +510,8 @@ def _capabilities_panel(ctx: GuiContext) -> None:
             _capabilities_body(ctx, report)
 
     ui.timer(0.1, load, once=True)
-    ui.button("Refresh", icon="refresh", on_click=load).props("outline dense")
+    with n.actions():
+        n.button("Read again", load, icon="refresh-cw")
 
 
 def _build_capability_report(ctx: GuiContext) -> dict[str, Any]:
@@ -962,9 +594,7 @@ def _capabilities_body(ctx: GuiContext, report: dict[str, Any]) -> None:
             for model_id, architecture in st.unsupported_models(report):
                 ui.label(f"{model_id} — {architecture}").classes("text-xs font-mono")
 
-    # --- 3. the engine ---------------------------------------------------
-    for line in st.engine_summary_lines(report):
-        ui.label(line).classes("text-xs font-mono opacity-80")
+    # --- 3. the engine and the hardware ----------------------------------
     caveat = st.capability_source_caveat(report)
     if caveat:
         # Provenance matters: a bundled snapshot can disagree with the engine
@@ -972,32 +602,31 @@ def _capabilities_body(ctx: GuiContext, report: dict[str, Any]) -> None:
         # answer into a guess.
         ui.label(caveat).classes("text-xs text-warning")
 
-    # --- 4. the hardware -------------------------------------------------
-    for line in st.hardware_summary_lines(report):
-        ui.label(line).classes("text-xs font-mono opacity-70")
+    with n.fold("Engine and cards"):
+        for line in (*st.engine_summary_lines(report), *st.hardware_summary_lines(report)):
+            n.note(line, cls="sf-mono")
 
-    # --- 5. your library, cross-referenced -------------------------------
+    # --- 4. your library, cross-referenced -------------------------------
     ui.label("Your library").classes("text-sm font-medium mt-2")
-    _chip_row("architectures", st.architecture_chips(report))
-    _chip_row("quantizations", st.quant_chips(report))
+    _chip_row("Model families", st.architecture_chips(report))
+    _chip_row("File types", st.quant_chips(report))
     for name, text in st.quant_hardware_notes(report):
         ui.label(f"{name}: {text}").classes("text-xs opacity-70")
-    _chip_row("capabilities", st.library_capability_chips(report))
+    _chip_row("Can do", st.library_capability_chips(report))
 
-    # --- 6. what the backend can do at all -------------------------------
-    with ui.expansion("Feature support", icon="checklist").classes("w-full"):
+    # --- 5. what the backend can do at all -------------------------------
+    with n.fold("Feature support"):
         for name, text in st.feature_rows(report):
             with ui.row().classes("items-start gap-2 no-wrap"):
                 ui.label(name).classes("text-xs font-mono w-32 shrink-0")
                 ui.label(text).classes("text-xs opacity-80")
 
-    # --- 7. the long tail, behind a door ---------------------------------
+    # --- 6. the long tail, behind a door ---------------------------------
     architectures = st.supported_architectures(report)
     quants = st.supported_quant_types(report)
-    with ui.expansion(
-        f"Supported architectures ({len(architectures)}) and quantizations ({len(quants)})",
-        icon="list",
-    ).classes("w-full"):
+    with n.fold(
+        f"Supported architectures ({len(architectures)}) and quantizations ({len(quants)})"
+    ):
         needle = ui.input(placeholder="filter…").props("dense outlined clearable").classes("w-64")
         listing = ui.label("").classes("text-xs font-mono opacity-80 whitespace-pre-wrap")
 
@@ -1020,6 +649,9 @@ def _chip_row(title: str, chips: list[st.Chip]) -> None:
     with ui.row().classes("w-full items-center gap-1 flex-wrap"):
         ui.label(title).classes("text-xs opacity-60 w-28 shrink-0")
         for chip in chips:
-            badge = ui.badge(chip.text, color="secondary").classes("text-xs")
-            if chip.tooltip:
-                badge.tooltip(f"{chip.count} {chip.tooltip}")
+            n.Tag(
+                "span",
+                chip.text,
+                cls="ui-badge",
+                title=f"{chip.count} {chip.tooltip}" if chip.tooltip else None,
+            )

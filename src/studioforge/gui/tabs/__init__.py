@@ -13,7 +13,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager, suppress
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from types import SimpleNamespace
 from typing import Any
 
@@ -40,6 +40,14 @@ class GuiContext:
 
     config: Config
     api_state: Any
+    #: The settings the server started with, to say which saved ones still wait for a
+    #: restart (:func:`studioforge.gui.tabs.settings_form.restart_pending`).
+    boot_values: dict[str, Any] = field(default_factory=dict, repr=False)
+
+    def __post_init__(self) -> None:
+        if not self.boot_values:
+            dump = getattr(self.config, "to_yaml_dict", None)
+            self.boot_values = dict(dump()) if callable(dump) else {}
 
     def _part(self, name: str) -> Any:
         return getattr(self.api_state, name, None)

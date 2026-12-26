@@ -1348,7 +1348,7 @@ def test_the_note_says_something_in_every_state() -> None:
         {"holders": [], "desktop_processes_count": 12, "desktop_processes_bytes": 2 * GIB}
     )
     assert "Nothing but desktop applications" in quiet
-    assert "12 desktop process(es)" in quiet
+    assert "12 desktop programs" in quiet
 
     leaking = st.vram_holders_note(
         {"holders": [{"pid": 1}, {"pid": 2}], "orphan_count": 2, "desktop_processes_count": 0}

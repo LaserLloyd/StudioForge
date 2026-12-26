@@ -2893,13 +2893,13 @@ def test_queue_notes_say_what_is_happening_and_what_resume_will_do() -> None:
             }
         ]
     )
-    assert retrying["g1"] == "retrying in 8s (attempt 2/5): timeout"
+    assert retrying["g1"] == "Trying again in 8s (try 2 of 5): timeout"
 
     with_part = _queue_notes([{"group_id": "g2", "status": "failed", "part_bytes": 3 * GB}])
     assert with_part["g2"] == "Resume continues from 3.0 GiB"
 
     without_part = _queue_notes([{"group_id": "g3", "status": "failed", "part_bytes": 0}])
-    assert without_part["g3"] == "Resume will restart from the beginning (no partial file)"
+    assert without_part["g3"] == "Resume starts from the beginning: nothing was kept"
 
     assert _queue_notes([{"group_id": "g4", "status": "running", "attempt": 0}]) == {}
 

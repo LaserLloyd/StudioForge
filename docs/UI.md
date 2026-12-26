@@ -8,7 +8,7 @@ one file per tab. ThemeForge's files are served at `/sf-theme/`, the panel's own
 - **Parts from Python:** `gui/tabs/kit.py` makes an empty element, `static/sf-kit.js` fills it (log, downloads, waits, steps, secrets,
   following the end of a chat), `static/sf-kit.css` holds the little that is ours. A new part goes the same way.
 - **Sign-in:** ThemeForge's `lock` only asks. `POST /login` checks, counts tries and refuses; the page shows its words and its wait.
-  The part's hidden name field is made visible here, because the owner has a username.
+  The name may stay empty (`userOptional`), for signing in with an API key alone.
 - **Downloads:** the rows and their buttons (pause, resume, cancel) are the kit's `jobs`; `download.py` says which buttons a row has.
 - **Chat:** replies are rendered and cleaned on the server (`gui/chat_conversation.py`); only following the end and the waits are the kit's.
 - **Test:** `tests/unit/test_gui*.py`, `test_panel_*.py`, `test_forgeui_vendor.py`, and `scripts/themeforge/check.py`.

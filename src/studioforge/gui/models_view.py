@@ -60,26 +60,6 @@ def family_label(record: Any) -> str:
     return arch if arch and arch.lower() != "unknown" else st.UNKNOWN
 
 
-def quant_colour(quant: str | None) -> str:
-    """Badge colour by bit width: lighter quants are cheaper, so they read as calmer."""
-    text = (quant or "").upper()
-    match = re.search(r"(\d+)", text)
-    if text.startswith(("F16", "BF16", "F32")):
-        return "deep-orange"
-    if text.startswith(("MXFP", "NVFP", "FP4")):
-        return "teal"
-    if not match:
-        return "grey"
-    bits = int(match.group(1))
-    if bits <= 3:
-        return "blue-grey"
-    if bits == 4:
-        return "primary"
-    if bits <= 6:
-        return "secondary"
-    return "accent"
-
-
 def fmt_ctx(tokens: Any) -> str:
     """``131072`` -> ``128k``; ``8192`` -> ``8k``; anything unreadable -> a dash."""
     try:
@@ -113,7 +93,7 @@ def fits_hint(entry: Mapping[str, Any] | None) -> FitHint:
     words that answer; it never recomputes it.
     """
     if not entry:
-        return FitHint(st.UNKNOWN, "grey", "The fit estimate is not available yet.")
+        return FitHint(st.UNKNOWN, "grey", "Not worked out yet.")
     if entry.get("arch_supported") is False:
         return FitHint(
             "unsupported",
@@ -125,14 +105,14 @@ def fits_hint(entry: Mapping[str, Any] | None) -> FitHint:
         return FitHint(
             "does not fit",
             "negative",
-            str(entry.get("recommended_basis") or "No set of GPUs on this box can hold it."),
+            str(entry.get("recommended_basis") or "No set of graphics cards here can hold it."),
         )
     label = str(rec.get("label") or "GPUs")
     ctx = fmt_ctx(rec.get("ctx_per_slot"))
     text = f"{label} · {ctx}"
     evict = [str(v) for v in (rec.get("would_evict") or [])]
     if rec.get("fits_now"):
-        return FitHint(text, "positive", f"Fits right now on {label} at {ctx} context.")
+        return FitHint(text, "positive", f"Fits right now on {label}.")
     if evict:
         return FitHint(
             text,
@@ -142,7 +122,7 @@ def fits_hint(entry: Mapping[str, Any] | None) -> FitHint:
     return FitHint(
         text,
         "warning",
-        f"Fits on {label} when idle; something outside StudioForge holds VRAM right now.",
+        f"Fits on {label} when idle; another program holds memory right now.",
     )
 
 
@@ -291,7 +271,7 @@ def row_state(
     if pinned:
         badges.append(("pinned", "accent", "Kept loaded; loaded again at start-up."))
     if leased:
-        badges.append(("leased", "secondary", "On GPUs held by a standing lease."))
+        badges.append(("reserved", "secondary", "On graphics cards reserved for a program."))
     if arch_refusal:
         badges.append((st.UNSUPPORTED_ARCH_BADGE, "negative", arch_refusal))
     if getattr(record, "stale", False):
@@ -304,17 +284,17 @@ def row_state(
         return RowState(
             STATE_LOADING,
             _STATE_COLOUR[STATE_LOADING],
-            "starting the engine and reading the weights",
+            "starting the engine and reading the file",
             tuple(badges),
             None,
             max(0.0, clock - started) if started is not None else None,
         )
     if instance is not None and state == "ready":
         active = int(getattr(instance, "active_requests", 0) or 0)
-        detail = f"busy · {active} request{'s' if active != 1 else ''}" if active else "idle"
+        detail = f"answering {st.count_of(active, 'request')}" if active else "ready"
         speed = getattr(instance, "last_tokens_per_second", None)
         if speed:
-            detail += f" · {speed} tok/s"
+            detail += f", {speed} tokens a second"
         return RowState(STATE_LOADED, _STATE_COLOUR[STATE_LOADED], detail, tuple(badges))
     if error is not None or state == "failed":
         failure = error
@@ -594,6 +574,5 @@ __all__ = [
     "leased_model_ids",
     "load_form_defaults",
     "parse_hf_reference",
-    "quant_colour",
     "row_state",
 ]

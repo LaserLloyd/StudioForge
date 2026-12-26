@@ -24,6 +24,7 @@ from nicegui import ui
 
 from studioforge.gui import state as st
 from studioforge.gui.tabs import GuiContext, api_request, notify_error, panel_guard
+from studioforge.gui.tabs import native as n
 
 #: Poll cadence for a running job. A benchmark reloads the model once per mode,
 #: so sub-second polling would only add noise.
@@ -127,7 +128,7 @@ def open_dialog(ctx: GuiContext, record: Any) -> None:
     """Open the benchmark dialog for one model."""
     with (
         ui.dialog() as dialog,
-        ui.card().classes("min-w-[48rem] max-w-[95vw]"),
+        ui.card().classes("min-w-[min(48rem,95vw)] max-w-[95vw]"),
         panel_guard("The benchmark panel"),
     ):
         _body(ctx, record, dialog)
@@ -206,7 +207,7 @@ def _body(ctx: GuiContext, record: Any, dialog: Any) -> None:  # noqa: C901 - on
             entries: list[Any] = state["history"]
             if not entries:
                 return
-            with ui.expansion(f"Previous runs ({len(entries)})", icon="history").classes("w-full"):
+            with n.fold(f"Previous runs ({len(entries)})"):
                 for entry in entries:
                     ui.label(st.benchmark_history_label(entry)).classes("text-xs font-medium mt-1")
                     report = (entry or {}).get("report")
@@ -305,7 +306,7 @@ def _body(ctx: GuiContext, record: Any, dialog: Any) -> None:  # noqa: C901 - on
                     return
                 state["report"] = (job or {}).get("report")
                 state["rows"] = st.benchmark_result_rows(state["report"])
-                text.set_text(f"finished · {len(state['rows'])} mode(s)")
+                text.set_text(f"finished · {st.count_of(len(state['rows']), 'mode')}")
                 paint_results()
                 await load_history()
 

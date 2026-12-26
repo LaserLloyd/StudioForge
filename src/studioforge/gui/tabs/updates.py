@@ -13,12 +13,9 @@ from __future__ import annotations
 
 from typing import Any
 
-from nicegui import ui
-
 from studioforge import __version__
 from studioforge.gui.tabs import (
     GuiContext,
-    admin_control,
     api_request,
     audit_panel,
     busy,
@@ -27,6 +24,7 @@ from studioforge.gui.tabs import (
     require_local_admin,
     viewer_may_change_box,
 )
+from studioforge.gui.tabs import native as n
 from studioforge.gui.tabs.dashboard import _Page
 from studioforge.gui.tabs.widgets import confirm, fmt_ts
 from studioforge.logging import get_logger
@@ -34,9 +32,8 @@ from studioforge.logging import get_logger
 log = get_logger(__name__)
 
 NOT_CONFIGURED = (
-    "No update source is set, so StudioForge does not look for new versions. Set update.repo "
-    "(the GitHub repository that publishes releases, as owner/name) under Advanced > "
-    "Config to turn this on."
+    "StudioForge does not look for new versions, because it does not know where they are "
+    "published. Type the GitHub repository (owner/name) under Where new versions come from."
 )
 
 
@@ -102,7 +99,7 @@ def summary_lines(status: dict[str, Any]) -> list[str]:
 
 
 def render(ctx: GuiContext) -> None:
-    holder = ui.column().classes("w-full gap-4 p-2")
+    holder = n.Tag("div", cls="sf-stack")
     state: dict[str, Any] = {"status": local_status(ctx)}
 
     def draw() -> None:
@@ -112,59 +109,40 @@ def render(ctx: GuiContext) -> None:
         installed = list(status.get("releases_installed") or [])
         may_change = viewer_may_change_box(ctx)
         with holder, panel_guard("Updates"):
-            with ui.card().classes("w-full"):
-                ui.label("Updates").classes("text-lg font-medium")
-                if not may_change:
-                    remote_viewer_banner()
-                for line in summary_lines(status):
-                    ui.label(line).classes("text-sm")
-                if not configured:
-                    ui.link("Open Advanced > Config", "/?section=Advanced&page=config").classes(
-                        "text-sm"
-                    )
-                with ui.row().classes("items-center gap-2"):
-                    ui.button("Check for updates", icon="system_update_alt", on_click=check).props(
-                        "outline dense"
-                    ).set_enabled(configured)
-                    if configured and status.get("update_available"):
-                        admin_control(
-                            ui.button(
-                                f"Install {status.get('latest_version') or 'the update'}",
-                                icon="download",
-                                on_click=lambda: install(status.get("latest_tag")),
-                            ).props("color=primary dense"),
-                            may_change=may_change,
-                            what="Install the update",
-                        )
-
-            with ui.card().classes("w-full"):
-                ui.label("Installed releases").classes("text-lg font-medium")
-                if installed:
-                    current = status.get("current_release")
-                    for name in installed:
-                        marker = " (running)" if name == current else ""
-                        ui.label(f"{name}{marker}").classes("text-sm font-mono")
-                else:
-                    ui.label(
-                        "No separate releases are installed: this copy was not installed by the "
-                        "updater."
-                    ).classes("text-sm opacity-70")
-                previous = status.get("previous_release")
+            if not may_change:
+                remote_viewer_banner()
+            with n.box():
+                lines = summary_lines(status)
+                n.Tag("strong", lines[0])
+                for line in lines[1:]:
+                    n.note(line)
+                with n.actions():
+                    available = configured and status.get("update_available")
+                    if available:
+                        n.button(
+                            f"Install {status.get('latest_version') or 'the update'}",
+                            lambda: install(status.get("latest_tag")),
+                            variant="primary",
+                            icon="download",
+                        ).set_enabled(may_change)
+                    n.button("Check for updates", check, icon="refresh-cw").set_enabled(configured)
+            previous = status.get("previous_release")
+            with n.fold("Go back to an earlier version"):
+                current = status.get("current_release")
+                for name in installed:
+                    n.note(f"{name}{' (running)' if name == current else ''}", cls="sf-mono")
+                if not installed:
+                    n.note("There is none here: this copy was not installed by the updater.")
                 if previous:
-                    ui.label(f"Previous release: {previous}").classes("text-xs opacity-70")
-                rollback = admin_control(
-                    ui.button(
-                        "Roll back to the previous release", icon="undo", on_click=back
-                    ).props("outline dense color=warning"),
-                    may_change=may_change,
-                    what="Roll back",
+                    n.note(f"The one before: {previous}")
+                with n.actions():
+                    n.button(
+                        "Go back to the previous release", back, variant="danger", icon="undo-2"
+                    ).set_enabled(bool(previous) and may_change)
+                n.note(
+                    "Installing or going back restarts the server. Models unload, and programs "
+                    "connect again when it is back."
                 )
-                if not previous:
-                    rollback.disable()
-                ui.label(
-                    "Installing or rolling back restarts the server. Models unload and clients "
-                    "reconnect when it is back."
-                ).classes("text-xs opacity-70")
 
     async def check() -> None:
         page = _Page.capture()
@@ -204,7 +182,7 @@ def render(ctx: GuiContext) -> None:
         ok = await confirm(
             "Go back to the previous release?",
             "The server restarts on the release it was running before the last update.",
-            action="Roll back and restart",
+            action="Go back and restart",
         )
         if not ok:
             return

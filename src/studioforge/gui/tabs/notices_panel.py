@@ -15,12 +15,13 @@ from studioforge.gui.tabs import (
     run_blocking,
     viewer_may_change_box,
 )
+from studioforge.gui.tabs import native as n
 
-#: Severity -> (icon, colour).
+#: Severity -> (icon, tone).
 LOOK: dict[str, tuple[str, str]] = {
-    "info": ("info", "primary"),
-    "warning": ("warning", "warning"),
-    "error": ("error", "negative"),
+    "info": ("info", "info"),
+    "warning": ("triangle-alert", "warn"),
+    "error": ("circle-x", "bad"),
 }
 SHOWN = 30
 EMPTY = "Nothing to report."
@@ -55,17 +56,15 @@ def render(ctx: GuiContext) -> None:
     service = getattr(ctx.api_state, "notices", None)
     if service is None or not viewer_may_change_box(ctx):
         return
-    with ui.card().classes("w-full"):
-        # Open when something unread is waiting, so it is seen without a click.
-        unread = service.store.counts()["unread"]
-        with ui.expansion("Notices", icon="notifications", value=bool(unread)).classes(
-            "w-full"
-        ) as box:
-            body = ui.column().classes("w-full gap-2")
-            with ui.row().classes("w-full items-center gap-2"):
-                everything = ui.button("Mark all as read", icon="done_all").props(
-                    "flat dense no-caps"
-                )
+    # Open when something unread is waiting, so it is seen without a click.
+    unread = service.store.counts()["unread"]
+    with n.Tag("details", cls="ui-details sf-notices", open=bool(unread) or None):
+        with n.Tag("summary"):
+            title = n.Tag("span", heading(service.store.counts()))
+        with n.Tag("div", cls="ui-details__body sf-stack"):
+            body = n.Tag("div", cls="sf-rows")
+            with n.actions():
+                everything = n.button("Mark all as read", lambda: read_all(), icon="check")
                 if service.webhook_status()["configured"]:
 
                     async def test() -> None:
@@ -75,45 +74,48 @@ def render(ctx: GuiContext) -> None:
                             notify_error(exc)
                             return
                         ui.notify(
-                            f"Webhook test: {result['detail']}",
+                            f"Test notice: {result['detail']}",
                             type="positive" if result["ok"] else "negative",
                         )
 
-                    ui.button("Send a test", icon="send", on_click=test).props(
-                        "flat dense no-caps"
-                    ).tooltip("POSTs one test notice to notices.webhook_url")
+                    n.button(
+                        "Send a test",
+                        test,
+                        icon="send",
+                        variant="ghost",
+                        title="Sends one test notice to the address in Settings, Notices and logs",
+                    )
     seen: dict[str, Any] = {"rows": None}
 
     async def paint() -> None:
         if not element_alive(body):
             return
         rows, counts = await snapshot(ctx)
-        box.set_text(heading(counts))
+        title.set_text(heading(counts))
+        everything.set_visibility(bool(counts["unread"]))
         if rows == seen["rows"]:
             return  # rebuilding would move the page under the reader
         seen["rows"] = rows
         body.clear()
         with body:
             if not rows:
-                ui.label(EMPTY).classes("text-sm opacity-70")
+                n.note(EMPTY)
             for row in rows:
                 _row(row)
 
     def _row(row: dict[str, Any]) -> None:
-        icon, colour = LOOK.get(row["severity"], LOOK["info"])
+        icon, tone = LOOK.get(row["severity"], LOOK["info"])
         if not row["active"]:
-            icon, colour = "check_circle", "positive"
-        with ui.row().classes("w-full items-start gap-2 no-wrap"):
-            ui.icon(icon, color=colour).classes("mt-1 shrink-0")
-            with ui.column().classes("gap-0 grow"):
-                weight = "" if row["read"] else " font-medium"
-                ui.label(row["message"]).classes("text-sm break-all" + weight)
-                state = (
-                    f"resolved {when(row['resolved_at'])}"
+            icon, tone = "circle-check", "good"
+        with n.Tag("div", cls="sf-row"):
+            n.markup(n.icon_html(icon), tag="span", cls=f"sf-ico sf-{tone}")
+            with n.Tag("div", cls="sf-row__text"):
+                n.Tag("span" if row["read"] else "strong", row["message"])
+                n.note(
+                    f"Solved {when(row['resolved_at'])}"
                     if row["resolved_at"]
-                    else f"since {when(row['raised_at'])}. {row['action']}"
+                    else f"{row['action']} Since {when(row['raised_at'])}."
                 )
-                ui.label(state).classes("text-xs opacity-70")
             if not row["read"]:
 
                 async def read(notice_id: int = row["id"]) -> None:
@@ -124,9 +126,7 @@ def render(ctx: GuiContext) -> None:
                         return
                     await paint()
 
-                ui.button(icon="done", on_click=read).props(
-                    "flat dense round aria-label='Mark as read'"
-                ).tooltip("Mark as read")
+                n.button("", read, icon="check", variant="ghost", label="Mark as read")
 
     async def read_all() -> None:
         try:
@@ -136,6 +136,5 @@ def render(ctx: GuiContext) -> None:
             return
         await paint()
 
-    everything.on_click(read_all)
     ui.timer(0.1, paint, once=True)
     ui.timer(max(10.0, ctx.refresh_interval), paint)

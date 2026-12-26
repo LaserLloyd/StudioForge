@@ -832,11 +832,14 @@ def test_the_logs_tab_shows_a_remote_viewer_nothing(
 
     config.server.api_key = None
     seen: list[str] = []
+    # Only what the refusal draws: anything more is an AttributeError here.
     monkeypatch.setattr(
         logs_mod,
-        "ui",
+        "n",
         SimpleNamespace(
-            column=lambda: _Element(seen), label=lambda text: _Element(seen, str(text))
+            box=lambda: _Element(seen),
+            Tag=lambda _tag, text="": _Element(seen, text),
+            note=lambda text: _Element(seen, text),
         ),
     )
     monkeypatch.setattr(tabs, "viewer_host", lambda: "10.0.0.7")

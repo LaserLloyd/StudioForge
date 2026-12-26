@@ -7,6 +7,7 @@ button with no label is invisible to a screen reader.
 
 from __future__ import annotations
 
+import json
 import time
 from contextlib import nullcontext
 from typing import Any
@@ -14,6 +15,7 @@ from typing import Any
 from nicegui import ui
 
 from studioforge.gui.tabs import GuiContext
+from studioforge.gui.tabs.native import run_js
 
 NEVER = "never"
 DASH = "—"
@@ -42,8 +44,14 @@ def fmt_ts(value: float | None, *, empty: str = DASH) -> str:
 
 def copy_to_clipboard(text: str, *, what: str = "Copied") -> None:
     """Put ``text`` on the viewer's clipboard and say so."""
-    ui.clipboard.write(text)
-    ui.notify(what, type="positive")
+    # Not ``ui.clipboard``: browsers give that one to HTTPS pages and localhost only, so on a
+    # home network's plain HTTP it said "Copied" and copied nothing.
+    failed = "This browser would not copy it. Select the text and copy it by hand."
+    run_js(
+        f"(async () => {{ const ok = await UIComponents.copy({json.dumps(text)}); "
+        f"Quasar.Notify.create({{message: ok ? {json.dumps(what)} : {json.dumps(failed)}, "
+        "type: ok ? 'positive' : 'negative'}); })()"
+    )
 
 
 def copy_button(text: str, *, label: str = "Copy", what: str = "Copied") -> Any:
@@ -80,7 +88,7 @@ async def confirm(
     title: str, body: str, *, action: str, colour: str = "negative", cancel: str = "Cancel"
 ) -> bool:
     """A yes/no dialog, awaited. ``action`` is the verb on the confirming button."""
-    with ui.dialog() as dialog, ui.card().classes("min-w-[24rem] max-w-[34rem]"):
+    with ui.dialog() as dialog, ui.card().classes("min-w-[min(24rem,95vw)] max-w-[34rem]"):
         ui.label(title).classes("font-medium")
         ui.label(body).classes("text-sm opacity-80 whitespace-pre-wrap")
         with ui.row().classes("w-full justify-end gap-2"):
@@ -108,7 +116,7 @@ def one_time_secret_dialog(title: str, secret: str, *, hint: str) -> Any:
     with (
         page,
         ui.dialog().props("persistent") as dialog,
-        ui.card().classes("min-w-[28rem] max-w-[40rem]"),
+        ui.card().classes("min-w-[min(28rem,95vw)] max-w-[40rem]"),
     ):
         ui.label(title).classes("font-medium")
         ui.label(hint).classes("text-sm opacity-80")

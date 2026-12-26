@@ -19,6 +19,7 @@ from studioforge.gui.tabs import (
     require_local_admin,
     run_blocking,
 )
+from studioforge.gui.tabs import native as n
 from studioforge.gui.tabs.widgets import confirm, fmt_ts, one_time_secret_dialog
 
 #: The server can make these itself, so Set and Replace offer that instead of a field.
@@ -49,24 +50,24 @@ test_secret.__test__ = False  # type: ignore[attr-defined]  # not a pytest test
 
 
 def status_text(row: dict[str, Any]) -> tuple[str, str, str]:
-    """``(icon, colour, text)`` for one secret's state."""
+    """``(icon, class, text)`` for one secret's state."""
     if not row["set"]:
-        return "radio_button_unchecked", "grey", "Not set"
+        return "key", "", "Not set"
     last = row["last_test"]
     if not last:
-        return "help_outline", "primary", "Set, not tested yet"
+        return "info", "", "Set, not tested yet"
     when = fmt_ts(last["at"])
     if last["ok"] is None:
-        return "help_outline", "primary", f"Set. {when}: {last['message']}"
+        return "info", "", f"Set. {when}: {last['message']}"
     if last["ok"]:
-        return "check_circle", "positive", f"Tested {when}. {last['message']}"
-    return "error", "negative", f"Tested {when}. {last['message']}"
+        return "circle-check", "sf-good", f"Tested {when}. {last['message']}"
+    return "circle-x", "sf-bad", f"Tested {when}. {last['message']}"
 
 
 def _set_dialog(ctx: GuiContext, row: dict[str, Any], refresh: Any) -> None:
     name, made_here = row["name"], row["name"] in _MADE_HERE
     verb = "Replace" if row["set"] else "Set"
-    with ui.dialog() as dialog, ui.card().classes("min-w-[24rem] max-w-[34rem]"):
+    with ui.dialog() as dialog, ui.card().classes("min-w-[min(24rem,95vw)] max-w-[34rem]"):
         ui.label(f"{verb}: {row['title']}").classes("font-medium")
         ui.label(row["purpose"]).classes("text-sm opacity-80")
         field = None
@@ -111,7 +112,7 @@ def _set_dialog(ctx: GuiContext, row: dict[str, Any], refresh: Any) -> None:
 
 def _secret_line(ctx: GuiContext, row: dict[str, Any], refresh: Any) -> None:
     name, title, can = row["name"], row["title"], row["can"]
-    icon, colour, text = status_text(row)
+    icon, kind, text = status_text(row)
 
     async def run_test() -> None:
         try:
@@ -119,8 +120,8 @@ def _secret_line(ctx: GuiContext, row: dict[str, Any], refresh: Any) -> None:
         except Exception as exc:  # noqa: BLE001
             notify_error(exc, what=f"test {name}")
             return
-        kind = {True: "positive", False: "negative", None: "warning"}[result["ok"]]
-        ui.notify(f"{title}: {result['message']}", type=kind, multi_line=True)
+        colour = {True: "positive", False: "negative", None: "warning"}[result["ok"]]
+        ui.notify(f"{title}: {result['message']}", type=colour, multi_line=True)
         refresh()
 
     async def ask_remove() -> None:
@@ -135,37 +136,37 @@ def _secret_line(ctx: GuiContext, row: dict[str, Any], refresh: Any) -> None:
         ui.notify(f"{title} removed.", type="positive")
         refresh()
 
-    with ui.row().classes("w-full items-start gap-2 no-wrap"):
-        ui.icon(icon, color=colour, size="1.2rem").props('aria-hidden="true"')
-        with ui.column().classes("gap-0 grow"):
-            ui.label(f"{title} ({name})").classes("text-sm font-medium")
-            ui.label(row["purpose"]).classes("text-xs opacity-80")
-            ui.label(text).classes("text-xs")
-            ui.label(f"Kept in: {row['where']}").classes("text-xs opacity-70 break-all")
+    with n.Tag("details", cls="sf-item"):
+        with n.Tag("summary"):
+            n.markup(n.icon_html(icon), tag="span", cls=f"sf-ico {kind}".strip())
+            with n.Tag("div", cls="sf-row__text"):
+                n.Tag("strong", title, title=name)
+                n.note(text)
+        with n.Tag("div", cls="sf-item__body sf-stack"):
+            n.note(row["purpose"])
             if row["note"]:
-                ui.label(row["note"]).classes("text-xs opacity-70")
-        for label, wanted, action in (
-            ("Set", can["set"], lambda: _set_dialog(ctx, row, refresh)),
-            ("Replace", can["replace"], lambda: _set_dialog(ctx, row, refresh)),
-            ("Test", can["test"], run_test),
-            ("Remove", can["remove"], ask_remove),
-        ):
-            if wanted:
-                button = ui.button(label, on_click=action)
-                button.props(f'flat dense aria-label="{label} {title}"')
-                if label == "Remove":
-                    button.props("color=negative")
+                n.note(row["note"])
+            n.note(f"Kept in: {row['where']}")
+            with n.actions():
+                for label, wanted, action in (
+                    ("Set", can["set"], lambda: _set_dialog(ctx, row, refresh)),
+                    ("Replace", can["replace"], lambda: _set_dialog(ctx, row, refresh)),
+                    ("Test", can["test"], run_test),
+                    ("Remove", can["remove"], ask_remove),
+                ):
+                    if wanted:
+                        variant = "danger" if label == "Remove" else ""
+                        n.button(label, action, variant=variant, label=f"{label} {title}")
 
 
 def held_secrets_card(ctx: GuiContext, refresh: Any) -> None:
     held = getattr(ctx.api_state, "held_secrets", None)
     if held is None:
         return
-    with ui.card().classes("w-full"):
-        ui.label("Secrets this server holds").classes("text-lg font-medium")
-        ui.label(
-            "Not the keys above, which it only recognises: these it has to keep. Their values are "
-            "never shown. The files are readable by your account only."
-        ).classes("text-xs opacity-70")
+    with n.group(
+        "Secrets this server holds",
+        "Not the keys above, which it only recognises: these it has to keep. Their values are "
+        "never shown. The files are readable by your account only.",
+    ):
         for row in held.list():
             _secret_line(ctx, row, refresh)

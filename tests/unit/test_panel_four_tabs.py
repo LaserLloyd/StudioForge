@@ -1,4 +1,4 @@
-"""The four-tab panel: registry, redirects, the Advanced pages, the Models page and Test Chat.
+"""The four-tab panel: registry, redirects, the Settings sections, the Models page and Test Chat.
 
 Pure derivations (``gui/nav.py``, ``gui/models_view.py``, ``gui/status_view.py``) are tested
 directly. The pages are tested through ``TestClient`` against the real NiceGUI build, the way
@@ -47,8 +47,10 @@ def fetch(config: Config, state: Any, path: str = "/", *, follow: bool = True) -
 
 
 def tab_labels(text: str) -> list[str]:
-    """The labels of every ``q-tab`` in the rendered element tree, in order."""
-    return re.findall(r'"tag":"q-tab","props":\{"label":"([^"]+)"', text)
+    """The names of the top tabs in the rendered element tree, in order."""
+    return re.findall(
+        r'"tag":"a","text":"","class":\["ui-tab"\],"props":\{[^}]*"data-tab":"([^"]+)"', text
+    )
 
 
 # The names the 2.0.x panel accepted: eleven sections and the seven tabs of 2.0 (plus aliases).
@@ -75,93 +77,89 @@ OLD_TABS += ("server", "settings", "logs", "log")
 
 
 def test_the_registry_has_exactly_four_top_level_tabs_in_order() -> None:
-    assert nav.TOP_TABS == ("Status", "Models", "Test Chat", "Advanced")
+    assert nav.TOP_TABS == ("Status", "Models", "Test chat", "Settings")
     assert TAB_NAMES == nav.TOP_TABS
     assert len(set(nav.TOP_TABS)) == 4
 
 
 def test_the_rendered_top_line_is_those_four_and_nothing_else(config: Config) -> None:
-    for path in ("/", "/?section=Models", "/?section=Test%20Chat"):
+    for path in ("/", "/?section=Models", "/?section=Test%20chat"):
         assert tab_labels(fetch(config, _FakeState(config), path).text) == list(nav.TOP_TABS), path
 
 
-def test_the_advanced_navigation_holds_everything_the_brief_names() -> None:
-    labels = [page.label for page in nav.ADVANCED_PAGES]
-    for wanted in (
-        "Serving & network",
-        "Accounts & keys",
+def test_the_settings_sections_hold_everything_the_old_pages_did() -> None:
+    labels = [section.label for section in nav.SETTINGS_SECTIONS]
+    assert labels == [
+        "Connect apps",
+        "Network and access",
+        "Accounts and keys",
+        "Models and memory",
+        "Graphics cards",
         "Engines",
-        "Watchdog & recovery",
-        "Catalog & downloads",
-        "Integrations",
-        "Peers",
-        "Logs & metrics",
-        "Config",
-        "Diagnostics",
-        "About & updates",
-    ):
-        assert wanted in labels, wanted
-    assert len({page.slug for page in nav.ADVANCED_PAGES}) == len(nav.ADVANCED_PAGES)
+        "Downloads",
+        "Notices and logs",
+        "Start-up and recovery",
+        "Appearance",
+        "About and updates",
+        "All settings",
+    ]
+    assert len(set(nav.SETTINGS_SLUGS)) == len(nav.SETTINGS_SECTIONS)
+    assert set(nav.OLD_ADVANCED_PAGES.values()) <= set(nav.SETTINGS_SLUGS)
 
 
-def test_every_advanced_page_has_a_builder_and_renders(config: Config) -> None:
-    from studioforge.gui.tabs import advanced
-
-    assert set(advanced.builder_slugs()) == set(nav.ADVANCED_SLUGS)
-    for page in nav.ADVANCED_PAGES:
-        text = fetch(config, _FakeState(config), f"/?section=Advanced&page={page.slug}").text
-        assert "could not be rendered" not in text, page.slug
-        assert page.label.replace("&", "&amp;") in text, page.slug
+def test_every_section_renders_with_its_heading(config: Config) -> None:
+    for section in nav.SETTINGS_SECTIONS:
+        text = fetch(config, _FakeState(config), f"/?section=Settings&page={section.slug}").text
+        assert "could not be rendered" not in text, section.slug
+        assert section.label in text and section.summary.split(",")[0] in text, section.slug
 
 
-def test_every_previously_registered_panel_is_reachable_under_advanced_or_a_tab() -> None:
+def test_every_previously_registered_panel_is_reachable_in_settings_or_a_tab() -> None:
     """Each of the 2.0.x sections lands somewhere that exists."""
+    reached = set()
     for name in OLD_SECTIONS:
         location = nav.resolve_location({"section": name})
         assert location.tab in nav.TOP_TABS, name
-        if location.tab == nav.ADVANCED:
-            assert location.page in nav.ADVANCED_SLUGS, name
-    reached = {
-        nav.resolve_location({"section": name}).page
-        for name in OLD_SECTIONS
-        if nav.resolve_location({"section": name}).tab == nav.ADVANCED
-    }
-    # Serving, Engines, Placement, Integrations, Users & Keys, Updates, Logs, Diagnostics.
-    assert {
-        "serving",
+        if location.tab == nav.SETTINGS:
+            assert location.page in nav.SETTINGS_SLUGS, name
+            reached.add(location.page)
+    # Serving, Engines, Placement, Integrations, Users & Keys, Updates and Diagnostics,
+    # Logs, Advanced.
+    assert reached == {
+        "network",
         "engines",
-        "placement",
-        "integrations",
+        "gpus",
+        "connect",
         "accounts",
         "about",
-        "logs",
-        "diagnostics",
-    } <= reached
+        "notices",
+        "all",
+    }
 
 
 def test_every_settings_key_the_old_panel_rendered_is_still_rendered(config: Config) -> None:
-    """The catch-all and the dedicated cards moved, they did not shrink."""
-    from studioforge.gui.tabs import setup
+    """Every row is on the page whichever section opens first, so the search finds it."""
+    from studioforge.gui import settings_map as smap
 
-    config_page = fetch(config, _FakeState(config), "/?section=Advanced&page=config").text
-    covered_elsewhere = {
-        "serving": ("server.port", "server.host", "gui.host", "watchdog.host"),
-        "catalog": ("models.dir", "models.default_ctx", "hf.max_concurrent_downloads"),
-        "placement": ("planner.headroom_fraction",),
-        "watchdog": (
-            "watchdog.enabled",
-            "watchdog.port",
-            "watchdog.poll_interval_s",
-            "watchdog.health_timeout_s",
-            "watchdog.wedged_after_failures",
-        ),
-    }
-    for slug, keys in covered_elsewhere.items():
-        text = fetch(config, _FakeState(config), f"/?section=Advanced&page={slug}").text
-        for key in keys:
-            assert key in text, (slug, key)
-    assert "gateway.max_restarts" in config_page
-    assert "engine.pinned_tag" in setup.COVERED_KEYS
+    text = fetch(config, _FakeState(config), "/?section=Settings&page=connect").text
+    for key in (
+        "server.port",
+        "server.host",
+        "gui.host",
+        "watchdog.host",
+        "models.dir",
+        "models.default_ctx",
+        "hf.max_concurrent_downloads",
+        "planner.headroom_fraction",
+        "watchdog.enabled",
+        "watchdog.port",
+        "watchdog.poll_interval_s",
+        "watchdog.health_timeout_s",
+        "watchdog.wedged_after_failures",
+        "gateway.max_restarts",
+        "engine.pinned_tag",
+    ):
+        assert f'"id":"{smap.row_id(key)}"' in text, key
 
 
 # ---------------------------------------------------------------------------
@@ -186,6 +184,12 @@ def test_every_old_name_redirects_to_a_canonical_page_that_renders(config: Confi
             assert "could not be rendered" not in second.text, (key, value)
 
 
+def test_settings_without_a_section_leaves_the_choice_to_the_screen() -> None:
+    """A phone opens on the section list; naming a section would skip past it."""
+    assert nav.resolve_location({"section": "Settings"}) == nav.Location(nav.SETTINGS)
+    assert nav.needs_redirect({"section": "Settings"}) is False
+
+
 @pytest.mark.parametrize(
     ("query", "expected"),
     [
@@ -194,20 +198,34 @@ def test_every_old_name_redirects_to_a_canonical_page_that_renders(config: Confi
         ({"section": "Overview"}, "/"),
         ({"tab": "models"}, "/?section=Models"),
         ({"tab": "download"}, "/?section=Models&filter=downloads"),
-        ({"tab": "chat"}, "/?section=Test%20Chat"),
-        ({"tab": "server"}, "/?section=Advanced&page=integrations"),
-        ({"tab": "settings"}, "/?section=Advanced&page=integrations"),
-        ({"tab": "logs"}, "/?section=Advanced&page=logs"),
-        ({"section": "Serving"}, "/?section=Advanced&page=serving"),
-        ({"section": "Engines"}, "/?section=Advanced&page=engines"),
-        ({"section": "Placement"}, "/?section=Advanced&page=placement"),
-        ({"section": "Integrations"}, "/?section=Advanced&page=integrations"),
-        ({"section": "Users & Keys"}, "/?section=Advanced&page=accounts"),
-        ({"section": "users"}, "/?section=Advanced&page=accounts"),
-        ({"section": "Updates"}, "/?section=Advanced&page=about"),
-        ({"section": "Logs & Metrics"}, "/?section=Advanced&page=logs"),
-        ({"section": "Diagnostics"}, "/?section=Advanced&page=diagnostics"),
-        ({"section": "Advanced"}, "/?section=Advanced&page=config"),
+        ({"tab": "chat"}, "/?section=Test%20chat"),
+        ({"tab": "server"}, "/?section=Settings&page=connect"),
+        ({"tab": "settings"}, "/?section=Settings"),
+        ({"tab": "logs"}, "/?section=Settings&page=notices"),
+        ({"section": "Serving"}, "/?section=Settings&page=network"),
+        ({"section": "Engines"}, "/?section=Settings&page=engines"),
+        ({"section": "Placement"}, "/?section=Settings&page=gpus"),
+        ({"section": "Integrations"}, "/?section=Settings&page=connect"),
+        ({"section": "Users & Keys"}, "/?section=Settings&page=accounts"),
+        ({"section": "users"}, "/?section=Settings&page=accounts"),
+        ({"section": "Updates"}, "/?section=Settings&page=about"),
+        ({"section": "Logs & Metrics"}, "/?section=Settings&page=notices"),
+        ({"section": "Diagnostics"}, "/?section=Settings&page=about"),
+        ({"section": "Advanced"}, "/?section=Settings&page=all"),
+        # the twelve pages of the former Advanced tab
+        ({"section": "Advanced", "page": "serving"}, "/?section=Settings&page=network"),
+        ({"section": "Advanced", "page": "placement"}, "/?section=Settings&page=gpus"),
+        ({"section": "Advanced", "page": "accounts"}, "/?section=Settings&page=accounts"),
+        ({"section": "Advanced", "page": "engines"}, "/?section=Settings&page=engines"),
+        ({"section": "Advanced", "page": "watchdog"}, "/?section=Settings&page=recovery"),
+        ({"section": "Advanced", "page": "catalog"}, "/?section=Settings&page=models"),
+        ({"section": "Advanced", "page": "integrations"}, "/?section=Settings&page=connect"),
+        ({"section": "Advanced", "page": "peers"}, "/?section=Settings&page=about"),
+        ({"section": "Advanced", "page": "logs"}, "/?section=Settings&page=notices"),
+        ({"section": "Advanced", "page": "config"}, "/?section=Settings&page=all"),
+        ({"section": "Advanced", "page": "diagnostics"}, "/?section=Settings&page=about"),
+        ({"section": "Advanced", "page": "about"}, "/?section=Settings&page=about"),
+        ({"section": "Test Chat"}, "/?section=Test%20chat"),
     ],
 )
 def test_the_old_names_map_to_their_new_home(query: dict[str, str], expected: str) -> None:
@@ -250,8 +268,9 @@ def test_a_canonical_link_and_a_bare_slash_are_not_redirected(config: Config) ->
     for path in (
         "/",
         "/?section=Models",
-        "/?section=Test%20Chat",
-        "/?section=Advanced&page=logs",
+        "/?section=Test%20chat",
+        "/?section=Settings&page=notices",
+        "/?section=Settings&page=network&setting=set-server-port",
         "/?section=Models&filter=loaded",
     ):
         assert fetch(config, state, path, follow=False).status_code == 200, path
@@ -260,11 +279,12 @@ def test_a_canonical_link_and_a_bare_slash_are_not_redirected(config: Config) ->
 def test_an_unknown_name_opens_status_not_an_error() -> None:
     assert nav.resolve_location({"tab": "nonsense"}).tab == nav.STATUS
     assert nav.resolve_location({"section": "nonsense", "page": "zzz"}).tab == nav.STATUS
-    assert nav.resolve_location({"section": "Advanced", "page": "zzz"}).page == "serving"
+    assert nav.resolve_location({"section": "Settings", "page": "zzz"}).page == "connect"
+    assert nav.resolve_location({"section": "Advanced", "page": "zzz"}).page == "connect"
     # a bare "Advanced" is a 2.0.x link: it meant the page of every setting
-    assert nav.resolve_location({"section": "Advanced"}).page == "config"
+    assert nav.resolve_location({"section": "Advanced"}).page == "all"
     assert nav.needs_redirect({"section": "Advanced"}) is True
-    assert nav.needs_redirect({"section": "Advanced", "page": "config"}) is False
+    assert nav.needs_redirect({"section": "Settings", "page": "all"}) is False
     assert nav.needs_redirect({"model_repo": "owner/repo"}) is True
     assert nav.resolve_location(None).tab == nav.STATUS
 
@@ -309,13 +329,13 @@ def _instance(model_id: str, *, state: str = "ready", active: int = 0, devices=(
 def test_health_chip_orders_boot_drain_failure_and_missing_gpu() -> None:
     assert sv.health_chip({"ready": False, "phase": "scanning models"}).label == "Starting"
     assert "scanning models" in sv.health_chip({"ready": False, "phase": "scanning models"}).detail
-    assert sv.health_chip({"ready": True, "error": "no engine"}).label == "Boot failed"
-    assert sv.health_chip({"ready": True}, draining=True).label == "Draining"
+    assert sv.health_chip({"ready": True, "error": "no engine"}).label == "Could not start"
+    assert sv.health_chip({"ready": True}, draining=True).label == "Finishing up"
     failed = sv.health_chip({"ready": True}, instances=[_instance("m", state="failed")])
-    assert failed.label == "Attention" and "m" in failed.detail
-    assert sv.health_chip({"ready": True}, gpus_seen=False).label == "No GPU"
-    assert sv.health_chip({"ready": True}, manager_present=False).label == "Degraded"
-    assert sv.health_chip(None).label == "Healthy"
+    assert failed.label == "Needs attention" and "m" in failed.detail
+    assert sv.health_chip({"ready": True}, gpus_seen=False).label == "No graphics card"
+    assert sv.health_chip({"ready": True}, manager_present=False).label == "Not fully started"
+    assert sv.health_chip(None).label == "Ready"
 
 
 def test_gpu_occupants_name_models_other_programs_and_leases() -> None:
@@ -327,9 +347,9 @@ def test_gpu_occupants_name_models_other_programs_and_leases() -> None:
     )
     assert any(line.startswith("alpha") for line in lines)
     assert not any(line.startswith("beta") for line in lines)
-    assert any("other programs" in line for line in lines)  # 14 used, 10 ours
-    assert any("lease" in line and "comfyui" in line for line in lines)
-    assert sv.gpu_occupant_lines(_gpu(3, used_gib=0.0), [], []) == ["nothing loaded"]
+    assert any("Other programs" in line for line in lines)  # 14 used, 10 ours
+    assert "Reserved for comfyui" in lines
+    assert sv.gpu_occupant_lines(_gpu(3, used_gib=0.0), [], []) == ["Nothing loaded"]
 
 
 def test_busy_label_and_request_totals() -> None:
@@ -345,12 +365,19 @@ def test_status_renders_health_gpus_models_and_only_the_allowed_actions(config: 
     state.manager = SimpleNamespace(draining=False, leases=SimpleNamespace(all=lambda: []))
     text = fetch(config, state).text
     assert "could not be rendered" not in text
-    for needle in ("Healthy", "GPU0 · RTX 5090", "alpha-8b", "Busy", "55.5 tok/s", "Uptime"):
+    for needle in (
+        "Ready",
+        "RTX 5090",
+        "alpha-8b",
+        "1 request",
+        "55.5 tokens a second",
+        "Running for",
+    ):
         assert needle in text, needle
     assert "Open in Models" in text and "Unload" in text and "Open logs" in text
     # No settings on Status: none of the controls that moved away.
-    for gone in ("Unload all", "Restart engines", "Restart server", "Reclaim", "Pin"):
-        assert gone not in text, gone
+    for gone in ("Unload all", "Restart engines", "Restart the server", "Free this memory", "Pin"):
+        assert f'"text":"{gone}"' not in text and f'"label":"{gone}"' not in text, gone
 
 
 # ---------------------------------------------------------------------------
@@ -371,12 +398,7 @@ def test_friendly_name_drops_the_quant_and_the_gguf_noise() -> None:
     assert mv.friendly_name(make_record("only_id")) == "only id"
 
 
-def test_quant_colour_and_context_formatting() -> None:
-    assert mv.quant_colour("Q4_K_M") == "primary"
-    assert mv.quant_colour("Q8_0") == "accent"
-    assert mv.quant_colour("F16") == "deep-orange"
-    assert mv.quant_colour("IQ2_XS") == "blue-grey"
-    assert mv.quant_colour("") == "grey"
+def test_context_formatting() -> None:
     assert mv.fmt_ctx(131072) == "128k"
     assert mv.fmt_ctx(8192) == "8k"
     assert mv.fmt_ctx(1_048_576) == "1M"
@@ -395,7 +417,7 @@ def test_fits_hint_words_the_catalogs_answer_without_recomputing_it() -> None:
     evict = mv.fits_hint({"recommended": {**rec, "fits_now": False, "would_evict": ["big"]}})
     assert evict.colour == "warning" and "big" in evict.tooltip
     outside = mv.fits_hint({"recommended": {**rec, "fits_now": False}})
-    assert outside.colour == "warning" and "outside StudioForge" in outside.tooltip
+    assert outside.colour == "warning" and outside.tooltip
     assert mv.fits_hint({"recommended": None}).text == "does not fit"
     assert (
         mv.fits_hint({"arch_supported": False, "arch_note": "no such arch"}).text == "unsupported"
@@ -408,14 +430,14 @@ def test_row_state_covers_idle_loading_loaded_error_and_the_badges() -> None:
     idle = mv.row_state(record, None, pinned=False, leased=False)
     assert (idle.primary, idle.badges) == (mv.STATE_IDLE, ())
     both = mv.row_state(record, None, pinned=True, leased=True)
-    assert [b[0] for b in both.badges] == ["pinned", "leased"]
+    assert [b[0] for b in both.badges] == ["pinned", "reserved"]
     loading = mv.row_state(record, None, pinned=False, leased=False, pending_since=100.0, now=107.0)
     assert loading.primary == mv.STATE_LOADING and loading.progress_s == 7.0
     spawning = mv.row_state(record, _instance("m", state="loading"), pinned=False, leased=False)
     assert spawning.primary == mv.STATE_LOADING
     busy = mv.row_state(record, _instance("m", active=3), pinned=False, leased=False)
-    assert busy.primary == mv.STATE_LOADED and "busy · 3 requests" in busy.detail
-    assert "55.5 tok/s" in busy.detail
+    assert busy.primary == mv.STATE_LOADED and "answering 3 requests" in busy.detail
+    assert "55.5 tokens a second" in busy.detail
     error = mv.LoadError("insufficient_vram", "needs 40 GiB, 30 usable")
     failed = mv.row_state(record, None, pinned=False, leased=False, error=error)
     assert failed.primary == mv.STATE_ERROR and failed.error is error
@@ -609,8 +631,8 @@ def test_the_models_page_lists_the_library_with_chips_state_and_the_fits_on_colu
         "Downloads 0",
         "Add model",
         "Rescan",
-        "loaded",  # the state chip
-        "idle",
+        "Loaded",  # the state
+        "Not loaded",
         "Fits on",
     ):
         assert needle in text, needle
@@ -635,7 +657,7 @@ def test_the_downloads_chip_has_the_add_box_the_search_and_the_queue(config: Con
         "Look up",
         "Search Hugging Face",
         "MTP only",
-        "Downloads not available",  # the fake state has no downloader
+        "Downloads are not available",  # the fake state has no downloader
     ):
         assert needle in text, needle
 
@@ -688,20 +710,20 @@ def test_the_drawer_prefills_the_planners_recommendation_and_draws_the_fit_befor
     assert "could not be rendered" not in text
     for needle in (
         "alpha-8b",
-        "Recommended: 2x RTX 5090 · 128k context · f16 KV",
-        "Context (tokens per conversation)",
+        "Recommended: 2x RTX 5090, 128k context",
+        "Conversation length (tokens)",
         "131072",  # the pre-filled context
-        "Leave all unchecked to let the planner choose",
-        "Advanced options",
+        "Leave all of them off to let StudioForge choose",
+        "Graphics cards and memory",
         "All settings…",
-        "Fits across GPU0, GPU1",  # the verdict, from plan_preview
+        "Fits on GPU0 and GPU1",  # the verdict, from plan_preview
         "GPU0: ",  # a bar per GPU, with a text alternative (its aria-label)
         "percent used",
         "GPU2",
         "Manage",
-        "Sampler defaults",
-        "Virtual models &amp; presets",
-        "Aliases",
+        "sampler defaults",
+        "Personas and variants",
+        "Other names",
         "Pin",
         "Delete…",
     ):
@@ -770,7 +792,7 @@ async def test_a_failed_load_is_kept_for_the_row_with_its_code_and_sentence(
         assert error.code == "insufficient_vram"
         assert error.message == "alpha-8b needs 40 GiB but 30 GiB are usable."
         text = fetch(config, state, "/?section=Models").text
-        assert "[insufficient_vram]" in text and "needs 40 GiB but 30 GiB are usable" in text
+        assert "insufficient_vram" in text and "needs 40 GiB but 30 GiB are usable" in text
         assert state.manager.loads[0][1]["force"] is True
     finally:
         models_page._ERRORS.clear()
@@ -810,7 +832,7 @@ def test_aliases_are_only_the_names_that_really_resolve_to_the_model(config: Con
 def test_test_chat_keeps_the_chat_features_and_adds_curl_and_the_load_drawer(
     config: Config,
 ) -> None:
-    text = fetch(config, _models_state(config), "/?section=Test%20Chat").text
+    text = fetch(config, _models_state(config), "/?section=Test%20chat").text
     assert "could not be rendered" not in text
     for needle in (
         "Copy as curl",
@@ -851,49 +873,38 @@ def test_chat_curl_repeats_the_request_against_the_gateway_and_never_carries_a_k
 
 
 # ---------------------------------------------------------------------------
-# Advanced pages that are new or moved
+# Settings sections
 # ---------------------------------------------------------------------------
 
 
-def test_watchdog_page_has_its_settings_and_the_recovery_controls(config: Config) -> None:
-    text = fetch(config, _FakeState(config), "/?section=Advanced&page=watchdog").text
-    for needle in (
-        "Run the watchdog",
-        "Watchdog port",
-        "Unload all models",
-        "Restart server",
-    ):
+def test_the_recovery_section_has_the_watchdog_and_the_recovery_buttons(config: Config) -> None:
+    text = fetch(config, _FakeState(config), "/?section=Settings&page=recovery").text
+    for needle in ("Watchdog", "set-watchdog-port", "Unload all models", "Restart the server"):
         assert needle in text, needle
 
 
-def test_engines_page_has_restart_engines_and_one_install_card(config: Config) -> None:
-    text = fetch(config, _FakeState(config), "/?section=Advanced&page=engines").text
+def test_the_engines_section_has_restart_engines_and_one_install_card(config: Config) -> None:
+    text = fetch(config, _FakeState(config), "/?section=Settings&page=engines").text
     assert "Restart engines" in text and "Install and update" in text
 
 
-def test_placement_page_has_vram_holders_leases_and_tenants(config: Config) -> None:
-    text = fetch(config, _FakeState(config), "/?section=Advanced&page=placement").text
-    for needle in ("VRAM holders", "GPU leases", "Tenants", "GPUs &amp; memory"):
+def test_the_graphics_cards_section_has_holders_reservations_and_programs(config: Config) -> None:
+    text = fetch(config, _FakeState(config), "/?section=Settings&page=gpus").text
+    for needle in ("What is using the memory", "Sharing with other programs", "Your cards"):
         assert needle in text, needle
 
 
-def test_diagnostics_page_carries_the_readiness_checklist(config: Config) -> None:
-    text = fetch(config, _FakeState(config), "/?section=Advanced&page=diagnostics").text
-    assert "Ready to serve" in text or "Setup" in text
-    assert "Run checks" in text
-
-
-def test_about_page_names_the_version_and_the_build(config: Config) -> None:
+def test_the_about_section_has_the_version_the_checklist_and_the_checks(config: Config) -> None:
     from studioforge import __version__
 
-    text = fetch(config, _FakeState(config), "/?section=Advanced&page=about").text
-    assert "About StudioForge" in text and f"v{__version__}" in text and "Build" in text
+    text = fetch(config, _FakeState(config), "/?section=Settings&page=about").text
+    assert __version__ in text and "Build" in text
+    assert "Is everything set up?" in text and "Run checks" in text
 
 
-def test_the_config_page_links_to_the_checks_and_keeps_the_raw_editor(config: Config) -> None:
-    text = fetch(config, _FakeState(config), "/?section=Advanced&page=config").text
-    assert "Run checks" in text and "Save configuration" in text
-    assert "Advanced options, All settings" in text
+def test_all_settings_lists_every_key_with_its_default_and_a_way_there(config: Config) -> None:
+    text = fetch(config, _FakeState(config), "/?section=Settings&page=all").text
+    assert "gateway.max_restarts" in text and "Change it under" in text and "Default" in text
 
 
 # ---------------------------------------------------------------------------
@@ -952,10 +963,16 @@ def test_interactive_controls_carry_accessible_names(config: Config) -> None:
 
 
 def _button(text: str, label: str) -> str | None:
-    """The props of the ``q-btn`` labelled ``label`` in the rendered element tree."""
-    pattern = r'\{"tag":"q-btn"[^{}]*\{[^{}]*"label":"' + re.escape(label) + r'"[^{}]*\}'
-    found = re.search(pattern, text)
-    return found.group(0) if found else None
+    """The button that says ``label`` in the rendered element tree, native or Quasar."""
+    said = re.escape(label)
+    for pattern in (
+        r'\{"tag":"button","text":"' + said + r'"[^{}]*"props":\{[^{}]*\}',
+        r'\{"tag":"q-btn"[^{}]*\{[^{}]*"label":"' + said + r'"[^{}]*\}',
+    ):
+        found = re.search(pattern, text)
+        if found:
+            return found.group(0)
+    return None
 
 
 def test_the_load_form_starts_from_what_runs_then_saved_settings_then_the_recommendation() -> None:
@@ -1027,7 +1044,7 @@ def test_the_drawer_starts_from_the_models_saved_settings_not_only_the_recommend
     )
     text = _drawer_html(config, state)
     assert "12288" in text and "saved settings" in text
-    assert "131072" not in text.split("Context (tokens per conversation)")[1][:400]
+    assert "131072" not in text.split("Conversation length (tokens)")[1][:400]
 
 
 def test_the_drawer_of_a_running_model_reloads_what_runs_and_can_restart_it_as_it_is(
@@ -1035,7 +1052,7 @@ def test_the_drawer_of_a_running_model_reloads_what_runs_and_can_restart_it_as_i
 ) -> None:
     state = _models_state(config, loaded=[_instance("alpha-8b", devices=(2,))])
     text = _drawer_html(config, state)
-    assert "Pre-filled with what is running now" in text
+    assert "Filled in with what runs now" in text
     assert _button(text, "Restart as it is") is not None  # the old "Reload this model" control
     assert _button(text, "Reload with these settings") is not None
     assert _button(text, "Unload") is not None
@@ -1059,7 +1076,7 @@ def test_load_is_withheld_when_the_fit_check_says_no_but_never_for_a_running_mod
 ) -> None:
     cold = _models_state(config)
     cold.manager.plan_preview = _refusing_preview
-    assert '"disable":true' in (_button(_drawer_html(config, cold), "Load") or "")
+    assert '"disabled":true' in (_button(_drawer_html(config, cold), "Load") or "")
     ok = _models_state(config)
     assert '"disable"' not in (_button(_drawer_html(config, ok), "Load") or "")
     running = _models_state(config, loaded=[_instance("alpha-8b")])
@@ -1133,61 +1150,69 @@ async def test_the_table_view_is_repainted_when_the_catalog_or_the_state_changes
 def test_the_shell_opens_what_a_button_asked_for_and_rewrites_the_address(
     config: Config, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    import contextlib
+    from studioforge.gui import shell as shell_module
 
-    from studioforge.gui import app as app_module
-
-    urls: list[str] = []
-    monkeypatch.setattr(app_module.ui, "run_javascript", lambda js: urls.append(js))
+    scripts: list[str] = []
+    monkeypatch.setattr(shell_module.n, "run_js", scripts.append)
     built: list[tuple[str, nav.Location]] = []
 
     class Handle:
         def __init__(self, tab: str) -> None:
-            self.tab = tab
             self.applied: list[nav.Location] = []
 
         def apply(self, location: nav.Location) -> None:
             self.applied.append(location)
 
-        def sync_url(self) -> None:
-            urls.append(f"advanced:{self.tab}")
+        def location(self) -> nav.Location:
+            return nav.Location(nav.SETTINGS, page="notices")
 
-    shell = app_module.Shell(
+    class Part:
+        """Stands in for a tab link and the box of its page."""
+
+        def __init__(self) -> None:
+            self.attrs: dict[str, Any] = {}
+
+        def attr(self, name: str, value: Any) -> None:
+            self.attrs[name] = value
+
+        def __enter__(self) -> Part:
+            return self
+
+        def __exit__(self, *_exc: object) -> None:
+            return None
+
+    shell = shell_module.Shell(
         tabs.GuiContext(config=config, api_state=_FakeState(config)), nav.Location(nav.STATUS), {}
     )
-    shell.boxes = {name: contextlib.nullcontext() for name in nav.TOP_TABS}
-    shell.ready = True
+    shell.boxes = {name: Part() for name in nav.TOP_TABS}
+    shell.links = {name: Part() for name in nav.TOP_TABS}
 
     def build_tab(tab: str, where: nav.Location) -> Handle:
         built.append((tab, where))
         return Handle(tab)
 
     monkeypatch.setattr(shell, "_build_tab", build_tab)
-
-    class Tabs:
-        value = nav.STATUS
-
-        def set_value(self, value: str) -> None:  # NiceGUI fires the change handler synchronously
-            self.value = value
-            shell._on_change(value)
-
-    shell.tabs = Tabs()
     shell.ensure(nav.STATUS, nav.Location(nav.STATUS))
     shell.go(nav.Location(nav.MODELS, model="alpha-8b"))
     assert built[-1] == (nav.MODELS, nav.Location(nav.MODELS, model="alpha-8b"))
-    assert any("section=Models" in js for js in urls)
+    assert "section=Models" in scripts[-1]
+    assert shell.links[nav.MODELS].attrs["aria-current"] == "page"
+    assert shell.links[nav.STATUS].attrs["aria-current"] is None
+    assert shell.boxes[nav.STATUS].attrs["hidden"] and not shell.boxes[nav.MODELS].attrs["hidden"]
     # already open: applied to the page that exists, not rebuilt
     shell.go(nav.Location(nav.MODELS, filter=nav.FILTER_LOADED))
     assert len([b for b in built if b[0] == nav.MODELS]) == 1
     assert shell.handles[nav.MODELS].applied == [nav.Location(nav.MODELS, filter="loaded")]
-    shell.go(nav.Location(nav.ADVANCED, page="logs"))
-    assert built[-1] == (nav.ADVANCED, nav.Location(nav.ADVANCED, page="logs"))
-    assert "advanced:Advanced" in urls  # the first open of Advanced writes its page, too
-    urls.clear()
+    shell.go(nav.Location(nav.SETTINGS, page="notices"))
+    assert built[-1] == (nav.SETTINGS, nav.Location(nav.SETTINGS, page="notices"))
+    assert "page=notices" in scripts[-1], "the first open of Settings writes its section, too"
     shell.go(nav.Location(nav.STATUS))
-    shell.go(nav.Location(nav.ADVANCED, page="engines"))  # coming back: apply + address again
-    assert shell.handles[nav.ADVANCED].applied == [nav.Location(nav.ADVANCED, page="engines")]
-    assert "advanced:Advanced" in urls
+    shell.go(nav.Location(nav.SETTINGS, page="engines"))  # coming back to a named section
+    assert shell.handles[nav.SETTINGS].applied == [nav.Location(nav.SETTINGS, page="engines")]
+    shell.go(nav.Location(nav.STATUS))
+    shell.go(nav.Location(nav.SETTINGS))  # a click on the tab: the section that was open
+    assert shell.handles[nav.SETTINGS].applied == [nav.Location(nav.SETTINGS, page="engines")]
+    assert "page=notices" in scripts[-1]
 
 
 def test_status_keeps_every_detail_the_overview_card_had(config: Config) -> None:
@@ -1195,7 +1220,17 @@ def test_status_keeps_every_detail_the_overview_card_had(config: Config) -> None
     state.supervisor = SimpleNamespace(list=lambda: [_instance("alpha-8b", active=1)])
     state.manager = SimpleNamespace(draining=False, leases=SimpleNamespace(all=lambda: []))
     text = fetch(config, state).text
-    for needle in ("TTL", "tier", "active requests 1", "modalities", "generated"):
+    for needle in (
+        "Unloads when idle",
+        "Priority",
+        "Requests running now",
+        "Accepts",
+        "Written so far",
+        "Requests at once",
+        "Port",
+        "Engine",
+        "Speed",
+    ):
         assert needle in text, needle
 
 

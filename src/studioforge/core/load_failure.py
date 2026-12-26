@@ -222,7 +222,7 @@ _CAUSES: tuple[tuple[re.Pattern[str], str, str], ...] = (
             re.IGNORECASE,
         ),
         "This engine build does not know this kind of model.",
-        "Install a newer engine build (Advanced > Engines).",
+        "Install a newer engine build (Settings > Engines).",
     ),
     (
         # Before the launch settings: Windows words a vanished drive as
@@ -280,7 +280,7 @@ _CAUSES: tuple[tuple[re.Pattern[str], str, str], ...] = (
 
 _BROKEN_INSTALL = (
     "The engine's own files are incomplete.",
-    "Reinstall the engine (Advanced > Engines, or `studioforge engine --update`); if it still "
+    "Reinstall the engine (Settings > Engines, or `studioforge engine --update`); if it still "
     "fails, install the current Microsoft Visual C++ runtime.",
 )
 
@@ -290,7 +290,7 @@ _CAUSE_BY_CODE: dict[int, tuple[str, str]] = {
     0xC000012D: _NO_HOST_MEMORY,
     0xC000001D: (
         "This engine build does not run on this CPU.",
-        "Install another engine build (Advanced > Engines).",
+        "Install another engine build (Settings > Engines).",
     ),
     0xC000007B: _BROKEN_INSTALL,
     0xC0000135: _BROKEN_INSTALL,
@@ -300,7 +300,7 @@ _CAUSE_BY_CODE: dict[int, tuple[str, str]] = {
 #: What to do when nothing in the output names a cause.
 _NEXT_AFTER_CRASH = (
     "Load it again; if it keeps crashing, try a smaller context or another engine build "
-    "(Advanced > Engines)."
+    "(Settings > Engines)."
 )
 _NEXT_AFTER_EXIT = "Read the model's log for the engine's own words."
 

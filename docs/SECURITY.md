@@ -203,7 +203,7 @@ address with one code are held to one line per 10 seconds and counted (`suppress
 
 ### The owner account
 
-`studioforge setup` (or `studioforge users create`, or the panel's Advanced > Accounts & keys page) creates it. The
+`studioforge setup` (or `studioforge users create`, or the panel's Settings > Accounts and keys page) creates it. The
 password is hashed with argon2id and the hash is stored through the secret store (OS keyring, else a
 `0600` file), not in `registry.sqlite3`, so a copied database carries no login material. Passwords
 must be at least 10 characters by default (`server.min_password_length`, 4 to 128). The minimum is
@@ -324,7 +324,7 @@ Tool names are a stable public API; see `docs/contracts/mcp-tools.json`.
 | GitHub token (optional) | environment variable `GITHUB_TOKEN` or `GH_TOKEN` | never written by StudioForge |
 
 `studioforge config --path` prints where `config.yaml` is; the data directory is its folder. The secrets the
-server has to keep in usable form are listed in the panel under Advanced > Accounts & keys > **Secrets this
+server has to keep in usable form are listed in the panel under Settings > Accounts and keys > **Secrets this
 server holds**, and by `studioforge secrets list`: set or not, where, and how the last test went, never a
 value (D101). `studioforge secrets set <name>` asks for the value or reads it with `--stdin`; `secrets test`
 tries it where it is used and says in words whether it works; `secrets remove` forgets it. The same is

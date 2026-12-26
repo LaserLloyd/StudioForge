@@ -37,12 +37,12 @@ Notes
 - The watchdog is not `BindsTo=` the gateway: it exists to be up when the gateway is not (it can
   restart the gateway, reclaim orphaned `llama-server` processes and answer `/health` on its own port).
 - First run: `~/studioforge/.venv/bin/studioforge engine --update` installs the pinned llama.cpp build
-  into the data dir, or use the GUI's Advanced > Engines page. On Linux + NVIDIA that is a **source build**
+  into the data dir, or use the GUI's Settings > Engines page. On Linux + NVIDIA that is a **source build**
   (upstream publishes no Linux CUDA archive): it needs `git`, `cmake` and a CUDA toolkit whose
   `nvcc` matches the driver, takes minutes, and is reused on later installs of the same tag.
   See `docs/SETUP.md`.
 - The control panel is on `http://127.0.0.1:8080`. Nothing needs a key on a loopback-only install;
-  to bind the network, create an owner account or an admin key first (Advanced > Accounts & keys, or
+  to bind the network, create an owner account or an admin key first (Settings > Accounts and keys, or
   `studioforge keys create`).
 - Windows uses the tray app / `StudioForge Autostart.bat` instead; `studioforge tray` refuses to run
   on Linux and points here.

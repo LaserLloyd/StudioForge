@@ -19,7 +19,7 @@ One server, one port, one credential per client (a scoped key, if you set up acc
 
 On a loopback-only install with no keys and no owner account the server is open, like LM Studio out of
 the box (changing the *box* still needs a caller on the machine). Once you create a scoped key
-(`studioforge keys create`, or Advanced > Accounts & keys in the panel) or an owner account, and always
+(`studioforge keys create`, or Settings > Accounts and keys in the panel) or an owner account, and always
 when you bind the network, every route except the liveness probes takes a key in **either** header, on
 every surface:
 
@@ -499,7 +499,7 @@ GET /api/usage?from=2026-12-01&to=2026-12-31&key=laptop&model=org/model-Q4_K_M&g
   share `key="other"`), for an `admin` caller only, like `GET /api/usage`. The rest of `/metrics` is `read`.
 
 `sfctl usage [--from] [--to] [--key] [--model] [--group-by]` prints it; in the panel:
-Advanced, Accounts & keys, Usage by key.
+Settings > Accounts and keys, Usage.
 
 ## Settings backup (D102)
 

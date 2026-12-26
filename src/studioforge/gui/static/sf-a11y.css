@@ -17,9 +17,3 @@
 [data-palette="high-contrast-light"] .opacity-60,
 [data-palette="high-contrast-light"] .opacity-70,
 [data-palette="high-contrast-light"] .opacity-80 { opacity: 1; }
-.sf-lang { display: inline-flex; align-items: center; gap: .35rem; font-size: .75rem; }
-.sf-lang select {
-  background: transparent; color: inherit; border: 1px solid currentColor;
-  border-radius: 4px; padding: .1rem .3rem; font: inherit;
-}
-.sf-lang select option { color: initial; }

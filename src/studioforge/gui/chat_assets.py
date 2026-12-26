@@ -36,9 +36,9 @@ CHAT_CSS = """
   flex-direction: column;
   gap: .75rem;
   padding: .75rem;
-  border-radius: var(--radius-md);
-  background: var(--surface-sunken);
-  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-container);
+  background: var(--surface-2);
+  border: 1px solid var(--border);
 }
 .sfc-msg {
   width: 100%;
@@ -47,7 +47,7 @@ CHAT_CSS = """
   flex: 0 0 auto;
 }
 .sfc-user {
-  background: var(--surface-2);
+  background: var(--surface-3);
   border: 1px solid var(--border-subtle);
 }
 .sfc-assistant {
@@ -70,7 +70,6 @@ CHAT_CSS = """
   color: var(--text-secondary);
   overflow-wrap: anywhere;
 }
-.sfc-user .sfc-who { text-transform: uppercase; letter-spacing: var(--ls-label); }
 .sfc-assistant .sfc-who { font-family: var(--font-mono); }
 .sfc-actions {
   margin-left: auto;
@@ -160,6 +159,14 @@ CHAT_CSS = """
 }
 .sfc-composer textarea { max-height: 16rem; max-height: 12lh; }  /* Quasar autogrow honours it */
 .sfc-editor textarea { max-height: 24rem; }
+@media (max-width: 760px) {
+  /* The icon and its name stay. Clipped, not display: none: Quasar's own .block wins that. */
+  .sfc-tools .q-btn .block {
+    position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%);
+  }
+  .sfc-tools .q-btn .on-left { margin: 0; }
+  .sfc-compose { flex-wrap: nowrap; }
+}
 """
 
 CHAT_JS = r"""

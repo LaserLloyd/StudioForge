@@ -1,4 +1,4 @@
-"""The "Backup and restore" card on the Config page (D102).
+"""The "Backup and restore" card in Settings > About and updates (D102).
 
 Download the settings as a zip; upload one, read what it would change, then
 confirm. The work is the same code the API routes run.
@@ -14,7 +14,6 @@ from studioforge.api.backup_routes import plan_for, restore_on
 from studioforge.core import backup as backups
 from studioforge.gui.tabs import (
     GuiContext,
-    admin_control,
     audit_panel,
     notify_error,
     remote_viewer_banner,
@@ -23,6 +22,7 @@ from studioforge.gui.tabs import (
     viewer_is_local_admin,
     viewer_may_change_box,
 )
+from studioforge.gui.tabs import native as n
 from studioforge.gui.tabs.widgets import confirm
 
 BACKUP_NOTE = (
@@ -68,11 +68,10 @@ async def apply_backup(ctx: GuiContext, data: bytes, *, replace: bool) -> dict[s
     return result
 
 
-def backup_card(ctx: GuiContext) -> None:
+def backup_card(ctx: GuiContext, on_restored: Any = None) -> None:
     may_change = viewer_may_change_box(ctx)
-    with ui.card().classes("w-full"):
-        ui.label("Backup and restore").classes("text-lg font-medium")
-        ui.label(BACKUP_NOTE).classes("text-xs opacity-70")
+    with n.box():
+        n.note(BACKUP_NOTE)
         if not may_change:
             remote_viewer_banner()
 
@@ -84,16 +83,12 @@ def backup_card(ctx: GuiContext) -> None:
                 return
             ui.download(payload, name, "application/zip")
 
-        admin_control(
-            ui.button("Download a backup", icon="download", on_click=download).props("outline"),
-            may_change=may_change,
-            what="Download a backup",
-        )
+        with n.actions():
+            n.button("Download a backup", download, icon="download").set_enabled(may_change)
         if not may_change:
             return
-
+    with n.fold("Restore from a backup"):
         uploaded: dict[str, bytes] = {}
-        ui.label("Restore from a backup").classes("text-sm font-medium")
         replace = ui.checkbox(REPLACE_LABEL, value=False)
         report = ui.label("").classes("text-xs font-mono whitespace-pre-wrap")
         report.props('aria-live="polite"')
@@ -140,6 +135,8 @@ def backup_card(ctx: GuiContext) -> None:
             if result["applied"]:
                 text = f"Restored. Previous settings saved to {result['auto_backup']}\n{text}"
             report.set_text(text)
+            if result["applied"] and on_restored is not None:
+                on_restored()
             ui.notify(
                 "Settings restored" if result["applied"] else "Nothing to change", type="positive"
             )
@@ -153,6 +150,7 @@ def backup_card(ctx: GuiContext) -> None:
                 "That file is too large to be a settings backup", type="negative"
             ),
         ).props("accept=.zip flat bordered")
-        restore_button = ui.button("Restore these changes", icon="restore", on_click=restore)
-        restore_button.props("color=primary").disable()
+        with n.actions():
+            restore_button = n.button("Restore these changes", restore, variant="primary")
+        restore_button.disable()
         replace.on_value_change(lambda _e: preview())

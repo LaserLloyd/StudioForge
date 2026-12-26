@@ -9,8 +9,9 @@ from typing import Any
 import pytest
 
 from studioforge.gui import tabs
-from studioforge.gui.tabs import advanced, users_keys
+from studioforge.gui.tabs import users_keys
 from tests.unit.native_stub import StubChild, build_app, instance, record
+from tests.unit.panel_driver import Settings, press
 from tests.unit.test_panel_interactions import all_text, panel
 
 pytestmark = pytest.mark.usefixtures("restore_logging")
@@ -41,13 +42,13 @@ async def test_accounts_and_keys_shows_the_usage_table(app: Any) -> None:
         "key:abc", "laptop", CHAT, prompt=1234, completion=5, error=False, unknown=False
     )
     async with panel(ctx_of(app), users_keys.render) as user:
-        await user.should_see("Usage by key")
+        await user.should_see("Usage")
         await shows(user, "laptop")
         await shows(user, "1 requests, 0 errors, 1,234 prompt and 5 completion tokens")
 
 
-async def test_the_config_page_offers_backup_and_restore(app: Any) -> None:
-    async with panel(ctx_of(app), advanced.config_page) as user:
+async def test_about_and_updates_offers_backup_and_restore(app: Any) -> None:
+    async with panel(ctx_of(app), Settings("about").builder) as user:
         await user.should_see("Backup and restore")
         await user.should_see("Download a backup")
         await user.should_see("Restore these changes")
@@ -56,29 +57,27 @@ async def test_the_config_page_offers_backup_and_restore(app: Any) -> None:
 
 async def test_the_webhook_address_has_a_field_of_its_own(app: Any) -> None:
     """As a secret it is left out of the generated settings, and had no control at all."""
-    from nicegui import ui
-
-    from studioforge.gui.tabs import setup
-
     url = "http://127.0.0.1:8099/hook/very-private-part"
-    async with panel(ctx_of(app), setup._webhook_card) as user:
-        await user.should_see("notices stay on the Status page")
-        field = next(iter(user.find(kind=ui.input).elements))
-        save = next(b for b in user.find(kind=ui.button).elements if "save" in b.text.lower())
-        field.value = "http://evil.example/x"
-        user.find(kind=ui.button, content=save.text).click()
+    key = "notices.webhook_url"
+    settings = Settings("notices")
+    async with panel(ctx_of(app), settings.builder) as user:
+        await user.should_see("Notices stay on the Status page")
+        settings.type(key, "http://evil.example/x")
+        press(user, "Save")
         for _ in range(100):
-            if any("evil.example" in text for text in user.notify.messages):
+            if settings.field(key).error:
                 break
             await asyncio.sleep(0.05)
-        assert "nothing was saved" in " ".join(user.notify.messages)
+        assert "may not send there" in settings.field(key).error
+        assert "Nothing was saved" in settings.bar_text
         assert app.state.config.notices.webhook_url is None
-        field.value = url
-        user.find(kind=ui.button, content=save.text).click()
+        settings.type(key, url)
+        press(user, "Save")
         for _ in range(100):
             if app.state.config.notices.webhook_url:
                 break
             await asyncio.sleep(0.05)
         assert app.state.config.notices.webhook_url == url
-        await shows(user, "currently")
+        await shows(user, "Set: ")
+        assert not settings.bar_shown and settings.field(key).raw == ""
         assert "very-private-part" not in all_text(user)

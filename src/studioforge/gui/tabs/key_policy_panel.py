@@ -123,7 +123,7 @@ def policy_dialog(ctx: GuiContext, key: dict[str, Any], refresh: Any) -> None:
     priorities = {_UNSET: "Not set", **PRIORITIES}
     rule_rows: list[dict[str, Any]] = []
 
-    with ui.dialog() as dialog, ui.card().classes("min-w-[28rem] max-w-[46rem]"):
+    with ui.dialog() as dialog, ui.card().classes("min-w-[min(28rem,95vw)] max-w-[46rem]"):
         ui.label(f"Priority of '{key['name']}'").classes("font-medium")
         if described.get("summary"):
             ui.label(str(described["summary"])).classes("text-sm opacity-80")

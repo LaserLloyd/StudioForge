@@ -166,7 +166,7 @@ def ttl_text(remaining_s: float | int | None, *, pinned: bool = False) -> str:
     if pinned:
         return "pinned"
     if remaining_s is None:
-        return "no TTL"
+        return "never, it stays loaded"
     return format_duration(remaining_s)
 
 
@@ -1119,16 +1119,22 @@ def _span_text(seconds: float) -> str:
     return f"{hours} h {rem // 60:02d} min"
 
 
+def count_of(number: Any, one: str, many: str = "") -> str:
+    """``1 model``, ``3 models``."""
+    count = int(number or 0)
+    return f"{count} {one if count == 1 else many or one + 's'}"
+
+
 def leases_note(leases: Sequence[Any]) -> str:
     """The one-line summary above the GPU leases list (D43)."""
     if not leases:
         return (
-            "None. A lease gives a model -- or a program outside this server -- specific "
-            "GPUs of its own; benchmarks take one automatically while they run."
+            "None. A program or a model can reserve cards for itself (a lease). Speed tests do "
+            "it by themselves while they run."
         )
     return (
-        f"{len(leases)} standing lease(s). Nothing else loads onto a leased card until the "
-        f"lease is released or idles out."
+        f"{count_of(len(leases), 'reservation')}. Nothing else loads onto a reserved card until "
+        f"it is released or its time runs out."
     )
 
 
@@ -1136,15 +1142,15 @@ def tenants_note(tenants: Sequence[Any]) -> str:
     """The one-line summary above the Tenants card (D77)."""
     if not tenants:
         return (
-            "None known. A tenant is another program sharing these GPUs -- an image or speech "
-            "server -- declared in tenants.registry or self-registered over "
-            "POST /api/tenants/register (docs/TENANTS.md). StudioForge never starts one."
+            "None known. An image or speech server on this computer can tell StudioForge that it "
+            "is here (docs/TENANTS.md), so both leave each other room. StudioForge never starts "
+            "or stops one."
         )
     up = sum(1 for row in tenants if (row.get("health") or {}).get("state") == "healthy")
     registered = sum(1 for row in tenants if row.get("registered"))
     return (
-        f"{len(tenants)} tenant(s): {up} healthy, {registered} registered this session. "
-        f"StudioForge shows and asks; it never launches or stops one (D79)."
+        f"{count_of(len(tenants), 'program')}: {up} healthy, {registered} announced itself this "
+        f"session. StudioForge shows and asks; it never starts or stops one."
     )
 
 
@@ -1188,7 +1194,7 @@ def tenant_line(row: Mapping[str, Any]) -> str:
     where = f" · {target}" if target else ""
     return (
         f"{row.get('kind', 'tenant')} · v{version} · class {row.get('default_priority', 3)}"
-        f" · {held} ({leases} lease(s)) · {clock} · {seen_text}{where}"
+        f" · {held} ({count_of(leases, 'lease')}) · {clock} · {seen_text}{where}"
     )
 
 
@@ -1236,7 +1242,7 @@ def unload_all_prompt(model_ids: Sequence[str]) -> str:
         return "Nothing is loaded, so there is nothing to unload."
     listed = ", ".join(names)
     return (
-        f"Unload {len(names)} resident model(s) and free their VRAM?\n{listed}\n\n"
+        f"Unload {count_of(len(names), 'resident model')} and free their VRAM?\n{listed}\n\n"
         "Each will reload on its next request, which costs the load time again. "
         "Pinned models are unloaded too, and stay down until they are loaded or "
         "pinned again — an explicit unload outranks the pin."
@@ -1327,7 +1333,11 @@ def restart_backend_note(payload: Mapping[str, Any] | None) -> str:
     failures = _failure_phrases(payload.get("failed"))
     if not restarted and not skips and not failures:
         return "nothing to restart — no models are loaded"
-    parts = [f"restarted {len(restarted)} engine(s): {', '.join(restarted)}"] if restarted else []
+    parts = (
+        [f"restarted {count_of(len(restarted), 'engine')}: {', '.join(restarted)}"]
+        if restarted
+        else []
+    )
     if not restarted and skips:
         parts.append("nothing needed restarting")
     parts.extend(skips)
@@ -1359,7 +1369,9 @@ def engine_adopt_note(tag: Any, payload: Mapping[str, Any] | None) -> str:
     failures = _failure_phrases(data.get("failed"))
     parts = [f"{name} is now the active engine"]
     if restarted:
-        parts.append(f"reloaded {len(restarted)} model(s) onto it: {', '.join(restarted)}")
+        parts.append(
+            f"reloaded {count_of(len(restarted), 'model')} onto it: {', '.join(restarted)}"
+        )
     parts.extend(skips)
     parts.extend(failures)
     if not restarted and not skips and not failures:
@@ -1674,14 +1686,15 @@ def vram_holders_note(view: Mapping[str, Any] | None) -> str:
     desktop_bytes = int(view.get("desktop_processes_bytes") or 0)
     tail = ""
     if desktop:
-        tail = f" {desktop} desktop process(es) hold {format_gib(desktop_bytes)} between them."
+        programs = count_of(desktop, "desktop program")
+        tail = f" {programs} hold {format_gib(desktop_bytes)} between them."
     if not holders:
         return ("Nothing but desktop applications is holding VRAM." + tail).strip()
     orphans = int(view.get("orphan_count") or 0)
-    lead = f"{len(holders)} holder(s)."
+    lead = f"{count_of(len(holders), 'holder')}."
     if orphans:
         lead = (
-            f"{len(holders)} holder(s), {orphans} orphaned — leaked llama-server "
+            f"{count_of(len(holders), 'holder')}, {orphans} orphaned — leaked llama-server "
             "processes whose parent is gone."
         )
     if str(view.get("per_process_bytes")) == "unavailable":
@@ -1753,8 +1766,8 @@ def fit_verdict(preview: Mapping[str, Any]) -> FitVerdict:
         if len(devices) == 1:
             headline = f"Fits on GPU{devices[0]}"
         elif devices:
-            joined = ", ".join(f"GPU{d}" for d in devices)
-            headline = f"Fits across {joined} (split: {preview.get('split_mode', 'layer')})"
+            joined = " and ".join(f"GPU{d}" for d in devices)
+            headline = f"Fits on {joined}"
         else:
             headline = "Fits"
         ctx = int(preview.get("ctx_size") or 0)
@@ -1762,15 +1775,18 @@ def fit_verdict(preview: Mapping[str, Any]) -> FitVerdict:
         estimate = preview.get("estimate_mb") or {}
         total_mb = estimate.get("total") if isinstance(estimate, Mapping) else None
         details: list[str] = [
-            f"context {ctx} tokens x {parallel} slot(s) = {ctx * parallel} total",
+            f"{ctx:,} tokens for each of {count_of(parallel, 'conversation')}, "
+            f"{ctx * parallel:,} in all",
             f"KV cache {preview.get('kv_cache_type', 'f16')}"
             f" · flash-attn {preview.get('flash_attn', 'auto')}",
         ]
         if total_mb is not None:
-            details.append(f"projected VRAM {float(total_mb) / 1024:.2f} GiB")
+            details.append(f"needs {float(total_mb) / 1024:.2f} GiB of graphics memory")
+        if len(devices) > 1:
+            details.append(f"split across the cards by {preview.get('split_mode', 'layer')}")
         evict = [str(e) for e in (preview.get("evict_model_ids") or [])]
         if evict:
-            details.append("would evict: " + ", ".join(evict))
+            details.append("unloads first: " + ", ".join(evict))
         return FitVerdict(
             fits=True,
             headline=headline,
@@ -1784,7 +1800,7 @@ def fit_verdict(preview: Mapping[str, Any]) -> FitVerdict:
         # D66: not a VRAM question at all -- the build cannot load the model.
         return FitVerdict(
             fits=False,
-            headline="Cannot load: unsupported architecture",
+            headline="Cannot load: the engine does not know this kind of model",
             detail_lines=[str(preview.get("message") or preview.get("reason") or "")],
             notes=notes,
             suggestions=[],
@@ -1802,10 +1818,10 @@ def fit_verdict(preview: Mapping[str, Any]) -> FitVerdict:
         details.append(str(reason))
     max_ctx = preview.get("max_ctx_that_fits")
     if max_ctx:
-        details.append(f"largest context that would fit: {int(max_ctx)} tokens")
+        details.append(f"longest conversation that would fit: {int(max_ctx):,} tokens")
     return FitVerdict(
         fits=False,
-        headline="Will not fit in VRAM",
+        headline="Does not fit in graphics memory",
         detail_lines=details,
         notes=notes,
         suggestions=[str(s) for s in (preview.get("suggestions") or [])],
@@ -2305,20 +2321,6 @@ def group_download_rows(
     return sorted(out, key=lambda row: row.group_id)
 
 
-DOWNLOAD_STATUS_COLOURS: Final[Mapping[str, str]] = {
-    "running": "primary",
-    "queued": "grey",
-    "paused": "warning",
-    "completed": "positive",
-    "failed": "negative",
-    "canceled": "grey",
-}
-
-
-def download_status_colour(status: str) -> str:
-    return DOWNLOAD_STATUS_COLOURS.get(status, "grey")
-
-
 #: Which controls make sense per download status. A completed download offers
 #: nothing: pausing it is meaningless and a "Cancel (deletes the partial
 #: file)" button next to a finished 40 GiB model reads as "delete my model"
@@ -2506,7 +2508,7 @@ def rig_summary(gpus: Sequence[GpuInfo]) -> str:
 
 #: What the MTP badge's hover explains, once, in the words the owner uses.
 MTP_EXPLAINER: Final = (
-    "MTP = multi-token prediction: extra head(s) kept inside the model draft several tokens "
+    "MTP = multi-token prediction: extra parts kept inside the model draft several tokens "
     "per step and the model verifies them in one pass (llama.cpp --spec-type draft-mtp, which "
     "StudioForge selects automatically at load). Same output, faster single-stream decode -- "
     "+34% measured on a 27B -- with no draft model and no extra VRAM."
@@ -3021,87 +3023,6 @@ def coerce_config_value(kind: str, raw: Any) -> Any:
 # ---------------------------------------------------------------------------
 
 
-@dataclass(frozen=True)
-class SetupItem:
-    """One line of the Server tab's readiness checklist."""
-
-    name: str
-    ok: bool
-    detail: str
-    action: str = ""
-
-    @property
-    def icon(self) -> str:
-        return "check_circle" if self.ok else "error"
-
-    @property
-    def colour(self) -> str:
-        return "positive" if self.ok else "warning"
-
-
-def setup_status(
-    *,
-    model_dir: Any,
-    model_count: int,
-    gpu_count: int,
-    engine_tag: str | None,
-    pinned_tag: str,
-) -> list[SetupItem]:
-    """Everything that must be true before the server can serve anything.
-
-    Exists so a first run does not require hunting through tabs: each unmet
-    condition names the one action that fixes it, and the Server tab renders a
-    button for exactly that action.
-    """
-    return [
-        SetupItem(
-            "Model directory",
-            bool(model_dir),
-            str(model_dir) if model_dir else "not set — point models.dir at your GGUF library",
-        ),
-        SetupItem(
-            "Models indexed",
-            model_count > 0,
-            f"{model_count} model(s) in the registry"
-            if model_count
-            else "no models indexed yet — run a scan",
-            action="" if model_count else "scan",
-        ),
-        SetupItem(
-            "GPUs detected",
-            gpu_count > 0,
-            f"{gpu_count} GPU(s) visible to NVML"
-            if gpu_count
-            else "no GPUs detected — this server is GPU-only, so nothing can load",
-        ),
-        SetupItem(
-            "llama.cpp engine",
-            bool(engine_tag),
-            f"active: {engine_tag}" if engine_tag else f"not installed — install {pinned_tag}",
-            action="" if engine_tag else "install-engine",
-        ),
-    ]
-
-
-def setup_is_ready(items: Sequence[SetupItem]) -> bool:
-    return all(item.ok for item in items)
-
-
-def quant_affinity_summary(affinity: Mapping[str, Any] | None) -> list[str]:
-    """One line per quant family in ``planner.quant_affinity``."""
-    if not affinity:
-        return ["no quant affinity configured"]
-    lines: list[str] = []
-    for family, spec in sorted(affinity.items()):
-        if not isinstance(spec, Mapping):
-            continue
-        mode = spec.get("mode", "prefer")
-        minimum = spec.get("min_compute_capability", "0.0")
-        verb = "requires" if mode == "require" else "prefers"
-        lines.append(f"{family}: {verb} compute capability >= {minimum}")
-    return lines or ["no quant affinity configured"]
-
-
 #: DECISIONS D9, stated positively on purpose. FP4 was *measured* running fine
 #: on Ampere; the affinity only steers placement toward the faster card. Nothing
 #: in this system is Blackwell-only, and presenting it that way would make users
@@ -3142,7 +3063,7 @@ def hidden_chat_models_note(records: Sequence[ModelRecord]) -> str | None:
         return None
     kinds = ", ".join(sorted({str(r.kind) for r in hidden}))
     return (
-        f"{len(hidden)} model(s) not shown ({kinds}): only chat models can be used here. "
+        f"{count_of(len(hidden), 'model')} not shown ({kinds}): only chat models can be used here. "
         "An embedding model has no chat endpoint — use /v1/embeddings instead."
     )
 
@@ -3153,7 +3074,7 @@ def hidden_chat_models_note(records: Sequence[ModelRecord]) -> str | None:
 LOADED_MODEL_CHOICE: Final = "__loaded__"
 
 #: Label stem for :data:`LOADED_MODEL_CHOICE`; the model it resolves to follows.
-LOADED_MODEL_LABEL: Final = "(Loaded model)"
+LOADED_MODEL_LABEL: Final = "The loaded model"
 
 #: Values of :attr:`ChatPick.state`.
 CHAT_STATES: Final = ("ready", "loading", "failed", "not_loaded", "none")
@@ -3215,7 +3136,7 @@ def newest_download(
 class ChatPick:
     """What the Chat tab's next send talks to, and why (D68).
 
-    ``(Loaded model)`` is the default because the tab is an ops bench: open it,
+    ``The loaded model`` is the default because the tab is an ops bench: open it,
     see what is resident, poke it. It resolves to the most recently *loaded*
     ready chat model. With nothing ready, it follows a load in flight. With
     nothing loaded at all, it names the newest download, so Send (or Load) is a
@@ -3223,7 +3144,7 @@ class ChatPick:
 
     An explicit pick is honoured as long as the model is still in the library;
     a pick that has disappeared (deleted, renamed by a rescan) falls back to the
-    ``(Loaded model)`` rules instead of silently sending to nothing.
+    ``The loaded model`` rules instead of silently sending to nothing.
     """
 
     choice: str
@@ -3328,14 +3249,14 @@ def chat_pick(
 
 
 def loaded_choice_label(auto: ChatPick) -> str:
-    """The ``(Loaded model)`` entry's label: always says what it resolves to."""
+    """The ``The loaded model`` entry's label: always says what it resolves to."""
     if auto.model_id is None:
-        return f"{LOADED_MODEL_LABEL} — nothing loaded"
+        return f"{LOADED_MODEL_LABEL}: nothing is loaded"
     if auto.state == "ready":
-        return f"{LOADED_MODEL_LABEL} — {auto.model_id}"
+        return f"{LOADED_MODEL_LABEL}: {auto.model_id}"
     if auto.state == "loading":
-        return f"{LOADED_MODEL_LABEL} — {auto.model_id} (loading…)"
-    return f"{LOADED_MODEL_LABEL} — nothing loaded · newest: {auto.model_id}"
+        return f"{LOADED_MODEL_LABEL}: {auto.model_id} (loading…)"
+    return f"{LOADED_MODEL_LABEL}: nothing is loaded, newest is {auto.model_id}"
 
 
 def chat_picker_options(
@@ -3346,7 +3267,7 @@ def chat_picker_options(
 ) -> dict[str, str]:
     """``{value: label}`` for the Chat picker, in the order an operator wants.
 
-    ``(Loaded model)`` first, then what is loaded (most recently loaded first),
+    ``The loaded model`` first, then what is loaded (most recently loaded first),
     then what is loading, then the rest of the library newest download first:
     the model you are most likely to want to test is always near the top.
     """
@@ -3544,27 +3465,27 @@ CHAT_QUICK_TESTS: Final[tuple[QuickTest, ...]] = (
         key="hello",
         label="Hello",
         display="Reply in one short sentence: hello, which model are you?",
-        tooltip="Smoke test: does the model answer at all, and how fast is the first token?",
+        tooltip="Does the model answer at all, and how fast does it start?",
     ),
     QuickTest(
         key="count",
         label="Count to 100",
         display="Count from 1 to 100, separated by commas. Output only the numbers.",
-        tooltip="Decode speed: a long, predictable answer that is easy to check.",
+        tooltip="Writing speed: a long, predictable answer that is easy to check.",
     ),
     QuickTest(
         key="long",
         label="Long answer",
         display="Explain, in about 400 words, how a GPU executes a large matrix multiplication.",
-        tooltip="Sustained decode: several hundred tokens of free text.",
+        tooltip="Steady writing speed: several hundred tokens of free text.",
     ),
     QuickTest(
         key="prefill",
-        label="Prefill ~4k",
+        label="Long question (about 4,000 tokens)",
         display="[prefill test: ~4,000 tokens of filler text] What is the text above about?",
         tooltip=(
-            "Prompt processing: ~4,000 tokens in, one sentence out. Watch TTFT and prefill "
-            "tok/s. The second run of the same prompt shows the prompt cache at work."
+            "Reading speed: about 4,000 tokens in, one sentence out. A second run of the same "
+            "question shows the prompt cache at work."
         ),
     ),
 )
@@ -4883,7 +4804,7 @@ def benchmark_history_label(entry: Mapping[str, Any] | None, *, now: float | Non
     when = format_when(_maybe_float(entry.get("ts")), now=now)
     report = entry.get("report")
     count = len(benchmark_result_rows(report if isinstance(report, Mapping) else None))
-    return f"{when} · {count} mode(s)"
+    return f"{when} · {count_of(count, 'mode')}"
 
 
 # ---------------------------------------------------------------------------
@@ -5069,8 +4990,8 @@ def unsupported_warning(report: Mapping[str, Any] | None) -> str | None:
     if not rows:
         return None
     return (
-        f"{len(rows)} model(s) use an architecture this engine does not implement and "
-        "cannot be loaded. Updating the engine is the usual fix."
+        f"{count_of(len(rows), 'model')} cannot be loaded: this engine does not know "
+        "that kind of model. Updating the engine is the usual fix."
     )
 
 
@@ -5216,7 +5137,7 @@ RELEASE_FILTER_NOTE: Final = (
 ENGINE_DRIFT_NOTE: Final = (
     "The pinned tag and the active engine disagree. The active engine wins — active.json is "
     "read before engine.pinned_tag — so editing the pin on its own moves nothing. Use "
-    "'activate + reload' on the build you want; it sets both."
+    "Make default on the build you want; it sets both."
 )
 
 #: Longest raw reason echoed verbatim in a counted line before it is clipped.
@@ -5323,7 +5244,7 @@ def flag_offender_warning(offenders: Any) -> str | None:
     if not rows:
         return None
     return (
-        f"{len(rows)} model(s) have saved extra_flags this engine does not accept. "
+        f"{count_of(len(rows), 'model')} with saved extra_flags that this engine does not accept. "
         "llama-server ignores unknown flags, so they will be dropped in silence at the "
         "next load: " + " · ".join(rows)
     )
@@ -5530,7 +5451,7 @@ def first_run_checks(
     checks.append(
         SetupCheck(
             key="data_dir",
-            name="Data directory",
+            name="Data folder",
             ok=bool(data_dir_writable),
             detail=(
                 f"{data_dir} is writable"
@@ -5538,20 +5459,20 @@ def first_run_checks(
                 else f"{data_dir} is not writable — config, registry and logs all live here"
             ),
             action="" if data_dir_writable else "open-data-dir",
-            action_label="Open data dir",
+            action_label="Open the data folder",
             help="config.yaml, registry.sqlite3, engines/ and logs/ all live in one place.",
         )
     )
 
     library_ok = bool(models_dir) and models_dir_exists and gguf_count > 0
     if not models_dir:
-        library_detail = "not set — point models.dir at your GGUF library"
+        library_detail = "not set. Choose the folder your GGUF files are in"
     elif not models_dir_exists:
         library_detail = f"{models_dir} does not exist"
     elif gguf_count <= 0:
-        library_detail = f"{models_dir} contains no .gguf files"
+        library_detail = f"{models_dir} holds no .gguf files"
     else:
-        library_detail = f"{gguf_count} GGUF file(s) under {models_dir}"
+        library_detail = f"{count_of(gguf_count, 'GGUF file')} in {models_dir}"
     checks.append(
         SetupCheck(
             key="models_dir",
@@ -5559,7 +5480,7 @@ def first_run_checks(
             ok=library_ok,
             detail=library_detail,
             action="" if library_ok else "detect-library",
-            action_label="Detect LM Studio library",
+            action_label="Find the LM Studio folder",
             help="models.dir is scanned in place; nothing is ever copied or moved.",
         )
     )
@@ -5570,9 +5491,9 @@ def first_run_checks(
             name="Models indexed",
             ok=indexed_count > 0,
             detail=(
-                f"{indexed_count} model(s) in the registry"
+                f"{count_of(indexed_count, 'model')} in the library"
                 if indexed_count
-                else "nothing indexed yet — run a scan"
+                else "nothing read yet: rescan"
             ),
             action="" if indexed_count else "scan",
             action_label="Rescan now",
@@ -5581,7 +5502,7 @@ def first_run_checks(
     )
 
     if gpu_count:
-        gpu_detail = f"{gpu_count} GPU(s) visible to NVML"
+        gpu_detail = f"{count_of(gpu_count, 'graphics card')} found"
         if driver_version:
             gpu_detail += f" · driver {driver_version}"
         if cuda_driver:
@@ -5590,15 +5511,17 @@ def first_run_checks(
         if excluded:
             gpu_detail += " · excluded: CUDA" + ",".join(str(index) for index in excluded)
     else:
-        gpu_detail = "no GPUs detected — this server is GPU-only, so nothing can load"
+        gpu_detail = (
+            "none found. This server runs models on graphics cards only, so nothing can load"
+        )
     checks.append(
         SetupCheck(
             key="gpus",
-            name="GPUs",
+            name="Graphics cards",
             ok=gpu_count > 0,
             detail=gpu_detail,
             action="" if gpu_count else "reprobe",
-            action_label="Re-probe",
+            action_label="Look again",
             help="Devices are numbered by CUDA ordinal, which is what every plan refers to.",
         )
     )
@@ -5608,13 +5531,13 @@ def first_run_checks(
     if not engine_tag and booting_engine:
         # The boot is installing it right now (D33): show that instead of a
         # second Install button that would race the first.
-        engine_detail = f"{boot_phase} — the first run does this once; re-check in a minute"
+        engine_detail = f"{boot_phase}. The first start does this once; look again in a minute"
     elif not engine_tag:
-        engine_detail = f"not installed — install {pinned_tag or 'the pinned build'}"
+        engine_detail = f"not installed. Install {pinned_tag or 'the recommended build'}"
     elif engine_smoke_tested:
-        engine_detail = f"active: {engine_tag} (smoke-tested)"
+        engine_detail = f"{engine_tag}, tested on this computer"
     else:
-        engine_detail = f"active: {engine_tag} — never smoke-tested on this box"
+        engine_detail = f"{engine_tag}, not tested on this computer yet"
     checks.append(
         SetupCheck(
             key="engine",
@@ -5652,7 +5575,7 @@ def first_run_checks(
     checks.append(
         SetupCheck(
             key="network",
-            name="Network exposure",
+            name="Sign-in for other computers",
             ok=network_ok,
             # Required-when-it-matters: a loopback bind or a key makes it green;
             # 0.0.0.0 with no key is a real gap, not a preference (WP17 F4).
@@ -5692,9 +5615,9 @@ def first_run_checks(
                 "set — agents pair with it"
                 if mcp_pin_set
                 else (
-                    "not set, and mcp.pin_required is on: the MCP endpoint cannot be paired"
+                    "not set, but asking for one is on: agents cannot pair by PIN"
                     if mcp_pin_required
-                    else "not required (mcp.pin_required is off); the API key is the credential"
+                    else "not needed: agents use a key"
                 )
             ),
             action="" if mcp_pin_set else "generate-pin",
@@ -5760,13 +5683,13 @@ def checklist_headline(checks: Sequence[SetupCheck]) -> str:
     if blocking:
         names = ", ".join(check.name for check in blocking)
         extra = f" Also fix: {', '.join(c.name for c in safety)}." if safety else ""
-        head = f"{len(blocking)} thing(s) to fix before this server can load a model"
+        head = f"{count_of(len(blocking), 'thing')} to fix before a model can load"
         return f"{head}: {names}.{extra}"
     if safety:
         names = ", ".join(check.name for check in safety)
-        return f"Ready to serve, but fix before exposing it: {names}."
-    tail = f" {len(optional)} optional item(s) left." if optional else ""
-    return f"Ready to serve — every required check passes.{tail}"
+        return f"Ready, but fix this for safety: {names}."
+    tail = f" {len(optional)} optional left." if optional else ""
+    return f"Ready. Everything this server needs is in place.{tail}"
 
 
 def checklist_actions(checks: Sequence[SetupCheck]) -> list[tuple[str, str]]:
@@ -5796,7 +5719,9 @@ def lmstudio_candidate_lines(candidates: Sequence[Mapping[str, Any]]) -> list[st
             lines.append(f"{path} — does not exist")
             continue
         count = int(entry.get("gguf_count") or 0)
-        lines.append(f"{path} — {count} GGUF file(s)" if count else f"{path} — no GGUF files")
+        lines.append(
+            f"{path} — {count_of(count, 'GGUF file')}" if count else f"{path} — no GGUF files"
+        )
     return lines
 
 
@@ -5812,46 +5737,9 @@ def lmstudio_detection_note(detected: Any, current: Any) -> str:
     return f"Detected {detected}. Save to point models.dir at it."
 
 
-def models_dir_status_line(
-    models_dir: Any,
-    *,
-    exists: bool,
-    gguf_count: int,
-    disk: Mapping[str, Any] | None = None,
-) -> str:
-    """Validation line under ``models.dir``: exists, how many GGUFs, free space."""
-    if not models_dir:
-        return "models.dir is not set — nothing can be indexed until it is."
-    if not exists:
-        return f"{models_dir} does not exist yet. It is created on the first download."
-    body = f"{models_dir} — {gguf_count} GGUF file(s)"
-    line = disk_line(disk)
-    return f"{body} · {line}" if line else body
-
-
 # ---------------------------------------------------------------------------
 # Setup tab: GPUs
 # ---------------------------------------------------------------------------
-
-
-#: Why the numbers in every plan are CUDA ordinals, and why they can move.
-PLANNER_PREFERENCE_NOTE = (
-    "quality (default): pick the best KV cache that still reaches the context floor, then the "
-    "largest context at that quality. A 4-bit K cache is never chosen automatically, and a "
-    "doubled window is not traded for a quantized one — Gemma-4 measures a KL divergence of "
-    "0.108 at q8_0 against f16. throughput: the older rule — the largest window at or above the "
-    "floor, preferring one that also serves two conversations."
-)
-
-DEVICE_RECOGNITION_NOTE: Final = (
-    "GPUs are enumerated by NVML and referred to everywhere by their CUDA ordinal "
-    "(CUDA0, CUDA1, …) — that is what excluded_devices, reserved_mb and every "
-    "per-model device override mean. Ordinals are assigned by the driver and are not "
-    "stable across a hardware change: adding, removing or re-slotting a card can "
-    "renumber the rest, and CUDA_VISIBLE_DEVICES in the environment renumbers them "
-    "for this process only. After any of those, re-probe and re-check the exclusions "
-    "below — they are indices, not names."
-)
 
 
 @dataclass(frozen=True)
@@ -5912,7 +5800,7 @@ def gpu_setup_rows(
 
 
 def _holder_summary(holders: Sequence[Mapping[str, Any]]) -> str:
-    """ "2 process(es) holding 5.10 GiB", or nothing at all.
+    """ "2 programs hold 5.10 GiB", or nothing at all.
 
     A holder row may carry ``device_bytes`` -- what the process holds on THIS
     card (D39's per-adapter measurement) -- and when it does, that is the
@@ -5927,8 +5815,8 @@ def _holder_summary(holders: Sequence[Mapping[str, Any]]) -> str:
         device = h.get("device_bytes")
         total += int(device) if device is not None else int(h.get("used_bytes") or 0)
     if total <= 0:
-        return f"{len(holders)} process(es) holding VRAM (size unavailable)"
-    return f"{len(holders)} process(es) holding {format_gib(total)}"
+        return f"{count_of(len(holders), 'program')} on it, how much each holds is not known"
+    return f"{count_of(len(holders), 'program')} using {format_gib(total)}"
 
 
 def parse_reserved_mb(raw: Any) -> int:
@@ -6003,112 +5891,14 @@ def ttl_by_priority_map(entries: Mapping[int, Any]) -> dict[int, int]:
     return out
 
 
-def ttl_by_priority_note(mapping: Mapping[int, int] | None, *, default_ttl_s: int) -> str:
-    """Plain-language summary of the per-tier TTL rows under the widget."""
-    entries = {int(k): int(v) for k, v in (mapping or {}).items()}
-    if not entries:
-        return (
-            f"No per-tier timers: every tier uses the default above "
-            f"({format_duration(default_ttl_s) if default_ttl_s else 'never idle-unload'})."
-        )
-    parts = [
-        f"{priority_label(tier)} {format_duration(seconds) if seconds else 'never'}"
-        for tier, seconds in sorted(entries.items())
-    ]
-    missing = [priority_label(tier) for tier in (1, 2, 3) if tier not in entries]
-    text = "Per-tier idle timers: " + ", ".join(parts) + "."
-    if missing:
-        text += f" {', '.join(missing)} falls back to the default above."
-    return text
-
-
-def excluded_devices_list(flags: Mapping[int, Any]) -> list[int]:
-    """Sorted, de-duplicated CUDA indices from a map of per-GPU toggles."""
-    return sorted({int(index) for index, flag in flags.items() if bool(flag)})
-
-
-def device_policy_note(excluded: Sequence[int], reserved: Mapping[int, int] | None) -> str:
-    """Plain-language summary of the two multi-tenant knobs (DECISIONS D19)."""
-    parts: list[str] = []
-    if excluded:
-        parts.append(
-            "never placed on: " + ", ".join(f"CUDA{index}" for index in sorted(set(excluded)))
-        )
-    for index, amount in sorted((reserved or {}).items()):
-        if amount:
-            parts.append(f"{amount} MiB held back on CUDA{index}")
-    if not parts:
-        return (
-            "No device policy set: the planner may use every GPU, minus the global headroom. "
-            "Exclude a card to leave it entirely to a neighbour (ComfyUI, a training job), or "
-            "reserve MiB on it to leave the neighbour room while still using the rest."
-        )
-    return "; ".join(parts) + ". A per-model device override still wins, with a warning."
-
-
 # ---------------------------------------------------------------------------
 # Setup tab: engine
 # ---------------------------------------------------------------------------
 
 
-def cuda_variant_note(driver_cuda: tuple[int, int] | None, variant: str = "auto") -> str:
-    """Why a particular CUDA build, backed by the driver's own number.
-
-    The correctness rule runs one way only: a build compiled against CUDA X.Y
-    runs on a driver advertising **>= X.Y** and never below it, so the highest
-    eligible build wins. On Blackwell that has to be a 13.x build -- the 12.4
-    archives carry no sm_120 kernels at all (DECISIONS D2/D3).
-    """
-    driver = f"{driver_cuda[0]}.{driver_cuda[1]}" if driver_cuda else UNKNOWN
-    chosen = (variant or "auto").strip() or "auto"
-    if chosen.lower() == "auto":
-        body = f"auto: the highest CUDA build this driver can run (driver CUDA {driver})."
-    else:
-        body = f"pinned to CUDA {chosen}; this driver advertises CUDA {driver}."
-    return (
-        f"{body} A build made against CUDA X.Y needs a driver advertising X.Y or newer — "
-        "CUDA compatibility runs forward, not back. Blackwell (sm_120) cards need the 13.x "
-        "builds; the 12.4 archives carry no sm_120 kernels at all."
-    )
-
-
 # ---------------------------------------------------------------------------
 # Setup tab: network and access
 # ---------------------------------------------------------------------------
-
-
-def reachable_lines(endpoints: Sequence[Mapping[str, Any]]) -> list[str]:
-    """``Tailscale  http://…:1234`` lines from ``netinfo.reachable_urls``."""
-    return [f"{entry.get('label') or entry.get('kind')}  {entry.get('url')}" for entry in endpoints]
-
-
-def bind_note(host: str) -> str:
-    """What a bind address actually exposes, said plainly."""
-    value = (host or "").strip()
-    if value in {"0.0.0.0", "::", ""}:
-        return (
-            "0.0.0.0 listens on every interface — LAN and tailnet included. Set an API key if "
-            "this machine is on a network you do not control."
-        )
-    if value in {"127.0.0.1", "localhost", "::1"}:
-        return (
-            "127.0.0.1 is this machine only: nothing on the LAN or the tailnet can reach it, "
-            "an agent on another box included."
-        )
-    return f"Bound to {value} only; the server answers on no other address."
-
-
-def port_conflict_note(port: int, *, lmstudio_default: int = 1234) -> str:
-    """The one port collision every new install hits."""
-    if int(port) == int(lmstudio_default):
-        return (
-            f"Port {port} is LM Studio's default too. They can share a model library on disk "
-            "but not the port — quit LM Studio, or change this."
-        )
-    return (
-        f"Port {port}. LM Studio-compatible clients default to {lmstudio_default}, so anything "
-        "pointed at this box has to be told the new port."
-    )
 
 
 def secret_state_text(value: str | None, *, unset_note: str = "not set") -> str:
@@ -6204,33 +5994,6 @@ def where_things_live(config: Any, *, source: str = "") -> list[tuple[str, str]]
 #: only sent when :func:`masked_secret_changed` says it really changed, and
 #: never logged -- ``config._register_secrets`` puts them all in the redactor.
 SECRET_KEYS: Final = frozenset(f"{section}.{key}" for section, key in SECRET_CONFIG_PATHS)
-
-#: Keys whose *type* rules out a generated widget: two CUDA-index mappings, the
-#: per-family quant-affinity table and the per-tier TTL map. Each has a
-#: purpose-built row control, and each is excluded from the generated Advanced
-#: section so there is exactly one control per key. ``excluded_devices`` is a
-#: plain ``list[int]`` and would render as a text box, but a row of per-GPU
-#: checkboxes next to the live VRAM figures is the only form in which it is
-#: actually checkable.
-CUSTOM_WIDGET_KEYS: Final = frozenset(
-    {
-        "planner.excluded_devices",
-        "planner.reserved_mb",
-        "planner.quant_affinity",
-        "models.ttl_by_priority",
-        # A nested model (HTTPS): its mode, certificate and key are three
-        # different kinds of control, on the Serving page's HTTPS card.
-        "server.tls",
-        # A list of nested models (D77): a text box would destroy the other
-        # entries on save. Its "widget" is the Tenants card on the Dashboard,
-        # which shows what the file declares; the file itself is edited by
-        # hand, or tenants register themselves at runtime.
-        "tenants.registry",
-        # A family -> lease-kind map (D84), read at start. Like the registry it
-        # is edited in config.yaml by hand: a text box would flatten the map.
-        "leases.holder_kinds",
-    }
-)
 
 
 @dataclass(frozen=True)
@@ -6391,102 +6154,8 @@ def config_field_specs(
     return specs
 
 
-def config_sections(specs: Sequence[ConfigFieldSpec]) -> list[str]:
-    """Top-level section names, in the order the config model declares them."""
-    seen: list[str] = []
-    for spec in specs:
-        if spec.section not in seen:
-            seen.append(spec.section)
-    return seen
-
-
 def spec_by_key(specs: Sequence[ConfigFieldSpec]) -> dict[str, ConfigFieldSpec]:
     return {spec.key: spec for spec in specs}
-
-
-def advanced_field_specs(
-    specs: Sequence[ConfigFieldSpec], covered: Sequence[str] = ()
-) -> list[ConfigFieldSpec]:
-    """The generated Advanced section: everything with no widget of its own.
-
-    Three exclusion rules, each a rule rather than a list, so they keep holding
-    as the config grows: keys already given a purpose-built control above (one
-    control per key, always), secrets (they need the masked widget and the
-    "did it really change" guard), and keys whose type has no honest scalar
-    rendering -- :func:`config_field_specs` has already dropped those.
-    """
-    taken = set(covered) | CUSTOM_WIDGET_KEYS
-    return [
-        spec
-        for spec in specs
-        if spec.key not in taken and not spec.is_secret and spec.kind != "unsupported"
-    ]
-
-
-def spec_display_value(payload: Mapping[str, Any], spec: ConfigFieldSpec) -> Any:
-    """The value to put in a widget, taken from the redacted config payload."""
-    value = config_value(payload, spec.key)
-    if spec.kind == "list":
-        return ", ".join(str(item) for item in (value or []))
-    if spec.kind == "bool":
-        return bool(value)
-    if spec.kind == "secret":
-        return "" if value is None else str(value)
-    if spec.kind in {"int", "float"}:
-        return value
-    return "" if value is None else str(value)
-
-
-def spec_form_value(spec: ConfigFieldSpec, raw: Any) -> Any:
-    """Coerce a widget value back to what ``apply_overrides`` expects.
-
-    An integer typed into the free-text field that ``int | Literal["auto"]``
-    needs is converted here, because YAML round-tripping ``"4"`` as a string
-    would then fail the config model's own validator.
-    """
-    if spec.kind in {"int", "float", "bool", "list"}:
-        return coerce_config_value(spec.kind, raw)
-    if spec.kind == "select":
-        return None if raw in (None, "") else str(raw)
-    text = coerce_config_value("text", raw)
-    if isinstance(text, str) and text.lstrip("-").isdigit():
-        return int(text)
-    return text
-
-
-def config_updates_from_form(
-    specs: Sequence[ConfigFieldSpec],
-    payload: Mapping[str, Any],
-    values: Mapping[str, Any],
-) -> dict[str, Any]:
-    """Only the keys that genuinely changed, with secrets guarded.
-
-    A secret is included only when :func:`masked_secret_changed` says the field
-    holds something other than the placeholder it was rendered with -- the same
-    guard the Server tab uses, for the same reason: posting ``"abcd...yz"``
-    back would overwrite the real credential with nine literal characters and
-    lock every client out.
-    """
-    updates: dict[str, Any] = {}
-    for spec in specs:
-        if spec.key not in values:
-            continue
-        raw = values[spec.key]
-        current = config_value(payload, spec.key)
-        if spec.is_secret:
-            if masked_secret_changed(
-                None if current is None else str(current), None if raw is None else str(raw)
-            ):
-                updates[spec.key] = str(raw).strip()
-            continue
-        coerced = spec_form_value(spec, raw)
-        if spec.kind == "list":
-            current = list(current or [])
-        elif spec.kind in {"int", "float"} and current is not None and coerced is not None:
-            current = int(current) if spec.kind == "int" else float(current)
-        if coerced != current:
-            updates[spec.key] = coerced
-    return updates
 
 
 def save_result_text(payload: Mapping[str, Any] | None) -> str:

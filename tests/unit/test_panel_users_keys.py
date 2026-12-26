@@ -263,7 +263,7 @@ def test_the_audit_rows_are_newest_first(ctx: tabs.GuiContext, state: _FakeState
     for i in range(3):
         audit.record(actor="panel", action=f"a{i}", surface="panel")
     assert [r["action"] for r in users_keys.audit_rows(ctx)] == ["a2", "a1", "a0"]
-    assert len(users_keys.audit_rows(ctx, n=2)) == 2
+    assert len(users_keys.audit_rows(ctx, count=2)) == 2
 
 
 # ---------------------------------------------------------------------------
