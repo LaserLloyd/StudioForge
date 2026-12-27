@@ -266,6 +266,19 @@
     {
       "api": {
         "method": "GET",
+        "path": "/api/tested-configs"
+      },
+      "cli": null,
+      "description": "Every configuration measured here, for the models in the library.",
+      "id": "benchmark.tested_configs",
+      "mcp": null,
+      "notes": "",
+      "panel": null,
+      "sfctl": null
+    },
+    {
+      "api": {
+        "method": "GET",
         "path": "/api/capabilities"
       },
       "cli": "capabilities",

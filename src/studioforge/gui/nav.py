@@ -28,8 +28,14 @@ TOP_TABS: Final[tuple[str, ...]] = (STATUS, MODELS, TEST_CHAT, SETTINGS)
 #: Models page filter chips.
 FILTER_ALL: Final = "all"
 FILTER_LOADED: Final = "loaded"
+FILTER_TESTED: Final = "tested"
 FILTER_DOWNLOADS: Final = "downloads"
-MODEL_FILTERS: Final[tuple[str, ...]] = (FILTER_ALL, FILTER_LOADED, FILTER_DOWNLOADS)
+MODEL_FILTERS: Final[tuple[str, ...]] = (
+    FILTER_ALL,
+    FILTER_LOADED,
+    FILTER_TESTED,
+    FILTER_DOWNLOADS,
+)
 
 
 @dataclass(frozen=True)
@@ -365,6 +371,7 @@ __all__ = [
     "FILTER_ALL",
     "FILTER_DOWNLOADS",
     "FILTER_LOADED",
+    "FILTER_TESTED",
     "LEGACY_ROUTES",
     "MODELS",
     "MODEL_FILTERS",

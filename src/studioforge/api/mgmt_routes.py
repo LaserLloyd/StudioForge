@@ -81,6 +81,7 @@ from studioforge.core.parallel_bench import (
     DEFAULT_STREAMS,
     ParallelBenchmarker,
 )
+from studioforge.core.tested import tested_configs
 from studioforge.errors import (
     AuthError,
     BadRequestError,
@@ -4191,6 +4192,30 @@ async def cancel_benchmark_job(job_id: str, request: Request) -> dict[str, Any]:
         return {**job.to_dict(), "canceled": False}
     job.cancel_event.set()
     return {**job.to_dict(), "canceled": True}
+
+
+@router.get("/tested-configs")
+async def tested_configurations(
+    request: Request, model: str | None = Query(None), limit: int = Query(1000, ge=1, le=5000)
+) -> dict[str, Any]:
+    """What has really run here: one entry per model and configuration, newest first (D114).
+
+    Read from the saved benchmarks (``limit``: how many runs to look at) and the library as it
+    is now, so a removed or replaced model is not in it. ``pp_tps`` and ``tg_tps`` are tokens
+    per second for the prompt and the generation, over ``pp_tokens`` and ``tg_tokens``.
+    """
+    state = _state(request)
+    records = state.registry.all()
+    if model is not None:
+        record = state.registry.resolve(model)
+        if record is None:
+            raise ModelNotFoundError(model, known=state.registry.known_ids())
+        records = [record]
+        rows = await asyncio.to_thread(state.db.list_benchmarks, record.id, limit)
+    else:
+        rows = await asyncio.to_thread(state.db.list_benchmarks, None, limit)
+    found = tested_configs(rows, records)
+    return {"configs": found, "count": len(found)}
 
 
 @router.get("/models/{model_id:path}/benchmarks")

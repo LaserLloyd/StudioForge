@@ -60,6 +60,7 @@ ROUTES: dict[tuple[str, str], str] = {
         GET /api/models
         GET /api/models/{model_id:path}/benchmark/modes
         GET /api/models/{model_id:path}/benchmarks
+        GET /api/tested-configs
         GET /api/models/{model_id:path}/engine
         GET /api/models/{model_id:path}/introspect
         GET /api/models/{model_id:path}/monitor

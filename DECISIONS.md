@@ -8971,3 +8971,24 @@ a person looks for words. On a phone the menu, the tables and the dialogs did no
 **Files.** `gui/nav.py`, `gui/settings_map.py`, `gui/shell.py`, `gui/tabs/settings_page.py`, `settings_form.py`, `settings_panels.py`, `native.py`, `advanced.py`,
 `gui/static/sf-panel.js`, `gui/overlays/studioforge-extra.css`, `docs/panel.md`, `tests/unit/test_settings_map.py`, `tests/unit/test_settings_form.py`,
 `tests/unit/test_panel_four_tabs.py`.
+
+## D114 -- Tested configurations: a second model list, derived from the saved benchmarks
+
+**Context.** The owner planned a 125B mixture-of-experts model on two cards and asked for a list of the configurations that were
+tested, with what they need and how fast they are, that follows the library. The benchmark history had most of it but not the setup
+it belonged to: a report named the cards and the context, not the slots, the cache types or the engine build. On the way the planner
+turned out to refuse that very file: Q2_0 (2.25 bits per weight) was an unknown tensor type and counted 4.5.
+
+**Decision.**
+
+1. A benchmark result carries `config`, read from the plan and the child's parsed command line (never from the saved settings,
+   where `null` means "inherit"), and `vram_by_device`.
+2. The list is computed from the saved reports and the library each time (`core/tested.py`), not stored. So it cannot drift: a removed
+   model is gone, a file replaced under the same name loses its old figures (size differs), and a model that returns has its own again.
+3. One entry per configuration, the newest. The engine build is shown but does not make a new entry. A short and a long prompt do.
+4. Figures are named as `llama-bench` names them, `pp` and `tg` in tokens per second, with their token counts.
+5. It only shows. It does not recommend, warn, or change how a model loads.
+6. The sizes of NVFP4, Q1_0, Q2_0, F8_E4M3 and PTQ1_0 are ggml's; `META_FORMAT_VERSION` 11 makes every header be read again once.
+
+**Files.** `core/tested.py`, `core/benchmark.py`, `core/gguf.py`, `api/mgmt_routes.py`, `gui/tabs/tested.py`, `gui/tabs/models_page.py`,
+`gui/nav.py`, `tests/unit/test_tested_configs.py`.

@@ -146,6 +146,15 @@ second client (or the same one after a crash) recovers a run without colliding w
 `report.best_generation_mode` and `report.best_prompt_mode` name the winners. They usually
 agree; when they do not, pick by the workload (long prompts → prompt winner).
 
+Each row also has `config`: what was really launched (context for each slot, slots, KV cache types,
+micro-batch, engine build, cards), and `vram_by_device`.
+
+**All results in one list.** The **Tested** chip of the Models page, and `GET /api/tested-configs`
+(`?model=<id>` for one), show the newest result of every configuration: setup, cards, VRAM, system
+memory, prompt speed (`pp`), generation speed (`tg`, both as `llama-bench` names them) and time to
+first token. Speeds fall as a prompt grows, so the number of tokens stands beside each, and a short
+and a long prompt are two entries. A model that is removed leaves the list; nothing needs cleaning up.
+
 **On tensor split:** do not assume it is faster. On the reference rig it measured *slower* than
 layer split for a small model (D38) and for a MoE, and about 1.5x faster at generation but
 about a quarter slower at prompt processing for 27-31B dense and hybrid models on the 5090 pair

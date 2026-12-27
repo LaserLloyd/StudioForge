@@ -11,6 +11,12 @@ the build implements, and the `build` field on `/health` names the exact commit.
 
 ## Unreleased
 
+### Added
+
+- **Tested configurations (D114).** The Models page has a second list, **Tested**: every setup that was benchmarked here,
+  with its context, slots, cache type, cards, memory use, prompt and generation speed and time to first token. It follows the
+  library: a run adds to it, and a removed or replaced model leaves it. The same list is `GET /api/tested-configs`.
+
 ### Changed
 
 - **The panel's Advanced tab is now Settings, and the whole panel is calmer (D113).** Twelve sections named after what you
@@ -27,6 +33,8 @@ the build implements, and the `build` field on `/health` names the exact commit.
 
 ### Fixed
 
+- **Models in the Q2_0, Q1_0, PTQ1_0, NVFP4 and F8_E4M3 formats are planned at their real size (D114).** Their tensors
+  counted 4.5 bits per weight, so a file that mixes in Q2_0 could be refused although it fits.
 - **A restart no longer looks like "no leases" (D111).** Leases come back before anything is answered; until then the lease routes
   and `/api/status` say `503 server_starting`. A lease that ran out while the server was down is kept for 45 s, for its holder to renew. While the lease
   table cannot be read every GPU counts as leased: nothing loads (`503 leases_unreadable`), loaded models serve, and it recovers by

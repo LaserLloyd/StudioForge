@@ -7562,6 +7562,70 @@
         ]
       }
     },
+    "/api/tested-configs": {
+      "get": {
+        "description": "What has really run here: one entry per model and configuration, newest first (D114).\n\nRead from the saved benchmarks (``limit``: how many runs to look at) and the library as it\nis now, so a removed or replaced model is not in it. ``pp_tps`` and ``tg_tps`` are tokens\nper second for the prompt and the generation, over ``pp_tokens`` and ``tg_tokens``.",
+        "operationId": "tested_configurations_api_tested_configs_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "model",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Model"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 1000,
+              "maximum": 5000,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Tested Configurations Api Tested Configs Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Tested Configurations",
+        "tags": [
+          "management"
+        ]
+      }
+    },
     "/api/update": {
       "get": {
         "description": "Current vs latest version. ``check=true`` queries GitHub.",

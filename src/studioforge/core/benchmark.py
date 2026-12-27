@@ -58,7 +58,7 @@ import httpx
 
 from studioforge.core.gpu import fastest_gpu_order
 from studioforge.core.leases import DEFAULT_VACATE_RETRY_AFTER_S, DEFAULT_VACATE_TIMEOUT_S
-from studioforge.core.planner import BUSY_RETRY_AFTER_S
+from studioforge.core.planner import BUSY_RETRY_AFTER_S, resident_weight_bytes
 from studioforge.core.priority import PRIORITY_AGENT, PRIORITY_CHAT
 from studioforge.core.supervisor import SPLIT_MODE_TENSOR, tensor_split_model_blockers
 from studioforge.errors import BadRequestError, LeaseConflictError, ModelBusyError, ModelLoadError
@@ -414,6 +414,11 @@ class BenchmarkResult:
     generated_tokens: int | None = None
     generation_tps: float | None = None
     vram_used_bytes: int | None = None
+    #: The same per card, ``{CUDA index: bytes}`` (string keys, as JSON has them).
+    vram_by_device: dict[str, int] | None = None
+    #: What was really launched (:func:`launched_config`, D114). ``None`` on reports from
+    #: before D114.
+    config: dict[str, Any] | None = None
     error: str | None = None
 
     @property
@@ -447,6 +452,44 @@ class BenchmarkReport:
         """
         self.best_generation_mode = _best(self.results, "generation_tps")
         self.best_prompt_mode = _best(self.results, "prompt_tps")
+
+
+def launched_config(record: ModelRecord, instance: Any, gpus: Sequence[Any]) -> dict[str, Any]:
+    """The configuration a measurement belongs to, read from what was launched (D114).
+
+    From the plan and the parsed command line of the child, not from the saved settings: a
+    setting of ``null`` inherits, and the planner chooses the slots. ``gpus`` are the names
+    of the cards used, so the entry still says what it ran on after a card has moved.
+    """
+    plan = getattr(instance, "plan", None)
+    effective = getattr(instance, "effective", None)
+    names = {gpu.index: _display_name(gpu.name) for gpu in gpus}
+    out: dict[str, Any] = {
+        "quant": record.quant,
+        "size_bytes": record.size_bytes,
+        "cpu_bytes": resident_weight_bytes(record)["cpu_bytes"],
+        "engine_tag": getattr(instance, "resolved_engine_tag", None),
+        "rope_scaling": record.settings.rope_scaling,
+        "rope_freq_scale": record.settings.rope_freq_scale,
+    }
+    if plan is not None:
+        out.update(
+            devices=list(plan.devices),
+            gpus=[names.get(index, f"GPU {index}") for index in plan.devices],
+            split_mode=plan.split_mode if len(plan.devices) > 1 else "none",
+            ctx_per_slot=plan.ctx_per_slot or plan.ctx_size,
+            parallel=plan.parallel,
+            kv_unified=plan.kv_unified,
+            kv_cache_type=plan.kv_cache_type,
+            kv_cache_type_v=plan.kv_cache_type_v,
+        )
+    if effective is not None:
+        out.update(
+            ubatch=effective.ubatch_size,
+            flash_attn=effective.flash_attn,
+            spec_type=effective.spec_type,
+        )
+    return out
 
 
 def _best(results: Sequence[BenchmarkResult], attribute: str) -> str | None:
@@ -890,7 +933,10 @@ class Benchmarker:
                 hold_traffic=False,
             )
             result.load_time_s = round(time.perf_counter() - started, 3)
-            result.vram_used_bytes = self._vram_delta(free_before, mode.devices)
+            by_device = self._vram_by_device(free_before, mode.devices)
+            result.vram_used_bytes = (sum(by_device.values()) or None) if by_device else None
+            result.vram_by_device = {str(k): v for k, v in by_device.items()} if by_device else None
+            result.config = launched_config(record, instance, self._probe.list_gpus())
 
             _emit(on_progress, mode.key, "generating", position, total)
             await self._measure(
@@ -1022,20 +1068,19 @@ class Benchmarker:
     def _free_by_device(self) -> dict[int, int]:
         return {gpu.index: gpu.free_bytes for gpu in self._probe.list_gpus()}
 
-    def _vram_delta(self, before: dict[int, int], devices: Sequence[int]) -> int | None:
-        """VRAM the load actually consumed, as a free-memory delta.
+    def _vram_by_device(
+        self, before: dict[int, int], devices: Sequence[int]
+    ) -> dict[int, int] | None:
+        """VRAM the load actually took on each card, as a free-memory delta.
 
         A delta rather than ``used_bytes``: other processes (a desktop, another
         model) already hold memory on these cards, and attributing that to this
         load would inflate every number on a busy box.
         """
         after = self._free_by_device()
-        total = 0
-        for device in devices:
-            if device not in before or device not in after:
-                return None
-            total += max(0, before[device] - after[device])
-        return total or None
+        if any(device not in before or device not in after for device in devices):
+            return None
+        return {device: max(0, before[device] - after[device]) for device in devices}
 
 
 # ---------------------------------------------------------------------------

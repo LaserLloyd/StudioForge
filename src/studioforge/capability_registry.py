@@ -991,6 +991,11 @@ CAPABILITIES: tuple[Capability, ...] = (
         api=("GET", "/api/models/{model_id}/benchmarks"),
     ),
     Capability(
+        "benchmark.tested_configs",
+        "Every configuration measured here, for the models in the library.",
+        api=("GET", "/api/tested-configs"),
+    ),
+    Capability(
         "benchmark.parallel_observations",
         "What parallel-slot runs have observed for a model.",
         api=("GET", "/api/models/{model_id}/parallel-observations"),

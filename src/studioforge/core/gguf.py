@@ -105,7 +105,10 @@ GGUF_MAGIC_SWAPPED: Final = b"FUGG"  # big-endian writers emit the magic reverse
 #:          indexer_head_count -- qwen4exp marks its attention layers
 #:          explicitly (the MTP layer included) and caches one indexer key
 #:          per attention layer per cell (D96).
-META_FORMAT_VERSION: Final = 10
+#: 10 -> 11: tensor sizes of NVFP4, Q1_0, Q2_0, F8_E4M3 and PTQ1_0. They were
+#:           unknown and charged at 4.5 bits per weight, so a file made of Q2_0
+#:           (2.25 bits) counted twice its size (D114).
+META_FORMAT_VERSION: Final = 11
 
 #: Architectures whose sliding-window layer pattern llama.cpp hard-codes
 #: rather than reads (``load_swa_pattern(ml, n_pattern, dense_first)`` in the
@@ -269,6 +272,11 @@ GGML_TYPE_SIZES: Final[dict[int, tuple[int, int]]] = {
     34: (256, 54),  # TQ1_0
     35: (256, 66),  # TQ2_0
     39: (32, 17),  # MXFP4
+    40: (64, 36),  # NVFP4
+    41: (128, 18),  # Q1_0
+    42: (64, 18),  # Q2_0
+    43: (1, 1),  # F8_E4M3
+    143: (128, 28),  # PTQ1_0
 }
 
 GGML_TYPE_NAMES: Final[dict[int, str]] = {
@@ -304,6 +312,11 @@ GGML_TYPE_NAMES: Final[dict[int, str]] = {
     34: "TQ1_0",
     35: "TQ2_0",
     39: "MXFP4",
+    40: "NVFP4",
+    41: "Q1_0",
+    42: "Q2_0",
+    43: "F8_E4M3",
+    143: "PTQ1_0",
 }
 
 #: Conservative stand-in for a ggml type this build has never heard of. New
@@ -357,6 +370,11 @@ LLAMA_FTYPE_LABELS: Final[dict[int, str]] = {
     36: "TQ1_0",
     37: "TQ2_0",
     38: "MXFP4",
+    39: "NVFP4",
+    40: "Q1_0",
+    41: "Q2_0",
+    42: "F8_E4M3",
+    143: "PTQ1_0",
 }
 
 #: Quant labels accepted when parsing a filename. Used as a whitelist so that
@@ -370,6 +388,10 @@ KNOWN_QUANT_LABELS: Final[frozenset[str]] = frozenset(
         "MXFP4",
         "TQ1_0",
         "TQ2_0",
+        "PTQ1_0",
+        "F8_E4M3",
+        "Q1_0",
+        "Q2_0",
         "Q2_K",
         "Q2_K_S",
         "Q2_K_L",

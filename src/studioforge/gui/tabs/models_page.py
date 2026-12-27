@@ -41,6 +41,7 @@ from studioforge.gui.tabs import (
     require_local_admin,
     run_blocking,
     single_flight,
+    tested,
     viewer_may_change_box,
 )
 from studioforge.gui.tabs import model_files as upkeep
@@ -227,6 +228,7 @@ class ModelsPage:
             "fits": {},
             "fits_at": 0.0,
             "sig": None,
+            "tested": (None, []),
         }
         self.drawer: ModelDrawer | None = None
         self.search: Any = None
@@ -337,6 +339,7 @@ class ModelsPage:
             pending,
             errors,
             _download_count(self.ctx),
+            tested.newest_run(self.ctx),
             self.view["chip"],
             len(self.view["fits"]),
             tuple(sorted(mv.leased_model_ids(_leases(self.ctx), instances.values()))),
@@ -378,6 +381,13 @@ class ModelsPage:
 
     def _serving_id(self, record: Any) -> str:
         return legacy._serving_id(self.ctx, record)
+
+    def _tested(self, records: list[Any]) -> list[dict[str, Any]]:
+        """The tested configurations, read again only after a run or a change of the library."""
+        key = (tested.newest_run(self.ctx), tuple((r.id, r.size_bytes) for r in records))
+        if self.view["tested"][0] != key:
+            self.view["tested"] = (key, tested.entries(self.ctx, records))
+        return self.view["tested"][1]
 
     # -- toolbar -----------------------------------------------------------------
 
@@ -430,6 +440,7 @@ class ModelsPage:
             for chip, label, count in (
                 (nav.FILTER_ALL, "All", len(records)),
                 (nav.FILTER_LOADED, "Loaded", loaded),
+                (nav.FILTER_TESTED, "Tested", len(self._tested(records))),
                 (nav.FILTER_DOWNLOADS, "Downloads", _download_count(ctx)),
             ):
                 button = n.Tag("button", f"{label} {count}", cls="ui-chip", type="button")
@@ -490,8 +501,24 @@ class ModelsPage:
             with n.Tag("div", cls="sf-groups"):
                 self._downloads_view()
             return
+        if self.view["chip"] == nav.FILTER_TESTED:
+            with panel_guard("Tested configurations"):
+                self._tested_view()
+            return
         with panel_guard("The model table"):
             self._table()
+
+    def _tested_view(self) -> None:
+        records = _records(self.ctx)
+        matching = mv.filter_rows(
+            records,
+            needle=self.view["needle"],
+            chip=nav.FILTER_TESTED,
+            loaded_ids=set(),
+            notes=upkeep.notes_by_id(self.ctx),
+            tag=self.view["tag"],
+        )
+        tested.render(self._tested(records), matching, self._open)
 
     def _table(self) -> None:
         ctx = self.ctx

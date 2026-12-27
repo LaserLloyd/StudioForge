@@ -5,7 +5,7 @@ The panel (`:8080`) has exactly four top-level tabs, in this order:
 | Tab | What it is for |
 |---|---|
 | **Status** | What a person checks first: is it healthy, the address for your programs, what needs attention, every graphics card and what is on it, the loaded models (busy or idle, tok/s). Actions are limited to Unload, Open in Models and Open logs. No settings. |
-| **Models** | One page for the whole library: search, filter chips (All, Loaded, Downloads) and a tag filter, disk use, a details drawer per model (the planner's recommended placement, a memory bar per card before you press Load, pin, sampler defaults, presets, aliases, files and notes, delete). Adding a model (Hugging Face repo id, URL or search) and the download queue live here too. |
+| **Models** | One page for the whole library: search, filter chips (All, Loaded, Tested, Downloads) and a tag filter, disk use, a details drawer per model (the planner's recommended placement, a memory bar per card before you press Load, pin, sampler defaults, presets, aliases, files and notes, delete). Adding a model (Hugging Face repo id, URL or search) and the download queue live here too. |
 | **Test chat** | Pick a loaded model (or load one through the same drawer), optional system prompt, streaming reply with TTFT and tok/s, copy as curl. |
 | **Settings** | Everything else: a list of sections with a search over every setting (below). Nothing was removed: every control the panel had before is reachable here or in Models. |
 
@@ -137,7 +137,7 @@ The setup guide the panel opens on first run, with its eight optional steps:
 ## Links and old names
 
 `/?section=<Status|Models|Test chat|Settings>` opens a tab; `/?section=Settings&page=<slug>` opens a
-section, and `&setting=<config key>` goes to that setting, whichever section it is in; `/?section=Models&filter=<loaded|downloads>&q=<text>&model=<id>&repo=<owner/repo>` opens
+section, and `&setting=<config key>` goes to that setting, whichever section it is in; `/?section=Models&filter=<loaded|tested|downloads>&q=<text>&model=<id>&repo=<owner/repo>` opens
 the Models page filtered, with a model's drawer or the add-model dialog already open.
 
 The section slugs are `connect`, `network`, `accounts`, `models`, `gpus`, `engines`, `downloads`, `notices`, `recovery`,
