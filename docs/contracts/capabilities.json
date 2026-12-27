@@ -1184,6 +1184,102 @@
     },
     {
       "api": {
+        "method": "GET",
+        "path": "/api/models/{model_id}/default"
+      },
+      "cli": null,
+      "description": "One model against its curated default: in use, fits now, measured, as its maker says.",
+      "id": "models.default_check",
+      "mcp": {
+        "server": "gateway",
+        "tool": "model_defaults"
+      },
+      "notes": "",
+      "panel": null,
+      "sfctl": null
+    },
+    {
+      "api": {
+        "method": "DELETE",
+        "path": "/api/model-defaults"
+      },
+      "cli": null,
+      "description": "Forget a curated default that was added on this machine.",
+      "id": "models.default_delete",
+      "mcp": {
+        "server": "gateway",
+        "tool": "set_model_default"
+      },
+      "notes": "",
+      "panel": null,
+      "sfctl": null
+    },
+    {
+      "api": {
+        "method": "PUT",
+        "path": "/api/model-defaults"
+      },
+      "cli": null,
+      "description": "Add or correct a curated launch default.",
+      "id": "models.default_set",
+      "mcp": {
+        "server": "gateway",
+        "tool": "set_model_default"
+      },
+      "notes": "",
+      "panel": null,
+      "sfctl": null
+    },
+    {
+      "api": {
+        "method": "POST",
+        "path": "/api/models/{model_id}/default/use"
+      },
+      "cli": null,
+      "description": "Give up a model's own settings for the ones its default names.",
+      "id": "models.default_use",
+      "mcp": {
+        "server": "gateway",
+        "tool": "verify_model_default"
+      },
+      "notes": "",
+      "panel": null,
+      "sfctl": null
+    },
+    {
+      "api": {
+        "method": "POST",
+        "path": "/api/models/{model_id}/default/verify"
+      },
+      "cli": null,
+      "description": "Measure a curated default on the cards the planner picks.",
+      "id": "models.default_verify",
+      "mcp": {
+        "server": "gateway",
+        "tool": "verify_model_default"
+      },
+      "notes": "",
+      "panel": null,
+      "sfctl": null
+    },
+    {
+      "api": {
+        "method": "GET",
+        "path": "/api/model-defaults"
+      },
+      "cli": null,
+      "description": "Every curated launch default, the models it is for, and whether it was measured.",
+      "id": "models.defaults_list",
+      "mcp": {
+        "server": "gateway",
+        "tool": "model_defaults"
+      },
+      "notes": "D115.",
+      "panel": null,
+      "sfctl": null
+    },
+    {
+      "api": {
         "method": "DELETE",
         "path": "/api/models/{model_id}"
       },

@@ -71,6 +71,8 @@ ROUTES: dict[tuple[str, str], str] = {
         GET /api/models/{model_id:path}/plan-recommended
         GET /api/models/{model_id:path}/profiles
         GET /api/models/{model_id:path}/settings
+        GET /api/models/{model_id:path}/default
+        GET /api/model-defaults
         GET /api/models/{model_id:path}/verify
         GET /api/monitor
         GET /api/openclaw-setup
@@ -167,6 +169,7 @@ ROUTES: dict[tuple[str, str], str] = {
         POST /api/models/unload-all
         POST /api/models/{model_id:path}/adapter-scales
         POST /api/models/{model_id:path}/benchmark
+        POST /api/models/{model_id:path}/default/verify
         POST /api/models/{model_id:path}/benchmark-parallel
         POST /api/models/{model_id:path}/probe
         POST /api/models/{model_id:path}/restart
@@ -213,6 +216,9 @@ ROUTES: dict[tuple[str, str], str] = {
         PUT /api/models/{model_id:path}/notes
         PATCH /api/models/{model_id:path}/settings
         PUT /api/models/{model_id:path}/settings
+        PUT /api/model-defaults
+        DELETE /api/model-defaults
+        POST /api/models/{model_id:path}/default/use
         POST /api/models/{model_id:path}/verify
         POST /api/restart/backend
         POST /api/restart/server

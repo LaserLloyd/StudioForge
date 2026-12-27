@@ -1,0 +1,109 @@
+{
+  "defaults": [
+    {
+      "match": "*/Qwen3.8-Flash-Next-GSQ-RCO-IQ3_XXS",
+      "cards": "2x RTX 5090",
+      "settings": {
+        "ctx_size": 262144,
+        "parallel": 1,
+        "kv_cache_type": "f16",
+        "kv_cache_type_v": "f16",
+        "ubatch_size": 512,
+        "temperature": 1.0,
+        "top_p": 0.95,
+        "top_k": 20,
+        "min_p": 0.0,
+        "repeat_penalty": 1.0
+      },
+      "source": "https://huggingface.co/Qwen/Qwen3.8-Flash-Next (samplers for thinking mode, its default; 262,144 is its native context)",
+      "note": "Its full native context on two RTX 5090s: 53.3 GiB VRAM and 26.8 GiB system memory. Measured 2026-12-27 with llama.cpp b13649: tg 127 t/s after 287 tokens, 117 after 109,572, 107 after 258,393; pp 4,362 to 4,632 t/s on the long prompts. Cache type, slots and ubatch are not the maker's: they are what fits two 32 GB cards without a reduced cache. Without thinking the maker recommends temperature 0.7, top_p 0.8 and presence_penalty 1.5; send those with the request."
+    },
+    {
+      "match": "KarlKinda/Muse-Glimmer-1.5-30B-Uncensored-GGUF/Muse-Glimmer-1.5-30B-Uncensored-Q8_0",
+      "cards": "2x RTX 5090",
+      "preferred": true,
+      "settings": {
+        "ctx_size": 262144,
+        "kv_cache_type": "f16",
+        "kv_cache_type_v": "f16",
+        "temperature": 1.0,
+        "top_p": 0.95,
+        "top_k": 64
+      },
+      "source": "https://huggingface.co/OpenUncensored/Muse-Glimmer-1.5-30B-Uncensored (it keeps Meta's settings)",
+      "note": "Trained for 1,048,576 tokens of context; 262,144 is chosen so that it fits these cards with room to spare. The maker gives no min_p or repeat penalty, so none is set. Reasoning effort (low to xhigh, xhigh by default) is sent with the request."
+    },
+    {
+      "match": "KarlKinda/Muse-Glimmer-1.5-30B-Uncensored-GGUF/Muse-Glimmer-1.5-30B-Uncensored-Q8_0",
+      "cards": "2x RTX 3090",
+      "settings": {
+        "ctx_size": 262144,
+        "kv_cache_type": "f16",
+        "kv_cache_type_v": "f16",
+        "temperature": 1.0,
+        "top_p": 0.95,
+        "top_k": 64
+      },
+      "source": "https://huggingface.co/OpenUncensored/Muse-Glimmer-1.5-30B-Uncensored (it keeps Meta's settings)",
+      "note": "Trained for 1,048,576 tokens of context; 262,144 is chosen so that it fits these cards with room to spare. The maker gives no min_p or repeat penalty, so none is set. Reasoning effort (low to xhigh, xhigh by default) is sent with the request."
+    },
+    {
+      "match": "ggml-org/Muse-Glimmer-1.5-30B-GGUF/Muse-Glimmer-1.5-30B-Q8_0",
+      "cards": "2x RTX 5090",
+      "preferred": true,
+      "settings": {
+        "ctx_size": 262144,
+        "kv_cache_type": "f16",
+        "kv_cache_type_v": "f16",
+        "temperature": 1.0,
+        "top_p": 0.95,
+        "top_k": 64
+      },
+      "source": "https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B",
+      "note": "Trained for 1,048,576 tokens of context; 262,144 is chosen so that it fits these cards with room to spare. The maker gives no min_p or repeat penalty, so none is set. Reasoning effort (low to xhigh, xhigh by default) is sent with the request."
+    },
+    {
+      "match": "ggml-org/Muse-Glimmer-1.5-30B-GGUF/Muse-Glimmer-1.5-30B-Q8_0",
+      "cards": "2x RTX 3090",
+      "settings": {
+        "ctx_size": 262144,
+        "kv_cache_type": "f16",
+        "kv_cache_type_v": "f16",
+        "temperature": 1.0,
+        "top_p": 0.95,
+        "top_k": 64
+      },
+      "source": "https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B",
+      "note": "Trained for 1,048,576 tokens of context; 262,144 is chosen so that it fits these cards with room to spare. The maker gives no min_p or repeat penalty, so none is set. Reasoning effort (low to xhigh, xhigh by default) is sent with the request."
+    },
+    {
+      "match": "meta-models/Muse-Glimmer-1.5-30B-GGUF/Muse-Glimmer-1.5-30B-INT4-Q4_K",
+      "cards": "1x RTX 5090",
+      "preferred": true,
+      "settings": {
+        "ctx_size": 262144,
+        "kv_cache_type": "f16",
+        "kv_cache_type_v": "f16",
+        "temperature": 1.0,
+        "top_p": 0.95,
+        "top_k": 64
+      },
+      "source": "https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B",
+      "note": "Trained for 1,048,576 tokens of context; 262,144 is chosen so that it fits these cards with room to spare. The maker gives no min_p or repeat penalty, so none is set. Reasoning effort (low to xhigh, xhigh by default) is sent with the request."
+    },
+    {
+      "match": "meta-models/Muse-Glimmer-1.5-30B-GGUF/Muse-Glimmer-1.5-30B-INT4-Q4_K",
+      "cards": "1x RTX 3090",
+      "settings": {
+        "ctx_size": 262144,
+        "kv_cache_type": "f16",
+        "kv_cache_type_v": "f16",
+        "temperature": 1.0,
+        "top_p": 0.95,
+        "top_k": 64
+      },
+      "source": "https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B",
+      "note": "Trained for 1,048,576 tokens of context; 262,144 is chosen so that it fits these cards with room to spare. The maker gives no min_p or repeat penalty, so none is set. Reasoning effort (low to xhigh, xhigh by default) is sent with the request."
+    }
+  ]
+}

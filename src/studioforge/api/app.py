@@ -58,6 +58,7 @@ from studioforge.authkeys import key_warnings, lapse_notice
 from studioforge.build import build_id
 from studioforge.config import Config, load_config
 from studioforge.core.accounts import AccountStore
+from studioforge.core.benchmark import _display_name
 from studioforge.core.broker_reading import commit_charge
 from studioforge.core.broker_runtime import build_broker
 from studioforge.core.downloader import Downloader
@@ -1030,6 +1031,7 @@ def build_state(config: Config, *, version: str = __version__) -> Any:
     probe = probe_for_config(config)
     engine_manager = EngineManager(config, probe=probe)
     registry = Registry(config, db)
+    registry.read_cards = lambda: [(g.index, _display_name(g.name)) for g in probe.list_gpus()]
     # One lease book shared by the planner (which honours leases) and the
     # manager (which grants and expires them) -- D43.
     leases = LeaseBook()
@@ -1044,6 +1046,7 @@ def build_state(config: Config, *, version: str = __version__) -> Any:
         observation_lookup=db.matching_observation,
         leases=leases,
     )
+    planner.card_wish = registry.preferred_placement
     # The probe goes in so an unload can log the VRAM it actually reclaimed
     # rather than asserting that it did. `resolve_engine_tag` is the same shape
     # of injection as `resolve_binary` -- a callable, so core keeps knowing

@@ -13,6 +13,11 @@ the build implements, and the `build` field on `/health` names the exact commit.
 
 ### Added
 
+- **Curated model defaults (D115).** A model without saved settings starts with the default for it, if there is one: the
+  maker's recommended samplers and context, and a cache, slot count and micro-batch chosen to fit the cards. They
+  can be made for certain cards (`2x RTX 5090`), one for each set. The first: Qwen3.8-Flash-Next IQ3_XXS on two RTX 5090s, and
+  Muse-Glimmer 1.5 30B on a pair (Q8_0) or on one card (INT4), each with 262,144 tokens. Agents can read, check, measure and add defaults with
+  `model_defaults`, `set_model_default` and `verify_model_default` (`/api/model-defaults` in the API). Saved settings always win.
 - **Tested configurations (D114).** The Models page has a second list, **Tested**: every setup that was benchmarked here,
   with its context, slots, cache type, cards, memory use, prompt and generation speed and time to first token. It follows the
   library: a run adds to it, and a removed or replaced model leaves it. The same list is `GET /api/tested-configs`.

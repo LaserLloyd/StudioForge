@@ -230,6 +230,7 @@ def is_mcp_path(path: str, config: Config) -> bool:
 #: client on the LAN is the product). Prefix-matched on the path, and only for
 #: mutating methods.
 _ADMIN_MUTATION_PREFIXES: tuple[str, ...] = (
+    "/api/model-defaults",  # D115: launch settings that outlive a restart
     "/api/config",
     # D102: a restore rewrites the config and the saved settings; a backup reads them all.
     "/api/backup",
@@ -274,6 +275,7 @@ _ADMIN_DELETE_PREFIXES: tuple[str, ...] = (
 #: reconciler (D41), and saved settings shape every future load -- so they are
 #: box changes under D32, matched as ``(verb, path suffix)`` under /api/models/.
 _ADMIN_SETTINGS_SUFFIXES: tuple[tuple[str, str], ...] = (
+    ("POST", "/default/use"),  # D115: gives up saved settings
     ("POST", "/pin"),
     ("PUT", "/settings"),
     ("PATCH", "/settings"),
@@ -356,7 +358,10 @@ _OPEN_INSTALL_ADMIN_ROUTES: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("POST", re.compile(r"/api/models/unload-all")),
     (
         "POST",
-        re.compile(r"/api/models/.+/(adapter-scales|benchmark|benchmark-parallel|probe|restart)"),
+        re.compile(
+            r"/api/models/.+/"
+            r"(adapter-scales|benchmark|benchmark-parallel|probe|restart|default/verify)"
+        ),
     ),
     ("DELETE", re.compile(r"/api/benchmark/jobs/[^/]+")),
     ("POST", re.compile(r"/props")),  # only ever answers 405

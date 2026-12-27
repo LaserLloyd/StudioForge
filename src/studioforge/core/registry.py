@@ -61,6 +61,13 @@ from pydantic import ValidationError
 from studioforge.config import Config
 from studioforge.core import gguf
 from studioforge.core.diskspace import dir_available
+from studioforge.core.model_defaults import (
+    ModelDefault,
+    defaults_for,
+    find_default,
+    read_defaults,
+    shipped_defaults,
+)
 from studioforge.core.model_files import path_key, structural_problem
 from studioforge.core.model_notes import ModelNotes
 from studioforge.db import Database
@@ -395,6 +402,12 @@ class Registry:
         #: Ids deleted while a scan was running; that scan must not re-enter them.
         self._deleted_in_scan: set[str] = set()
         self._models: dict[str, ModelRecord] = {}
+        self._model_defaults: list[ModelDefault] | None = None
+        #: Asks for the cards of this machine; set by the server. Without it a default
+        #: made for certain cards does not apply.
+        self.read_cards: Callable[[], Sequence[tuple[int, str]]] | None = None
+        self._cards: list[tuple[int, str]] = []
+        self._followed: dict[str, ModelDefault] = {}
         self._aliases: dict[str, str] = {}
         self._adapters: dict[str, AdapterRecord] = {}
         self._adapters_loaded = False
@@ -474,6 +487,7 @@ class Registry:
             if root not in missing and not dir_available(root)
         ]
         self._refuse_if_stopping()
+        self._refresh_cards()
         remembered = self._entries_from_cache(missing, cache_keep) if missing else {}
         pairs = self._pair_mmproj(entries, mmprojs)
 
@@ -1121,7 +1135,13 @@ class Registry:
     def _settings_from(self, model_id: str, saved: dict[str, dict[str, Any]]) -> ModelSettings:
         payload = saved.get(model_id)
         if payload is None:
-            return ModelSettings()
+            default = find_default(self.model_defaults(), model_id, self._cards)  # D115
+            if default is None:
+                self._followed.pop(model_id, None)
+                return ModelSettings()
+            self._followed[model_id] = default
+            return ModelSettings.model_validate(default.settings)
+        self._followed.pop(model_id, None)
         try:
             return ModelSettings.model_validate(payload)
         except ValidationError as exc:
@@ -1339,6 +1359,82 @@ class Registry:
     # Settings
     # ------------------------------------------------------------------
 
+    def model_defaults(self) -> list[ModelDefault]:
+        """The curated defaults (D115), read once until one changes."""
+        if self._model_defaults is None:
+            try:
+                self._model_defaults = read_defaults(self._db)
+            except sqlite3.Error as exc:  # no default is no reason to have no library
+                log.warning("registry.model_defaults_unreadable", error=str(exc))
+                return list(shipped_defaults())
+        return self._model_defaults
+
+    def cards(self) -> list[tuple[int, str]]:
+        """``(CUDA index, name)`` of every card, as of the last scan or change of a default."""
+        return list(self._cards)
+
+    def followed_default(self, model_id: str) -> ModelDefault | None:
+        """The curated default this model launches with; ``None`` once it has saved settings."""
+        return self._followed.get(model_id)
+
+    def preferred_placement(self, record: ModelRecord) -> dict[str, Any]:
+        """Where a followed default wants the model (D115); empty = no wish.
+
+        Only for the registry's own settings: a load that names cards, or was narrowed to
+        some, works on a copy and is not steered.
+        """
+        default = self._followed.get(record.id)
+        own = self.get(record.id)
+        if default is None or own is None or own.settings is not record.settings:
+            return {}
+        return default.placement(self._cards) or {}
+
+    def without_default_shape(self, record: ModelRecord) -> ModelRecord:
+        """``record`` without the cache type and slots its curated default names (D115).
+
+        A recommended load chooses those itself. What somebody saved binds it; a default
+        does not.
+        """
+        if self._followed.get(record.id) is None:
+            return record
+        names = ("kv_cache_type", "kv_cache_type_v", "parallel")
+        settings = record.settings.model_copy(update=dict.fromkeys(names))
+        return record.model_copy(update={"settings": settings})
+
+    def _refresh_cards(self) -> None:
+        if self.read_cards is None:
+            return
+        try:
+            self._cards = list(self.read_cards())
+        except Exception as exc:  # noqa: BLE001 - keep the cards that were known
+            log.warning("registry.cards_unreadable", error=str(exc))
+
+    def defaults_changed(self) -> None:
+        """Give every model that follows a default the current one, from its next load."""
+        self._refresh_cards()  # before the lock: it asks the driver
+        with self._lock:
+            self._model_defaults = None
+            saved = self._db.all_model_settings()
+            for model_id, record in self._models.items():
+                if model_id not in saved and not record.is_virtual and not record.ephemeral:
+                    record.settings = self._settings_from(model_id, saved)
+
+    def use_default(self, model_id: str, default: ModelDefault) -> None:
+        """Give up what is saved for the fields a default of this model names (D115)."""
+        entries = defaults_for(self.model_defaults(), model_id)
+        named = {name for e in entries for name in (*e.settings, *(e.placement(self._cards) or {}))}
+        blank = ModelSettings()
+        with self._lock:
+            record = self._models[model_id]
+            rest = record.settings.model_copy(update={name: getattr(blank, name) for name in named})
+            if rest == blank and find_default(entries, model_id, self._cards) is default:
+                self._db.delete_model_settings(model_id)
+                record.settings = self._settings_from(model_id, {})
+                return
+        where = default.placement(self._cards) or {}
+        merged = {**rest.model_dump(mode="json"), **default.settings, **where}
+        self.save_settings(model_id, ModelSettings.model_validate(merged))
+
     def get_settings(self, model_id: str) -> ModelSettings:
         with self._lock:
             record = self._models.get(model_id)
@@ -1506,6 +1602,7 @@ class Registry:
             live = self._models.get(model_id)
             if live is not None:
                 live.settings = validated
+                self._followed.pop(model_id, None)  # D115
                 record = live
         return record
 

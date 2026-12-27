@@ -76,7 +76,7 @@ FEATURE_NOTES: dict[str, str] = {
 #: on instead. **Bump it in the same commit that appends a decision**:
 #: ``tests/unit/test_capabilities_implemented.py`` reads the headings of
 #: ``DECISIONS.md`` and fails until the two agree.
-LATEST_DECISION = 114
+LATEST_DECISION = 115
 #: Numbers kept free for work on another branch; none of them is in this build.
 RESERVED_DECISIONS = frozenset(range(105, 110))
 
@@ -263,6 +263,9 @@ SERVER_FEATURES: dict[str, str] = {
     # GET /api/tested-configs: every configuration measured here with its memory use and
     # speed, for the models in the library; benchmark results carry `config`.
     "tested_configs": "D114",
+    # GET/PUT/DELETE /api/model-defaults, GET /api/models/{id}/default; MCP model_defaults,
+    # set_model_default, verify_model_default: launch settings for models without saved ones.
+    "model_defaults": "D115",
     # Monitor: slow_generation against the run's pre-monitor speed
     # (`pre_monitor`, `history_tps`), `memory_ok` on the issue, fix `restart`.
     "monitor_restart_fix": "D97",

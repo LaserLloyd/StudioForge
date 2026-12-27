@@ -1047,6 +1047,25 @@ def test_the_drawer_starts_from_the_models_saved_settings_not_only_the_recommend
     assert "131072" not in text.split("Conversation length (tokens)")[1][:400]
 
 
+def test_the_drawer_leaves_the_cards_to_a_curated_default(config: Config) -> None:
+    from studioforge.core.model_defaults import ModelDefault
+    from studioforge.types import ModelSettings
+
+    asked: list[dict[str, Any]] = []
+    state = _models_state(config)
+    default = ModelDefault("alpha-8b", {"ctx_size": 4096}, source="https://example.com/card")
+    record = state.registry._records[0]
+    state.registry._records[0] = record.model_copy(
+        update={"settings": ModelSettings(ctx_size=4096)}
+    )
+    state.registry.model_defaults = lambda: [default]
+    state.registry.followed_default = lambda model_id: default
+    state.manager.plan_preview = lambda name, **kw: asked.append(kw) or {"fits": True}
+    text = _drawer_html(config, state)
+    assert "curated default" in text and "https://example.com/card" in text
+    assert asked and not any("devices" in kw or "parallel" in kw for kw in asked)
+
+
 def test_the_drawer_of_a_running_model_reloads_what_runs_and_can_restart_it_as_it_is(
     config: Config,
 ) -> None:

@@ -1,5 +1,5 @@
 {
-  "count": 43,
+  "count": 46,
   "format": 1,
   "tools": [
     {
@@ -755,6 +755,37 @@
         "open_world_hint": false,
         "read_only_hint": true
       },
+      "description": "The curated launch defaults: which exist, and which one a model starts with.\n\nA model without saved settings of its own launches with its default. A\ndefault can be made for certain cards (``cards``: \"2x RTX 5090\"), and a\nmodel can have one for each set. Read-only.\n\nArgs:\n    model_id: The ``id`` from ``list_models``; omit it for the whole list.\n\nReturns:\n    ``defaults``, each with ``match``, ``cards``, ``preferred``,\n    ``settings``, ``source``, ``note``, ``shipped`` and ``cards_here``\n    (this machine has those cards). Without ``model_id`` also ``models``:\n    the ones it is for, with ``in_use`` and ``verified`` (a benchmark with\n    exactly these settings finished here). With ``model_id`` also\n    ``starts_with``, ``in_use``, ``differences`` (saved settings that\n    differ), ``plan`` (does it fit now), ``verified``, ``tested`` (the\n    measurements: ``tg_tps``, ``vram_bytes`` ...), ``maker_differences``,\n    and once ``maker``: what the model file says its maker recommends.",
+      "input_schema": {
+        "properties": {
+          "model_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          }
+        },
+        "type": "object"
+      },
+      "name": "model_defaults",
+      "output_schema": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "server": "gateway"
+    },
+    {
+      "annotations": {
+        "destructive_hint": false,
+        "idempotent_hint": true,
+        "open_world_hint": false,
+        "read_only_hint": true
+      },
       "description": "Full detail for one model, including what it is *actually* running as.\n\nUse this before loading a model (to see its trained context length and\ncapabilities) or when a loaded model is behaving unexpectedly: the\n``actual`` block is read live from llama-server's own ``/props``, so it\nshows the real context size and slot count rather than what was\nrequested. A mismatch between ``requested`` and ``actual`` is the first\nthing to check when context seems smaller than asked for.\n\nArgs:\n    model_id: A model id or alias as returned by ``list_models``.\n\nReturns:\n    Identity, files, capabilities, saved settings, GGUF metadata (the\n    chat template is summarised, not included -- it is thousands of\n    tokens), plus ``loaded``/``actual``/``slots`` when running.\n    ``arch_supported: false`` (with ``arch_note`` and\n    ``unsupported_reason``) means this llama.cpp build cannot load the\n    model at all; ``last_load_failure`` is its last launch that died.",
       "input_schema": {
         "properties": {
@@ -1367,6 +1398,64 @@
         "open_world_hint": false,
         "read_only_hint": false
       },
+      "description": "Add, correct or remove a curated launch default for a model.\n\nAdmin only. First read the maker's model card and use the values the\nmaker recommends (temperature, top_p, top_k, min_p, repeat_penalty, the\nnative context) wherever they are given; say in ``note`` why one\ndiffers, for example a smaller context so that it fits. Choose the rest\n(cache type, slots, ubatch) with ``plan_load``. Then measure it with\n``verify_model_default``. It applies from each model's next load, and\nonly to models without saved settings of their own.\n\nThe call you will make::\n\n    set_model_default(\n        match=\"vendor/Model-GGUF/Model-Q4_K_M\",\n        cards=\"1x RTX 5090\",\n        settings={\"ctx_size\": 131072, \"parallel\": 1, \"temperature\": 0.6, \"top_p\": 0.95},\n        source=\"https://huggingface.co/vendor/Model\")\n\nArgs:\n    match: The model id, or a pattern with ``*`` for several quants.\n    settings: Per-model settings fields. Replaces the whole default.\n    cards: How many of which card it is for, like \"2x RTX 3090\"; empty =\n        any. The model then loads on that class only. One default for each.\n    source: Where the maker's values were read (the model card's\n        address), or that the maker gives none.\n    note: Why a value differs from the maker's, and what was measured.\n    preferred: Of several, the one the model starts with. Otherwise the\n        newest.\n    remove: Forget this added default instead. One that ships with\n        StudioForge is turned off with ``settings={}``.\n\nReturns:\n    The default as saved, with ``models``: the ids it is for and\n    whether each uses it (``in_use``); or ``deleted``.",
+      "input_schema": {
+        "properties": {
+          "cards": {
+            "default": "",
+            "type": "string"
+          },
+          "match": {
+            "type": "string"
+          },
+          "note": {
+            "default": "",
+            "type": "string"
+          },
+          "preferred": {
+            "default": false,
+            "type": "boolean"
+          },
+          "remove": {
+            "default": false,
+            "type": "boolean"
+          },
+          "settings": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "source": {
+            "default": "",
+            "type": "string"
+          }
+        },
+        "required": [
+          "match"
+        ],
+        "type": "object"
+      },
+      "name": "set_model_default",
+      "output_schema": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "server": "gateway"
+    },
+    {
+      "annotations": {
+        "destructive_hint": false,
+        "idempotent_hint": true,
+        "open_world_hint": false,
+        "read_only_hint": false
+      },
       "description": "Override a model's chat template and/or how its reasoning is parsed.\n\nAdmin only. Saved as a per-model setting, so it applies from the model's\nNEXT load (and every load after); a model that is loaded now keeps the\nold template until it reloads -- ``unload_model`` it and the next\nrequest reloads it with the new one.\n\nThe calls you will make::\n\n    # gpt-oss / harmony answering 500 \"does not match the expected peg-native format\"\n    set_model_template(model_id=\"unsloth/gpt-oss-20b-GGUF/gpt-oss-20b-Q8_0\",\n                      reasoning_format=\"deepseek\")\n    # replace a broken template with a corrected one\n    set_model_template(model_id=\"vendor/Model-GGUF/Model-Q4_K_M\",\n                       template=\"{%- for message in messages %}...\")\n    # go back to the template inside the GGUF\n    set_model_template(model_id=\"vendor/Model-GGUF/Model-Q4_K_M\", reset=True)\n\nArgs:\n    model_id: The ``id`` from ``list_models``. Not a preset-only virtual\n        model: set it on the base model it shares.\n    template: The full Jinja chat template text. Checked (size, reads\n        ``messages``, Jinja syntax) and written to\n        ``<data_dir>/templates/``; the engine's own Jinja may still\n        reject it at load, which the load reports.\n    reset: Drop the override and use the GGUF's embedded template again\n        (the file stays on disk). Not together with ``template``.\n    reasoning_format: How the engine splits reasoning from the answer:\n        ``deepseek`` (reasoning goes to ``reasoning_content``),\n        ``none`` (left inline in ``content``), ``deepseek-legacy``, or\n        ``default`` to clear the model's own choice.\n\nReturns:\n    What ``get_model_template`` returns for the saved state (without the\n    text), plus ``changed`` (the settings fields written) and\n    ``applies`` (``\"next load\"``).",
       "input_schema": {
         "properties": {
@@ -1626,6 +1715,47 @@
         "type": "object"
       },
       "name": "update_engine",
+      "output_schema": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "server": "gateway"
+    },
+    {
+      "annotations": {
+        "destructive_hint": false,
+        "idempotent_hint": false,
+        "open_world_hint": false,
+        "read_only_hint": false
+      },
+      "description": "Measure a model's curated default: load it, time it, record the result.\n\nAdmin only. LOADS THE MODEL on the cards the default is for and runs one\nbenchmark there, in the background. Read the outcome with\n``model_defaults(model_id=...)``: ``verified`` turns true and ``tested``\nhas the speed and memory. Refused when it does not fit now.\n\nArgs:\n    model_id: The ``id`` from ``list_models``.\n    cards: Which default, when there are several (\"2x RTX 3090\");\n        without it the one the model starts with.\n    use_default: Do not measure; let the model follow this default from\n        its next load, giving up the saved settings the default names.\n\nReturns:\n    ``job_id``, ``model_id`` and ``modes`` (the placement measured); with\n    ``use_default`` the same as ``model_defaults``.",
+      "input_schema": {
+        "properties": {
+          "cards": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "model_id": {
+            "type": "string"
+          },
+          "use_default": {
+            "default": false,
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "model_id"
+        ],
+        "type": "object"
+      },
+      "name": "verify_model_default",
       "output_schema": {
         "additionalProperties": true,
         "type": "object"

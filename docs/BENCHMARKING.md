@@ -155,6 +155,10 @@ memory, prompt speed (`pp`), generation speed (`tg`, both as `llama-bench` names
 first token. Speeds fall as a prompt grows, so the number of tokens stands beside each, and a short
 and a long prompt are two entries. A model that is removed leaves the list; nothing needs cleaning up.
 
+**From a measurement to a default.** `GET /api/models/<id>/default` says which curated default a model starts with, whether it
+fits now and whether it was measured here; `POST .../default/verify` measures it. Add one with `PUT /api/model-defaults`: the maker's
+samplers and context from the model card (say where in `source`), and the cache, slots and micro-batch that fit.
+
 **On tensor split:** do not assume it is faster. On the reference rig it measured *slower* than
 layer split for a small model (D38) and for a MoE, and about 1.5x faster at generation but
 about a quarter slower at prompt processing for 27-31B dense and hybrid models on the 5090 pair

@@ -703,6 +703,7 @@ class Benchmarker:
         on_progress: ProgressFn | None = None,
         cancel_event: asyncio.Event | None = None,
         ubatch_sizes: Sequence[int] = (),
+        settings: ModelSettings | None = None,
     ) -> BenchmarkReport:
         """Benchmark ``record`` across ``modes`` (default: every applicable one).
 
@@ -714,6 +715,8 @@ class Benchmarker:
         ``ubatch_sizes`` adds a prompt-processing dimension (e.g. ``(1024,
         2048)``): each placement is measured again at that ``-ub``. Empty by
         default -- it multiplies the run length, and it only moves prefill.
+
+        ``settings`` are measured instead of the record's own, which are put back (D115).
         """
         # D66: a model the build cannot load is refused before any mode leases
         # cards -- a lease evicts the idle residents on them, for nothing.
@@ -740,6 +743,7 @@ class Benchmarker:
                 on_progress=on_progress,
                 cancel_event=cancel_event,
                 ubatch_sizes=ubatch_sizes,
+                settings=settings,
             )
 
     async def _run_locked(
@@ -753,6 +757,7 @@ class Benchmarker:
         on_progress: ProgressFn | None,
         cancel_event: asyncio.Event | None,
         ubatch_sizes: Sequence[int] = (),
+        settings: ModelSettings | None = None,
     ) -> BenchmarkReport:
         text = DEFAULT_PROMPT if prompt is None else prompt
         report = BenchmarkReport(
@@ -770,7 +775,9 @@ class Benchmarker:
         )
 
         _emit(on_progress, None, "planning", 0, 1)
-        planned = self.modes_for(record, ctx_size=ctx_size, ubatch_sizes=ubatch_sizes)
+        measured = settings if settings is not None else record.settings
+        steered = record.model_copy(update={"settings": measured})
+        planned = self.modes_for(steered, ctx_size=ctx_size, ubatch_sizes=ubatch_sizes)
         if modes is not None:
             wanted = list(dict.fromkeys(modes))
             known = {mode.key for mode, _, _ in planned}
@@ -816,7 +823,7 @@ class Benchmarker:
                     await self._run_mode(
                         record,
                         mode,
-                        base_settings=original_settings,
+                        base_settings=measured,
                         ctx_size=ctx_size,
                         max_tokens=max_tokens,
                         prompt=text,

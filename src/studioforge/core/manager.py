@@ -3249,6 +3249,9 @@ class ModelManager:
         if requested is None:
             raise ModelNotFoundError(name, known=self.registry.known_ids())
         record = self.serving_record(requested)
+        own = getattr(self.registry, "without_default_shape", None)
+        if own is not None:
+            record = own(record)  # D115: this call works the shape out itself
         cap = record.settings.max_parallel_cap
         if min_slots is not None and cap is not None and int(min_slots) > int(cap):
             # D48: a stated per-model ceiling is an answer, not advice, and an

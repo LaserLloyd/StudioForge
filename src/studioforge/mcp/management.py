@@ -82,6 +82,7 @@ from studioforge.config import (
     restart_required_for,
     saved_dump,
 )
+from studioforge.core import model_defaults as curated
 from studioforge.core import parallel_bench, throughput
 from studioforge.core.broker_runtime import follow_config, leave_enforce_first
 from studioforge.core.chat_template import (
@@ -132,6 +133,7 @@ QUICK RECIPES -- copy these exact calls; every argument name is literal:
   free a model's VRAM           unload_model(model_id="<id>")
   keep a model loaded forever   pin_model(model_id="<id>")
   stop keeping it loaded        pin_model(model_id="<id>", pinned=false)
+  best settings for a model     model_defaults(model_id="<id>")
   give a model its own GPU(s)   reserve_gpus(devices=[0], model_id="<id>")
   two copies of one model       reserve_gpus(devices=[2, 3], instances=[{"model": "<id>"}])
                                 -> instances[0].model is "<id>:2": send THAT as "model";
@@ -1946,6 +1948,116 @@ def build_management_mcp(state: Any) -> MCPServer:
         report["applies"] = "next load"
         return report
 
+    # -- curated defaults (D115) --------------------------------------------
+
+    @_guard
+    async def model_defaults(model_id: str | None = None) -> dict[str, Any]:
+        """The curated launch defaults: which exist, and which one a model starts with.
+
+        A model without saved settings of its own launches with its default. A
+        default can be made for certain cards (``cards``: "2x RTX 5090"), and a
+        model can have one for each set. Read-only.
+
+        Args:
+            model_id: The ``id`` from ``list_models``; omit it for the whole list.
+
+        Returns:
+            ``defaults``, each with ``match``, ``cards``, ``preferred``,
+            ``settings``, ``source``, ``note``, ``shipped`` and ``cards_here``
+            (this machine has those cards). Without ``model_id`` also ``models``:
+            the ones it is for, with ``in_use`` and ``verified`` (a benchmark with
+            exactly these settings finished here). With ``model_id`` also
+            ``starts_with``, ``in_use``, ``differences`` (saved settings that
+            differ), ``plan`` (does it fit now), ``verified``, ``tested`` (the
+            measurements: ``tg_tps``, ``vram_bytes`` ...), ``maker_differences``,
+            and once ``maker``: what the model file says its maker recommends.
+        """
+        if model_id is None:
+            return {"ok": True, **await run_in_threadpool(curated.listing, state)}
+        return {"ok": True, **await run_in_threadpool(curated.check, state, model_id)}
+
+    @_guard
+    async def set_model_default(
+        match: str,
+        settings: dict[str, Any] | None = None,
+        cards: str = "",
+        source: str = "",
+        note: str = "",
+        preferred: bool = False,
+        remove: bool = False,
+    ) -> dict[str, Any]:
+        """Add, correct or remove a curated launch default for a model.
+
+        Admin only. First read the maker's model card and use the values the
+        maker recommends (temperature, top_p, top_k, min_p, repeat_penalty, the
+        native context) wherever they are given; say in ``note`` why one
+        differs, for example a smaller context so that it fits. Choose the rest
+        (cache type, slots, ubatch) with ``plan_load``. Then measure it with
+        ``verify_model_default``. It applies from each model's next load, and
+        only to models without saved settings of their own.
+
+        The call you will make::
+
+            set_model_default(
+                match="vendor/Model-GGUF/Model-Q4_K_M",
+                cards="1x RTX 5090",
+                settings={"ctx_size": 131072, "parallel": 1, "temperature": 0.6, "top_p": 0.95},
+                source="https://huggingface.co/vendor/Model")
+
+        Args:
+            match: The model id, or a pattern with ``*`` for several quants.
+            settings: Per-model settings fields. Replaces the whole default.
+            cards: How many of which card it is for, like "2x RTX 3090"; empty =
+                any. The model then loads on that class only. One default for each.
+            source: Where the maker's values were read (the model card's
+                address), or that the maker gives none.
+            note: Why a value differs from the maker's, and what was measured.
+            preferred: Of several, the one the model starts with. Otherwise the
+                newest.
+            remove: Forget this added default instead. One that ships with
+                StudioForge is turned off with ``settings={}``.
+
+        Returns:
+            The default as saved, with ``models``: the ids it is for and
+            whether each uses it (``in_use``); or ``deleted``.
+        """
+        if remove:
+            return {"ok": True, **await curated.delete_default(state, match, cards)}
+        if settings is None:
+            raise BadRequestError("pass settings, or remove=true", param="settings")
+        saved = await curated.save_default(
+            state, match, settings, source, note, cards=cards, preferred=preferred
+        )
+        return {"ok": True, **saved}
+
+    @_guard
+    async def verify_model_default(
+        model_id: str, cards: str | None = None, use_default: bool = False
+    ) -> dict[str, Any]:
+        """Measure a model's curated default: load it, time it, record the result.
+
+        Admin only. LOADS THE MODEL on the cards the default is for and runs one
+        benchmark there, in the background. Read the outcome with
+        ``model_defaults(model_id=...)``: ``verified`` turns true and ``tested``
+        has the speed and memory. Refused when it does not fit now.
+
+        Args:
+            model_id: The ``id`` from ``list_models``.
+            cards: Which default, when there are several ("2x RTX 3090");
+                without it the one the model starts with.
+            use_default: Do not measure; let the model follow this default from
+                its next load, giving up the saved settings the default names.
+
+        Returns:
+            ``job_id``, ``model_id`` and ``modes`` (the placement measured); with
+            ``use_default`` the same as ``model_defaults``.
+        """
+        from studioforge.api.mgmt_routes import run_default_check  # noqa: PLC0415 - import cycle
+
+        if use_default:
+            return {"ok": True, **await curated.use_default(state, model_id, cards)}
+        return {"ok": True, **await run_default_check(state, model_id, cards)}
+
     def _check_lease_owner(lease_id: str | None) -> None:
         """D80 ownership for a tool that acts on, or binds to, a lease (D87).
 
@@ -3286,6 +3398,9 @@ def build_management_mcp(state: Any) -> MCPServer:
         pin_model,
         get_model_template,
         set_model_template,
+        model_defaults,
+        set_model_default,
+        verify_model_default,
         reserve_gpus,
         release_gpus,
         renew_lease,

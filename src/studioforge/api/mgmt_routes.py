@@ -41,7 +41,7 @@ from studioforge.config import (
     restart_required_for,
     saved_dump,
 )
-from studioforge.core import parallel_bench
+from studioforge.core import model_defaults, parallel_bench
 from studioforge.core.attribution import attributed_source, client_of
 from studioforge.core.attribution import client_label as clean_client_label
 from studioforge.core.benchmark import (
@@ -2124,6 +2124,105 @@ async def test_model(
     return await state.manager.test_model(model_id, prompt, keep_loaded=keep_loaded)
 
 
+@router.get("/model-defaults")
+async def list_model_defaults(request: Request) -> dict[str, Any]:
+    """The curated launch defaults, the models here each is for, and which are verified (D115).
+
+    ``verified``: a benchmark with exactly these settings finished on this machine.
+    """
+    return await asyncio.to_thread(model_defaults.listing, _state(request))
+
+
+@router.put("/model-defaults")
+async def put_model_default(
+    request: Request, payload: dict[str, Any] = Body(...)
+) -> dict[str, Any]:
+    """Add a default, or replace the one with the same ``match``.
+
+    Body: ``match`` (a model id, or a pattern with ``*``), ``cards`` (``"2x RTX 5090"``: only on
+    these; empty = any), ``preferred`` (the one to start with, of several), ``settings`` (the
+    per-model settings fields to start with), ``source`` (where the maker's recommended values were
+    read, normally the model card's address) and an optional ``note``. Use the maker's values
+    wherever the maker gives one, and say in ``note`` why one differs. Models without saved settings
+    of their own launch with it from their next load; saved settings always win.
+    """
+    match, settings = payload.get("match"), payload.get("settings")
+    if not isinstance(match, str):
+        raise BadRequestError("'match' must be a model id or a pattern", param="match")
+    if not isinstance(settings, dict):
+        raise BadRequestError("'settings' must be an object", param="settings")
+    source, note = str(payload.get("source") or ""), str(payload.get("note") or "")
+    return await model_defaults.save_default(
+        _state(request),
+        match,
+        settings,
+        source,
+        note,
+        cards=str(payload.get("cards") or ""),
+        preferred=bool(payload.get("preferred")),
+    )
+
+
+@router.delete("/model-defaults")
+async def delete_model_default(
+    request: Request, match: str = Query(...), cards: str = Query("")
+) -> dict[str, Any]:
+    """Forget a default that was added here."""
+    return await model_defaults.delete_default(_state(request), match, cards)
+
+
+@router.get("/models/{model_id:path}/default")
+async def get_model_default(model_id: str, request: Request) -> dict[str, Any]:
+    """One model against its defaults: in use, do they fit now, were they measured (D115)."""
+    return await asyncio.to_thread(model_defaults.check, _state(request), model_id)
+
+
+@router.post("/models/{model_id:path}/default/use")
+async def use_model_default(
+    model_id: str, request: Request, cards: str | None = Query(None)
+) -> dict[str, Any]:
+    """Follow a default from the next load, giving up the saved settings it names.
+
+    ``cards`` chooses among several (``2x RTX 3090``); without it, the one it starts with.
+    """
+    return await model_defaults.use_default(_state(request), model_id, cards)
+
+
+@router.post("/models/{model_id:path}/default/verify")
+async def verify_model_default(
+    model_id: str, request: Request, cards: str | None = Query(None)
+) -> JSONResponse:
+    """Measure a default: a benchmark on the cards it is for. Returns a job id."""
+    return JSONResponse(await run_default_check(_state(request), model_id, cards), status_code=202)
+
+
+async def run_default_check(state: Any, model_id: str, cards: str | None = None) -> dict[str, Any]:
+    """Start the benchmark that verifies a model's default (D115). Saves no settings."""
+    record = state.registry.resolve(model_id)
+    if record is None:
+        raise ModelNotFoundError(model_id, known=state.registry.known_ids())
+    entry = model_defaults.pick(state, record, cards)
+    where = entry.placement(state.registry.cards()) or {}
+    settings = ModelSettings.model_validate({**entry.settings, **where})
+    candidate = record.model_copy(update={"settings": settings})
+    pair = model_defaults.parse_cards(entry.cards)
+    allowed = set(where.get("allowed_devices") or ())
+    ctx_size = settings.ctx_size or DEFAULT_CTX_SIZE
+    split = settings.split_mode or "layer"
+    fitting = [
+        (mode, ok, why)
+        for mode, ok, why in _benchmarker(state).modes_for(candidate, ctx_size=ctx_size)
+        if (pair is None or (len(mode.devices) == pair[0] and set(mode.devices) <= allowed))
+        and (len(mode.devices) == 1 or mode.split_mode == split)
+    ]
+    ready = [mode.key for mode, ok, _ in fitting if ok]
+    if not ready:
+        why = next((why for _, _, why in fitting if why), "no such cards here")
+        raise BadRequestError(f"the default cannot run now: {why}", code="no_benchmark_modes")
+    data = {"ctx_size": ctx_size, "modes": ready[:1]}
+    return _start_benchmark(state, record, data, settings=settings)
+
+
 @router.get("/models/{model_id:path}/settings")
 async def get_settings(model_id: str, request: Request) -> dict[str, Any]:
     state = _state(request)
@@ -3402,7 +3501,7 @@ async def openclaw_setup(request: Request) -> JSONResponse:
                 "New model: search_models -> repo_details(repo_id) -> download_model.",
                 "VRAM missing: server_status names every holder; reclaim_orphan_engines "
                 "(watchdog) kills leaked engine processes and nothing else.",
-                "`sfctl mcp` merges the app's 33 management tools with the "
+                "`sfctl mcp` merges the app's 36 management tools with the "
                 "watchdog's 10 recovery tools into one stdio tool list (43).",
             ],
         }
@@ -4050,11 +4149,16 @@ async def start_benchmark(
     record = state.registry.resolve(model_id)
     if record is None:
         raise ModelNotFoundError(model_id, known=state.registry.known_ids())
+    return JSONResponse(_start_benchmark(state, record, payload or {}), status_code=202)
+
+
+def _start_benchmark(
+    state: Any, record: Any, data: dict[str, Any], settings: ModelSettings | None = None
+) -> dict[str, Any]:
     # D66: a 400 now, not a job whose every mode leases cards (evicting their
     # residents) and then fails to load.
     state.manager.arch_check(record.id)
 
-    data = payload or {}
     ctx_size = _positive_int(data.get("ctx_size"), DEFAULT_CTX_SIZE, "ctx_size")
     max_tokens = _positive_int(data.get("max_tokens"), DEFAULT_MAX_TOKENS, "max_tokens")
     prompt = data.get("prompt")
@@ -4072,7 +4176,8 @@ async def start_benchmark(
             code="benchmark_busy",
         )
 
-    available = [mode.key for mode, _, _ in benchmarker.modes_for(record, ctx_size=ctx_size)]
+    candidate = record.model_copy(update={"settings": settings}) if settings else record
+    available = [mode.key for mode, _, _ in benchmarker.modes_for(candidate, ctx_size=ctx_size)]
     if requested:
         wanted = [str(key) for key in requested]
         unknown = [key for key in wanted if key not in available]
@@ -4103,12 +4208,11 @@ async def start_benchmark(
             ctx_size=ctx_size,
             max_tokens=max_tokens,
             prompt=prompt,
+            settings=settings,
         ),
         name=f"sf-benchmark-{job.job_id}",
     )
-    return JSONResponse(
-        {"job_id": job.job_id, "model_id": record.id, "modes": selected}, status_code=202
-    )
+    return {"job_id": job.job_id, "model_id": record.id, "modes": selected}
 
 
 async def _run_benchmark_job(
@@ -4120,6 +4224,7 @@ async def _run_benchmark_job(
     ctx_size: int,
     max_tokens: int,
     prompt: str | None,
+    settings: ModelSettings | None = None,
 ) -> None:
     """Drive one job to a terminal state; never lets an exception escape."""
     try:
@@ -4131,6 +4236,7 @@ async def _run_benchmark_job(
             prompt=prompt,
             on_progress=job.on_progress,
             cancel_event=job.cancel_event,
+            settings=settings,
         )
     except asyncio.CancelledError:
         job.state = "canceled"

@@ -40,7 +40,7 @@ log = get_logger(__name__)
 
 #: Highest migration version this build of the code ships. ``migrate()``
 #: brings any older database up to this.
-SCHEMA_VERSION: int = 22
+SCHEMA_VERSION: int = 23
 
 #: SQLite's own words for "this file is not a usable database". Only a message
 #: carrying one of these is treated as corruption by ``migrate_with_recovery``;
@@ -670,6 +670,40 @@ class Database:
 
     def delete_model_settings(self, model_id: str) -> None:
         self._write("DELETE FROM model_settings WHERE model_id = ?", (model_id,))
+
+    def list_model_defaults(self) -> list[dict[str, Any]]:
+        """The curated defaults added on this machine (D115)."""
+        return [dict(row) for row in self.connect().execute("SELECT * FROM model_defaults")]
+
+    def save_model_default(
+        self,
+        match: str,
+        cards: str,
+        preferred: bool,
+        settings: dict[str, Any],
+        source: str,
+        note: str,
+    ) -> None:
+        """Add or replace one. At most one of a match is the preferred one."""
+        with self.transaction() as conn:
+            if preferred:
+                conn.execute("UPDATE model_defaults SET preferred = 0 WHERE match = ?", (match,))
+            conn.execute(
+                "INSERT INTO model_defaults "
+                "(match, cards, preferred, settings_json, source, note, updated_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?) "
+                "ON CONFLICT (match, cards) DO UPDATE SET preferred = excluded.preferred, "
+                "settings_json = excluded.settings_json, source = excluded.source, "
+                "note = excluded.note, updated_at = excluded.updated_at",
+                (match, cards, int(preferred), json.dumps(settings), source, note, time.time()),
+            )
+
+    def delete_model_default(self, match: str, cards: str) -> bool:
+        """``False`` when there was none."""
+        cursor = self._write(
+            "DELETE FROM model_defaults WHERE match = ? AND cards = ?", (match, cards)
+        )
+        return bool(cursor.rowcount)
 
     def all_model_settings(self) -> dict[str, dict[str, Any]]:
         rows = (

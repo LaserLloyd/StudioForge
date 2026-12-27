@@ -95,7 +95,7 @@ The panel also works on a narrow screen. Reaching it from a phone means putting 
 
 ### Also
 
-- `sfctl`, a remote control that installs on a machine without CUDA, and 43 MCP tools so an AI agent can load, pin, download, lease and recover: [command line and MCP tools](docs/SFCTL-AND-MCP.md)
+- `sfctl`, a remote control that installs on a machine without CUDA, and 46 MCP tools so an AI agent can load, pin, download, lease and recover: [command line and MCP tools](docs/SFCTL-AND-MCP.md)
 - OpenAI, Anthropic Messages, LM Studio native and `llama-server` routes: [API](docs/API.md)
 - Several copies of one model under separate leases: [multi-instance](docs/MULTI-INSTANCE.md)
 - A watchdog that can restart a wedged server: [runbook](docs/RUNBOOK.md)

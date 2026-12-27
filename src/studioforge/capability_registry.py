@@ -912,6 +912,43 @@ CAPABILITIES: tuple[Capability, ...] = (
         sfctl="models settings",
     ),
     Capability(
+        "models.defaults_list",
+        "Every curated launch default, the models it is for, and whether it was measured.",
+        api=("GET", "/api/model-defaults"),
+        mcp=_g("model_defaults"),
+        notes="D115.",
+    ),
+    Capability(
+        "models.default_check",
+        "One model against its curated default: in use, fits now, measured, as its maker says.",
+        api=("GET", "/api/models/{model_id}/default"),
+        mcp=_g("model_defaults"),
+    ),
+    Capability(
+        "models.default_set",
+        "Add or correct a curated launch default.",
+        api=("PUT", "/api/model-defaults"),
+        mcp=_g("set_model_default"),
+    ),
+    Capability(
+        "models.default_delete",
+        "Forget a curated default that was added on this machine.",
+        api=("DELETE", "/api/model-defaults"),
+        mcp=_g("set_model_default"),
+    ),
+    Capability(
+        "models.default_use",
+        "Give up a model's own settings for the ones its default names.",
+        api=("POST", "/api/models/{model_id}/default/use"),
+        mcp=_g("verify_model_default"),
+    ),
+    Capability(
+        "models.default_verify",
+        "Measure a curated default on the cards the planner picks.",
+        api=("POST", "/api/models/{model_id}/default/verify"),
+        mcp=_g("verify_model_default"),
+    ),
+    Capability(
         "models.template_get",
         "The chat template a model loads with, its reasoning format, and known template problems.",
         mcp=_g("get_model_template"),

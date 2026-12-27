@@ -88,6 +88,9 @@ EXPECTED_TOOLS = {
     # without "chat" on purpose: see test_no_inference_tool_exists.
     "get_model_template",
     "set_model_template",
+    "model_defaults",
+    "set_model_default",
+    "verify_model_default",
     # GPU leases (D43): a card that is one model's alone until released or
     # idle. Two tools, because "hold" and "let go" are different decisions
     # and an agent that only sees reserve_gpus does not know release exists.

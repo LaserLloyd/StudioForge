@@ -4506,6 +4506,127 @@
         ]
       }
     },
+    "/api/model-defaults": {
+      "delete": {
+        "description": "Forget a default that was added here.",
+        "operationId": "delete_model_default_api_model_defaults_delete",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "match",
+            "required": true,
+            "schema": {
+              "title": "Match",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cards",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Cards",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Delete Model Default Api Model Defaults Delete",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Delete Model Default",
+        "tags": [
+          "management"
+        ]
+      },
+      "get": {
+        "description": "The curated launch defaults, the models here each is for, and which are verified (D115).\n\n``verified``: a benchmark with exactly these settings finished on this machine.",
+        "operationId": "list_model_defaults_api_model_defaults_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response List Model Defaults Api Model Defaults Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "List Model Defaults",
+        "tags": [
+          "management"
+        ]
+      },
+      "put": {
+        "description": "Add a default, or replace the one with the same ``match``.\n\nBody: ``match`` (a model id, or a pattern with ``*``), ``cards`` (``\"2x RTX 5090\"``: only on\nthese; empty = any), ``preferred`` (the one to start with, of several), ``settings`` (the\nper-model settings fields to start with), ``source`` (where the maker's recommended values were\nread, normally the model card's address) and an optional ``note``. Use the maker's values\nwherever the maker gives one, and say in ``note`` why one differs. Models without saved settings\nof their own launch with it from their next load; saved settings always win.",
+        "operationId": "put_model_default_api_model_defaults_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "title": "Payload",
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Put Model Default Api Model Defaults Put",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Put Model Default",
+        "tags": [
+          "management"
+        ]
+      }
+    },
     "/api/model-gate": {
       "get": {
         "description": "Is a loaded model above this bar, and which one should I send work to? (D52)\n\nThe routing question an agent asks *before* it decides between three\noptions: send this task to the local ``/v1`` API, spend 40 seconds loading\nsomething bigger, or pay a cloud provider. The operator usually has\nsomething loaded and most loaded models can do most jobs, so \"is what is\nalready resident good enough\" is the cheap question that avoids the other\ntwo -- but only if it can be asked in one call.\n\nThe answer therefore carries the **model id**, not just a yes: a caller told\n\"yes, something qualifies\" would still have to fetch ``/v1/models`` and\nguess which of three resident models was meant. ``model`` goes straight into\nthe next ``/v1/chat/completions`` request. ``instances`` shows the working\nfor every resident model, and on a \"no\" ``reason`` names the gap and\n``hint`` points at the fix.\n\n``vision``/``audio``/``tools``/``thinking``/``uncensored`` are sugar for the\n``tags`` list -- every one of them lands in the same requirement set -- and\n``tags`` itself is free-form, so a caller can ask for something nobody\nanticipated and get a truthful \"yes\" or \"unknown\" without a server change.\n\nRead-only, and therefore **not** behind the D32 admin gate: that gate is\n``auth.is_admin_mutation``, which returns False for any verb outside\n``{POST, PUT, PATCH, DELETE}``, so a GET is open by construction and this\nroute needs no entry in any admin list. That is correct here -- routing\ndecisions are exactly what LAN clients are supposed to make, and this\nendpoint reveals no more than ``GET /api/models`` already does.",
@@ -5135,6 +5256,169 @@
           }
         },
         "summary": "List Model Benchmarks",
+        "tags": [
+          "management"
+        ]
+      }
+    },
+    "/api/models/{model_id}/default": {
+      "get": {
+        "description": "One model against its defaults: in use, do they fit now, were they measured (D115).",
+        "operationId": "get_model_default_api_models__model_id__default_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "model_id",
+            "required": true,
+            "schema": {
+              "title": "Model Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Get Model Default Api Models  Model Id  Default Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Model Default",
+        "tags": [
+          "management"
+        ]
+      }
+    },
+    "/api/models/{model_id}/default/use": {
+      "post": {
+        "description": "Follow a default from the next load, giving up the saved settings it names.\n\n``cards`` chooses among several (``2x RTX 3090``); without it, the one it starts with.",
+        "operationId": "use_model_default_api_models__model_id__default_use_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "model_id",
+            "required": true,
+            "schema": {
+              "title": "Model Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cards",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cards"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Use Model Default Api Models  Model Id  Default Use Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Use Model Default",
+        "tags": [
+          "management"
+        ]
+      }
+    },
+    "/api/models/{model_id}/default/verify": {
+      "post": {
+        "description": "Measure a default: a benchmark on the cards it is for. Returns a job id.",
+        "operationId": "verify_model_default_api_models__model_id__default_verify_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "model_id",
+            "required": true,
+            "schema": {
+              "title": "Model Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cards",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cards"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Verify Model Default",
         "tags": [
           "management"
         ]

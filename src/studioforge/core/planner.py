@@ -1341,6 +1341,8 @@ class Planner:
     ) -> None:
         self.config = config
         self.probe = probe
+        #: Where a model's curated default wants it (D115); set by the server.
+        self.card_wish: Callable[[ModelRecord], dict[str, Any]] | None = None
         self._observation_sink = observation_sink
         #: The other half of the loop the sink opens (D51): "what did this
         #: exact configuration of this model really weigh last time?". Without
@@ -1810,7 +1812,23 @@ class Planner:
 
     # -- the main entry point ---------------------------------------------
 
-    def plan_load(
+    def plan_load(self, record: ModelRecord, **asked: Any) -> PlanResult:
+        """:meth:`_plan_where`, first on the cards the model's curated default is for (D115).
+
+        Those cards are a wish, not a limit: when it cannot go there without unloading
+        another model, it is planned as if there were none.
+        """
+        where = self.card_wish(record) if self.card_wish is not None else {}
+        if where:
+            settings = record.settings.model_copy(update=where)
+            wished = self._plan_where(
+                record.model_copy(update={"settings": settings}), **{**asked, "allow_evict": False}
+            )
+            if isinstance(wished, LoadPlan):
+                return wished
+        return self._plan_where(record, **asked)
+
+    def _plan_where(
         self,
         record: ModelRecord,
         *,

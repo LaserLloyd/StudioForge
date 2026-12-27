@@ -58,6 +58,15 @@ class _FakeRegistry:
     def all(self) -> list[ModelRecord]:
         return list(self._records)
 
+    def model_defaults(self) -> list[Any]:
+        return []
+
+    def followed_default(self, model_id: str) -> Any:
+        return None
+
+    def cards(self) -> list[tuple[int, str]]:
+        return []
+
     def resolve(self, name: str) -> ModelRecord | None:
         return next((r for r in self._records if r.id == name), None)
 

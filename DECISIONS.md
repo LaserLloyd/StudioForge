@@ -8992,3 +8992,28 @@ turned out to refuse that very file: Q2_0 (2.25 bits per weight) was an unknown 
 
 **Files.** `core/tested.py`, `core/benchmark.py`, `core/gguf.py`, `api/mgmt_routes.py`, `gui/tabs/tested.py`, `gui/tabs/models_page.py`,
 `gui/nav.py`, `tests/unit/test_tested_configs.py`.
+
+## D115 -- Curated model defaults, which agents can check and add
+
+**Context.** The owner asked that the measured Qwen setup (D114) be the default for that model, that LLMs can verify defaults and add
+more, and that the values are the model maker's own recommendation when possible.
+
+**Decision.**
+
+1. A default is a match (a model id, or a pattern with `*`), per-model settings, a `source` and a `note`. Some ship in
+   `data/model_defaults.json`; the rest are rows of `model_defaults` (migration 023, additive). An added one wins over a shipped one with
+   the same match, and an empty one turns it off. An exact id wins over a pattern, a longer pattern over a shorter one.
+2. It stands in for "nothing saved": the registry gives it to a model without a settings row. It is never copied into the row, so a
+   correction reaches every model that follows it. Settings somebody saved win whole; `default/use` gives up only the fields it names.
+3. Samplers and native context come from the maker's model card. `source` is asked for so that they are looked up, not guessed, and
+   `note` says why a value differs. The check also compares with what the GGUF header says. Cache type, slots and micro-batch are ours.
+4. `verified` is not a flag anyone sets: it is true while a benchmark with exactly these settings exists on this machine (D114).
+5. A default can be for certain cards (`2x RTX 5090`), one for each set. It needs those cards in the machine. A model that follows it is
+   planned there first and anywhere else when it cannot go there without unloading another model; cards named by a request or a lease win.
+   A recommended load works out cache type and slots itself, so it does not take those from a default. The cards are not written as `allowed_devices`, because that setting makes leases and recommended loads elsewhere fail. `default/use` with
+   `cards` is somebody's choice: it saves the settings with `allowed_devices`, which is binding.
+6. Reading and checking need a `read` key. Adding, using and measuring need `admin`, like saved settings (D32).
+7. A pin and adapters are not part of a default: they are state of one model.
+
+**Files.** `core/model_defaults.py`, `data/model_defaults.json`, `core/registry.py`, `db.py`, `api/mgmt_routes.py`, `mcp/management.py`,
+`gui/tabs/models_page.py`, `tests/unit/test_model_defaults.py`.

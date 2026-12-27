@@ -3345,7 +3345,7 @@ def openclaw_setup(
 def mcp() -> None:
     """Run the stdio MCP server OpenClaw registers.
 
-    Merges the main app's 33 management tools with the watchdog's 10 recovery
+    Merges the main app's 36 management tools with the watchdog's 10 recovery
     tools into one 43-tool list. Watchdog tools stay available when the main
     server is down, which is the entire reason the two planes are separate.
 

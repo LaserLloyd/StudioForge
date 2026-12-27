@@ -27,6 +27,7 @@ from typing import Any
 
 from nicegui import ui
 
+from studioforge.core.model_defaults import defaults_for, is_in_use, use_default
 from studioforge.gui import models_view as mv
 from studioforge.gui import nav
 from studioforge.gui import state as st
@@ -931,6 +932,7 @@ class ModelDrawer:
 
                 self._state_box = state_box
                 state_box()
+                self._default_line(record)
                 self._load_section(record)
                 engines.model_section(self.ctx, record, self._engine_changed, self.go)
                 self._manage_section(record)
@@ -1039,10 +1041,14 @@ class ModelDrawer:
         shared = st.shares_base_instance(record)
         entry = self._catalog_entry(record)
         rec = entry.get("recommended") if isinstance(entry, Mapping) else None
+        curated = ctx.registry.followed_default(serving_id)
+        # A default, or a saved choice of cards, says where already: the recommendation's
+        # cards and slots would overrule it (D115).
+        placed = curated is not None or record.settings.allowed_devices is not None
         form = mv.load_form_defaults(
             running_plan=getattr(running, "plan", None),
             settings=record.settings,
-            recommended_args=(rec or {}).get("load_args") if rec else None,
+            recommended_args=(rec or {}).get("load_args") if rec and not placed else None,
             default_ctx=ctx.config.models.default_ctx,
         )
 
@@ -1051,7 +1057,9 @@ class ModelDrawer:
             {
                 "running": "Filled in with what runs now, so a reload changes only what you "
                 "change here.",
-                "saved": "Filled in with this model's saved settings.",
+                "saved": "Filled in with this model's curated default."
+                if curated is not None
+                else "Filled in with this model's saved settings.",
             }.get(form.source, ""),
         ):
             if refusal:
@@ -1350,6 +1358,43 @@ class ModelDrawer:
             )
 
     # -- manage ------------------------------------------------------------------
+
+    def _default_line(self, record: Any) -> None:
+        """The curated defaults of this model (D115): for which cards, and which is in use."""
+        if record.is_virtual or record.ephemeral:
+            return
+        registry = self.ctx.registry
+        entries = [e for e in defaults_for(registry.model_defaults(), record.id) if e.settings]
+        if not entries:
+            return
+        with n.fold("Curated defaults"):
+            for entry in entries:
+                self._default_row(record, entry)
+
+    def _default_row(self, record: Any, entry: Any) -> None:
+
+        async def use() -> None:
+            try:
+                await use_default(self.ctx.api_state, record.id, entry.cards)
+            except Exception as exc:  # noqa: BLE001 - shown to the person
+                notify_error(exc, what="the default")
+                return
+            self.changed()
+
+        with n.Tag("div", cls="sf-chips"):
+            ui.label(entry.cards or "Any cards").classes("font-medium")
+            if is_in_use(self.ctx.registry, entry, record):
+                n.note("In use.")
+            elif entry.placement(self.ctx.registry.cards()) is None:
+                n.note("This machine does not have these cards.")
+            elif viewer_may_change_box(self.ctx):
+                n.button("Use this", self._at_page(use))
+        shown = {k: v for k, v in entry.settings.items() if v is not None}
+        n.note(", ".join(f"{name.replace('_', ' ')} {value}" for name, value in shown.items()))
+        if entry.note:
+            n.note(entry.note)
+        if entry.source:
+            n.note(f"Source: {entry.source}")
 
     def _manage_section(self, record: Any) -> None:
         ctx = self.ctx
