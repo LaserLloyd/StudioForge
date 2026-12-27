@@ -125,11 +125,14 @@ def test_deprecated_credentials_and_a_wildcard_origin_are_called_out(tmp_path: P
 
 def test_a_migration_status_reads_the_database_without_changing_it(tmp_path: Path) -> None:
     config = config_for(tmp_path)
-    build_state(config)  # creates and migrates registry.sqlite3
+    # Creates and migrates registry.sqlite3. Held to the end: when it is collected, its
+    # connection closes and SQLite moves the log into the file.
+    state = build_state(config)
     before = config.db_path.stat().st_mtime_ns
     codes = by_code(quiet_doctor(config, probe=FakeGpuProbe([])))
     assert codes["migrations.ok"][0].severity == "ok"
     assert config.db_path.stat().st_mtime_ns == before
+    del state
 
 
 def test_a_database_from_a_newer_build_is_a_failure(tmp_path: Path) -> None:
