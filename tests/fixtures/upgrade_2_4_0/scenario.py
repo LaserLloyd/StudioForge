@@ -245,6 +245,8 @@ def server(root: Path, launches: list[dict[str, Any]] | None = None) -> Iterator
         "SF_FAKE_GPUS": json.dumps(FAKE_GPUS),
         "SF_SECRETS_BACKEND": "file",
         "SF_NO_INSTALL_DISCOVERY": "1",
+        # Linux starts engines through a small wrapper; the launches are recorded without it.
+        "SF_NO_PDEATHSIG": "1",
     }
     drop = ("SF_CONFIG", "SF_API_KEY", "SF_MODELS_DIR", "SF_PORT", "SF_HOST", "HF_TOKEN")
     reset_probe()

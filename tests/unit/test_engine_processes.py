@@ -90,7 +90,11 @@ async def pid_from(path: Path) -> int:
 def gone(pid: int, within_s: float = 10.0) -> bool:
     deadline = time.monotonic() + within_s
     while time.monotonic() < deadline:
-        if not psutil.pid_exists(pid):
+        try:
+            # Killed, but not yet collected by the event loop this wait is blocking (POSIX).
+            if psutil.Process(pid).status() == psutil.STATUS_ZOMBIE:
+                return True
+        except psutil.NoSuchProcess:
             return True
         time.sleep(0.05)
     return False

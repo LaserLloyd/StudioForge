@@ -812,8 +812,10 @@ def test_a_port_conflict_exit_waits_for_the_holder_and_adopts_a_studioforge(
 
 
 def test_a_port_conflict_that_persists_names_the_fix(
-    app: TrayApp, client: FakeClient, config: Config
+    app: TrayApp, client: FakeClient, config: Config, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    # Whatever else runs on this machine must not be the conflict that is named.
+    monkeypatch.setattr(tray_app, "check_startup_ports", lambda cfg: [])
     app.user_stopped = False
     app._child_exited_locked(tray_app.KIND_PORT_TAKEN, 3)
     client.default = ApiResult(False, error="down")

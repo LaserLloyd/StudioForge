@@ -321,6 +321,7 @@ async def test_a_benchmark_model_without_a_lease_moves_for_nobody_but_the_owner(
         )
     )
     await rig.pass_(100)
+    await rig.quiet()  # ending an answer takes a moment of real time
     assert [name for name, _ in rig.supervisor.stopped] == ["m/bench"]
 
 

@@ -936,8 +936,8 @@ def test_the_pin_of_a_model_that_is_not_listed_still_counts_and_can_be_cleared(
     fake_program(monkeypatch, app.state.engine_manager)
     app.state.db.save_model_settings("x/judge", {"engine_tag": "B200", "ctx_size": 4096})
     client = TestClient(app, client=LAN, headers=bearer(token))
-    refused = client.delete("/api/engines/b200")
-    if engine_mod.os.name == "nt":
+    if engine_mod.os.name == "nt":  # elsewhere B200 is another folder, and b200 would go
+        refused = client.delete("/api/engines/b200")
         assert refused.status_code == 409 and "x/judge" in refused.json()["error"]["message"]
     app.state.db.save_model_settings("x/judge", {"engine_tag": "b200", "ctx_size": 4096})
     refused = client.delete("/api/engines/b200")

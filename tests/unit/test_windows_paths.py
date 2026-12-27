@@ -56,11 +56,14 @@ def test_a_network_path_keeps_its_host_out_of_the_address() -> None:
 @pytest.mark.parametrize("module", ["studioforge.__main__", "studioforge_companion.cli"])
 def test_a_name_outside_the_code_page_can_be_redirected(module: str) -> None:
     """``studioforge scan > models.txt`` with one Japanese model name was a traceback."""
+    # The companion is a package of its own, which an install of this one does not bring.
+    companion = Path(__file__).resolve().parents[2] / "packages/studioforge-companion/src"
+    path = os.pathsep.join(filter(None, [str(companion), os.environ.get("PYTHONPATH")]))
     code = f"import sys, {module} as cli\ncli.app = lambda: print('\\u65e5\\u672c')\ncli.main()\n"
     done = subprocess.run(
         [sys.executable, "-c", code],
         capture_output=True,
-        env={**os.environ, "PYTHONIOENCODING": "cp1252", "PYTHONUTF8": "0"},
+        env={**os.environ, "PYTHONIOENCODING": "cp1252", "PYTHONUTF8": "0", "PYTHONPATH": path},
         timeout=60,
         check=False,
     )
