@@ -1,7 +1,7 @@
-/* GENERATED part ui-lock.js: ThemeForge 2.4.3, drop-in bundle (ui-theme/).
+/* GENERATED part ui-lock.js: ThemeForge 2.4.4, drop-in bundle (ui-theme/).
    https://github.com/LaserLloyd/ThemeForge . Do not edit this copy: update the whole
    folder (python ui-theme/update.py) and keep app styles in the app.
-   body sha256: e17d1cf7ac8e7c3d */
+   body sha256: 3a11e12b8ac02c34 */
 /* ui-lock.js: the PIN or password page that covers the app, and locking after a while
    (optional part of ThemeForge; needs ui-components.js). Directions: docs/parts/lock.md
 
@@ -234,5 +234,5 @@
 
   UI.lock = lock;
   UI.autoLock = autoLock;
-  UI.part('lock', /*@version*/'2.4.3', true);
+  UI.part('lock', /*@version*/'2.4.4', true);
 })(window);

@@ -88,7 +88,7 @@ declare global {
     | 'shortcuts' | 'keysPress' | 'keysNone' | 'splitBar' | 'resizeGrip' | 'lockTitle' | 'lockPin' | 'lockUser'
     | 'lockPassword' | 'lockOpen' | 'lockKeys' | 'lockDelete' | 'lockRemember' | 'lockWait' | 'lockOffline'
     | 'lockWrongPin' | 'lockWrong' | 'stageUnmute' | 'sortMoved' | 'sortOnto' | 'sortOntoAt' | 'sortDropped' | 'sortKept' | 'sortNoTarget' | 'sortedUp' | 'sortedDown' | 'tableFound' | 'pickerLabel'
-    | 'pickerSearch' | 'pickerAdd' | 'filesDrop' | 'filesBig' | 'filesMany' | 'filesType' | 'filesFolder'
+    | 'pickerSearch' | 'pickerAdd' | 'filesDrop' | 'filesBig' | 'filesMany' | 'filesType' | 'filesNoPlace' | 'filesFolder' | 'viewerPlay'
     | 'filesFailed' | 'filesNotSent' | 'filesRetry' | 'filesRemove' | 'logLabel' | 'logFind' | 'logLevel'
     | 'logAll' | 'logInfo' | 'logWarnings' | 'logErrors' | 'logNew' | 'logEnd' | 'jobDone' | 'jobFailed'
     | 'jobCancelled' | 'jobPaused' | 'jobUnknown' | 'linkLost' | 'linkOffline' | 'linkNow' | 'linkBack' | 'secretShow' | 'stepsNext'
@@ -233,7 +233,7 @@ declare global {
       refresh(): void;
     };
     /** Part viewer. */
-    viewer?(options: { items: (string | UIViewerItem)[]; index?: number; actions?: UIViewerAction[] | ((data: any, item: UIViewerItem) => UIViewerAction[]); onAction?: (id: string, data: unknown, item: UIViewerItem) => unknown }): (HTMLDialogElement & { update(which: number | string, more: Partial<UIViewerItem>): boolean }) | null;
+    viewer?(options: { items: (string | UIViewerItem)[]; index?: number; actions?: UIViewerAction[] | ((data: any, item: UIViewerItem) => UIViewerAction[]); onAction?: (id: string, data: unknown, item: UIViewerItem) => unknown; /** The words of the button on a video the browser will not start (default true); false: no button by itself. */ unmute?: boolean | string }): (HTMLDialogElement & { update(which: number | string, more: Partial<UIViewerItem>): boolean; /** Show the button (a tap runs retry, or plays the video), or with false take it away. */ blocked(retry?: (() => unknown) | false): HTMLDialogElement; on(type: 'blocked', fn: (state: { blocked: boolean }) => void): () => void }) | null;
     /** For parts of your own: an element from a tag, attributes (`class`, `text`, `on`), and children; text is never read as HTML. */
     node?(tag: string, attributes?: Record<string, unknown> | null, ...children: unknown[]): HTMLElement;
     /** Whether an address may go into a link or a picture (no javascript: and the like). */
@@ -241,9 +241,9 @@ declare global {
     /** Something remembered in this browser under a name; storage that is blocked is no error. */
     keep?(name: string): { get(): any; set(value: unknown): void };
     /** Part menus: a menu made from a list. */
-    menu?(items: (UIMenuItem | '-' | { heading: string })[], options?: { at?: Element | { x: number; y: number }; label?: string; onClose?: () => void }): { node: HTMLElement; close(): void };
+    menu?(items: (UIMenuItem | '-' | { heading: string })[], options?: { at?: Element | { x: number; y: number }; /** Beside at instead of below: start is left, right in RTL. */ side?: 'start' | 'end'; /** At the bottom of the screen; 'phone': only on a small touch screen. */ sheet?: boolean | 'phone'; label?: string; onClose?: () => void }): { node: HTMLElement; close(): void };
     /** Part menus: right click, long press and the menu key. items gets the event and what was pressed; returns a function that takes it off. */
-    contextMenu?(target: Element, items: UIMenuList | ((event: Event, on: Element) => UIMenuList | null | undefined), options?: { label?: string; native?: string | false }): () => void;
+    contextMenu?(target: Element, items: UIMenuList | ((event: Event, on: Element) => UIMenuList | null | undefined), options?: { label?: string; native?: string | false; sheet?: boolean | 'phone' }): () => void;
     /** Part menus: a searchable list; resolves with the item chosen, or null. */
     pick?(options: { items?: UIPickItem[]; value?: unknown; label?: string; placeholder?: string; source?: (query: string) => UIPickItem[] | Promise<UIPickItem[]> }): Promise<UIPickItem | null>;
     /** Part menus: the app's commands, their keys and the palette. */
@@ -277,7 +277,7 @@ declare global {
     /** Part picker: the bar to choose a character, a voice, a model or an account with. */
     picker?(host: HTMLElement, options: { items: UIPickerItem[]; value?: string | number; label?: string; name?: string; size?: 'sm' | 'md' | 'lg'; orientation?: 'horizontal' | 'vertical' | 'grid'; groups?: boolean; face?: (item: UIPickerItem) => Node | null | undefined; dot?: (item: UIPickerItem) => Node | null | undefined; order?: boolean | 'keep'; tab?: 'one' | 'each'; search?: boolean | 'auto'; recent?: number; addLabel?: string; addTile?: 'start' | 'end'; add?: () => void; menu?: (item: UIPickerItem) => UIMenuList; onPick?: (item: UIPickerItem, before: string | number | undefined) => void; onOrder?: (ids: (string | number)[]) => void }): { value: string | number; items: UIPickerItem[]; update(id: string | number, change: Partial<UIPickerItem>): void; next(by?: number): void; orientation: 'horizontal' | 'vertical' | 'grid'; search(): Promise<void>; destroy(): void };
     /** Part files: files dropped, pasted or chosen. */
-    dropZone?(zone: HTMLElement | null, options?: { accept?: string; strict?: boolean; multiple?: boolean; maxSize?: number; maxFiles?: number; page?: boolean; paste?: boolean | Element; button?: Element; targets?: { id: string; label: string; detail?: string; icon?: UIIconName; accept?: string }[]; onFiles?: (files: File[], target?: string) => void; onRefused?: (list: { file: File; why: 'type' | 'size' | 'many' }[]) => void }): { choose(): void; take(files: Iterable<File>, target?: string): void; disabled: boolean; destroy(): void };
+    dropZone?(zone: HTMLElement | null, options?: { accept?: string; strict?: boolean; multiple?: boolean; maxSize?: number; maxFiles?: number; page?: boolean; paste?: boolean | Element; button?: Element; targets?: UIDropTarget[] | ((drag: UIDrag) => (UIDropTarget | false | null | undefined)[] | null | undefined); /** A line over the areas. */ hint?: string | ((drag: UIDrag) => string); onFiles?: (files: File[], target?: string) => void; onRefused?: (list: { file: File; why: 'type' | 'size' | 'count' | 'target' }[]) => void }): { choose(): void; take(files: Iterable<File>, target?: string): void; disabled: boolean; destroy(): void };
     /** Part files: what waits to be sent. */
     attachments?(tray: HTMLElement, options?: { maxFiles?: number; send?: (file: File, on: { progress(part: number): void; signal: AbortSignal }) => unknown; onChange?: (items: UIAttachment[]) => void; thumbs?: boolean; failed?: string | ((error: unknown, file: File) => string); retry?: string }): { add(files: Iterable<File>): void; have(files: Iterable<{ name: string; size?: number; type?: string; url?: string; result?: unknown }>): void; remove(id: number): void; clear(): void; destroy(): void; readonly items: UIAttachment[]; readonly busy: boolean };
     fileSize?(bytes: number): string;
@@ -465,6 +465,9 @@ declare global {
     /** With stay the menu stays open, and run gets the new state of checked. */
     checked?: boolean; stay?: boolean; items?: UIMenuList; run?: (value: any) => void;
   }
+  interface UIDropTarget { id: string; label: string; detail?: string; icon?: UIIconName; accept?: string }
+  /** What is known of files before they are dropped. event: the drag, paste or change event; none for take(). */
+  interface UIDrag { types: string[]; count: number; event?: Event }
   type UIMenuList = (UIMenuItem | '-' | { heading: string })[];
   interface UIPickItem { id?: unknown; label: string; hint?: string; icon?: UIIconName; group?: string; keys?: string; words?: string; disabled?: boolean; picture?: () => Node; [more: string]: any }
   interface UICommand {

@@ -1,7 +1,7 @@
-/* GENERATED component helpers: ThemeForge 2.4.3, drop-in bundle (ui-theme/).
+/* GENERATED component helpers: ThemeForge 2.4.4, drop-in bundle (ui-theme/).
    https://github.com/LaserLloyd/ThemeForge . Do not edit this copy: update the whole
    folder (python ui-theme/update.py) and keep app styles in the app.
-   body sha256: b0ddd55c62e46d92 */
+   body sha256: 92d798f1d2b16723 */
 /* ============================================================================
    ui-components.js — behaviour for the component layer (optional) · ThemeForge
    ----------------------------------------------------------------------------
@@ -160,6 +160,7 @@
     viewerSize: 'Size',
     viewerCopyText: 'Copy text',
     viewerPicture: 'Picture',
+    viewerPlay: 'Play video',
     stageUnmute: 'Turn on sound',
     undo: 'Undo',
     redo: 'Redo',
@@ -202,6 +203,7 @@
     filesBig: '{name} is larger than {size}.',
     filesMany: 'Files allowed at once: {count}',
     filesType: '{name} is not a kind of file that fits here.',
+    filesNoPlace: '{name} cannot be added here.',
     filesFolder: 'Folders cannot be added. Choose the files inside.',
     filesFailed: '{name} could not be sent.',
     filesNotSent: 'Not sent',
@@ -2236,7 +2238,7 @@
 
   // A browser cache or a half-finished copy can pair this script with stylesheets of another
   // release, and the page then looks broken for no visible reason. Say so once, in the console.
-  var VERSION = /*@version*/'2.4.3';
+  var VERSION = /*@version*/'2.4.4';
   function checkBundle() {
     if (!VERSION || !global.console || !global.getComputedStyle) return;
     var css = global.getComputedStyle(doc.documentElement);

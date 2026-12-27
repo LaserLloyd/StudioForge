@@ -1,7 +1,7 @@
-/* GENERATED part ui-chat.js: ThemeForge 2.4.3, drop-in bundle (ui-theme/).
+/* GENERATED part ui-chat.js: ThemeForge 2.4.4, drop-in bundle (ui-theme/).
    https://github.com/LaserLloyd/ThemeForge . Do not edit this copy: update the whole
    folder (python ui-theme/update.py) and keep app styles in the app.
-   body sha256: 85ab8f3e798447c9 */
+   body sha256: 224ae4ab9c69de2f */
 /* ui-chat.js: a conversation with a model: replies that grow while they are written, following the
    end, thinking to fold away, tools to allow, versions of a reply (optional part of ThemeForge; needs
    ui-components.js and ui-waits.js).
@@ -177,15 +177,16 @@
      are back. Growing content, a picture that loads and a keyboard that opens are all noticed by themselves. */
   function followEnd(scroller, options = {}) {
     let on = true, last = scroller.scrollTop, fresh = 0, mine = false, jumped = null;
-    // Where the last jump to the end started, and when. WebKit can put a box that has only just begun to scroll back there.
-    const clock = () => global.performance.now();
+    /* Where the last jump to the end started. WebKit can put a box that has only just begun to scroll back there. It does so in the
+       first drawings after the jump, however long those take, and nobody has touched the box since: that tells it from the reader. */
+    let look = 0; const settled = () => { look = 0; if (jumped && --jumped.left > 0) look = global.requestAnimationFrame(settled); else jumped = null; }, touched = () => { jumped = null; };
     const near = () => scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < (options.near || 48);
     const count = node('span', { class: 'ui-count ui-count--accent', hidden: true });
     const jump = options.jump === false ? null : node('button', { class: 'ui-jump ui-chat__jump', type: 'button', hidden: true, on: { click: () => me.toEnd(true) } }, UI.icon('arrow-down'), count);
     if (jump) scroller.after(jump);
     const show = () => { if (!jump) return; jump.hidden = on || near(); count.hidden = !fresh; count.textContent = fresh ? UI.formatNumber(fresh) : ''; jump.setAttribute('aria-label', fresh ? t('chatNew', scroller, { count: fresh }) : t('logEnd', scroller)); };
-    const stick = () => { if (on) { const from = scroller.scrollTop; mine = true; scroller.scrollTop = scroller.scrollHeight; last = scroller.scrollTop; if (last - from > 2) jumped = { from, at: clock() }; } show(); };
-    const moved = () => { const top = scroller.scrollTop; if (mine && Math.abs(top - last) < 2) { mine = false; return; } mine = false; if (on && jumped && Math.abs(top - jumped.from) < 1 && clock() - jumped.at < 100) { jumped = null; stick(); return; } const left = scroller.scrollHeight - top - scroller.clientHeight; if (top < last - 1 && left > 2) on = false; else if (left <= 2 || (top > last && near())) { on = true; fresh = 0; } last = top; show(); if (options.onFollow) options.onFollow(on); };
+    const stick = () => { if (on) { const from = scroller.scrollTop; mine = true; scroller.scrollTop = scroller.scrollHeight; last = scroller.scrollTop; if (last - from > 2) { jumped = { from, left: 6 }; if (!look) look = global.requestAnimationFrame(settled); } } show(); };
+    const moved = () => { const top = scroller.scrollTop; if (mine && Math.abs(top - last) < 2) { mine = false; return; } mine = false; if (on && jumped && Math.abs(top - jumped.from) < 1) { jumped = null; stick(); return; } const left = scroller.scrollHeight - top - scroller.clientHeight; if (top < last - 1 && left > 2) on = false; else if (left <= 2 || (top > last && near())) { on = true; fresh = 0; } last = top; show(); if (options.onFollow) options.onFollow(on); };
     // A wheel or a finger that goes up lets go at once, even while words pour in.
     // Not when it is a box inside the thread that scrolls.
     const within = (e) => { for (let n = e.target; n && n !== scroller; n = n.parentElement) if (n.scrollTop > 0) return true; return false; };
@@ -194,13 +195,13 @@
     const grown = global.ResizeObserver ? new global.ResizeObserver(stick) : null;
     const watch = () => { if (grown) { grown.disconnect(); grown.observe(scroller); [...scroller.children].slice(-3).forEach((c) => grown.observe(c)); } };
     const kids = new global.MutationObserver(() => { watch(); stick(); }); kids.observe(scroller, { childList: true }); watch();
-    scroller.addEventListener('scroll', moved, { passive: true }); scroller.addEventListener('wheel', up, { passive: true }); scroller.addEventListener('touchstart', down, { passive: true }); scroller.addEventListener('touchmove', drag, { passive: true }); doc.addEventListener('ui-strings', show);
+    scroller.addEventListener('scroll', moved, { passive: true }); ['wheel', 'pointerdown', 'touchstart', 'keydown'].forEach((type) => scroller.addEventListener(type, touched, { passive: true })); scroller.addEventListener('wheel', up, { passive: true }); scroller.addEventListener('touchstart', down, { passive: true }); scroller.addEventListener('touchmove', drag, { passive: true }); doc.addEventListener('ui-strings', show);
     const me = {
       get following() { return on; },
       toEnd(smooth) { on = true; fresh = 0; if (smooth && scroller.scrollTo && doc.documentElement.dataset.motion !== 'reduce' && scroller.scrollHeight - scroller.scrollTop < 4000 && !(global.matchMedia && global.matchMedia('(prefers-reduced-motion: reduce)').matches)) { scroller.scrollTo({ top: scroller.scrollHeight, behavior: 'smooth' }); show(); } else stick(); },
       /* grew(new messages): for an app that wants the number on the button. */
       grew(n = 0) { if (!on) fresh += n; stick(); },
-      destroy() { if (grown) grown.disconnect(); kids.disconnect(); if (jump) jump.remove(); scroller.removeEventListener('scroll', moved); scroller.removeEventListener('wheel', up); scroller.removeEventListener('touchstart', down); scroller.removeEventListener('touchmove', drag); doc.removeEventListener('ui-strings', show); }
+      destroy() { global.cancelAnimationFrame(look); ['wheel', 'pointerdown', 'touchstart', 'keydown'].forEach((type) => scroller.removeEventListener(type, touched)); if (grown) grown.disconnect(); kids.disconnect(); if (jump) jump.remove(); scroller.removeEventListener('scroll', moved); scroller.removeEventListener('wheel', up); scroller.removeEventListener('touchstart', down); scroller.removeEventListener('touchmove', drag); doc.removeEventListener('ui-strings', show); }
     };
     return me;
   }
@@ -351,5 +352,5 @@
   UI.markdown = markdown;
   UI.draft = draft;
   UI.chat.sums = { blocks, address };
-  UI.part('chat', /*@version*/'2.4.3', true);
+  UI.part('chat', /*@version*/'2.4.4', true);
 })(window);

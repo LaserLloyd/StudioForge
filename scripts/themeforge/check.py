@@ -64,6 +64,10 @@ def problems(root: Path, release: bool = False) -> list:
             if path.is_file() and path not in known and "__pycache__" not in path.parts:
                 found.append(f"{path.relative_to(root).as_posix()} is not a ThemeForge file: keep the app's own "
                              "files outside that folder, or list it under extra_files")
+    for rel in manifest.get("copies") or []:
+        copy = root / rel
+        if not copy.is_file() or copy.read_bytes().replace(b"\r\n", b"\n") != (root / MANIFEST).read_bytes().replace(b"\r\n", b"\n"):
+            found.append(f"{rel} is missing or differs from {MANIFEST}: copy {MANIFEST} over it")
     for rel, expected in lock.get("sections", {}).items():
         path = root / rel
         have = section(path.read_text(encoding="utf-8")) if path.is_file() else ""
