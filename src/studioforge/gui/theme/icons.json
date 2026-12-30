@@ -1,6 +1,6 @@
 {
   "name": "ThemeForge",
-  "version": "2.4.4",
+  "version": "2.5.0",
   "sprite": "icons.svg",
   "source": {
     "name": "ThemeForge",
@@ -1518,6 +1518,32 @@
       "material": [
         "pause",
         "pause_circle"
+      ]
+    },
+    "volume": {
+      "group": "media",
+      "label": "Sound",
+      "use": "sound on, volume, mute",
+      "emoji": [
+        "🔊",
+        "🔉",
+        "🔈"
+      ],
+      "material": [
+        "volume_up",
+        "volume_down"
+      ]
+    },
+    "volume-off": {
+      "group": "media",
+      "label": "Sound off",
+      "use": "muted, turn sound on",
+      "emoji": [
+        "🔇"
+      ],
+      "material": [
+        "volume_off",
+        "volume_mute"
       ]
     },
     "square": {

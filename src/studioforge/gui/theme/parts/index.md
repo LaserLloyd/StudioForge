@@ -7,14 +7,16 @@ An app names the ones it uses under `parts` in its `forgeui.json`; what a part n
 | core | themes, buttons, fields, lists, dialogs, menus, toasts, settings |  |
 | layers | the phone's Back button, dragging and swiping for your own panels | core |
 | windows | windows people keep open, docked beside the page or minimised to pills | layers |
-| viewer | full-screen pictures and videos with swipe, zoom and details | layers |
+| viewer | any file full screen: pictures and video with swipe and zoom, sound, PDF, your own views, a card for the rest | layers |
 | menus | menus from a list, right-click menus, search and pick, a command palette, shortcuts | core |
 | panes | a divider between two panes, dialogs and panels people can resize | layers |
 | lock | a PIN or password page, locking after a time of quiet | core |
 | lists | lists put in order by dragging, tables that sort and filter | layers |
+| select | a drop-down with search, pictures, several at once, free text, choices from a server | layers |
 | picker | a bar of characters, voices, models or accounts to choose from | layers, menus, lists |
 | files | files dropped, pasted or chosen, with small pictures, progress and retry | core |
 | live | a log that follows, jobs with progress, a lost connection | core |
+| update | "a new version is ready, reload" in an open tab, and the service worker registered | core |
 | waits | what to show while something takes time: thinking, drafting, loading, queued | core |
 | chat | a conversation with a model: growing replies, tools, versions, following the end | waits |
 | forms | a field for a secret, a form in steps | core |
@@ -27,3 +29,25 @@ An app names the ones it uses under `parts` in its `forgeui.json`; what a part n
 | motion | a movement for any character made with sliders and a time line, no code | layers, stage |
 | lips | mouth shapes read from the voice itself, for speech without word timings | stage |
 | maker | make such a character from one picture, with or without an image service | stage |
+
+**Packs** are parts that go together: name one under `packs` and its parts come along with those under `parts`.
+
+| Pack | For | Parts |
+|---|---|---|
+| chat | an app people talk with: replies, waiting lines, menus, files in and out, full screen | chat, waits, menus, viewer, files |
+| files | an app full of files: drop, sort, look at anything | viewer, files, lists |
+| data | tables, drop-downs, logs and jobs side by side | lists, select, live, panes |
+
+**Core in pieces:** `ui-components.js` comes whole unless `core` names the pieces an app uses, `[]` for the base alone (icons, words, closing dialogs, keys in toolbars). What a part needs comes along by itself.
+
+| Piece | Gives |
+|---|---|
+| dialogs | confirm(), alert() and prompt(), and a press beside a dialog that closes it |
+| toasts | toast(), dismissToast(), toastLog() |
+| copy | copy() and copy buttons |
+| fields | validate(), and text fields that grow |
+| settings | setting(), settingState(), settingsPage(), saveBar() |
+| menus | menus and popovers that open beside their button, and their keys |
+| emoji | emojify(): emoji drawn as icons |
+| times | timeAgo(), duration(), and <time data-ui-ago> that stays current |
+| states | empty() and fault(): nothing here yet, that did not work |

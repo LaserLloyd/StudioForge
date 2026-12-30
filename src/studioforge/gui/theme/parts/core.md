@@ -35,7 +35,15 @@ UIComponents.settingState(row, 'saving');              // then 'saved', or 'erro
 UIComponents.icon('settings');                         // an <svg>; UIComponents.icons() lists the names
 UIComponents.copy(text); UIComponents.saveBar(bar, { watch: form, onSave });
 UIComponents.layers.closeAll();                        // first thing when the app locks
+list.replaceChildren(UIComponents.empty({ icon: 'folder', title: 'No jobs yet', text: 'Jobs show up here.', action: { label: 'New job', onClick: add } }));
+panel.replaceChildren(UIComponents.fault({ text: 'The list did not load.', retry: load, details: error }));
+UIComponents.fileSize(bytes); UIComponents.duration(ms);          // "41 GB", "1 hr 5 min"
+UIComponents.timeAgo(date);                            // "just now", "3 minutes ago", "yesterday", then a date
 ```
+
+**Times that stay current:** `<time datetime="2026-01-05T09:30:00Z" data-ui-ago></time>`; call `UIComponents.init(el)` for one you add later. One timer for the page, asleep in a hidden tab.
+
+`empty` action takes `label` and `onClick` or `href`. `fault` without `title` says "That did not work"; `retry` gives Try again, busy until its promise ends, then replace the card yourself.
 
 **Rules:** no colour code and no `z-index` number in an app's CSS. Never redefine a token; give an app's own the app's prefix. Errors sit beside what failed and say what to do. Ask before a delete, or offer Undo. A switch acts at once, a checkbox waits for Save. Every icon button has a name. Test in one dark theme, one light one and at 390 px.
 

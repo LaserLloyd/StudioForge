@@ -1,7 +1,7 @@
-/* GENERATED part ui-chat.js: ThemeForge 2.4.4, drop-in bundle (ui-theme/).
+/* GENERATED part ui-chat.js: ThemeForge 2.5.0, drop-in bundle (ui-theme/).
    https://github.com/LaserLloyd/ThemeForge . Do not edit this copy: update the whole
    folder (python ui-theme/update.py) and keep app styles in the app.
-   body sha256: 224ae4ab9c69de2f */
+   body sha256: 0e48bad61cc79605 */
 /* ui-chat.js: a conversation with a model: replies that grow while they are written, following the
    end, thinking to fold away, tools to allow, versions of a reply (optional part of ThemeForge; needs
    ui-components.js and ui-waits.js).
@@ -352,5 +352,5 @@
   UI.markdown = markdown;
   UI.draft = draft;
   UI.chat.sums = { blocks, address };
-  UI.part('chat', /*@version*/'2.4.4', true);
+  UI.part('chat', /*@version*/'2.5.0', true);
 })(window);

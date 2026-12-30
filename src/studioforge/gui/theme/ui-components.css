@@ -1,7 +1,7 @@
-/* GENERATED component layer: ThemeForge 2.4.4, drop-in bundle (ui-theme/).
+/* GENERATED component layer: ThemeForge 2.5.0, drop-in bundle (ui-theme/).
    https://github.com/LaserLloyd/ThemeForge . Do not edit this copy: update the whole
    folder (python ui-theme/update.py) and keep app styles in the app.
-   body sha256: 18960e009a61d3c0 */
+   body sha256: 8650d4258e6452ad */
 /* ============================================================================
    components.css — the component layer. Theme-agnostic.
    ----------------------------------------------------------------------------
@@ -1782,6 +1782,12 @@ dialog.ui-dialog:not([open])::backdrop { opacity: 0; }
 /* The action slot: the next step, as one or two buttons. */
 .ui-empty__actions { display: flex; flex-wrap: wrap; justify-content: center; gap: var(--space-2); margin-top: var(--space-3); }
 
+/* Something failed: UIComponents.fault() makes it. An empty state with a solid edge in the danger colour. */
+.ui-fault { border-style: solid; border-color: var(--danger-border); }
+.ui-fault > .ui-empty__icon { color: var(--danger-text); }
+.ui-fault__details { align-self: stretch; margin-top: var(--space-3); text-align: start; }
+.ui-fault__details pre { max-height: 12em; margin: 0; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-size: var(--fs-xs); }
+
 /* ---- Visually hidden ----------------------------------------------------------------------
    Text for screen readers only (the live region UIComponents.announce() writes to). */
 
@@ -3058,4 +3064,4 @@ select[data-ui-theme-picker]:empty { display: none; }
 
 :where(svg.ui-icon:dir(rtl):not(.ui-icon--no-mirror):has(> :is(use[href$="#undo-2"], use[href$="#ui-icon-undo-2"], use[href$="#redo-2"], use[href$="#ui-icon-redo-2"], use[href$="#reply"], use[href$="#ui-icon-reply"], use[href$="#external-link"], use[href$="#ui-icon-external-link"], use[href$="#chevron-right"], use[href$="#ui-icon-chevron-right"], use[href$="#chevron-left"], use[href$="#ui-icon-chevron-left"], use[href$="#arrow-left"], use[href$="#ui-icon-arrow-left"], use[href$="#arrow-right"], use[href$="#ui-icon-arrow-right"], use[href$="#send"], use[href$="#ui-icon-send"], use[href$="#log-out"], use[href$="#ui-icon-log-out"]))) { transform: scaleX(-1); }
 
-:root { --ui-file-components: "2.4.4"; }
+:root { --ui-file-components: "2.5.0"; }

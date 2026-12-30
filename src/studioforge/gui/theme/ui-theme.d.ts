@@ -80,6 +80,7 @@ declare global {
     'copyFailed' | 'reset' | 'resetNamed' | 'basic' | 'advanced' | 'setByEnv' | 'close' | 'dismiss' | 'clear' |
     'notifications' | 'code' | 'table' | 'theme' | 'matchSystem' | 'themesCore' | 'themesOptIn' |
     'back' | 'save' | 'discard' | 'saving' | 'saved' | 'notSaved' | 'unsaved' | 'settingsFound' | 'settingsNone' |
+    'timeNow' | 'faultTitle' | 'faultRetry' | 'faultDetails' |
     UIPartStringKey;
 
   /** The words of the optional parts. */
@@ -87,8 +88,9 @@ declare global {
     | 'undo' | 'redo' | 'menu' | 'recent' | 'pickSearch' | 'pickNone' | 'commands' | 'commandsHint'
     | 'shortcuts' | 'keysPress' | 'keysNone' | 'splitBar' | 'resizeGrip' | 'lockTitle' | 'lockPin' | 'lockUser'
     | 'lockPassword' | 'lockOpen' | 'lockKeys' | 'lockDelete' | 'lockRemember' | 'lockWait' | 'lockOffline'
-    | 'lockWrongPin' | 'lockWrong' | 'stageUnmute' | 'sortMoved' | 'sortOnto' | 'sortOntoAt' | 'sortDropped' | 'sortKept' | 'sortNoTarget' | 'sortedUp' | 'sortedDown' | 'tableFound' | 'pickerLabel'
-    | 'pickerSearch' | 'pickerAdd' | 'filesDrop' | 'filesBig' | 'filesMany' | 'filesType' | 'filesNoPlace' | 'filesFolder' | 'viewerPlay'
+    | 'lockWrongPin' | 'lockWrong' | 'stageUnmute' | 'sortMoved' | 'sortOnto' | 'sortOntoAt' | 'sortDropped' | 'sortKept' | 'sortNoTarget' | 'sortedUp' | 'sortedDown' | 'tableFound' | 'selectChoose' | 'selectCreate' | 'selectRemove' | 'selectEmpty' | 'selectFailed' | 'selectFound' | 'selectAll' | 'selectNone' | 'selectDone' | 'pickerLabel'
+    | 'pickerSearch' | 'pickerAdd' | 'filesDrop' | 'filesBig' | 'filesMany' | 'filesType' | 'filesNoPlace' | 'filesFolder' | 'viewerPlay' | 'updateReady' | 'updateReload'
+    | 'viewerPlayError' | 'viewerShowError' | 'viewerLoading' | 'viewerOpen' | 'viewerPlaying' | 'viewerStart' | 'viewerPause' | 'viewerPlace' | 'viewerMute' | 'viewerUnmute' | 'viewerVolume' | 'viewerSpeed' | 'viewerFull'
     | 'filesFailed' | 'filesNotSent' | 'filesRetry' | 'filesRemove' | 'logLabel' | 'logFind' | 'logLevel'
     | 'logAll' | 'logInfo' | 'logWarnings' | 'logErrors' | 'logNew' | 'logEnd' | 'jobDone' | 'jobFailed'
     | 'jobCancelled' | 'jobPaused' | 'jobUnknown' | 'linkLost' | 'linkOffline' | 'linkNow' | 'linkBack' | 'secretShow' | 'stepsNext'
@@ -104,7 +106,7 @@ declare global {
     | 'framesTips' | 'framesTipInside' | 'framesTipSide' | 'framesTipSideClick' | 'framesTipCorner' | 'framesTipGap';
 
   /** An icon in ui-theme/icons.svg (docs/ICONS.md). */
-  type UIIconName = /*@icon-names*/'plus' | 'x' | 'check' | 'pencil' | 'trash' | 'copy' | 'save' | 'download' | 'upload' | 'refresh-cw' | 'shuffle' | 'undo-2' | 'minus' | 'redo-2' | 'scissors' | 'crop' | 'combine' | 'lasso' | 'polygon' | 'columns' | 'reply' | 'search' | 'link' | 'unlink' | 'external-link' | 'pin' | 'archive' | 'tag' | 'flag' | 'eraser' | 'eye' | 'eye-off' | 'sliders-horizontal' | 'user-plus' | 'list-checks' | 'menu' | 'ellipsis' | 'ellipsis-vertical' | 'chevron-down' | 'chevron-up' | 'chevron-right' | 'chevron-left' | 'arrow-left' | 'arrow-right' | 'arrow-up' | 'arrow-down' | 'arrow-up-down' | 'grip-vertical' | 'list' | 'maximize-2' | 'info' | 'triangle-alert' | 'circle-check' | 'circle-x' | 'ban' | 'circle-question-mark' | 'bell' | 'clock' | 'history' | 'activity' | 'cloud-off' | 'settings' | 'wrench' | 'palette' | 'sun' | 'moon' | 'folder' | 'file-text' | 'book-open' | 'bookmark' | 'star' | 'git-branch' | 'clipboard-list' | 'paperclip' | 'image' | 'image-off' | 'camera' | 'message-circle' | 'messages-square' | 'mail' | 'mail-open' | 'inbox' | 'send' | 'chart-column' | 'puzzle' | 'code' | 'music' | 'target' | 'user' | 'users' | 'bot' | 'brain' | 'sparkles' | 'life-buoy' | 'lock' | 'lock-open' | 'log-out' | 'key' | 'shield' | 'shield-check' | 'shield-alert' | 'monitor' | 'smartphone' | 'terminal' | 'cpu' | 'database' | 'gauge' | 'power' | 'plug' | 'globe' | 'flask-conical' | 'zap' | 'play' | 'pause' | 'square' | 'mic' | 'thumbs-up' | 'thumbs-down'/*@end-icon-names*/;
+  type UIIconName = /*@icon-names*/'plus' | 'x' | 'check' | 'pencil' | 'trash' | 'copy' | 'save' | 'download' | 'upload' | 'refresh-cw' | 'shuffle' | 'undo-2' | 'minus' | 'redo-2' | 'scissors' | 'crop' | 'combine' | 'lasso' | 'polygon' | 'columns' | 'reply' | 'search' | 'link' | 'unlink' | 'external-link' | 'pin' | 'archive' | 'tag' | 'flag' | 'eraser' | 'eye' | 'eye-off' | 'sliders-horizontal' | 'user-plus' | 'list-checks' | 'menu' | 'ellipsis' | 'ellipsis-vertical' | 'chevron-down' | 'chevron-up' | 'chevron-right' | 'chevron-left' | 'arrow-left' | 'arrow-right' | 'arrow-up' | 'arrow-down' | 'arrow-up-down' | 'grip-vertical' | 'list' | 'maximize-2' | 'info' | 'triangle-alert' | 'circle-check' | 'circle-x' | 'ban' | 'circle-question-mark' | 'bell' | 'clock' | 'history' | 'activity' | 'cloud-off' | 'settings' | 'wrench' | 'palette' | 'sun' | 'moon' | 'folder' | 'file-text' | 'book-open' | 'bookmark' | 'star' | 'git-branch' | 'clipboard-list' | 'paperclip' | 'image' | 'image-off' | 'camera' | 'message-circle' | 'messages-square' | 'mail' | 'mail-open' | 'inbox' | 'send' | 'chart-column' | 'puzzle' | 'code' | 'music' | 'target' | 'user' | 'users' | 'bot' | 'brain' | 'sparkles' | 'life-buoy' | 'lock' | 'lock-open' | 'log-out' | 'key' | 'shield' | 'shield-check' | 'shield-alert' | 'monitor' | 'smartphone' | 'terminal' | 'cpu' | 'database' | 'gauge' | 'power' | 'plug' | 'globe' | 'flask-conical' | 'zap' | 'play' | 'pause' | 'volume' | 'volume-off' | 'square' | 'mic' | 'thumbs-up' | 'thumbs-down'/*@end-icon-names*/;
 
   /** How emojify() draws emoji: as icons, in the text colour, or in their own colours. */
   type UIEmojiStyle = 'icon' | 'text' | 'color';
@@ -196,6 +198,16 @@ declare global {
     locale(): string;
     formatNumber(value: number | bigint, options?: Intl.NumberFormatOptions): string;
     formatDate(value: Date | number | string, options?: Intl.DateTimeFormatOptions): string;
+    /** 512 bytes, 1.5 kB, 41 GB: 1000 to the step, in the page's language. */
+    fileSize(bytes: number): string;
+    /** "just now", "3 minutes ago", "yesterday", then a date. <time datetime data-ui-ago> says it by itself and stays current. */
+    timeAgo(date: Date | number | string): string;
+    /** The two largest units: "1 hr 5 min". */
+    duration(ms: number): string;
+    /** A .ui-empty block: nothing here yet, and what to do about it. */
+    empty(options: { icon?: UIIconName; title?: string; text?: string; action?: { label: string; onClick?: (event: Event) => void; href?: string } }): HTMLDivElement;
+    /** A card that says something failed. retry adds "Try again", busy until what it returns has ended. */
+    fault(options?: { title?: string; text?: string; retry?: () => unknown; details?: string | Error }): HTMLDivElement;
   }
 
   /** Members the optional parts add; present once ui-theme/parts/ui-<name>.js is loaded. */
@@ -232,8 +244,10 @@ declare global {
       saved(): string[];
       refresh(): void;
     };
+    /** Part update. */
+    updates?(options: { worker?: string; scope?: string; version?: string; every?: number; onReady?: (updates: { ready: boolean; check(): Promise<void>; reload(): void }) => boolean | void }): { ready: boolean; check(): Promise<void>; reload(): void };
     /** Part viewer. */
-    viewer?(options: { items: (string | UIViewerItem)[]; index?: number; actions?: UIViewerAction[] | ((data: any, item: UIViewerItem) => UIViewerAction[]); onAction?: (id: string, data: unknown, item: UIViewerItem) => unknown; /** The words of the button on a video the browser will not start (default true); false: no button by itself. */ unmute?: boolean | string }): (HTMLDialogElement & { update(which: number | string, more: Partial<UIViewerItem>): boolean; /** Show the button (a tap runs retry, or plays the video), or with false take it away. */ blocked(retry?: (() => unknown) | false): HTMLDialogElement; on(type: 'blocked', fn: (state: { blocked: boolean }) => void): () => void }) | null;
+    viewer?(options: { items: (string | UIViewerItem)[]; index?: number; actions?: UIViewerAction[] | ((data: any, item: UIViewerItem) => UIViewerAction[]); onAction?: (id: string, data: unknown, item: UIViewerItem) => unknown; /** The words of the button on a video the browser will not start (default true); false: no button by itself. */ unmute?: boolean | string }): (HTMLDialogElement & { /** Close it, at once. */ dismiss(): void; update(which: number | string, more: Partial<UIViewerItem>): boolean; /** Show the button (a tap runs retry, or plays the video), or with false take it away. */ blocked(retry?: (() => unknown) | false): HTMLDialogElement; on(type: 'blocked', fn: (state: { blocked: boolean }) => void): () => void }) | null;
     /** For parts of your own: an element from a tag, attributes (`class`, `text`, `on`), and children; text is never read as HTML. */
     node?(tag: string, attributes?: Record<string, unknown> | null, ...children: unknown[]): HTMLElement;
     /** Whether an address may go into a link or a picture (no javascript: and the like). */
@@ -241,7 +255,11 @@ declare global {
     /** Something remembered in this browser under a name; storage that is blocked is no error. */
     keep?(name: string): { get(): any; set(value: unknown): void };
     /** Part menus: a menu made from a list. */
-    menu?(items: (UIMenuItem | '-' | { heading: string })[], options?: { at?: Element | { x: number; y: number }; /** Beside at instead of below: start is left, right in RTL. */ side?: 'start' | 'end'; /** At the bottom of the screen; 'phone': only on a small touch screen. */ sheet?: boolean | 'phone'; label?: string; onClose?: () => void }): { node: HTMLElement; close(): void };
+    menu?: {
+      (items: (UIMenuItem | '-' | { heading: string })[], options?: { at?: Element | { x: number; y: number }; /** Beside at instead of below: start is left, right in RTL. */ side?: 'start' | 'end'; /** At the bottom of the screen; 'phone': only on a small touch screen. */ sheet?: boolean | 'phone'; label?: string; /** For the menu's own element. */ id?: string; className?: string; onClose?: () => void }): { node: HTMLElement; close(): void };
+      /** The menu open now, or null. The document hears ui-menu as one opens or closes. */
+      readonly current: { node: HTMLElement; close(): void } | null;
+    };
     /** Part menus: right click, long press and the menu key. items gets the event and what was pressed; returns a function that takes it off. */
     contextMenu?(target: Element, items: UIMenuList | ((event: Event, on: Element) => UIMenuList | null | undefined), options?: { label?: string; native?: string | false; sheet?: boolean | 'phone' }): () => void;
     /** Part menus: a searchable list; resolves with the item chosen, or null. */
@@ -274,13 +292,20 @@ declare global {
     sortable?(list: HTMLElement, options?: { items?: string; handle?: string; grip?: string; group?: string; id?: (element: Element) => string; name?: (element: Element) => string; filter?: (element: Element, list: Element) => boolean; selected?: (element: Element) => Iterable<Element>; image?: (element: Element, all: Element[]) => Element | null; onto?: string; onDrop?: (drop: { item: Element; id: string; items: Element[]; ids: string[]; from: Element; target: Element }) => void | Promise<unknown>; onChange?: (change: { item: Element; id: string; items: Element[]; ids: string[]; from: Element; to: Element; oldIndex: number; index: number; order: string[] }) => void }): { order(): string[]; readonly dragging: boolean; move(item: Element | string, index: number): void; destroy(): void };
     /** Part lists: a table that sorts, filters and hides columns. */
     table?(table: HTMLTableElement, options?: { filter?: string | HTMLInputElement; name?: string }): { sort(column: string | number, way?: 'asc' | 'desc'): void; update(): number; show(column: string, on: boolean): void; columns(): UIMenuItem[]; destroy(): void };
+    /** Part layers: something opened at a button: beside it, on a phone a sheet from below. */
+    panel?: {
+      (at: Element, options: { content: Node | (Node | null)[]; label?: string; title?: string; className?: string; sheet?: boolean; match?: boolean; focus?: HTMLElement | null; back?: HTMLElement; onClose?: () => void }): UIPanel;
+      /** Whether this is a small touch screen, where it is a sheet. */
+      phone(): boolean;
+    };
+    /** Part select: a drop-down made from a native field, which keeps the value. */
+    select?(field: HTMLSelectElement | HTMLInputElement, options?: UISelectOptions): UISelect;
     /** Part picker: the bar to choose a character, a voice, a model or an account with. */
-    picker?(host: HTMLElement, options: { items: UIPickerItem[]; value?: string | number; label?: string; name?: string; size?: 'sm' | 'md' | 'lg'; orientation?: 'horizontal' | 'vertical' | 'grid'; groups?: boolean; face?: (item: UIPickerItem) => Node | null | undefined; dot?: (item: UIPickerItem) => Node | null | undefined; order?: boolean | 'keep'; tab?: 'one' | 'each'; search?: boolean | 'auto'; recent?: number; addLabel?: string; addTile?: 'start' | 'end'; add?: () => void; menu?: (item: UIPickerItem) => UIMenuList; onPick?: (item: UIPickerItem, before: string | number | undefined) => void; onOrder?: (ids: (string | number)[]) => void }): { value: string | number; items: UIPickerItem[]; update(id: string | number, change: Partial<UIPickerItem>): void; next(by?: number): void; orientation: 'horizontal' | 'vertical' | 'grid'; search(): Promise<void>; destroy(): void };
+    picker?(host: HTMLElement, options: { items: UIPickerItem[]; value?: string | number | null; label?: string; name?: string; size?: 'sm' | 'md' | 'lg'; orientation?: 'horizontal' | 'vertical' | 'grid'; /** true, or the headings in their order: those stand also with nothing in them. */ groups?: boolean | string[]; face?: (item: UIPickerItem) => Node | null | undefined; dot?: (item: UIPickerItem) => Node | null | undefined; order?: boolean | 'keep'; tab?: 'one' | 'each'; search?: boolean | 'auto'; recent?: number; addLabel?: string; addTile?: 'start' | 'end'; /** The group the tile stands in. */ addGroup?: string; add?: () => void; menu?: (item: UIPickerItem) => UIMenuList; onPick?: (item: UIPickerItem, before: string | number | undefined) => void; onOrder?: (ids: (string | number)[]) => void }): { /** null: nothing chosen. */ value: string | number | null; items: UIPickerItem[]; update(id: string | number, change: Partial<UIPickerItem>): void; next(by?: number): void; orientation: 'horizontal' | 'vertical' | 'grid'; search(): Promise<void>; destroy(): void };
     /** Part files: files dropped, pasted or chosen. */
     dropZone?(zone: HTMLElement | null, options?: { accept?: string; strict?: boolean; multiple?: boolean; maxSize?: number; maxFiles?: number; page?: boolean; paste?: boolean | Element; button?: Element; targets?: UIDropTarget[] | ((drag: UIDrag) => (UIDropTarget | false | null | undefined)[] | null | undefined); /** A line over the areas. */ hint?: string | ((drag: UIDrag) => string); onFiles?: (files: File[], target?: string) => void; onRefused?: (list: { file: File; why: 'type' | 'size' | 'count' | 'target' }[]) => void }): { choose(): void; take(files: Iterable<File>, target?: string): void; disabled: boolean; destroy(): void };
     /** Part files: what waits to be sent. */
     attachments?(tray: HTMLElement, options?: { maxFiles?: number; send?: (file: File, on: { progress(part: number): void; signal: AbortSignal }) => unknown; onChange?: (items: UIAttachment[]) => void; thumbs?: boolean; failed?: string | ((error: unknown, file: File) => string); retry?: string }): { add(files: Iterable<File>): void; have(files: Iterable<{ name: string; size?: number; type?: string; url?: string; result?: unknown }>): void; remove(id: number): void; clear(): void; destroy(): void; readonly items: UIAttachment[]; readonly busy: boolean };
-    fileSize?(bytes: number): string;
     /** Part files: a file dropped outside every zone no longer replaces the page. Returns what undoes it. */
     dropGuard?(options?: { /** There a dragged link is stopped too: an element, a selector, or true for the page. */ links?: Element | string | boolean | null }): () => void;
     /** Part live: a log that follows its end until the person scrolls up. */
@@ -319,6 +344,22 @@ declare global {
     /** Part frames: mark the panels of a page or the parts of a picture. */
     frames?(host: HTMLElement, options: UIFramesOptions): UIFrames;
   }
+
+  interface UIPanel { node: HTMLElement; readonly sheet: boolean; readonly open: boolean; place(): void; close(): void }
+  interface UISelectItem { value: string | number; label?: string; hint?: string; icon?: UIIconName | Node; image?: string; picture?: (item: UISelectItem) => Node; badge?: string | number; group?: string; disabled?: boolean; words?: string; [more: string]: unknown }
+  interface UISelectOptions {
+    items?: (UISelectItem | string | number)[];
+    value?: string | number | null | (string | number)[];
+    /** The choices for what was typed. */
+    source?: (query: string, on: { signal: AbortSignal }) => (UISelectItem | string | number)[] | Promise<(UISelectItem | string | number)[]>;
+    search?: boolean | 'auto';
+    clear?: boolean;
+    /** What was typed can be added; a function may ask a server first. */
+    create?: boolean | ((text: string) => UISelectItem | string | null | undefined | false | Promise<UISelectItem | string | null | undefined | false>);
+    placeholder?: string;
+    all?: boolean;
+  }
+  interface UISelect { readonly node: HTMLElement; value: string | string[]; items: UISelectItem[]; readonly chosen: UISelectItem[]; open(): void; close(): void; update(): void; destroy(): void }
 
   type UIStageState = 'idle' | 'listening' | 'thinking' | 'talking' | 'working' | 'error';
   /** A character package; see docs/RIGS.md. */
@@ -461,7 +502,8 @@ declare global {
     cut(message: UIChatMessage): void; clear(): void; destroy(): void;
   }
   interface UIMenuItem {
-    label: string; icon?: UIIconName | Element; hint?: string; badge?: string | number; keys?: string; href?: string; download?: boolean | string; title?: string; data?: Record<string, string | number>; danger?: boolean; disabled?: boolean;
+    label: string; icon?: UIIconName | Element; /** A node of your own before the words, and one after them. */ lead?: Node; tail?: Node; id?: string; className?: string;
+    /** One of a choice: the radio items that stand together are a group. */ radio?: boolean; hint?: string; badge?: string | number; keys?: string; href?: string; download?: boolean | string; title?: string; data?: Record<string, string | number>; danger?: boolean; disabled?: boolean;
     /** With stay the menu stays open, and run gets the new state of checked. */
     checked?: boolean; stay?: boolean; items?: UIMenuList; run?: (value: any) => void;
   }
@@ -471,13 +513,13 @@ declare global {
   type UIMenuList = (UIMenuItem | '-' | { heading: string })[];
   interface UIPickItem { id?: unknown; label: string; hint?: string; icon?: UIIconName; group?: string; keys?: string; words?: string; disabled?: boolean; picture?: () => Node; [more: string]: any }
   interface UICommand {
-    id: string; label?: string; run: () => void; keys?: string | string[]; group?: string; icon?: UIIconName; hint?: string; words?: string;
+    id: string; label?: string | (() => string); run: () => void; keys?: string | string[]; group?: string | (() => string); icon?: UIIconName; hint?: string | (() => string); words?: string | (() => string);
     when?: () => boolean; hidden?: boolean; typing?: boolean; over?: boolean; repeat?: boolean;
   }
   interface UIUnlock { ok: boolean; message?: string; retryAfter?: number; [more: string]: any }
   interface UIPickerItem {
     id: string | number; name: string; image?: string; emoji?: string; badge?: string | number; group?: string; note?: string; disabled?: boolean;
-    status?: 'live' | 'idle' | 'success' | 'warning' | 'danger' | 'info'; statusText?: string; className?: string; data?: any; fixed?: boolean; [more: string]: any;
+    status?: 'live' | 'idle' | 'success' | 'warning' | 'danger' | 'info'; statusText?: string; /** Said in place of the name and state. */ ariaLabel?: string; style?: Record<string, string>; className?: string; data?: any; fixed?: boolean; [more: string]: any;
   }
   interface UIAttachment { id: number; there?: boolean; file: File; state: 'waiting' | 'sending' | 'done' | 'failed'; result?: any }
   interface UIJob { label?: string; value?: number | null; detail?: string; state?: 'running' | 'paused' | 'done' | 'failed' | 'cancelled' | 'unknown' }
@@ -522,7 +564,15 @@ declare global {
 
   interface UIViewerAction { id: string; label: string; icon?: string; danger?: boolean; keep?: boolean }
   interface UIViewerItem {
-    src: string; thumb?: string; href?: string; name?: string; alt?: string; video?: boolean; loop?: boolean;   // a video repeats unless false
+    /** The address; only an item with `render` can do without. */
+    src?: string;
+    /** What it is; without it: `render`, `video`, `mime`, then the ending of the address or name decide, else a picture. */
+    type?: 'image' | 'video' | 'audio' | 'pdf' | 'page' | 'view' | 'file';
+    mime?: string; size?: number; /** A line of the app's own on a card. */ note?: string; thumb?: string; poster?: string; href?: string; name?: string; alt?: string; video?: boolean; loop?: boolean;   // a video repeats unless false
+    /** For something of your own (a text, a table): the node to show, or a promise of it. */
+    render?(data: any, item: UIViewerItem): Node | null | Promise<Node | null>;
+    /** The rights of a `page`, as in the attribute of an iframe. */
+    sandbox?: string;
     text?: string; textLabel?: string; copyLabel?: string; details?: { label: string; value: string }[]; data?: unknown;
   }
 
@@ -544,6 +594,7 @@ declare global {
   }
 
   interface DocumentEventMap {
+    'ui-menu': CustomEvent<{ open: boolean; menu: { node: HTMLElement; close(): void } }>;
     'ui-theme-change': CustomEvent<UIThemeChange>;
     'ui-toast': CustomEvent<{ message: string; kind: 'info' | 'success' | 'warning' | 'danger'; time: number }>;
   }

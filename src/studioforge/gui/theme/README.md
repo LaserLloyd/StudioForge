@@ -1,7 +1,7 @@
-# ui-theme 2.4.4
+# ui-theme 2.5.0
 
 A drop-in theme for web apps: thirteen colour themes, a theme picker, design tokens, a base
-element layer, a text standard, ready-made component classes and 118 icons that follow the theme. Plain CSS and two small
+element layer, a text standard, ready-made component classes and 120 icons that follow the theme. Plain CSS and two small
 scripts; no build step, no dependencies. Source and full docs:
 https://github.com/LaserLloyd/ThemeForge
 
@@ -20,7 +20,7 @@ app's own styles in your app's own CSS files.
 | `ui-layered-nobase.css` | the same without `ui-theme-base.css`, for an app with element styles of its own | one `<link>` **before** your CSS |
 | `ui-icon-masks.css` | optional: every icon as a `--ui-mask-<name>` data URL, for CSS masks | `<link>` if you use it |
 | `ui-components.js` | optional: themed `confirm()`/`alert()`/`prompt()` dialogs and toasts, copy-to-clipboard, inline field validation, settings-row wiring, menu keyboard and placement, roving focus, icon and emoji helpers, translatable words | `<script defer>` anywhere |
-| `icons.svg` | 118 outline icons, one `<symbol>` each, drawn in the text colour | `<svg class="ui-icon"><use href=".../icons.svg#settings"/></svg>` |
+| `icons.svg` | 120 outline icons, one `<symbol>` each, drawn in the text colour | `<svg class="ui-icon"><use href=".../icons.svg#settings"/></svg>` |
 | `icons.json`, `icons-LICENSE.txt` | the icon names, labels, and the emoji and Material Icons names each replaces; the license (MIT-0: no conditions) | not loaded; it may stay here, but nothing requires it |
 | `locales/<lang>.json` for en, ar, de, es, fr, ja, pt, zh | the words `ui-components.js` puts on the page, per language | by itself, from `<html lang>`; `UIComponents.loadLocale('ja')` to choose |
 | `adapters/quasar.js`, `adapters/quasar.css` | NiceGUI / Quasar apps only | JS right after `ui-theme.js`, CSS right after `ui-theme.css` |

@@ -13,10 +13,10 @@ one file per tab. ThemeForge's files are served at `/sf-theme/`, the panel's own
 - **Chat:** replies are rendered and cleaned on the server (`gui/chat_conversation.py`); only following the end and the waits are the kit's.
 - **Test:** `tests/unit/test_gui*.py`, `test_panel_*.py`, `test_forgeui_vendor.py`, and `scripts/themeforge/check.py`.
 
-<!-- themeforge:start 2.4.4, generated: change ThemeForge, not this -->
+<!-- themeforge:start 2.5.0, generated: change ThemeForge, not this -->
 ## Shared parts in this repository
 
-Copied from ThemeForge 2.4.4 into `src/studioforge/gui/theme/`. **Never edit files there.**
+Copied from ThemeForge 2.5.0 into `src/studioforge/gui/theme/`. **Never edit files there.**
 
 | Part | Use it for | Directions |
 |---|---|---|
