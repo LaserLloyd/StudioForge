@@ -7,3 +7,7 @@
 .sf-steps .q-field { width: min(100%, 360px); }
 .q-field .ui-secret { flex: 1 1 auto; }
 .sf-mark { --ui-wait-size: 20px; display: inline-flex; }
+/* Tailwind takes the marks off lists; the ones in a message need them back. */
+.sf-text ol { list-style: decimal; }
+.sf-text ul { list-style: disc; }
+.sf-text ul ul, .sf-text ol ul { list-style: circle; }

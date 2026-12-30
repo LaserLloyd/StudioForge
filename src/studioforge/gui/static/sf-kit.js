@@ -15,9 +15,7 @@
     each('[data-sf-mark]:empty', function (el) { el.append(UI.waitMark(el.dataset.sfMark)); });
     each('.sf-steps:not(:has(> .ui-steps__list))', steps);
     each('input[data-ui-secret]', function (el) { UI.secret(el); });
-    each('.sfc-window, .sfc-think-body', function (el) {
-      if (!el.sfEnd) el.sfEnd = UI.followEnd(el, { jump: el.classList.contains('sfc-window') });
-    });
+    each('.sfc-window', function (el) { if (!el.sfEnd) el.sfEnd = UI.followEnd(el, { jump: true }); });
   }
   // The set-up page. Each step has a button for what it does; Enter in a field must not walk past it.
   function steps(form) {
@@ -62,6 +60,31 @@
       rows.forEach(function (r) {
         jobs.acts.set(r.id, r.actions.map(function (a) { return { id: a[0], label: a[1], icon: ICONS[a[0]] }; }));
         jobs.view.set(r.id, { label: r.label, value: r.value, detail: r.detail, state: r.state });
+      });
+    },
+
+    // The words of a chat message. look: { mode, thinking }; said: { text, thinking, open, ended, stats }.
+    text: function (id, look, said) {
+      var host = at(id);
+      if (!host) return;
+      if (!host.sfText) host.sfText = UI.markdown(host, Object.assign({ breaks: true }, look));
+      host.sfText.set(said.text, said.open, said);
+    },
+    textMore: function (id, thinking, text) {
+      var host = at(id);
+      if (!host) return;
+      if (thinking) host.sfText.think(thinking);
+      if (text) host.sfText.push(text);
+    },
+    // how: done, stop or fail
+    textEnd: function (id, how, stats) {
+      var host = at(id);
+      if (host) host.sfText[how](stats);
+    },
+    // Another look for every message. In what a person wrote there is no thinking to look for.
+    textLook: function (look) {
+      doc.querySelectorAll('.sf-text').forEach(function (host) {
+        if (host.sfText) host.sfText.options(host.matches('.sf-text--person') ? { mode: look.mode } : look);
       });
     },
 

@@ -3619,6 +3619,12 @@ def split_reasoning(content: str) -> tuple[str, str]:
     return "", content
 
 
+def reasoning_tokens(usage: Any) -> int | None:
+    """How many of the reply's tokens were thinking, when the engine's ``usage`` says so."""
+    details = usage.get("completion_tokens_details") if isinstance(usage, dict) else None
+    return _int_or_none(details.get("reasoning_tokens")) if isinstance(details, dict) else None
+
+
 def _int_or_none(value: Any) -> int | None:
     if value is None or isinstance(value, bool):
         return None

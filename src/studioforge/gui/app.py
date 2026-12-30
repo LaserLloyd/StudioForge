@@ -712,8 +712,17 @@ _THEME_HEAD_HTML = (
     + "".join(_theme_link_tag(rel, _asset_version(rel)) for rel in _THEME_OVERLAY_CSS)
 )
 
+#: What ThemeForge's ``markdown`` part reads, cleans and colours a chat message with.
+_TEXT_LIBRARIES = (
+    "vendor/marked/marked.umd.js",
+    "vendor/dompurify/purify.min.js",
+    "vendor/highlight/highlight.min.js",
+)
+
 #: The panel's own assets, injected after the theme (never on the login page).
-_PANEL_HEAD_HTML = (
+_PANEL_HEAD_HTML = "".join(
+    _theme_script_tag(name, _asset_version(name), " defer") for name in _TEXT_LIBRARIES
+) + (
     f'<link rel="stylesheet" href="{_STATIC_URL_PREFIX}sf-a11y.css'
     f'?v={_static_version("sf-a11y.css")}">'
     f'<link rel="stylesheet" href="{_STATIC_URL_PREFIX}sf-kit.css'

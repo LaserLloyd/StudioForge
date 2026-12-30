@@ -606,43 +606,15 @@ def test_the_chat_tab_has_a_conversation_window_with_its_actions(tmp_path: Path)
         assert needle in text
 
 
-def test_thinking_fold_opens_while_thinking_and_collapses_on_the_answer() -> None:
-    fold = chat.ThinkingFold()
-    header, want = fold.step(10, answering=False, final=False, now=100.0)
-    assert want is True
-    assert header == "Thinking… (10 chars, 0.0s)"
-    header, want = fold.step(2_500, answering=False, final=False, now=101.5)
-    assert (header, want) == ("Thinking… (2,500 chars, 1.5s)", True)
-    header, want = fold.step(2_600, answering=True, final=False, now=102.0)
-    assert (header, want) == ("Thought for 2.0s (2,600 chars)", False)
-    # Later paints keep the end time of thinking, not the end of the answer.
-    header, _ = fold.step(2_600, answering=True, final=True, now=130.0)
-    assert header == "Thought for 2.0s (2,600 chars)"
-
-
-def test_thinking_fold_closes_when_the_stream_ends_mid_thought() -> None:
-    fold = chat.ThinkingFold()
-    fold.step(5, answering=False, final=False, now=0.0)
-    header, want = fold.step(9, answering=False, final=True, now=12.4)
-    assert (header, want) == ("Thought for 12s (9 chars)", False)
-
-
-def test_thinking_fold_leaves_a_hand_toggled_fold_alone() -> None:
-    fold = chat.ThinkingFold()
-    fold.step(5, answering=False, final=False, now=0.0)
-    fold.manual = True
-    assert fold.step(50, answering=False, final=False, now=1.0)[1] is None
-    header, want = fold.step(60, answering=True, final=False, now=2.0)
-    assert want is None
-    assert header.startswith("Thought for")
-
-
-@pytest.mark.parametrize(
-    ("seconds", "text"),
-    [(-1, "0.0s"), (0.44, "0.4s"), (9.94, "9.9s"), (42.4, "42s"), (125, "2m 05s")],
-)
-def test_seconds(seconds: float, text: str) -> None:
-    assert chat._seconds(seconds) == text
+def test_what_the_thinking_took_goes_to_the_page_as_far_as_it_is_known() -> None:
+    reply = chat.Conversation().add_assistant("m")
+    assert chat._thinking_stats(reply) == {}
+    reply.thought_s = 2.5
+    reply.thought_tokens = st.reasoning_tokens(
+        {"completion_tokens": 90, "completion_tokens_details": {"reasoning_tokens": 40}}
+    )
+    assert chat._thinking_stats(reply) == {"seconds": 2.5, "tokens": 40}
+    assert st.reasoning_tokens({"completion_tokens": 90}) is None
 
 
 class _Supervisor:
@@ -689,7 +661,7 @@ async def test_stream_paints_reasoning_and_answer_then_a_final_paint(
         seen["url"] = str(request.url)
         body = _sse(
             _delta(reasoning_content="let me "),
-            _delta(reasoning_content="think"),
+            _delta(reasoning="think"),  # the same field, as other engines name it
             _delta(content="**Hi**"),
             _delta(content=" there"),
             {
@@ -771,13 +743,6 @@ async def test_stream_http_error_still_paints_and_ends_the_request(
         )
     assert paints == [("", "", True)]
     assert supervisor.calls[-1][0] == "end"
-
-
-def test_model_output_is_never_rendered_with_ui_markdown() -> None:
-    """``ui.markdown`` passes raw HTML through; replies go via render_markdown."""
-    source = inspect.getsource(chat)
-    assert "ui.markdown(" not in source
-    assert "render_markdown(" in source
 
 
 def test_copy_helpers_fall_back_off_secure_contexts() -> None:
@@ -990,7 +955,7 @@ def test_chat_css_colours_the_context_readout_by_level() -> None:
 
 
 # ---------------------------------------------------------------------------
-# Review fixes: request accounting, Stop in every phase, off-loop rendering
+# Review fixes: request accounting, Stop in every phase
 # ---------------------------------------------------------------------------
 
 
@@ -1072,60 +1037,6 @@ async def test_stoppable_propagates_a_cancel_that_is_not_a_stop() -> None:
         await waiting
 
 
-async def test_the_renderer_works_off_the_loop_and_the_newest_text_wins() -> None:
-    import threading
-    import time as _time
-
-    loop_thread = threading.get_ident()
-    rendered: list[tuple[str, int]] = []
-    applied: list[tuple[str, str]] = []
-
-    def render(text: str) -> str:
-        rendered.append((text, threading.get_ident()))
-        _time.sleep(0.05)
-        return f"<p>{text}</p>"
-
-    renderer = chat._ReplyRenderer(
-        lambda html, reasoning: applied.append((html, reasoning)), render
-    )
-    for n in range(20):
-        renderer.submit(f"t{n}", "r")
-        await asyncio.sleep(0.005)
-    renderer.submit("final", "thought", final=True)
-    await renderer.drain()
-    assert applied[-1] == ("<p>final</p>", "thought")
-    assert len(rendered) < 21  # paints that arrived mid-render collapsed
-    assert all(thread != loop_thread for _, thread in rendered)
-
-
-async def test_a_slow_render_spaces_out_the_next_one_but_not_the_final() -> None:
-    import time as _time
-
-    def slow(text: str) -> str:
-        _time.sleep(0.3)
-        return text
-
-    applied: list[str] = []
-    renderer = chat._ReplyRenderer(lambda html, reasoning: applied.append(html), slow)
-    started = _time.perf_counter()
-    renderer.submit("a", "")
-    await asyncio.sleep(0.05)
-    renderer.submit("b", "")  # mid-stream: waits ~2x the last render first
-    await renderer.drain()
-    assert applied == ["a", "b"]
-    assert _time.perf_counter() - started >= 1.1
-
-    applied.clear()
-    renderer = chat._ReplyRenderer(lambda html, reasoning: applied.append(html), slow)
-    started = _time.perf_counter()
-    renderer.submit("a", "")
-    await asyncio.sleep(0.05)
-    renderer.submit("end", "", final=True)  # the end of the stream is never held back
-    await renderer.drain()
-    assert applied == ["a", "end"]
-    assert _time.perf_counter() - started < 1.0
-
-
 # ---------------------------------------------------------------------------
 # The whole tab, driven through NiceGUI's user simulation
 # ---------------------------------------------------------------------------
@@ -1145,6 +1056,7 @@ class _SimRig:
         self.calls: list[str] = []
         self.requests: list[dict[str, Any]] = []
         self.hang = False
+        self.resume = asyncio.Event()
         self.stream_started = asyncio.Event()
         self.stream_closed = False
         self.load_finished = False
@@ -1197,7 +1109,8 @@ class _SimRig:
             try:
                 yield f"data: {json.dumps(_delta(content='so far'))}\n\n".encode()
                 rig.stream_started.set()
-                await asyncio.sleep(3600)
+                await rig.resume.wait()
+                yield f"data: {json.dumps(_delta(content=', and more'))}\n\n".encode()
             finally:
                 rig.stream_closed = True
 
@@ -1215,6 +1128,7 @@ async def _until(condition: Any, within: float = 5.0) -> bool:
 async def _chat_simulation() -> dict[str, Any]:  # noqa: C901, PLR0915 - one script, many checks
     import httpx
     from nicegui import ui
+    from nicegui.testing.user import User
     from nicegui.testing.user_interaction import UserInteraction
     from nicegui.testing.user_simulation import user_simulation
 
@@ -1249,6 +1163,20 @@ async def _chat_simulation() -> dict[str, Any]:  # noqa: C901, PLR0915 - one scr
 
     def assistants(user: Any) -> int:
         return sum(1 for e in elements(user) if "sfc-assistant" in e.classes)
+
+    sent: dict[str, list[str]] = {}
+    real_call = chat.kit._call
+
+    def call(element: Any, name: str, *args: Any) -> None:
+        if name.startswith("text"):
+            sent.setdefault(element.client.id, []).append(json.dumps([name, *args]))
+        real_call(element, name, *args)
+
+    chat.kit._call = call
+
+    def scripts(user: Any) -> list[str]:
+        """What went to the page's message texts."""
+        return list(sent.get(user.client.id, []))
 
     def idle(user: Any) -> bool:
         return bool(button(user, "Send").enabled)
@@ -1333,6 +1261,30 @@ async def _chat_simulation() -> dict[str, Any]:  # noqa: C901, PLR0915 - one scr
         out["gone_calls"] = list(rig.calls)
 
     await scenario(rig, viewer_leaves)
+
+    # 5. The page is loaded again mid-reply: the new one shows it all and gets the rest.
+    rig = _SimRig()
+    rig.hang = True
+
+    async def reload(user: Any) -> None:
+        await send(user, "hi <script>alert(1)</script>")
+        await asyncio.wait_for(rig.stream_started.wait(), 5)
+        await _until(lambda: any("so far" in code for code in scripts(user)))
+        out["first_page"] = scripts(user)
+        out["first_page_elements"] = json.dumps([str(e._props) for e in elements(user)])
+        again = User(user.http_client)
+        again.tab_id = user.tab_id
+        await again.open("/")
+        await _until(lambda: assistants(again) == 1)
+        user.client.delete()
+        out["second_page"] = scripts(again)
+        out["second_busy"] = not idle(again)
+        rig.resume.set()
+        out["second_idle"] = await _until(lambda: idle(again))
+        out["second_page_after"] = scripts(again)[len(out["second_page"]) :]
+        out["reload_calls"] = list(rig.calls)
+
+    await scenario(rig, reload)
     return out
 
 
@@ -1403,3 +1355,39 @@ def test_a_viewer_leaving_mid_reply_stops_the_generation(
 ) -> None:
     assert chat_simulation["gone_closed"] is True
     assert chat_simulation["gone_calls"][-1] == "end"
+
+
+def test_text_reaches_the_page_as_data_and_only_what_is_new(
+    chat_simulation: dict[str, Any],
+) -> None:
+    calls = [json.loads(call) for call in chat_simulation["first_page"]]
+    assert calls[0][0] == "text"
+    assert calls[0][2]["text"] == "hi <script>alert(1)</script>"
+    assert calls[-1] == ["textMore", "", "so far"]
+    # Nothing a model or a reader wrote is part of an element.
+    assert "<script>" not in chat_simulation["first_page_elements"]
+    assert "so far" not in chat_simulation["first_page_elements"]
+
+
+def test_a_script_call_carries_the_text_as_one_quoted_word() -> None:
+    from studioforge.gui.tabs import kit
+
+    ran: list[str] = []
+    element = SimpleNamespace(html_id="c1", client=SimpleNamespace(run_javascript=ran.append))
+    said = '"); alert(1); (" </script> \u2028 \ud800'
+    kit._call(element, "textMore", "", said)
+    given = ran[0].removeprefix("window.sfKit && window.sfKit.textMore(").removesuffix(")")
+    assert json.loads(f"[{given}]") == ["c1", "", said]
+
+
+def test_a_page_loaded_again_shows_the_conversation_and_the_rest_of_the_reply(
+    chat_simulation: dict[str, Any],
+) -> None:
+    shown = [json.loads(call) for call in chat_simulation["second_page"]]
+    assert [call[2]["text"] for call in shown] == ["hi <script>alert(1)</script>", "so far"]
+    assert shown[1][2]["open"] is True
+    assert chat_simulation["second_busy"] is True
+    assert chat_simulation["second_idle"] is True
+    after = [json.loads(call) for call in chat_simulation["second_page_after"]]
+    assert after == [["textMore", "", ", and more"], ["textEnd", "done", {}]]
+    assert chat_simulation["reload_calls"].count("start") == 1

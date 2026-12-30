@@ -70,3 +70,34 @@ class JobList:
 def show_wait(element: Any, **options: Any) -> None:
     """What is going on, in ``element``. Without options the wait is over."""
     _call(element, "wait", options or None)
+
+
+def show_look(look: dict[str, str]) -> None:
+    """Draw every chat message on the page with these options of ThemeForge's ``markdown``."""
+    ui.run_javascript(f"window.sfKit && window.sfKit.textLook({json.dumps(look)})")
+
+
+class MessageText:
+    """The words of one chat message, drawn in the browser. Only what is new is sent to it."""
+
+    def __init__(self, look: dict[str, str], *, person: bool = False) -> None:
+        classes = "sf-text ui-message-text w-full" + (" sf-text--person" if person else "")
+        self.element = ui.element("div").classes(classes)
+        self._look = {**look, "thinking": "text"} if person else look
+        self._text = self._thinking = 0
+
+    def show(self, text: str, thinking: str = "", **said: Any) -> None:
+        """All of it: a message that is there already. ``said`` is written in ``sf-kit.js``."""
+        self._text, self._thinking = len(text), len(thinking)
+        _call(self.element, "text", self._look, {"text": text, "thinking": thinking, **said})
+
+    def grow(self, text: str, thinking: str) -> None:
+        """The text and the thinking so far, each longer than before."""
+        more = thinking[self._thinking :], text[self._text :]
+        self._text, self._thinking = len(text), len(thinking)
+        if any(more):
+            _call(self.element, "textMore", *more)
+
+    def end(self, how: str, stats: dict[str, Any]) -> None:
+        """``how``: ``done``, ``stop`` or ``fail``. ``stats``: what the thinking took."""
+        _call(self.element, "textEnd", how, stats)

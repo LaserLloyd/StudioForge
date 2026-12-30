@@ -312,6 +312,7 @@ Built and maintained by Laser Lloyd, [LaserLloyd.com](https://laserlloyd.com). [
 
 ## Recent updates
 
+- **2026-12-31:** Test chat reads better: replies come in steadily, tables sort, selected text stays selected, and the model's thinking is one quiet line you can open. A View button switches to role-play text and shows or hides the thinking. Reloading the page keeps the conversation.
 - **2026-12-24:** The panel's Settings are grouped by what you want to do, with a search box, one save bar and errors shown beside the field they belong to. The look and controls now come from ThemeForge 2.2.0, committed in this repo and checked offline, so nothing is downloaded; switches show a tick or a cross.
 
 Older changes are in the [changelog](CHANGELOG.md).

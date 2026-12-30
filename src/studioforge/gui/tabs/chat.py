@@ -15,23 +15,25 @@ end to end without wiring up OpenClaw first.
 
 The conversation itself is a :class:`~studioforge.gui.chat_conversation.Conversation`
 of message blocks with stable ids, each painted once and then touched on its
-own (edit, delete, regenerate, copy); nothing is saved -- it lives for the page
-view. Model output is rendered with ``render_markdown`` (escaped, allowlisted
-HTML), never ``ui.markdown``, which would pass a reply's raw HTML through.
+own (edit, delete, regenerate, copy); nothing is saved -- it lives in memory for
+its browser tab (:class:`_Chat`), so a reloaded page shows it again. The page
+draws the text (``kit.MessageText``): Python only passes on what the engine sent,
+never as HTML and never through ``ui.markdown``, which lets a reply's HTML through.
 """
 
 from __future__ import annotations
 
 import asyncio
-import contextlib
+import copy
 import json
 import time
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from types import SimpleNamespace
 from typing import Any
 
 import httpx
+from nicegui import app as nicegui_app
 from nicegui import ui
 
 from studioforge.core.load_failure import short_failure_text
@@ -42,8 +44,6 @@ from studioforge.gui.chat_assets import CHAT_CSS, CHAT_JS
 from studioforge.gui.chat_conversation import (
     ChatMessage,
     Conversation,
-    plain_text,
-    render_markdown,
 )
 from studioforge.gui.tabs import (
     GuiContext,
@@ -59,9 +59,8 @@ from studioforge.gui.tabs import native as n
 #: Guard against a paste of a 40 MP screenshot filling the socket buffer.
 MAX_IMAGE_BYTES = 20 * 1024 * 1024
 
-#: Repaint a streaming reply at most this often. Each repaint re-renders the
-#: whole Markdown body and ships it over the websocket, and a 0.5B model streams
-#: ~700 tokens/s -- one repaint per token would only make the browser lag.
+#: Send what is new in a streaming reply at most this often: a 0.5B model streams
+#: ~700 tokens/s, and a message per token would only make the browser lag.
 _REPAINT_S = 0.1
 
 _STATE_BADGES: dict[str, tuple[str, str]] = {
@@ -99,6 +98,10 @@ _EMPTY_HINT = "Every reply shows how long it took and how fast the model read an
 
 _STOP_FIRST = "Stop the reply first."
 
+#: How the text of a message is read, and how the thinking before it is shown (ThemeForge's words).
+_TEXT_STYLES = {"standard": "Standard", "roleplay": "Role play"}
+_THINKING_VIEWS = {"closed": "Collapsed", "open": "Open", "hidden": "Hidden"}
+
 _CTX_LEVEL_CLASSES = ("sfc-ctx-unknown", "sfc-ctx-ok", "sfc-ctx-warn", "sfc-ctx-full")
 
 
@@ -122,6 +125,46 @@ def _request_error(
     return ChatRequestError(text, context_full=full)
 
 
+@dataclass
+class _Chat:
+    """One browser tab's conversation. A page that is reloaded takes it over, a reply in the
+    middle of its stream included: what the stream touches is therefore looked up here."""
+
+    conversation: Conversation = field(default_factory=Conversation)
+    #: One entry per message id: that block's elements on the page that shows them.
+    blocks: dict[str, SimpleNamespace] = field(default_factory=dict)
+    #: What a quick test's user block shows instead of its (long) prompt.
+    shown: dict[str, str] = field(default_factory=dict)
+    #: ``active`` while a send is in flight; ``stop`` is the Stop button's request;
+    #: ``wait`` is what the reply waits for.
+    run: dict[str, Any] = field(default_factory=lambda: {"active": False, "stop": False})
+    #: The per-conversation context window each reply was served with.
+    limits: dict[str, int | None] = field(default_factory=dict)
+    tab_id: str | None = None
+    #: The page that shows it: its conversation window, and what repaints its controls.
+    window: Any = None
+    sync: Callable[[], None] = lambda: None
+
+    def for_tab(self, tab_id: str | None) -> _Chat:
+        """This chat, or a copy for a browser tab that was duplicated from its own."""
+        if self.tab_id == tab_id:
+            return self
+        conversation = copy.deepcopy(self.conversation)
+        for message in conversation.messages:
+            if message.status == "streaming":
+                message.status = "stopped"
+        return _Chat(conversation, shown=dict(self.shown), limits=dict(self.limits), tab_id=tab_id)
+
+
+def _stored_look() -> dict[str, str]:
+    """This browser's text style and view of the thinking, as ThemeForge's options."""
+    stored = nicegui_app.storage.user
+    return {
+        "mode": stored.get("chat_text", "standard"),
+        "thinking": stored.get("chat_thinking", "closed"),
+    }
+
+
 def render(  # noqa: C901, PLR0915 - one screen, one flow
     ctx: GuiContext,
     *,
@@ -136,18 +179,13 @@ def render(  # noqa: C901, PLR0915 - one screen, one flow
     to another tab.
     """
     images: list[dict[str, str]] = []
-    conversation = Conversation()
-    #: One entry per message id: that block's elements (see ``add_block``).
-    blocks: dict[str, SimpleNamespace] = {}
-    #: What a quick test's user block shows instead of its (long) prompt.
-    shown: dict[str, str] = {}
-    #: ``active`` while a send is in flight; ``stop`` is the Stop button's request.
-    run: dict[str, Any] = {"active": False, "stop": False}
+    chat = _Chat()
+    conversation, blocks, shown = chat.conversation, chat.blocks, chat.shown
+    run, limits = chat.run, chat.limits
+    look = _stored_look()
     #: Last painted picker options and card signature, so a poll that changes
     #: nothing sends nothing to the browser (and never closes an open dropdown).
     view: dict[str, Any] = {"options": None, "card": None, "actions": None}
-    #: The per-conversation context window each reply was served with.
-    limits: dict[str, int | None] = {}
     unloadable = _unloadable_check(ctx)
 
     ui.add_head_html(_PASTE_SCRIPT)
@@ -223,6 +261,22 @@ def render(  # noqa: C901, PLR0915 - one screen, one flow
                 ctx_tip = ui.tooltip("")
             ctx_label.set_visibility(False)
             ui.space()
+            view_button = ui.button("View", icon="visibility", color=None).props(
+                'flat dense no-caps aria-label="View"'
+            )
+            with view_button, ui.menu(), ui.column().classes("p-3 gap-1"):
+                for title, options, key, name in (
+                    ("Text", _TEXT_STYLES, "chat_text", "mode"),
+                    ("Thinking", _THINKING_VIEWS, "chat_thinking", "thinking"),
+                ):
+                    ui.label(title).classes("text-xs opacity-70")
+                    ui.radio(
+                        options,
+                        value=look[name],
+                        on_change=lambda event, key=key, name=name: set_look(
+                            key, name, event.value
+                        ),
+                    ).props("dense")
             copy_all_button = ui.button(
                 "Copy all", icon="content_copy", color=None, on_click=lambda: copy_all()
             ).props('flat dense no-caps aria-label="Copy all"')
@@ -314,6 +368,10 @@ def render(  # noqa: C901, PLR0915 - one screen, one flow
                     "the engine's default."
                 ).classes("text-xs opacity-60")
 
+    def set_look(key: str, name: str, value: str) -> None:
+        nicegui_app.storage.user[key] = look[name] = value
+        kit.show_look(look)
+
     def show_empty_hint() -> None:
         with window:
             view["hint"] = n.Tag("div", cls="ui-empty sfc-empty")
@@ -338,13 +396,21 @@ def render(  # noqa: C901, PLR0915 - one screen, one flow
 
     # --- message blocks -------------------------------------------------------
 
-    def body_text(message: ChatMessage) -> str:
-        return shown.get(message.id, message.content)
+    def draw(message: ChatMessage, block: SimpleNamespace) -> None:
+        """The whole text of a message, as far as it has come."""
+        text, reasoning = message.drawn
+        block.text.show(
+            shown.get(message.id, text),
+            reasoning,
+            open=message.status == "streaming",
+            ended=_ending(message),
+            stats=_thinking_stats(message),
+        )
 
     def add_block(message: ChatMessage) -> SimpleNamespace:
         """Paint one message block at the end of the window and remember it."""
         user = message.role == "user"
-        block = SimpleNamespace(id=message.id, editing=None, fold=ThinkingFold(), expected=False)
+        block = SimpleNamespace(id=message.id, editing=None)
         with window:
             block.root = ui.column().classes(
                 "sfc-msg gap-1 " + ("sfc-user" if user else "sfc-assistant")
@@ -356,6 +422,8 @@ def render(  # noqa: C901, PLR0915 - one screen, one flow
                 block.edited = ui.label("(edited)")
                 block.edited.set_visibility(message.edited)
                 block.status = ui.label(message.status if message.status != "streaming" else "")
+                if message.status == "streaming" and any(message.drawn):
+                    block.status.set_text("streaming…")
                 with ui.element("div").classes("sfc-actions"):
                     _action(
                         "content_copy", "Copy raw (Markdown source)", lambda: copy_raw(block.id)
@@ -368,30 +436,23 @@ def render(  # noqa: C901, PLR0915 - one screen, one flow
                         lambda: regenerate(block.id),
                     )
                     block.delete_btn = _action("delete", "Delete", lambda: delete(block.id))
-            if user:
-                block.think = block.think_body = None
-            else:
-                block.think = (
-                    ui.expansion("Thinking", icon="psychology")
-                    .props("dense")
-                    .classes("w-full sfc-think")
-                )
-                with block.think:
-                    block.think_body = ui.label("").classes("sfc-think-body")
-                block.think.set_visibility(False)
-                block.think.on_value_change(lambda event: on_fold_toggle(block, event.value))
-            block.body = ui.html(render_markdown(body_text(message)), sanitize=False).classes(
-                "ui-markdown sfc-body w-full"
-            )
+            block.text = kit.MessageText(look, person=user)
+            draw(message, block)
             block.wait = None if user else ui.element("div")
+            if message.status == "streaming" and run.get("wait"):
+                kit.show_wait(block.wait, **run["wait"])
             block.editor_slot = ui.column().classes("w-full gap-1")
-            block.error = ui.label("").classes("sfc-error")
-            block.error.set_visibility(False)
+            block.error = ui.label(message.error).classes("sfc-error")
+            block.error.set_visibility(bool(message.error))
             if user and message.images:
                 with ui.row().classes("gap-2 flex-wrap"):
                     for url in message.images:
                         ui.image(url).classes("w-16 h-16 object-cover rounded")
             block.metrics = None if user else ui.column().classes("w-full gap-1")
+            if message.metrics is not None:
+                _render_metrics(block.metrics, message.metrics)
+        if message.failed:
+            block.root.classes(add="sfc-failed")
         blocks[message.id] = block
         return block
 
@@ -403,9 +464,9 @@ def render(  # noqa: C901, PLR0915 - one screen, one flow
 
     def repaint_body(message: ChatMessage) -> None:
         block = blocks.get(message.id)
-        if block is None or not element_alive(block.body):
+        if block is None or not element_alive(block.root):
             return
-        block.body.set_content(render_markdown(body_text(message)))
+        draw(message, block)
         block.edited.set_visibility(message.edited)
 
     def refresh_actions() -> None:
@@ -465,47 +526,28 @@ def render(  # noqa: C901, PLR0915 - one screen, one flow
         details.set_visibility(opened)
         details_button.props(f"icon={'expand_less' if opened else 'expand_more'}")
 
-    # --- thinking fold ----------------------------------------------------------
+    # --- the stream's painter -------------------------------------------------------
 
-    def on_fold_toggle(block: SimpleNamespace, value: bool) -> None:
-        # A change we did not ask for is the reader's: stop auto-toggling it.
-        if bool(value) != block.expected:
-            block.fold.manual = True
-
-    def paint_reply(block: SimpleNamespace, message: ChatMessage) -> Callable[..., None]:
-        """The stream's painter for one reply block: thinking fold + answer.
-
-        The message and the fold's header change at once; the rendered answer
-        and the thinking text (the heavy parts) go through ``block.renderer``,
-        which the caller drains before the reply counts as finished.
-        """
-
-        def apply(html: str, reasoning: str) -> None:
-            if not element_alive(block.body):
-                return
-            if block.think_body is not None and reasoning:
-                block.think_body.set_text(reasoning)
-            block.body.set_content(html)
-
-        block.renderer = _ReplyRenderer(apply)
+    def paint_reply(message: ChatMessage) -> Callable[[str, str, bool], None]:
+        """Keeps the message, and how long the thinking took, and sends the page what is new."""
+        began: float | None = None
 
         def paint(content: str, reasoning_stream: str, final: bool) -> None:
+            nonlocal began
             inline_reasoning, answer = st.split_reasoning(content)
-            reasoning = "\n\n".join(part for part in (reasoning_stream, inline_reasoning) if part)
+            message.raw, message.raw_reasoning = content, reasoning_stream
             message.content = answer
-            message.reasoning = reasoning
-            if not element_alive(block.body):
-                return
-            if reasoning and block.think is not None:
-                header, want_open = block.fold.step(
-                    len(reasoning), bool(answer.strip()), final, time.perf_counter()
-                )
-                block.think.set_visibility(True)
-                block.think.set_text(header)
-                if want_open is not None and bool(block.think.value) != want_open:
-                    block.expected = want_open
-                    block.think.set_value(want_open)
-            block.renderer.submit(answer, reasoning, final=final)
+            message.reasoning = "\n\n".join(
+                part for part in (reasoning_stream, inline_reasoning) if part
+            )
+            if message.reasoning:
+                now = time.perf_counter()
+                began = began or now
+                if message.thought_s is None and (answer.strip() or final):
+                    message.thought_s = now - began
+            block = blocks.get(message.id)
+            if block is not None and element_alive(block.root):
+                block.text.grow(content, reasoning_stream)
 
         return paint
 
@@ -808,8 +850,14 @@ def render(  # noqa: C901, PLR0915 - one screen, one flow
             system=system_text or None, keep_history=bool(keep_history.value), upto=user_id
         )
         reply = conversation.add_assistant(model_id)
-        block = add_block(reply)
+        add_block(reply)
         follow_bottom()
+
+        def on_page(name: str) -> Any:
+            """That element of the reply's block, or ``None`` when no page shows it."""
+            block = blocks.get(reply.id)
+            element = getattr(block, name, None)
+            return element if element is not None and element_alive(element) else None
 
         payload: dict[str, Any] = {
             "model": model_id,
@@ -831,12 +879,13 @@ def render(  # noqa: C901, PLR0915 - one screen, one flow
             preset.apply_to_payload(payload, chat=True)
 
         def status(text: str) -> None:
-            if element_alive(block.status):
-                block.status.set_text(text)
+            if (label := on_page("status")) is not None:
+                label.set_text(text)
 
         def waiting(**options: Any) -> None:
-            if element_alive(block.wait):
-                kit.show_wait(block.wait, **options)
+            run["wait"] = options
+            if (place := on_page("wait")) is not None:
+                kit.show_wait(place, **options)
 
         def answering() -> None:
             waiting()
@@ -844,10 +893,10 @@ def render(  # noqa: C901, PLR0915 - one screen, one flow
 
         run["active"] = True
         run["stop"] = False
-        sync()
+        chat.sync()
         clicked_at = time.perf_counter()
         load_s: float | None = None
-        painter = paint_reply(block, reply)
+        painter = paint_reply(reply)
 
         def stopped_early(note: str) -> None:
             # Nothing was generated: a blank reply, which is never context.
@@ -866,8 +915,9 @@ def render(  # noqa: C901, PLR0915 - one screen, one flow
                 loaded = await _stoppable(asyncio.shield(load), run)
             except Exception as exc:  # noqa: BLE001
                 elapsed = time.perf_counter() - clicked_at
-                fail(reply, block, f"load failed after {st.format_latency(elapsed)}", exc)
-                notify_error(exc, what="chat")
+                fail(reply, f"load failed after {st.format_latency(elapsed)}", exc)
+                with chat.window:
+                    notify_error(exc, what="chat")
                 return
             if loaded is _STOPPED:
                 stopped_early("stopped · the model is still loading")
@@ -884,7 +934,7 @@ def render(  # noqa: C901, PLR0915 - one screen, one flow
             serving_id = instance.model_id
             base = ctx.supervisor.base_url(serving_id)
             if base is None:
-                fail(reply, block, "not serving", RuntimeError(f"'{serving_id}' has no port"))
+                fail(reply, "not serving", RuntimeError(f"'{serving_id}' has no port"))
                 return
             payload["model"] = serving_id
             waiting(state="thinking", stall=0)
@@ -904,7 +954,6 @@ def render(  # noqa: C901, PLR0915 - one screen, one flow
                 ),
                 run,
             )
-            await block.renderer.drain()
             if result is _STOPPED:
                 stopped_early("stopped")
                 return
@@ -921,37 +970,41 @@ def render(  # noqa: C901, PLR0915 - one screen, one flow
                 stopped=result.stopped,
             )
             reply.metrics = metrics
+            reply.thought_tokens = st.reasoning_tokens(result.usage)
             # A stopped reply keeps its partial text as ordinary context.
             reply.status = "stopped" if result.stopped else ""
             status(reply.status)
-            if block.metrics is not None and element_alive(block.metrics):
-                _render_metrics(block.metrics, metrics)
+            if (place := on_page("metrics")) is not None:
+                _render_metrics(place, metrics)
         except ChatRequestError as exc:
-            fail(reply, block, "context full" if exc.context_full else "failed", exc)
+            fail(reply, "context full" if exc.context_full else "failed", exc)
         except Exception as exc:  # noqa: BLE001
-            fail(reply, block, "failed", exc)
-            notify_error(exc, what="chat")
+            fail(reply, "failed", exc)
+            with chat.window:
+                notify_error(exc, what="chat")
         finally:
             waiting()
-            # The last paint lands before the block can be edited or deleted.
-            await block.renderer.drain()
+            if on_page("root") is not None:
+                how = {"stopped": "stop", "failed": "fail"}.get(_ending(reply), "done")
+                blocks[reply.id].text.end(how, _thinking_stats(reply))
             run["active"] = False
             run["stop"] = False
-            sync()
+            chat.sync()
 
-    def fail(message: ChatMessage, block: SimpleNamespace, what: str, exc: BaseException) -> None:
+    def fail(message: ChatMessage, what: str, exc: BaseException) -> None:
         # A failed reply is never context: the next request (or a Retry on the
         # user turn above) behaves as if it had not been answered.
         message.failed = True
         message.status = what
-        if not element_alive(block.root):
+        # The engine's refusal is already a plain sentence (with what to do
+        # about a full context); anything else keeps the "[what: detail]" form.
+        message.error = str(exc) if isinstance(exc, ChatRequestError) else f"[{what}: {exc}]"
+        block = blocks.get(message.id)
+        if block is None or not element_alive(block.root):
             return
         block.status.set_text(what)
         block.root.classes(add="sfc-failed")
-        # The engine's refusal is already a plain sentence (with what to do
-        # about a full context); anything else keeps the "[what: detail]" form.
-        text = str(exc) if isinstance(exc, ChatRequestError) else f"[{what}: {exc}]"
-        block.error.set_text(text)
+        block.error.set_text(message.error)
         block.error.set_visibility(True)
 
     async def send_quick(key: str) -> None:
@@ -975,14 +1028,9 @@ def render(  # noqa: C901, PLR0915 - one screen, one flow
             _copy_text(message.content)
 
     def copy_formatted(message_id: str) -> None:
-        message = conversation.get(message_id)
         block = blocks.get(message_id)
-        if message is None or block is None:
-            return
-        ui.run_javascript(
-            f"window.sfChat.copyHtml({json.dumps(block.body.html_id)}, "
-            f"{json.dumps(plain_text(message.content))})"
-        )
+        if block is not None:
+            ui.run_javascript(f"window.sfChat.copyHtml({json.dumps(block.text.element.html_id)})")
 
     def copy_all() -> None:
         if len(conversation):
@@ -1069,7 +1117,7 @@ def render(  # noqa: C901, PLR0915 - one screen, one flow
         block.editing = None
         if element_alive(block.editor_slot):
             block.editor_slot.clear()
-            block.body.set_visibility(True)
+            block.text.element.set_visibility(True)
 
     def open_editor(message_id: str) -> None:
         if blocked():
@@ -1082,7 +1130,7 @@ def render(  # noqa: C901, PLR0915 - one screen, one flow
             block.editing.run_method("focus")
             return
         user = message.role == "user"
-        block.body.set_visibility(False)
+        block.text.element.set_visibility(False)
         with block.editor_slot:
             editor = ui.textarea(value=message.content).props("dense outlined autogrow autofocus")
             editor.classes("w-full sfc-editor")
@@ -1146,48 +1194,52 @@ def render(  # noqa: C901, PLR0915 - one screen, one flow
     prompt.on("keydown.up.exact", edit_last_user)
     # Event handlers outlive their page: without this a closed browser tab
     # keeps its reply generating on the GPU until max_tokens or the timeout.
-    ui.context.client.on_delete(request_stop)
+    # A page that was reloaded has handed its reply to the new one.
+    client = ui.context.client
+    client.on_delete(lambda: request_stop() if chat.window is window else None)
     refresh_actions()
 
+    # --- the same browser tab, after a reload --------------------------------------
 
-@dataclass
-class ThinkingFold:
-    """When a reply's Thinking fold opens and closes by itself, and what it says.
-
-    It opens on the first reasoning token and collapses once thinking ends --
-    the first answer token, or the end of the stream -- so the latest thought
-    is visible while the model thinks without a long monologue pushing the
-    answer down afterwards. Once the reader toggles it by hand (``manual``) it
-    is theirs: :meth:`step` stops asking for a change.
-    """
-
-    started: float | None = None
-    ended: float | None = None
-    manual: bool = False
-
-    def step(self, chars: int, answering: bool, final: bool, now: float) -> tuple[str, bool | None]:
-        """``(header, want_open)``; ``want_open`` is ``None`` to leave it as it is."""
-        if self.started is None:
-            self.started = now
-        if self.ended is None and (answering or final):
-            self.ended = now
-        if self.ended is None:
-            header = f"Thinking… ({chars:,} chars, {_seconds(now - self.started)})"
-            want: bool | None = True
+    async def take_over() -> None:
+        """Show what this browser tab was talking about before its page was loaded again."""
+        nonlocal chat, conversation, blocks, shown, run, limits
+        kept = nicegui_app.storage.tab.get("chat")
+        if kept is chat:  # the same page, connected again
+            return
+        if kept is None:
+            chat.tab_id = client.tab_id
         else:
-            header = f"Thought for {_seconds(self.ended - self.started)} ({chars:,} chars)"
-            want = False
-        return header, None if self.manual else want
+            chat = kept.for_tab(client.tab_id)
+            conversation, blocks, shown = chat.conversation, chat.blocks, chat.shown
+            run, limits = chat.run, chat.limits
+        nicegui_app.storage.tab["chat"] = chat
+        chat.window, chat.sync = window, sync
+        if len(conversation):
+            drop_empty_hint()
+            blocks.clear()
+            for message in conversation.messages:
+                add_block(message)
+            sync()
+            follow_bottom()
+
+    chat.window, chat.sync = window, sync
+    client.on_connect(take_over)
+    if client.has_socket_connection:  # the tab was opened on a page that is there already
+        client.safe_invoke(take_over)
 
 
-def _seconds(value: float) -> str:
-    value = max(0.0, value)
-    if value < 10:
-        return f"{value:.1f}s"
-    if value < 60:
-        return f"{value:.0f}s"
-    minutes, seconds = divmod(int(value), 60)
-    return f"{minutes}m {seconds:02d}s"
+def _ending(message: ChatMessage) -> str:
+    """How a reply ended, in ThemeForge's words."""
+    if message.failed:
+        return "failed"
+    return "stopped" if message.status == "stopped" else "done"
+
+
+def _thinking_stats(message: ChatMessage) -> dict[str, Any]:
+    """What the thinking took, as far as it is known."""
+    stats = {"seconds": message.thought_s, "tokens": message.thought_tokens}
+    return {name: value for name, value in stats.items() if value is not None}
 
 
 def _clock(epoch: float) -> str:
@@ -1350,7 +1402,7 @@ async def _stream(
                         result.finish_reason = str(choice["finish_reason"])
                     delta = choice.get("delta") or {}
                     piece = delta.get("content") or ""
-                    thought = delta.get("reasoning_content") or ""
+                    thought = delta.get("reasoning_content") or delta.get("reasoning") or ""
                     if not piece and not thought:
                         continue
                     now = time.perf_counter()
@@ -1430,74 +1482,6 @@ def _retrieve(task: asyncio.Future[Any]) -> None:
     """Done-callback for a load nobody awaits any more (Stop during a load)."""
     if not task.cancelled():
         task.exception()
-
-
-#: A render slower than this makes the next one wait (see :class:`_ReplyRenderer`).
-_RENDER_BACKOFF = 2.0
-_RENDER_MAX_GAP_S = 5.0
-
-
-class _ReplyRenderer:
-    """Renders a streaming reply's Markdown off the event loop, newest text wins.
-
-    ``render_markdown`` is pure Python (markdown2 + Pygments) and grows with the
-    reply: ~0.7 s for 100 KB of answer on the rig, ~2.3 s for 200 KB. Run on the
-    event loop every ``_REPAINT_S`` that froze the whole panel -- every tab of
-    every viewer -- for most of a long reply. So the HTML is built in a worker
-    thread, only one render is in flight per reply (paints that arrive meanwhile
-    collapse into the newest), and after a slow render the next one waits
-    ``_RENDER_BACKOFF`` times as long, which also caps what a long reply ships
-    over the websocket. A ``final`` submit skips that wait; :meth:`drain` returns
-    once the newest submitted text is on screen.
-    """
-
-    def __init__(
-        self,
-        apply: Callable[[str, str], None],
-        render: Callable[[str], str] = render_markdown,
-    ) -> None:
-        self._apply = apply
-        self._render = render
-        self._pending: tuple[str, str] | None = None
-        self._task: asyncio.Task[None] | None = None
-        self._wake: asyncio.Event | None = None
-        self._final = False
-
-    def submit(self, answer: str, reasoning: str, *, final: bool = False) -> None:
-        self._pending = (answer, reasoning)
-        if final:
-            self._final = True
-            if self._wake is not None:
-                self._wake.set()
-        if self._task is None or self._task.done():
-            self._task = asyncio.get_running_loop().create_task(self._run())
-
-    async def _run(self) -> None:
-        while self._pending is not None:
-            answer, reasoning = self._pending
-            self._pending = None
-            started = time.perf_counter()
-            html = await asyncio.to_thread(self._render, answer)
-            self._apply(html, reasoning)
-            cost = time.perf_counter() - started
-            if self._pending is None or self._final or cost * _RENDER_BACKOFF <= _REPAINT_S:
-                continue
-            self._wake = asyncio.Event()
-            try:
-                await asyncio.wait_for(
-                    self._wake.wait(), min(cost * _RENDER_BACKOFF, _RENDER_MAX_GAP_S)
-                )
-            except TimeoutError:
-                pass
-            finally:
-                self._wake = None
-
-    async def drain(self) -> None:
-        """Wait until the newest submitted text has been painted (never raises)."""
-        task = self._task
-        if task is not None:
-            with contextlib.suppress(Exception):
-                await task
 
 
 def _parse_sse(line: str) -> dict[str, Any] | None:

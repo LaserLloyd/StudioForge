@@ -14,6 +14,16 @@ Both are under the SIL Open Font License 1.1; the full text is in
 | Inter | Copyright (c) 2016 The Inter Project Authors (https://github.com/rsms/inter) |
 | Space Grotesk | Copyright 2020 The Space Grotesk Project Authors (https://github.com/floriankarsten/space-grotesk) |
 
+## Scripts copied into the panel
+
+These are in `src/studioforge/gui/theme/vendor/`, unmodified, each folder with its licence text. They draw the messages in Test chat.
+
+| Library | Licence | Used for |
+| --- | --- | --- |
+| `marked` | MIT | reads Markdown |
+| `DOMPurify` | MPL-2.0 OR Apache-2.0, used here under Apache-2.0 | cleans the result |
+| `highlight.js` | BSD-3-Clause | colours code |
+
 ## Python packages under copyleft licences
 
 pip installs these unmodified from their own distributions; none of their source is

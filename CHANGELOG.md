@@ -32,6 +32,11 @@ the build implements, and the `build` field on `/health` names the exact commit.
   say what stops working. Status shows what needs attention first, a model's Load button stays in view, theme and
   language moved to Settings > Appearance, and the panel fits a phone. No setting, default, config key or route changed; old links
   and names still open the right place. [`docs/panel.md`](docs/panel.md) maps every old control to its new place.
+- **Test chat draws its text in the browser.** Replies come in steadily: selected text stays selected, code has its colours, a
+  Wrap and a Copy button from its first line, tables sort and their columns can be pulled wider. The thinking is one line with its time,
+  closed until you open it. A **View** button chooses the text style (Standard or Role play) and how the thinking shows (Collapsed,
+  Open or Hidden), and this browser remembers it. A page that is loaded again shows its conversation, and the rest of a reply
+  that was still coming. Reasoning in a field named `reasoning` is shown too. The Markdown renderer in Python is gone.
 - **The shared look is ThemeForge 2.4.3, updated by one command.** Switches show a tick or a cross, so on and off are clear
   without colour. The copy in this repository holds only the files the panel uses, is checked offline by
   `scripts/themeforge/check.py`, and [`docs/UI.md`](docs/UI.md) says how to change the panel, update the copy and undo it.

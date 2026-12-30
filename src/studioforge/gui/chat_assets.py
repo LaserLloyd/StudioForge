@@ -2,19 +2,13 @@
 
 Kept out of ``tabs/chat.py`` so the tab reads as the flow it is. Colours come
 only from the theme bundle's tokens (``--surface-*``, ``--text-*``,
-``--accent``, ``--syn-*``), so every theme -- light, dark, OLED black -- paints
+``--accent``), so every theme -- light, dark, OLED black -- paints
 the conversation without a rule here knowing which one is active.
 
-The script is page-global and idempotent (``window.sfChat``). It does two
-things the server cannot do well:
-
-* **Copying.** ``navigator.clipboard`` exists only in a secure context, and
-  this panel is routinely opened over plain HTTP on a tailnet. Every copy
-  therefore falls back to ``document.execCommand('copy')`` with a one-shot
-  ``copy`` listener that sets ``text/html`` + ``text/plain`` itself (so
-  "copy formatted" keeps its formatting there too), then to a hidden textarea.
-* **Code blocks.** Each ``<pre>`` in a rendered reply gets a small "copy"
-  button that copies the raw code text.
+The text of a message, its code blocks and the thinking are ThemeForge's (``static/sf-kit.js``).
+The script is page-global and idempotent (``window.sfChat``): copying with a word about it,
+"Copy formatted" (``text/html`` + ``text/plain``, also over the plain HTTP this panel is routinely
+opened with), the tab's height, and pictures picked with the paperclip.
 """
 
 from __future__ import annotations
@@ -82,66 +76,6 @@ CHAT_CSS = """
 .sfc-msg:focus-within .sfc-actions { opacity: 1; }
 @media (hover: none) { .sfc-actions { opacity: 1; } }
 
-.sfc-body { overflow-wrap: anywhere; color: var(--text-primary); }
-.sfc-body:empty { display: none; }
-/* Tailwind's preflight strips list markers; a reply's lists need them back. */
-.sfc-body ol { list-style: decimal; }
-.sfc-body ul { list-style: disc; }
-.sfc-body ul ul, .sfc-body ol ul { list-style: circle; }
-.sfc-body pre { position: relative; }
-.sfc-code-copy {
-  position: absolute;
-  top: 4px;
-  right: 4px;
-  font: 11px/1.4 var(--font-sans);
-  padding: 1px 7px;
-  border-radius: var(--radius-sm);
-  border: 1px solid var(--glass-stroke);
-  background: var(--syn-bg);
-  color: var(--syn-fg);
-  opacity: .65;
-  cursor: pointer;
-}
-.sfc-code-copy:hover, .sfc-code-copy:focus-visible { opacity: 1; }
-
-/* Pygments (codehilite) token classes -> the theme's syntax palette. */
-.sfc-body .codehilite { margin: 0 0 .75em; background: none; }
-.sfc-body .codehilite:last-child { margin-bottom: 0; }
-.sfc-body .codehilite :is(.k, .kc, .kd, .kn, .kp, .kr) { color: var(--syn-keyword); }
-.sfc-body .codehilite :is(.kt, .nc, .nn) { color: var(--syn-type); }
-.sfc-body .codehilite :is(.s, .s1, .s2, .sa, .sb, .sc, .sd, .sh, .sx, .ss) {
-  color: var(--syn-string);
-}
-.sfc-body .codehilite :is(.se, .si, .sr) { color: var(--syn-literal); }
-.sfc-body .codehilite :is(.c, .c1, .ch, .cm, .cs, .cpf) {
-  color: var(--syn-comment); font-style: italic;
-}
-.sfc-body .codehilite :is(.cp, .nd) { color: var(--syn-meta); }
-.sfc-body .codehilite :is(.m, .mb, .mf, .mh, .mi, .mo, .il) { color: var(--syn-number); }
-.sfc-body .codehilite :is(.nf, .fm) { color: var(--syn-function); }
-.sfc-body .codehilite :is(.nb, .bp) { color: var(--syn-builtin); }
-.sfc-body .codehilite .na { color: var(--syn-attr); }
-.sfc-body .codehilite .nt { color: var(--syn-tag); }
-.sfc-body .codehilite :is(.nv, .vc, .vg, .vi, .vm) { color: var(--syn-variable); }
-.sfc-body .codehilite :is(.o, .ow) { color: var(--syn-operator); }
-.sfc-body .codehilite .p { color: var(--syn-punctuation); }
-.sfc-body .codehilite .gi { color: var(--syn-addition); }
-.sfc-body .codehilite :is(.gd, .err) { color: var(--syn-deletion); }
-.sfc-body .codehilite .gh, .sfc-body .codehilite .gu { color: var(--syn-title); }
-
-.sfc-think .q-item { min-height: 1.75rem; padding: 0 .25rem; }
-.sfc-think .q-item__label { font-size: var(--fs-xs); color: var(--text-tertiary); }
-.sfc-think-body {
-  max-height: calc(9 * 1.5em);
-  overflow-y: auto;
-  line-height: 1.5;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  font-size: var(--fs-xs);
-  color: var(--text-secondary);
-  padding: .25rem .5rem;
-  border-left: 2px solid var(--border);
-}
 .sfc-error { color: var(--danger-text); white-space: pre-wrap; font-size: var(--fs-sm); }
 
 .sfc-ctx { font: var(--fs-xs)/1.3 var(--font-mono); white-space: nowrap; overflow: hidden;
@@ -165,6 +99,7 @@ CHAT_CSS = """
     position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%);
   }
   .sfc-tools .q-btn .on-left { margin: 0; }
+  .sfc-tools { gap: .15rem; }
   .sfc-compose { flex-wrap: nowrap; }
 }
 """
@@ -182,76 +117,36 @@ CHAT_JS = r"""
     } catch (_) { /* no Quasar: nothing to say it with */ }
   }
 
+  async function copyText(text) {
+    toast(await UIComponents.copy(text));
+  }
+
   // execCommand('copy') works without a secure context; a one-shot copy
   // listener decides what lands on the clipboard, HTML included.
   function copyViaEvent(html, plain) {
     let set = false;
     const onCopy = (event) => {
-      try {
-        if (html !== null) event.clipboardData.setData('text/html', html);
-        event.clipboardData.setData('text/plain', plain);
-        event.preventDefault();
-        set = true;
-      } catch (_) { /* leave set false */ }
+      event.clipboardData.setData('text/html', html);
+      event.clipboardData.setData('text/plain', plain);
+      event.preventDefault();
+      set = true;
     };
     document.addEventListener('copy', onCopy, true);
-    let ok = false;
-    try { ok = document.execCommand('copy'); } catch (_) { ok = false; }
+    const ok = document.execCommand('copy');
     document.removeEventListener('copy', onCopy, true);
     return ok && set;
   }
 
-  function copyViaTextarea(text) {
-    const area = document.createElement('textarea');
-    area.value = text;
-    area.setAttribute('readonly', '');
-    area.style.position = 'fixed';
-    area.style.left = '-9999px';
-    area.style.top = '0';
-    document.body.appendChild(area);
-    area.select();
-    let ok = false;
-    try { ok = document.execCommand('copy'); } catch (_) { ok = false; }
-    document.body.removeChild(area);
-    return ok;
-  }
-
-  function copyViaSelection(element) {
-    const selection = window.getSelection();
-    if (!selection) return false;
-    const range = document.createRange();
-    range.selectNodeContents(element);
-    selection.removeAllRanges();
-    selection.addRange(range);
-    let ok = false;
-    try { ok = document.execCommand('copy'); } catch (_) { ok = false; }
-    selection.removeAllRanges();
-    return ok;
-  }
-
-  async function copyText(text, quiet) {
-    let ok = false;
-    if (window.isSecureContext && navigator.clipboard && navigator.clipboard.writeText) {
-      try { await navigator.clipboard.writeText(text); ok = true; } catch (_) { ok = false; }
-    }
-    if (!ok) ok = copyViaEvent(null, text) || copyViaTextarea(text);
-    if (!quiet) toast(ok);
-    return ok;
-  }
-
-  function cleanHtml(element) {
-    const clone = element.cloneNode(true);
-    clone.querySelectorAll('.sfc-code-copy').forEach((b) => b.remove());
-    return clone.innerHTML;
-  }
-
-  async function copyHtml(id, plain) {
+  // The answer as it is shown, for a word processor or a mail: no thinking, no buttons.
+  async function copyHtml(id) {
     const element = document.getElementById(id);
-    if (!element) return copyText(plain);
-    const html = cleanHtml(element);
+    const plain = element.sfText.plain();
+    const clone = element.cloneNode(true);
+    clone.querySelectorAll('button, svg, .ui-think, .ui-codeblock__bar, .ui-md-host, .ui-md-grip')
+      .forEach((n) => n.remove());
+    const html = clone.innerHTML;
     let ok = false;
-    if (window.isSecureContext && navigator.clipboard && navigator.clipboard.write
-        && window.ClipboardItem) {
+    if (window.isSecureContext && navigator.clipboard && window.ClipboardItem) {
       try {
         await navigator.clipboard.write([new ClipboardItem({
           'text/html': new Blob([html], { type: 'text/html' }),
@@ -260,37 +155,13 @@ CHAT_JS = r"""
         ok = true;
       } catch (_) { ok = false; }
     }
-    if (!ok) ok = copyViaEvent(html, plain) || copyViaSelection(element);
-    toast(ok);
-    return ok;
+    toast(ok || copyViaEvent(html, plain));
   }
 
   // ThemeForge follows the end (sf-kit.js); after sending, the reader goes there too.
   function bottom() {
     document.querySelectorAll('.sfc-window').forEach((win) => win.sfEnd && win.sfEnd.toEnd());
   }
-
-  function decorate(win) {
-    win.querySelectorAll('.sfc-body pre').forEach((pre) => {
-      if (pre.querySelector(':scope > .sfc-code-copy')) return;
-      const button = document.createElement('button');
-      button.type = 'button';
-      button.className = 'sfc-code-copy';
-      button.textContent = 'copy';
-      button.title = 'Copy this code';
-      pre.appendChild(button);
-    });
-  }
-
-  document.addEventListener('click', (event) => {
-    const button = event.target && event.target.closest && event.target.closest('.sfc-code-copy');
-    if (!button) return;
-    event.preventDefault();
-    const pre = button.parentElement;
-    const clone = pre.cloneNode(true);
-    clone.querySelectorAll('.sfc-code-copy').forEach((b) => b.remove());
-    copyText(clone.textContent.replace(/\n$/, ''));
-  });
 
   // Size the tab's column to the viewport below where it starts, so the model
   // line, the conversation window and the composer fit without a page scroll
@@ -311,21 +182,9 @@ CHAT_JS = r"""
   }
 
   const observer = new MutationObserver((mutations) => {
-    const windows = new Set();
-    let shown = false;
-    for (const m of mutations) {
-      const node = m.target.nodeType === 1 ? m.target : m.target.parentElement;
-      const win = node && node.closest ? node.closest('.sfc-window') : null;
-      if (win) { windows.add(win); continue; }
-      for (const added of m.addedNodes) {
-        if (added.nodeType !== 1) continue;
-        if (added.matches('.sfc-window')) windows.add(added);
-        else added.querySelectorAll('.sfc-window').forEach((w) => windows.add(w));
-        if (added.matches('.sfc-root') || added.querySelector('.sfc-root')) shown = true;
-      }
-    }
+    const shown = mutations.some((m) => Array.from(m.addedNodes).some((added) =>
+      added.nodeType === 1 && (added.matches('.sfc-root') || added.querySelector('.sfc-root'))));
     if (shown) { fit(); setTimeout(fit, 350); }  // tab panels animate in
-    windows.forEach(decorate);
   });
 
   // Files picked with the paperclip travel exactly like a pasted image.
@@ -342,8 +201,7 @@ CHAT_JS = r"""
   });
 
   function start() {
-    observer.observe(document.body, { childList: true, subtree: true, characterData: true });
-    document.querySelectorAll('.sfc-window').forEach(decorate);
+    observer.observe(document.body, { childList: true, subtree: true });
     fit();
     setTimeout(fit, 300);  // after web fonts settle the header's height
   }

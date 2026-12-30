@@ -10,7 +10,9 @@ one file per tab. ThemeForge's files are served at `/sf-theme/`, the panel's own
 - **Sign-in:** ThemeForge's `lock` only asks. `POST /login` checks, counts tries and refuses; the page shows its words and its wait.
   The name may stay empty (`userOptional`), for signing in with an API key alone.
 - **Downloads:** the rows and their buttons (pause, resume, cancel) are the kit's `jobs`; `download.py` says which buttons a row has.
-- **Chat:** replies are rendered and cleaned on the server (`gui/chat_conversation.py`); only following the end and the waits are the kit's.
+- **Chat:** Python passes on what the engine sent, new pieces ten times a second at most (`kit.MessageText`); the parts `markdown` and
+  `thinking` draw it in the page. Their three libraries load for the panel only, not for the sign-in page (`_TEXT_LIBRARIES` in `app.py`).
+  A conversation is kept in memory for its browser tab (`_Chat` in `tabs/chat.py`), so a reloaded page takes it over, mid-reply too.
 - **Test:** `tests/unit/test_gui*.py`, `test_panel_*.py`, `test_forgeui_vendor.py`, and `scripts/themeforge/check.py`.
 
 <!-- themeforge:start 2.5.0, generated: change ThemeForge, not this -->
