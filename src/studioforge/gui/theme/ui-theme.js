@@ -1,7 +1,7 @@
 /* GENERATED theme runtime: ThemeForge 2.6.0, drop-in bundle (ui-theme/).
    https://github.com/LaserLloyd/ThemeForge . Do not edit this copy: update the whole
    folder (python ui-theme/update.py) and keep app styles in the app.
-   body sha256: 694e49594cddf40e */
+   body sha256: dc5624176e4f3c15 */
 /* ============================================================================
    ui-theme.js — the theme runtime · ThemeForge
    ----------------------------------------------------------------------------
@@ -29,6 +29,12 @@
           data-legacy-map="dark:midnight-gold,light:daylight"
           data-mirror-attr="data-skin"
           data-fonts-href="fonts/"
+          data-own-themes="acme|Acme|dark|#14100d|#c2410c|acme"
+                                            themes of the app's own stylesheet, "; " between
+                                            them (python -m forgeui theme writes both)
+          data-comfort-key="ui-comfort"     where text size, density and the like are kept
+          data-comfort-from="text:old-size-key,motion:old-motion-key"
+                                            an app's own earlier switches, taken over once
 
    Before first paint it:
      - reads the stored slug, migrating a configured legacy key once;
@@ -40,7 +46,9 @@
        without naming a slug);
      - updates <meta name="theme-color"> (created if missing) and any
        <meta name="color-scheme"> the page already has ("only light" for a
-       light theme, so forced dark modes leave it alone).
+       light theme, so forced dark modes leave it alone);
+     - puts the person's reading comfort on <html>: text size, density, line
+       spacing, font, motion, contrast, solid surfaces (UITheme.comfort).
 
    Afterwards it exposes window.UITheme (API at the end of this file) and
    mounts every <select data-ui-theme-picker> and [data-ui-theme-toggle] it
@@ -130,7 +138,10 @@
         legacy: m.legacy && m.legacy.key ? m.legacy : null,
         mirrorAttr: m.mirrorAttr || null,
         fontsHref: m.fontsHref || null,
-        printTheme: m.printTheme || null
+        printTheme: m.printTheme || null,
+        comfortKey: m.comfortKey,
+        comfortFrom: m.comfortFrom || {},
+        ownThemes: m.ownThemes
       };
     }
     var d = (script && script.dataset) || {};
@@ -144,7 +155,10 @@
       legacy: d.legacyKey ? { key: d.legacyKey, map: splitPairs(d.legacyMap) } : null,
       mirrorAttr: d.mirrorAttr || null,
       fontsHref: d.fontsHref || null,
-      printTheme: d.printTheme || null
+      printTheme: d.printTheme || null,
+      comfortKey: d.comfortKey,
+      comfortFrom: splitPairs(d.comfortFrom),
+      ownThemes: d.ownThemes
     };
   }
 
@@ -154,6 +168,16 @@
   var requested = raw.themes && raw.themes.length
     ? raw.themes
     : REGISTRY.filter(function (t) { return t.set === 'core'; }).map(function (t) { return t.slug; });
+  // Themes the bundle does not have: slug|name|ground|page colour|swatch|family. They are offered
+  // too, after the others unless data-themes gives them a place.
+  requested = requested.slice();
+  String(raw.ownThemes || '').split(';').forEach(function (text) {
+    var own = text.split('|').map(function (s) { return s.trim(); });
+    if (!own[0] || find(own[0])) return;
+    REGISTRY.push({ slug: own[0], name: own[1] || own[0], ground: own[2] || 'dark', colorScheme: own[2] === 'light' ? 'light' : 'dark',
+      themeColor: own[3] || '', swatch: own[4] || '', family: own[5] || own[0], set: 'core', fonts: [] });
+    if (requested.indexOf(own[0]) < 0) requested.push(own[0]);
+  });
   var enabled = [];
   requested.forEach(function (slug) {
     if (find(slug) && enabled.indexOf(slug) < 0) enabled.push(slug);
@@ -169,12 +193,18 @@
   // defaults are data-default-light / data-default-dark, or else the first
   // enabled theme of that kind.
   var auto = raw['default'] === 'auto';
-  var schemeQuery = auto && global.matchMedia ? global.matchMedia('(prefers-color-scheme: light)') : null;
+  var schemeQuery = global.matchMedia ? global.matchMedia('(prefers-color-scheme: light)') : null;
 
-  function autoDefault() {
-    var light = !!(schemeQuery && schemeQuery.matches);
+  function autoDefault() { return forGround(!!(schemeQuery && schemeQuery.matches)); }
+  // The person's own two, for day and for night, come first (set('auto', { dark, light })).
+  var pair = {};
+  function forGround(light) {
+    var mine = pair[light ? 'light' : 'dark'];
+    if (mine && usable(mine) && (find(mine).ground === 'light') === light) return mine;
     var wanted = light ? raw.defaultLight : raw.defaultDark;
     if (wanted && usable(wanted)) return wanted;
+    var own = usable(raw['default']) && find(raw['default']);
+    if (own && (own.ground === 'light') === light) return own.slug;
     for (var i = 0; i < enabled.length; i++) {
       if ((find(enabled[i]).ground === 'light') === light) return enabled[i];
     }
@@ -194,8 +224,51 @@
     legacy: raw.legacy && raw.legacy.key ? { key: raw.legacy.key, map: raw.legacy.map || {} } : null,
     mirrorAttr: raw.mirrorAttr || null,
     fontsHref: raw.fontsHref || null,
-    printTheme: raw.printTheme || 'auto'
+    printTheme: raw.printTheme || 'auto',
+    comfortKey: raw.comfortKey || 'ui-comfort',
+    ownKey: 'ui-own-theme'
   };
+
+  /* ---- a theme the person made ----
+     Kept on the device, stylesheet and all, so it is there before the first paint (the part `colour`
+     makes it): { css, themes: [{ slug, name, ground, themeColor, swatch, family }], from }. */
+  var mine = null, mineSheet = null;
+  function wearOwn(record) {
+    REGISTRY = REGISTRY.filter(function (t) { return !t.mine; });
+    enabled = enabled.filter(function (slug) { return find(slug); });
+    mine = record && record.css && record.themes ? record : null;
+    if (mine) mine.themes.forEach(function (t) {
+      REGISTRY.push({ slug: t.slug, name: t.name, ground: t.ground, colorScheme: t.ground === 'light' ? 'light' : 'dark', themeColor: t.themeColor,
+        swatch: t.swatch, family: t.family, set: 'core', fonts: [], mine: true });
+      enabled.push(t.slug);
+    });
+    // A constructed stylesheet: a page that forbids inline styles allows it, and it comes after the linked ones.
+    if (!mineSheet && mine && global.CSSStyleSheet && doc.adoptedStyleSheets) {
+      mineSheet = new global.CSSStyleSheet();
+      doc.adoptedStyleSheets = [].slice.call(doc.adoptedStyleSheets).concat(mineSheet);
+    }
+    if (mineSheet) mineSheet.replaceSync(mine ? mine.css : '');
+  }
+  function readOwn() {
+    try { return JSON.parse(storeGet(config.ownKey)); } catch (e) { return null; }
+  }
+  // own() reads, own(record) keeps and shows it where it is in use, own(null) forgets it.
+  function own(record) {
+    if (record === undefined) return mine;
+    if (record) storeSet(config.ownKey, JSON.stringify(record)); else storeRemove(config.ownKey);
+    dressOwn(record);
+    return mine;
+  }
+  function dressOwn(record) {
+    var used = find(before === null ? current : before).mine;
+    before = null;
+    wearOwn(record);
+    if (!used) return;
+    var theme = paint(follow ? followed() : resolve(current));
+    if (!follow && !theme.mine) storeRemove(config.storageKey);
+    syncPickers();
+    announce(theme, current);
+  }
 
   function allowed(slug) {
     return slug === config['default'] || enabled.indexOf(slug) >= 0;
@@ -251,6 +324,22 @@
   }
 
   var current = null;
+  var before = null;    // while preview() shows another theme: the one to go back to
+  var follow = false;   // light or dark as the system is
+
+  // The theme for the system's light or dark.
+  function followed() {
+    var slug = autoDefault();
+    if (auto) config['default'] = slug;
+    return slug;
+  }
+  // What a stored value stands for.
+  function read(value) {
+    var two = /^auto(?::(.*),(.*))?$/.exec(value || '');
+    follow = value === null ? auto : !!two;
+    if (follow) pair = { dark: two && two[1], light: two && two[2] };
+    return follow ? followed() : resolve(value);
+  }
 
   function paint(slug) {
     var theme = find(slug) || find(BASE);
@@ -283,7 +372,7 @@
   }
 
   function announce(theme, previous, printing) {
-    var detail = { slug: theme.slug, theme: copy(theme), previous: previous, print: !!printing };
+    var detail = { slug: theme.slug, theme: copy(theme), previous: previous, print: !!printing, preview: before !== null };
     listeners.slice().forEach(function (fn) {
       try { fn(detail); } catch (e) { if (global.console) global.console.error(e); }
     });
@@ -294,29 +383,54 @@
 
   /* ---- public operations ---- */
 
-  function set(slug) {
+  // A choice was made: paint it, and tell everyone when that changes the page.
+  function show(slug) {
     var previous = current;
-    var theme = paint(resolve(slug));
-    storeSet(config.storageKey, theme.slug);
+    before = null;
+    var theme = paint(slug);
     syncPickers();
     if (previous !== theme.slug) announce(theme, previous);
     return theme.slug;
+  }
+
+  // 'auto' follows the system, whatever the app's own default is; `two` names the theme for
+  // each ground: { dark: 'forest', light: 'paper' }, or one of them; null is the app's own again.
+  function set(slug, two) {
+    if (slug === 'auto') {
+      var dark = (two && 'dark' in two ? two.dark : pair.dark) || '', light = (two && 'light' in two ? two.light : pair.light) || '';
+      var value = dark || light ? 'auto:' + dark + ',' + light : 'auto';
+      storeSet(config.storageKey, value);
+      return show(read(value));
+    }
+    slug = resolve(slug);
+    follow = false;
+    storeSet(config.storageKey, slug);
+    return show(slug);
   }
 
   // Forget the user's choice and go back to the default (with
   // data-default="auto", the theme that matches the OS preference).
   function reset() {
-    var previous = current;
     storeRemove(config.storageKey);
-    if (auto) config['default'] = autoDefault();
-    var theme = paint(config['default']);
-    syncPickers();
+    return show(read(null));
+  }
+
+  // Show a theme without choosing it; without a slug, go back to the chosen one.
+  function preview(slug) {
+    if (slug && !allowed(slug)) return current;
+    var previous = current, home = before === null ? current : before;
+    before = slug && slug !== home ? home : null;
+    var theme = paint(slug || home);
     if (previous !== theme.slug) announce(theme, previous);
     return theme.slug;
   }
 
-  function choosing() {
-    return storeGet(config.storageKey) !== null;
+  // The two themes between which 'auto' goes.
+  function system() { return { dark: forGround(false), light: forGround(true) }; }
+
+  // What was chosen: a slug, or 'auto' while the page follows the system.
+  function chosen() {
+    return follow ? 'auto' : before === null ? current : before;
   }
 
   function list() {
@@ -503,7 +617,7 @@
       parent.appendChild(option);
     });
     function sync() {
-      select.value = auto && !choosing() ? '' : current;
+      select.value = auto && follow ? '' : before === null ? current : before;
     }
     sync();
 
@@ -583,30 +697,135 @@
     announce(paint(back), printed, true);
   });
 
+  /* ---- reading comfort ----
+     What a person needs from every app, whatever its theme: an attribute on <html> for each,
+     which the stylesheets know (theme-base.css, "Reading comfort"). 'auto' is no attribute
+     of ours: as the app and the system have it. Kept under one key, as JSON. */
+  var COMFORT = {
+    text: ['data-text-size', 'small', 'large', 'larger', 'largest'],
+    density: ['data-density', 'compact', 'comfortable', 'spacious'],
+    lines: ['data-line-spacing', 'tight', 'wide', 'wider'],
+    font: ['data-font', 'easy', 'system', 'serif', 'dyslexic'],
+    motion: ['data-motion', 'reduce', 'full'],
+    contrast: ['data-contrast', 'more', 'standard'],
+    transparency: ['data-transparency', 'reduce']
+  };
+  var worn = {};      // the values in use, without the 'auto' ones
+  var authored = {};  // what the page itself had in the attributes we changed
+
+  function readComfort() {
+    var kept = null;
+    try { kept = JSON.parse(storeGet(config.comfortKey)); } catch (e) { /* not ours */ }
+    if (kept && typeof kept === 'object') return kept;
+    var old = {};
+    for (var name in raw.comfortFrom) old[name] = storeGet(raw.comfortFrom[name]);
+    return old;
+  }
+
+  function wear(values) {
+    for (var name in COMFORT) {
+      var attr = COMFORT[name][0], value = values[name];
+      if (COMFORT[name].indexOf(value) > 0) {
+        if (!(name in worn)) authored[name] = root.getAttribute(attr);
+        worn[name] = value;
+        root.setAttribute(attr, value);
+      } else if (name in worn) {
+        delete worn[name];
+        if (authored[name] === null) root.removeAttribute(attr); else root.setAttribute(attr, authored[name]);
+      }
+    }
+    // The distances follow a person's density; an app's own data-density sets the controls alone.
+    if (worn.density) root.setAttribute('data-spacing', worn.density); else root.removeAttribute('data-spacing');
+  }
+
+  function comfortNow() {
+    var out = {};
+    for (var name in COMFORT) out[name] = worn[name] || 'auto';
+    return out;
+  }
+  function tellComfort() {
+    doc.dispatchEvent(new global.CustomEvent('ui-comfort-change', { detail: comfortNow() }));
+  }
+
+  // comfort() reads, comfort({ text: 'large' }) changes what it names, comfort(null) forgets all.
+  function comfort(changes) {
+    if (changes === undefined) return comfortNow();
+    var next = {}, name;
+    if (changes) {
+      for (name in worn) next[name] = worn[name];
+      for (name in changes) next[name] = changes[name];
+    }
+    wear(next);
+    storeSet(config.comfortKey, JSON.stringify(worn));
+    tellComfort();
+    return comfortNow();
+  }
+
+  /* ---- from page to page ----
+     Only where ui-pages.css has switched it on (the part `pages`): the new page learns, before it
+     is drawn, which way it comes in, and which of its elements the last page's grows into. */
+  var other = null;     // the address at the other end
+  // [data-ui-shared]: on a page, the element itself; in a list, the one that links to the other end.
+  function share(on) {
+    [].forEach.call(doc.querySelectorAll('[data-ui-shared]'), function (el) {
+      var link = el.closest('a[href]') || el.querySelector('a[href]');
+      if (link && link.href !== other) return;
+      var key = el.getAttribute('data-ui-shared') || 'item';
+      el.style.viewTransitionName = on ? 'ui-shared-' + key : '';
+      el.style.viewTransitionClass = on ? 'ui-shared' + (key === 'picture' ? ' ui-shared-picture' : '') : '';
+    });
+  }
+  function cross(moving, way) {
+    moving.ready.catch(function () { /* skipped: the page is there at once */ });
+    var asked = root.getAttribute('data-motion');
+    if (asked === 'reduce' || (asked !== 'full' && global.matchMedia('(prefers-reduced-motion: reduce)').matches)) { moving.skipTransition(); return; }
+    share(true);
+    root.setAttribute('data-ui-going', way);
+    root.toggleAttribute('data-ui-within', !!doc.querySelector('[data-ui-view=""]:not(a)'));
+    moving.finished.then(function () {
+      share(false);
+      root.removeAttribute('data-ui-going');
+      root.removeAttribute('data-ui-within');
+    });
+  }
+  global.addEventListener('pageswap', function (e) {
+    if (!e.viewTransition) return;
+    e.viewTransition.ready.catch(function () { /* skipped */ });
+    other = e.activation && e.activation.entry ? e.activation.entry.url : null;
+    share(true);
+    e.viewTransition.finished.then(function () { share(false); });
+  });
+  global.addEventListener('pagereveal', function (e) {
+    if (!e.viewTransition) return;
+    var act = global.navigation && global.navigation.activation, from = act && act.from, way = 'fade';
+    other = from ? from.url : null;
+    if (from && act.navigationType === 'push') way = 'forward';
+    if (from && act.navigationType === 'traverse') way = act.entry.index < from.index ? 'back' : 'forward';
+    try {
+      way = global.sessionStorage.getItem('ui-going') || way;      // the link said so (ui-pages.js)
+      global.sessionStorage.removeItem('ui-going');
+    } catch (err) { /* blocked */ }
+    cross(e.viewTransition, way);
+  });
+
   /* ---- boot ---- */
 
-  paint(resolve(stored()));
+  wearOwn(readOwn());
+  paint(read(stored()));
+  wear(readComfort());
 
   global.addEventListener('storage', function (e) {
     // key null: another document called localStorage.clear().
-    if (e.key !== config.storageKey && e.key !== null) return;
-    var value = e.key === null ? null : e.newValue;
-    var previous = current;
-    if (auto && value === null) config['default'] = autoDefault();
-    var theme = paint(resolve(value));
-    syncPickers();
-    if (previous !== theme.slug) announce(theme, previous);
+    if (e.key === config.ownKey || e.key === null) dressOwn(readOwn());
+    if (e.key === config.storageKey || e.key === null) show(read(e.key === null ? null : e.newValue));
+    if (e.key === config.comfortKey || e.key === null) { wear(readComfort()); tellComfort(); }
   });
 
-  // With data-default="auto", follow the OS while the user has not chosen.
+  // Follow the system while the user has not chosen a theme.
   if (schemeQuery) {
     var onScheme = function () {
-      config['default'] = autoDefault();
-      if (choosing()) return;
-      var previous = current;
-      var theme = paint(config['default']);
-      syncPickers();
-      if (previous !== theme.slug) announce(theme, previous);
+      if (follow) show(followed());
+      else if (auto) followed();
     };
     if (schemeQuery.addEventListener) schemeQuery.addEventListener('change', onScheme);
     else if (schemeQuery.addListener) schemeQuery.addListener(onScheme);
@@ -620,13 +839,23 @@
      UITheme.theme([slug])          -> metadata copy (active theme by default),
                                        incl. contrastProfile: 'standard' | 'high' | 'night'
      UITheme.list()                 -> enabled themes, picker order
-     UITheme.set(slug)              -> apply + persist; unknown/disabled -> default
+     UITheme.set(slug)              -> apply + persist; unknown/disabled -> default;
+                                       'auto' follows the system's light or dark,
+                                       set('auto', {dark, light}) with these two
+     UITheme.chosen()               -> what was chosen: a slug, or 'auto'
+     UITheme.system()               -> {dark, light}: the themes 'auto' goes between
+     UITheme.preview([slug])        -> show a theme without choosing it; without a slug, back
      UITheme.reset()                -> forget the choice; back to the default
                                        (with data-default="auto": the OS preference)
      UITheme.partner([slug])        -> the other ground in the same family, or null
      UITheme.toggleFamily()         -> dark <-> light within the family (manifest families: true)
-     UITheme.onChange(fn)           -> fn({slug, theme, previous, print}); returns an unsubscribe
-                                       (print is true for the swap around printing)
+     UITheme.onChange(fn)           -> fn({slug, theme, previous, print, preview}); returns an unsubscribe
+                                       (print is true for the swap around printing, preview
+                                       while preview() shows a theme that is not chosen)
+     UITheme.own([record])          -> the theme the person made (part `colour`); null forgets it
+     UITheme.comfort([changes])     -> {text, density, lines, font, motion, contrast, transparency},
+                                       'auto' or a value; changes are applied and kept; null
+                                       forgets them. 'ui-comfort-change' tells the document
      UITheme.token(name[, el])      -> computed token value, e.g. token('--canvas-mask')
      UITheme.tokens(names[, el])    -> {name: value}
      UITheme.color(name)            -> the token as an rgb()/rgba() string (for canvas)
@@ -643,6 +872,11 @@
     list: list,
     set: set,
     reset: reset,
+    chosen: chosen,
+    system: system,
+    preview: preview,
+    own: own,
+    comfort: comfort,
     partner: partner,
     toggleFamily: toggleFamily,
     onChange: onChange,

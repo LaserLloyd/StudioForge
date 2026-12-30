@@ -1,7 +1,7 @@
 /* GENERATED part ui-chat.js: ThemeForge 2.6.0, drop-in bundle (ui-theme/).
    https://github.com/LaserLloyd/ThemeForge . Do not edit this copy: update the whole
    folder (python ui-theme/update.py) and keep app styles in the app.
-   body sha256: 4bc63cbaf86ac664 */
+   body sha256: b374e54e7e275171 */
 /* ui-chat.js: a conversation with a model: replies that grow while they are written, following the
    end, thinking to fold away, tools to allow, versions of a reply (optional part of ThemeForge; needs
    ui-components.js and ui-waits.js).
@@ -198,7 +198,7 @@
     scroller.addEventListener('scroll', moved, { passive: true }); ['wheel', 'pointerdown', 'touchstart', 'keydown'].forEach((type) => scroller.addEventListener(type, touched, { passive: true })); scroller.addEventListener('wheel', up, { passive: true }); scroller.addEventListener('touchstart', down, { passive: true }); scroller.addEventListener('touchmove', drag, { passive: true }); doc.addEventListener('ui-strings', show);
     const me = {
       get following() { return on; },
-      toEnd(smooth) { on = true; fresh = 0; if (smooth && scroller.scrollTo && doc.documentElement.dataset.motion !== 'reduce' && scroller.scrollHeight - scroller.scrollTop < 4000 && !(global.matchMedia && global.matchMedia('(prefers-reduced-motion: reduce)').matches)) { scroller.scrollTo({ top: scroller.scrollHeight, behavior: 'smooth' }); show(); } else stick(); },
+      toEnd(smooth) { on = true; fresh = 0; if (smooth && scroller.scrollTo && !UI.still() && scroller.scrollHeight - scroller.scrollTop < 4000) { scroller.scrollTo({ top: scroller.scrollHeight, behavior: 'smooth' }); show(); } else stick(); },
       /* grew(new messages): for an app that wants the number on the button. */
       grew(n = 0) { if (!on) fresh += n; stick(); },
       destroy() { global.cancelAnimationFrame(look); ['wheel', 'pointerdown', 'touchstart', 'keydown'].forEach((type) => scroller.removeEventListener(type, touched)); if (grown) grown.disconnect(); kids.disconnect(); if (jump) jump.remove(); scroller.removeEventListener('scroll', moved); scroller.removeEventListener('wheel', up); scroller.removeEventListener('touchstart', down); scroller.removeEventListener('touchmove', drag); doc.removeEventListener('ui-strings', show); }
@@ -299,7 +299,7 @@
       /* One line goes and the others go on: its room closes slowly, so that what is below does not jump. */
       function fold(w) {
         const room = node('div', { 'aria-hidden': 'true' }), high = w.el.getBoundingClientRect().height; w.el.before(room); w.destroy();
-        if (!room.animate || doc.documentElement.dataset.motion === 'reduce' || (global.matchMedia && global.matchMedia('(prefers-reduced-motion: reduce)').matches)) room.remove();
+        if (!room.animate || UI.still()) room.remove();
         else room.animate([{ height: high + 'px' }, { height: '0px' }], { duration: 180, easing: 'ease-out' }).onfinish = () => room.remove();
       }
       function line({ id, ...q }) {

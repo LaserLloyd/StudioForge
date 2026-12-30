@@ -1,12 +1,28 @@
 {
   "name": "ThemeForge",
   "version": "2.6.0",
-  "hash": "ee06b7b0affa",
+  "hash": "b8aa5530b1f0",
   "repo": "LaserLloyd/ThemeForge",
   "parts": {
     "core": {
       "needs": [],
       "use": "themes, buttons, fields, lists, dialogs, menus, toasts, settings"
+    },
+    "themes": {
+      "needs": [],
+      "use": "choosing a theme from small live pictures, matching the system, trying one on"
+    },
+    "comfort": {
+      "needs": [],
+      "use": "settings for text size, line spacing, font, density, contrast and motion, on every page before it is drawn"
+    },
+    "colour": {
+      "needs": [],
+      "use": "a theme from one colour that people make for themselves, kept on the device; a card for it in the part themes"
+    },
+    "pages": {
+      "needs": [],
+      "use": "views and pages that slide or fade into each other, a row that grows into its page"
     },
     "layers": {
       "needs": [],
@@ -23,6 +39,26 @@
         "layers"
       ],
       "use": "any file full screen: pictures and video with swipe and zoom, sound, PDF, your own views, a card for the rest"
+    },
+    "gallery": {
+      "needs": [
+        "layers",
+        "viewer"
+      ],
+      "use": "a grid of pictures, videos and files: loads as you scroll, opens in the viewer, choosing several, days, a strip"
+    },
+    "compare": {
+      "needs": [
+        "layers",
+        "viewer"
+      ],
+      "use": "two pictures or videos against each other: a divider, side by side, see-through, by turns, what differs"
+    },
+    "crop": {
+      "needs": [
+        "layers"
+      ],
+      "use": "cut, turn, straighten and flip a picture, light and colours, a painted mask; a file field that crops"
     },
     "menus": {
       "needs": [],
@@ -65,6 +101,10 @@
         "dates"
       ],
       "use": "tables with search, filters, columns to move and resize, rows to choose, open and edit, groups, totals, any number of rows"
+    },
+    "charts": {
+      "needs": [],
+      "use": "bars, lines, small trend lines, gauges, rings and maps of heat, from numbers or from a table"
     },
     "picker": {
       "needs": [
@@ -175,10 +215,17 @@
       ],
       "use": "make such a character from any picture: a photo, a drawing, an animal"
     },
+    "talk": {
+      "needs": [
+        "stage"
+      ],
+      "use": "characters that say a script, alone or in conversation, saved as a video"
+    },
     "finder": {
       "needs": [],
       "vendor": [
-        "face-finder"
+        "face-finder",
+        "pet-finder"
       ],
       "use": "find the face in a picture, in the browser: eyes, brows, mouth, chin, and what is background"
     }
@@ -197,11 +244,14 @@
     },
     "files": {
       "parts": [
+        "gallery",
+        "compare",
+        "crop",
         "viewer",
         "files",
         "lists"
       ],
-      "use": "an app full of files: drop, sort, look at anything"
+      "use": "an app full of files: drop, sort, a grid of pictures, look at anything"
     },
     "data": {
       "parts": [
@@ -209,9 +259,10 @@
         "select",
         "dates",
         "live",
-        "panes"
+        "panes",
+        "charts"
       ],
-      "use": "tables, drop-downs, dates, logs and jobs side by side"
+      "use": "tables, charts, drop-downs, dates, logs and jobs side by side"
     },
     "characters": {
       "parts": [
@@ -220,11 +271,21 @@
         "rigs",
         "animals",
         "scenes",
+        "talk",
         "maker",
         "finder",
         "files"
       ],
       "use": "characters that talk, and making one from any picture"
+    },
+    "look": {
+      "parts": [
+        "themes",
+        "colour",
+        "comfort",
+        "pages"
+      ],
+      "use": "how the app looks, reads and moves: themes, text, motion, pages that slide"
     }
   },
   "pieces": {
@@ -293,55 +354,55 @@
   },
   "files": {
     "README.md": "fee47a9296e623b0faa805c740cdc45deaa655c1138eb7d41b69608a47916d65",
-    "VERSION": "79259541ea8f30c3eef0ba11e4f6cda557403fdf590a9691149bd69e0e426988",
+    "VERSION": "5ce84f3e65efe81c48b861b4b5ecc880cb0ccd2b67e95cf6da0994640c64d8f1",
     "adapters/quasar.css": "7cec9c060a55c559beb1881169009523e961c55c20dde32a99ade5d53fd6d58e",
     "adapters/quasar.js": "46d071e5dd8b68703fa5289fe885ff3ea787a0926c75de6421d61197cc3b1511",
     "changes.json": "8a967951b48f5734ff584eb54b0a6608ec16d407291e17320fe34b9bc01ff34a",
     "icons-LICENSE.txt": "0978fe25be7223b058e8183a442a1f82010c452c1ef96698197e8a988df19065",
     "icons.json": "2a999a917e5b26579f7ae640df20fb9ebbed753561a27db375be9b511913e538",
     "icons.svg": "148eac6fdc6ba43e21aaed9d47aa31b0856d15d106ea991747f7cf2e5ce3d5b7",
-    "locales/ar.json": "a9fbe963645c0a0111becb94d66623c3adcb665c59caf22f7c752d369a9ca4b1",
-    "locales/de.json": "4197b76fac6e5c79a19d987d24bb71ad75eb2bb5ec2145de466b8fe7fa215443",
-    "locales/en.json": "aa4e924a23357c7c2aca836de25af538ff0f50b64e26a14945df30c4dad055ba",
-    "locales/es.json": "c993b18c4331aab42af341fe968e4142a4822795bb84b09cb6cc7ca55ba59586",
-    "locales/fr.json": "cfadecd399a5b6bb3a025e20898cd31c277e2bf26152174ac6f601042f856e9a",
-    "locales/ja.json": "10f424a712fe7ee8a14b9ca42ed17b80ed95916154fd5f77a6d341dfb0809bec",
-    "locales/pt.json": "734311734fa72a443f8e21e360aff08c5fcbfdda5d9f57cdd8448a7f9aef6fd9",
-    "locales/zh.json": "bf5b0872950377114f4bff595828eda05680565cbe235b301e59359bf09b5a5a",
+    "locales/ar.json": "dc3c5475dd96de5edda4ef4447750bbddd794f03e942c83c6fca1059a2219744",
+    "locales/de.json": "a3e40a4fd83ce7cea206aa6d17df377c26e04237b02ebc61ac69413da379bacd",
+    "locales/en.json": "37ffdb75003fdf1f5fa18f2503d561243b095a5d71c6999f2650e25ed1f23913",
+    "locales/es.json": "c1fbdba56952674d9a03ae2dc658e9507861ee5c759215d5bb39d6ab63e15a98",
+    "locales/fr.json": "2ea97cfcc310e6eb9c837f5d46a2dbf1830dd81400b70dca4e7d79b9601a810b",
+    "locales/ja.json": "02555656d1fdb5eafec50c3989ccba3a7fdb2c7282f0fa35f0e8c5da60a69d23",
+    "locales/pt.json": "96d0a7949351bfff918c03f95a71c41e76d8c3c02751f33fc5426dc81b4237f3",
+    "locales/zh.json": "d499981f1c9215e3bc18a983c73c96d046e0d6a67b4e1b69f17060c913fc8f19",
     "parts/chat.md": "8a27592142c58200dd819d032fbed069f96418b6a2208d15c75abe6796e2c5db",
     "parts/core.md": "cda00f00f53d7d290dcfe6b68de0560554a0837b803a66abf9308dbc0eedaed4",
     "parts/forms.md": "b4aecc755773c98c2fbbb4988fc70be0e7341f0a1bfef2f018aee5c415afcbb5",
-    "parts/index.md": "146d064a629673982769975e3dd3b8ff0d3eee58f141a5f8c19d3503757ba45c",
+    "parts/index.md": "122ef55ceb45c6c22f77fcb90d4b7218ebd9d67085dcfcaee9294ec9f7ab0c84",
     "parts/live.md": "ef57840258c354553675a0d20b418d91377da427eb744f069552b4e773b3456d",
     "parts/lock.md": "84538b873135b553862e20d604e3af00b51760823cd5c1e36407ca9a78fd36dd",
     "parts/markdown.md": "d06a9955f68f558a56a11b1360af5856ad38d2b2f2152b55c3bbd60254f6c098",
     "parts/markdown.rules.md": "f1e4c607ebbfc20c77f509b43ced776ad8e679c88f15ead58a517495632930ed",
     "parts/thinking.md": "47d648130e4317ff475b480157e6dbe5a3bcce594fb24e09230c5acf77e104d3",
     "parts/ui-chat.css": "6a6bc448ee52fe86f4e454142147a68cdbe61c187fc59d52a808207a13a18776",
-    "parts/ui-chat.js": "c6a0c562550108576f2adc85e79d03553752d0dac14e486df90d28138436d942",
+    "parts/ui-chat.js": "18e376b85c218a7fc49d8cfefc049be7307f504d897dd334f1b0d19d85e42c47",
     "parts/ui-forms.css": "d79423c8839d0fe2b35e6cab4257ebf2f6c376bf123be3426074523e04d1ec26",
     "parts/ui-forms.js": "11899040abcfb8f9e2594aea1e59a339f1d2c00b38df8aeb9a4bedbfbb280baf",
     "parts/ui-live.css": "d753dd2d739b71b737f24a8eba132f06b0eaa46a51824116304e300395207a32",
     "parts/ui-live.js": "948188b1b073bd9bfb5ee5940aaba5336c25b9d4873571d9fffc6688aaf3d560",
-    "parts/ui-lock.css": "413218858e1dd81d9ef649d11e0360b82beb066352107abfa7af42471c0fe042",
+    "parts/ui-lock.css": "05047c348c3c522fc51f290b42368a268b8fb499e5ca2fd4069da69f0f410fec",
     "parts/ui-lock.js": "c3eba844fa74e95b3e16e9d979650f002d0e7206f2ccd53219d9a34fdfa91832",
     "parts/ui-markdown.css": "a2e045dc2be66a1f5898aa71eefcb874048f23db854190572abe002a38d93c4e",
     "parts/ui-markdown.js": "6b01893178a335cfa0526afa10b6fc2a98a957093465a78491ca28fe1de02d6e",
     "parts/ui-thinking.css": "e11e1804d6715d25ef6e75525de4b9d0ab1bacff5d34ebd30245e6cd62980648",
     "parts/ui-thinking.js": "860a04f3cd8199b1b75906366d5e25e6584dadb9d0af5c9453c9b9f78243629a",
-    "parts/ui-waits.css": "3a6440cdf4004fb700720ab067308f3c86e0ef9e6b53c0500b7e77e1f34e24f6",
-    "parts/ui-waits.js": "e366b96383000aabe78a79c9e87028657f1a72df5d9199e309a734379b870953",
+    "parts/ui-waits.css": "550bca10cbf215fa1a75dbf214ab66cec6a0444358ca194dd4a11cf367dfd542",
+    "parts/ui-waits.js": "36bb56927e6494d4b8aafcf9583d0095c20321bc91ed5fc1547edecdb7e1320e",
     "parts/waits.md": "08de6210b79f1defe55bc13b2b72d018d3d8c9e4be2f8132bff4aae1f9d195fc",
     "themes.json": "9a457465a7854f438821b4ee9026e90b606e66128960e0102235fb87dd06b314",
-    "ui-components.css": "9a40d2441dfb51ae498226645489666eca896510f830f056412eb93c8935f6ad",
-    "ui-components.js": "3305f1891a0a2b5f3c268ea324449a5efacbb6f0ad7ffd3e220880276e3cce4b",
+    "ui-components.css": "2c65506c4c79b87ec9122fb413924a82c5e6b1c69ffcfa5973bd2a845dc794f5",
+    "ui-components.js": "63de32c4679dbb55998b4f9e7dfb932dcc5fce06541e7be7c28aa3e6370f3c70",
     "ui-icon-masks.css": "36040e10512e78671d42ae77b7a78732a74b464ac09d45d2ed6182a68ca1b4ff",
     "ui-layered-nobase.css": "0dfc96b09ec7bbf9643982da25060e2c3138c04420253d7d374a66f7069cc9b7",
     "ui-layered.css": "345317cdf65d815596a74fb0e6b70d07ce49ca12ed83db836b33e475fd00aaaf",
-    "ui-theme-base.css": "479ff37a6bca97ae21a34a9cf5385ec8eba5338f9e7929abc84459b51de90bf8",
-    "ui-theme.css": "97640b0b6dcc1a19b2ad7e54eca542983beb664ae9df176299502d2352c00c74",
-    "ui-theme.d.ts": "b059593ba500b9aa10fb0920430a9eab12811295b27aafbdc7287e0df67ac895",
-    "ui-theme.js": "880956334d896063b593ebadc804cb473b42ea3cd61dad2849a39b8a3a122e99",
+    "ui-theme-base.css": "fa89297b17e9bffc7649d8c98d47d4907e165f22f34eca7a1f018c00f77867e1",
+    "ui-theme.css": "fcb96c788a9d27060fe7f962b64ee82477c50d3a3405661edceb74bbf6936716",
+    "ui-theme.d.ts": "223d68675274915c86b87fa6ff892ee32c1454189bf2daafe79f410774634122",
+    "ui-theme.js": "ff07fb3ad38ddb7e2c6c4b8ec6185f3f9a874557ef2475a6cdf980f92e11d2db",
     "update.py": "266d8566f78f75b79dbb2145b081c86d1d28183d26c67767a787b34a52ec540c"
   },
   "subset": {

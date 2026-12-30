@@ -1,7 +1,7 @@
 /* GENERATED theme tokens: ThemeForge 2.6.0, drop-in bundle (ui-theme/).
    https://github.com/LaserLloyd/ThemeForge . Do not edit this copy: update the whole
    folder (python ui-theme/update.py) and keep app styles in the app.
-   body sha256: 56b22d70af80b32e */
+   body sha256: c7c6a68abd1645ab */
 /* ============================================================================
    theme-base.css — the token contract, Purple (the base theme), and the
    theme-agnostic element layer.
@@ -283,6 +283,9 @@
 
   --chart-grid: rgba(255,255,255,.07);
   --chart-axis: #66668a;
+  /* The series of a chart, in this order: the same colours, put so that neighbours stay apart, also for the colour-blind. */
+  --chart-1: var(--cat-1); --chart-2: var(--cat-2); --chart-3: var(--cat-6); --chart-4: var(--cat-5);
+  --chart-5: var(--cat-3); --chart-6: var(--cat-4); --chart-7: var(--cat-10); --chart-8: var(--cat-8);
 
   /* ---- Canvas ---- */
   --canvas-mask:    rgba(6,6,14,.72);
@@ -523,6 +526,14 @@
   --div-3: var(--surface-3);
   --div-4: color-mix(in srgb, var(--success-text) 50%, var(--surface-3));
   --div-5: var(--success-text);
+  --chart-1: var(--cat-1);
+  --chart-2: var(--cat-2);
+  --chart-3: var(--cat-6);
+  --chart-4: var(--cat-5);
+  --chart-5: var(--cat-3);
+  --chart-6: var(--cat-4);
+  --chart-7: var(--cat-10);
+  --chart-8: var(--cat-8);
   --font-serif: var(--font-sans);
   --font-display: var(--font-sans);
   --surface-raised: var(--surface-3);
@@ -777,6 +788,9 @@
 
   --chart-grid: rgba(255,255,255,.07);
   --chart-axis: #66668a;
+  /* The series of a chart, in this order: the same colours, put so that neighbours stay apart, also for the colour-blind. */
+  --chart-1: var(--cat-1); --chart-2: var(--cat-2); --chart-3: var(--cat-6); --chart-4: var(--cat-5);
+  --chart-5: var(--cat-3); --chart-6: var(--cat-4); --chart-7: var(--cat-10); --chart-8: var(--cat-8);
 
   /* ---- Canvas ---- */
   --canvas-mask:    rgba(6,6,14,.72);
@@ -973,6 +987,8 @@
   --cat-9: #7fd4c8; --cat-10: #e8c06a; --cat-11: #e8a8c8; --cat-12: #b8c8e0;
   --chart-grid: rgba(227,191,90,.10);  /* D */
   --chart-axis: #6b6250;               /* D */
+  --chart-1: var(--cat-1); --chart-2: var(--cat-4); --chart-3: var(--cat-5); --chart-4: var(--cat-3);
+  --chart-5: var(--cat-2); --chart-6: var(--cat-8); --chart-7: var(--cat-6); --chart-8: var(--cat-7);
 
   --canvas-mask:    rgba(0,0,0,.76);        /* D */
   --canvas-handle:  #e3bf5a;                /* D */
@@ -1136,6 +1152,8 @@
   --cat-9: #6fe0c8; --cat-10: #a8c8ff; --cat-11: #e0a8d8; --cat-12: #ffca28;
   --chart-grid: rgba(127,224,242,.10);  /* D */
   --chart-axis: #5a747f;                /* D */
+  --chart-1: var(--cat-1); --chart-2: var(--cat-12); --chart-3: var(--cat-5); --chart-4: var(--cat-8);
+  --chart-5: var(--cat-4); --chart-6: var(--cat-3); --chart-7: var(--cat-2); --chart-8: var(--cat-9);
 
   --canvas-mask:    rgba(0,0,0,.76);       /* D */
   --canvas-handle:  #7fe0f2;               /* D */
@@ -1319,6 +1337,8 @@
   --cat-9: #b088a8; --cat-10: #d0c0a0; --cat-11: #b8a8d8; --cat-12: #f2c14e;
   --chart-grid: rgba(181,213,155,.10);
   --chart-axis: #62745a;
+  --chart-1: var(--cat-1); --chart-2: var(--cat-8); --chart-3: var(--cat-11); --chart-4: var(--cat-5);
+  --chart-5: var(--cat-3); --chart-6: var(--cat-9); --chart-7: var(--cat-4); --chart-8: var(--cat-2);
 
   --canvas-mask:    rgba(0,0,0,.76);
   --canvas-handle:  #b5d59b;
@@ -1495,6 +1515,8 @@
   --cat-9: #8a2f5a; --cat-10: #3f5a1c; --cat-11: #1c274a; --cat-12: #6b2a2a;
   --chart-grid: rgba(46,32,19,.10);  /* D */
   --chart-axis: #8a7350;             /* D */
+  --chart-1: var(--cat-1); --chart-2: var(--cat-11); --chart-3: var(--cat-5); --chart-4: var(--cat-3);
+  --chart-5: var(--cat-7); --chart-6: var(--cat-6); --chart-7: var(--cat-2); --chart-8: var(--cat-10);
 
   --canvas-mask:    rgba(46,32,19,.58);  /* D */
   --canvas-handle:  #ffffff;             /* light: it sits on the dark mask */
@@ -1672,6 +1694,8 @@
   --cat-9: #5c6b00; --cat-10: #0b6ea8; --cat-11: #7a3a00; --cat-12: #3f4a8a;
   --chart-grid: rgba(20,24,31,.09);  /* D */
   --chart-axis: #8c95a3;             /* D */
+  --chart-1: var(--cat-1); --chart-2: var(--cat-7); --chart-3: var(--cat-9); --chart-4: var(--cat-5);
+  --chart-5: var(--cat-3); --chart-6: var(--cat-8); --chart-7: var(--cat-4); --chart-8: var(--cat-2);
 
   --canvas-mask:    rgba(20,25,40,.55);  /* D */
   --canvas-handle:  #ffffff;             /* light: it sits on the dark mask */
@@ -1856,6 +1880,8 @@
   --cat-9: #c4d36b; --cat-10: #f0a36b; --cat-11: #8e9be8; --cat-12: #aab4c0;
   --chart-grid: rgba(255,255,255,.07);  /* D */
   --chart-axis: #6b7886;                /* D */
+  --chart-1: var(--cat-1); --chart-2: var(--cat-4); --chart-3: var(--cat-9); --chart-4: var(--cat-5);
+  --chart-5: var(--cat-2); --chart-6: var(--cat-11); --chart-7: var(--cat-10); --chart-8: var(--cat-6);
 
   --canvas-mask:    rgba(5,8,12,.70);  /* D */
   --canvas-handle:  #86b8ee;
@@ -2025,6 +2051,8 @@
   --cat-9: #b8e04a; --cat-10: #9ab0ff; --cat-11: #ffd0a0; --cat-12: #c0c0c0;
   --chart-grid: #4d4d4d;  /* D */
   --chart-axis: #b0b0b0;  /* D */
+  --chart-1: var(--cat-1); --chart-2: var(--cat-2); --chart-3: var(--cat-3); --chart-4: var(--cat-8);
+  --chart-5: var(--cat-6); --chart-6: var(--cat-10); --chart-7: var(--cat-9); --chart-8: var(--cat-5);
 
   --canvas-mask:    rgba(0,0,0,.72);  /* D — dims the picture it covers */
   --canvas-handle:  #ffd400;
@@ -2205,6 +2233,8 @@
   --cat-9: #4d5a00; --cat-10: #00608f; --cat-11: #7a2e00; --cat-12: #4b4b4b;
   --chart-grid: #bdbdbd;  /* D */
   --chart-axis: #4d4d4d;  /* D */
+  --chart-1: var(--cat-1); --chart-2: var(--cat-7); --chart-3: var(--cat-9); --chart-4: var(--cat-5);
+  --chart-5: var(--cat-3); --chart-6: var(--cat-8); --chart-7: var(--cat-4); --chart-8: var(--cat-2);
 
   --canvas-mask:    rgba(0,0,0,.60);  /* D — dims the picture it covers */
   --canvas-handle:  #ffffff;          /* light: it sits on the dark mask */
@@ -2380,6 +2410,8 @@
   --cat-9: #7ee7d0; --cat-10: #ff8585; --cat-11: #a3e635; --cat-12: #b8c4ff;
   --chart-grid: rgba(255,255,255,.07);
   --chart-axis: #666b77;
+  --chart-1: var(--cat-1); --chart-2: var(--cat-2); --chart-3: var(--cat-3); --chart-4: var(--cat-5);
+  --chart-5: var(--cat-8); --chart-6: var(--cat-7); --chart-7: var(--cat-11); --chart-8: var(--cat-4);
 
   --canvas-mask:    rgba(5,5,6,.76);
   --canvas-handle:  #e8ff00;
@@ -2594,6 +2626,8 @@
   --cat-9: #c0a8ff; --cat-10: #ff8f8f; --cat-11: #a3d95f; --cat-12: #9fc0d8;
   --chart-grid: rgba(255,255,255,.06);  /* D */
   --chart-axis: #5a6a78;                /* D */
+  --chart-1: var(--cat-1); --chart-2: var(--cat-10); --chart-3: var(--cat-8); --chart-4: var(--cat-7);
+  --chart-5: var(--cat-5); --chart-6: var(--cat-3); --chart-7: var(--cat-9); --chart-8: var(--cat-6);
 
   --canvas-mask:    rgba(4,6,8,.74);       /* D */
   --canvas-handle:  #2ea8ff;               /* D */
@@ -2811,6 +2845,8 @@
   --cat-9: #6b3fa0; --cat-10: #c03636; --cat-11: #4f6b13; --cat-12: #2c5670;
   --chart-grid: rgba(22,33,44,.09);  /* D */
   --chart-axis: #788794;             /* D */
+  --chart-1: var(--cat-1); --chart-2: var(--cat-3); --chart-3: var(--cat-9); --chart-4: var(--cat-6);
+  --chart-5: var(--cat-5); --chart-6: var(--cat-2); --chart-7: var(--cat-7); --chart-8: var(--cat-12);
 
   --canvas-mask:    rgba(20,35,50,.52);  /* D */
   --canvas-handle:  #ffffff;             /* light: it sits on the dark mask */
@@ -3070,6 +3106,8 @@
   --cat-9: #d40000; --cat-10: #c8b400; --cat-11: #a89400; --cat-12: #ff3300;
   --chart-grid: rgba(255,0,0,.18);
   --chart-axis: #bc0000;
+  --chart-1: var(--cat-1); --chart-2: var(--cat-4); --chart-3: var(--cat-9); --chart-4: var(--cat-2);
+  --chart-5: var(--cat-5); --chart-6: var(--cat-3); --chart-7: var(--cat-10); --chart-8: var(--cat-12);
 
   --canvas-mask:    rgba(0,0,0,.78);
   --canvas-handle:  #ff0000;
@@ -3124,9 +3162,10 @@
    When the system asks for more contrast, lines take the control-edge
    strength, the quietest text tier steps up to the secondary one, the focus
    ring is 3px and glass turns opaque. Placed after every theme block, so it
-   wins over them. */
+   wins over them. html[data-contrast="more"] is the same as a person's choice
+   for this app; "standard" keeps the theme as it is against the system. */
 @media (prefers-contrast: more) {
-  :root, [data-palette] {
+  html:not([data-contrast="standard"]), html:not([data-contrast="standard"]) [data-palette] {
     --border-subtle: var(--border-strong);
     --border: var(--border-strong);
     --divider: var(--border-strong);
@@ -3139,6 +3178,19 @@
     --glass-3: var(--surface-1);
     --backdrop-blur: 0px;
   }
+}
+html[data-contrast="more"], html[data-contrast="more"] [data-palette] {
+  --border-subtle: var(--border-strong);
+  --border: var(--border-strong);
+  --divider: var(--border-strong);
+  --glass-stroke: var(--border-strong);
+  --text-tertiary: var(--text-secondary);
+  --icon-stroke: 2.5;
+  --focus-ring-width: 3px;
+  --glass-1: var(--surface-2);
+  --glass-2: var(--surface-2);
+  --glass-3: var(--surface-1);
+  --backdrop-blur: 0px;
 }
 
 /* ---- Reduced transparency — every theme ----
@@ -3164,7 +3216,7 @@ html[data-transparency="reduce"], html[data-transparency="reduce"] [data-palette
    Every duration 0 and no travel, so a component that animates with the
    tokens changes state at once and keeps its meaning. */
 @media (prefers-reduced-motion: reduce) {
-  :root, [data-palette] {
+  html:not([data-motion="full"]), html:not([data-motion="full"]) [data-palette] {
     --dur-instant: 0ms; --dur-fast: 0ms; --dur-base: 0ms; --dur-slow: 0ms;
     --dur-deliberate: 0ms; --dur-exit: 0ms; --motion-shift: 0;
   }
@@ -3198,7 +3250,10 @@ html[data-motion="reduce"], html[data-motion="reduce"] [data-palette] {
 /* ---- Reading comfort ----
    html[data-reading="comfort"]: larger body text, more line and word
    spacing, for people who read more easily with room (a comfort setting,
-   not a treatment; no special typeface). */
+   not a treatment; no special typeface).
+   The rest are a person's own choices, one attribute each, set by
+   UITheme.comfort() before the first paint. Everything is in rem, so the size
+   of the root scales the whole page, on top of the browser's own text size. */
 html[data-reading="comfort"] {
   --fs-base: 1.0625rem;
   --step-0: clamp(1.0625rem, 1rem + 0.2vw, 1.1875rem);
@@ -3206,6 +3261,64 @@ html[data-reading="comfort"] {
   --lh-relaxed: 1.9;
   --ws-base: 0.12em;
 }
+html[data-text-size="small"]   { font-size: 87.5%; }
+html[data-text-size="large"]   { font-size: 112.5%; }
+html[data-text-size="larger"]  { font-size: 125%; }
+html[data-text-size="largest"] { font-size: 150%; }
+
+html[data-line-spacing="tight"] { --lh-snug: 1.2;  --lh-base: 1.4; --lh-relaxed: 1.5; }
+html[data-line-spacing="wide"]  { --lh-snug: 1.45; --lh-base: 1.8; --lh-relaxed: 1.95; }
+html[data-line-spacing="wider"] { --lh-snug: 1.6;  --lh-base: 2.1; --lh-relaxed: 2.25; }
+html[data-line-spacing] .ui-markdown { line-height: var(--lh-relaxed); }
+
+/* The distances between and inside things, with a person's density. */
+html[data-spacing="compact"] {
+  --space-1: 3px;  --space-2: 6px;  --space-3: 9px;  --space-4: 12px;
+  --space-5: 18px; --space-6: 24px; --space-7: 36px; --space-8: 48px;
+}
+html[data-spacing="spacious"] {
+  --space-1: 5px;  --space-2: 10px; --space-3: 15px; --space-4: 20px;
+  --space-5: 30px; --space-6: 40px; --space-7: 60px; --space-8: 80px;
+}
+
+/* Fonts the device has, so nothing is loaded. "easy": wide, open letters that are hard to
+   mix up (I l 1, b d), set a little apart; where the device has no such font (Android), the
+   spacing alone. Atkinson Hyperlegible is used where a person installed it.
+   The languages below set their fonts on every element, so these do too. */
+html[data-font="easy"], html[data-font="easy"] [data-palette] {
+  --font-sans: 'Atkinson Hyperlegible Next', 'Atkinson Hyperlegible', Verdana, 'DejaVu Sans', 'Noto Sans', 'Trebuchet MS', sans-serif;
+  --font-serif: var(--font-sans);
+  --font-display: var(--font-sans);
+}
+html[data-font="easy"] { --ls-base: 0.02em; --ls-tight: 0; --ls-snug: 0; --ws-base: 0.1em; }
+html[data-font="dyslexic"], html[data-font="dyslexic"] [data-palette], html[data-font="dyslexic"]:lang(ar), html[data-font="dyslexic"] :lang(ar) {
+  --font-sans: OpenDyslexic, sans-serif;
+  --font-serif: var(--font-sans);
+  --font-display: var(--font-sans);
+}
+html[data-font="system"], html[data-font="system"] [data-palette] {
+  --font-sans: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  --font-serif: var(--font-sans);
+  --font-display: var(--font-sans);
+}
+html[data-font="serif"], html[data-font="serif"] [data-palette] {
+  --font-sans: Charter, 'Bitstream Charter', 'Iowan Old Style', Georgia, 'Noto Serif', serif;
+  --font-serif: var(--font-sans);
+  --font-display: var(--font-sans);
+}
+html[data-font="easy"]:lang(ja), html[data-font="easy"] :lang(ja) {
+  --font-sans: 'BIZ UDPGothic', 'UD Digi Kyokasho NP-R', 'Hiragino Maru Gothic ProN', 'Noto Sans JP', sans-serif;
+}
+html[data-font="serif"]:lang(ja), html[data-font="serif"] :lang(ja) {
+  --font-sans: 'Hiragino Mincho ProN', 'Yu Mincho', 'BIZ UDPMincho', 'Noto Serif JP', serif;
+}
+html[data-font="serif"]:lang(zh), html[data-font="serif"] :lang(zh) {
+  --font-sans: 'Songti SC', SimSun, 'Noto Serif SC', serif;
+}
+html[data-font="serif"]:lang(ar), html[data-font="serif"] :lang(ar) {
+  --font-sans: 'Noto Naskh Arabic', 'Traditional Arabic', 'Geeza Pro', 'Times New Roman', serif;
+}
+html[data-font="easy"]:lang(ar), html[data-font="easy"] :lang(ar) { --ls-base: 0; }
 
 
 :root { --ui-file-theme: "2.6.0"; }

@@ -26,6 +26,31 @@ declare global {
     previous: string | null;
     /** true for the temporary switch to a light theme while printing */
     print: boolean;
+    /** true while preview() shows a theme that is not the chosen one */
+    preview: boolean;
+  }
+
+  /** A theme made on the device: its stylesheet, its themes, and what it was made from. */
+  interface UIOwnTheme {
+    css: string;
+    themes: { slug: string; name: string; ground: UIThemeGround; themeColor: string; swatch: string; family: string }[];
+    from?: UIColourFrom;
+    version?: string;
+  }
+  interface UIColourFrom { colour: string; second?: string | null; black?: boolean; corners?: 'sharp' | 'normal' | 'soft' }
+
+  type UISharedEnd = HTMLElement | null | (() => HTMLElement | null);
+  type UIShared = HTMLElement | [UISharedEnd, UISharedEnd];
+
+  /** What a person needs from every app; 'auto' is as the app and the system have it. */
+  interface UIComfort {
+    text: 'auto' | 'small' | 'large' | 'larger' | 'largest';
+    density: 'auto' | 'compact' | 'comfortable' | 'spacious';
+    lines: 'auto' | 'tight' | 'wide' | 'wider';
+    font: 'auto' | 'easy' | 'system' | 'serif' | 'dyslexic';
+    motion: 'auto' | 'reduce' | 'full';
+    contrast: 'auto' | 'more' | 'standard';
+    transparency: 'auto' | 'reduce';
   }
 
   interface UIThemeApi {
@@ -37,12 +62,24 @@ declare global {
       storageKey: string;
       families: boolean;
       printTheme: string;
+      comfortKey: string;
     };
     current(): string;
     theme(slug?: string): UIThemeInfo | null;
     list(): UIThemeInfo[];
-    set(slug: string): string;
+    /** Apply and remember a theme; 'auto' follows the system's light or dark, with the two named or the app's own. */
+    set(slug: string, two?: { dark?: string | null; light?: string | null }): string;
     reset(): string;
+    /** What was chosen: a slug, or 'auto' while the page follows the system. */
+    chosen(): string;
+    /** The themes 'auto' goes between. */
+    system(): { dark: string; light: string };
+    /** The theme the person made (part colour): read it, keep one, or with null forget it. */
+    own(record?: UIOwnTheme | null): UIOwnTheme | null;
+    /** Show a theme without choosing it; without a slug, back to the chosen one. */
+    preview(slug?: string): string;
+    /** Read the reading comfort, change what is named, or with null forget all of it. The document hears 'ui-comfort-change'. */
+    comfort(changes?: Partial<UIComfort> | null): UIComfort;
     partner(slug?: string): string | null;
     toggleFamily(): string | null;
     onChange(listener: (change: UIThemeChange) => void): () => void;
@@ -81,14 +118,20 @@ declare global {
     'notifications' | 'code' | 'table' | 'theme' | 'matchSystem' | 'themesCore' | 'themesOptIn' |
     'back' | 'save' | 'discard' | 'saving' | 'saved' | 'notSaved' | 'unsaved' | 'settingsFound' | 'settingsNone' |
     'timeNow' | 'faultTitle' | 'faultRetry' | 'faultDetails' |
-    UIPartStringKey;
+    UIPartStringKey |
+    'themesMore' | 'themeDark' | 'themeLight' | 'comfortText' | 'comfortTextNote' | 'comfortSmall' | 'comfortStandard' | 'comfortLarge' | 'comfortLarger' | 'comfortLargest' | 'comfortLines' | 'comfortTight' | 'comfortWide' | 'comfortWider' | 'comfortFont' | 'comfortFontNote' | 'comfortFontTheme' | 'comfortFontEasy' | 'comfortFontSystem' | 'comfortFontSerif' | 'comfortDensity' | 'comfortDensityNote' | 'comfortCompact' | 'comfortSpacious' | 'comfortContrast' | 'comfortSystem' | 'comfortMore' | 'comfortMotion' | 'comfortMotionNote' | 'comfortLess' | 'comfortFull' | 'comfortSolid' | 'comfortSolidNote' | 'comfortReset' | 'comfortSample' | 'comfortSampleText' |
+    'themesDay' | 'themesNight' |
+    'ownColour' | 'ownPick' | 'ownCode' | 'ownFirst' | 'ownSecond' | 'ownSecondNote' | 'ownWhen' | 'ownCorners' | 'ownSharp' | 'ownSoft' | 'ownBlack' | 'ownBlackNote' | 'ownForget'
+    | 'galleryLabel' | 'galleryEnd' | 'galleryMoreFailed'
+    | 'compareLabel' | 'compareBefore' | 'compareAfter' | 'compareSlide' | 'compareSide' | 'compareOver' | 'compareFlicker' | 'compareDifference' | 'compareAmount' | 'comparePace' | 'compareSwap' | 'compareWith' | 'compareOther'
+    | 'cropLabel' | 'cropCrop' | 'cropLight' | 'cropMask' | 'cropFile' | 'cropMove' | 'cropPaint' | 'cropShape' | 'cropFree' | 'cropOriginal' | 'cropSquare' | 'cropCircle' | 'cropTurnShape' | 'cropLeft' | 'cropRight' | 'cropFlipX' | 'cropFlipY' | 'cropStraighten' | 'cropEdgeLeft' | 'cropEdgeRight' | 'cropEdgeTop' | 'cropEdgeBottom' | 'cropBright' | 'cropContrast' | 'cropColour' | 'cropWarmth' | 'cropBefore' | 'cropBrush' | 'cropLasso' | 'cropErase' | 'cropInvert' | 'cropSoft' | 'cropWidth' | 'cropHeight' | 'cropType' | 'cropQuality' | 'cropReset';
 
   /** The words of the optional parts. */
   type UIPartStringKey =
     | 'undo' | 'redo' | 'menu' | 'recent' | 'pickSearch' | 'pickNone' | 'commands' | 'commandsHint'
     | 'shortcuts' | 'keysPress' | 'keysNone' | 'splitBar' | 'resizeGrip' | 'lockTitle' | 'lockPin' | 'lockUser'
     | 'lockPassword' | 'lockOpen' | 'lockKeys' | 'lockDelete' | 'lockRemember' | 'lockWait' | 'lockOffline'
-    | 'lockWrongPin' | 'lockWrong' | 'stageUnmute' | 'sortMoved' | 'sortOnto' | 'sortOntoAt' | 'sortDropped' | 'sortKept' | 'sortNoTarget' | 'sortedUp' | 'sortedDown' | 'tableFound' | 'tableSearch' | 'tableFilter' | 'tableView' | 'tableColumns' | 'tableSortBy' | 'tableGroupBy' | 'tableNoGroups' | 'tableRows' | 'tableCompact' | 'tableComfortable' | 'tableSpacious' | 'tableCopy' | 'tableExport' | 'tableReset' | 'tableMenu' | 'tableUp' | 'tableDown' | 'tableThen' | 'tableFilterThis' | 'tableGroup' | 'tableEarlier' | 'tableLater' | 'tableFit' | 'tableHide' | 'tableMoved' | 'tableContains' | 'tableMin' | 'tableMax' | 'tableYes' | 'tableNo' | 'tableBlank' | 'tableNoFilters' | 'tableNoMatch' | 'tableEmpty' | 'tableCount' | 'tableOf' | 'tableTotal' | 'tableAll' | 'tablePick' | 'tableMore' | 'selectChoose' | 'selectCreate' | 'selectRemove' | 'selectEmpty' | 'selectFailed' | 'selectFound' | 'selectAll' | 'selectNone' | 'selectDone' | 'dateFrom' | 'dateTo' | 'dateThen' | 'dateOpen' | 'dateOpenTime' | 'dateType' | 'dateNotDay' | 'dateNotTime' | 'dateOff' | 'datePrevious' | 'dateNextPage' | 'dateFar' | 'dateWeek' | 'dateWeekShort' | 'dateLast' | 'dateNext' | 'dateTime' | 'dateHours' | 'dateMinutes' | 'dateSeconds' | 'dateHalf' | 'weekLabel' | 'weekAdd' | 'weekEvery' | 'weekWork' | 'weekEnd' | 'weekAlsoAll' | 'weekAlsoWork' | 'weekRemove' | 'weekNever' | 'weekAlways' | 'weekAllDay' | 'pickerLabel'
+    | 'lockWrongPin' | 'lockWrong' | 'stageUnmute' | 'sortMoved' | 'sortOnto' | 'sortOntoAt' | 'sortDropped' | 'sortKept' | 'sortNoTarget' | 'sortedUp' | 'sortedDown' | 'tableFound' | 'tableSearch' | 'tableFilter' | 'tableView' | 'tableColumns' | 'tableSortBy' | 'tableGroupBy' | 'tableNoGroups' | 'tableRows' | 'tableCompact' | 'tableComfortable' | 'tableSpacious' | 'tableCopy' | 'tableExport' | 'tableReset' | 'tableMenu' | 'tableUp' | 'tableDown' | 'tableThen' | 'tableFilterThis' | 'tableGroup' | 'tableEarlier' | 'tableLater' | 'tableFit' | 'tableHide' | 'tableMoved' | 'tableContains' | 'tableMin' | 'tableMax' | 'tableYes' | 'tableNo' | 'tableBlank' | 'tableNoFilters' | 'tableNoMatch' | 'tableEmpty' | 'tableCount' | 'tableOf' | 'tableTotal' | 'tableAll' | 'tablePick' | 'tableMore' | 'selectChoose' | 'selectCreate' | 'selectRemove' | 'selectEmpty' | 'selectFailed' | 'selectFound' | 'selectAll' | 'selectNone' | 'selectDone' | 'chartTable' | 'chartPicture' | 'chartDownload' | 'chartPng' | 'chartSvg' | 'chartCsv' | 'chartEmpty' | 'chartLoading' | 'chartFailed' | 'chartKeys' | 'chartRange' | 'chartTotal' | 'chartBonus' | 'chartTarget' | 'chartUsual' | 'chartNone' | 'dateFrom' | 'dateTo' | 'dateThen' | 'dateOpen' | 'dateOpenTime' | 'dateType' | 'dateNotDay' | 'dateNotTime' | 'dateOff' | 'datePrevious' | 'dateNextPage' | 'dateFar' | 'dateWeek' | 'dateWeekShort' | 'dateLast' | 'dateNext' | 'dateTime' | 'dateHours' | 'dateMinutes' | 'dateSeconds' | 'dateHalf' | 'weekLabel' | 'weekAdd' | 'weekEvery' | 'weekWork' | 'weekEnd' | 'weekAlsoAll' | 'weekAlsoWork' | 'weekRemove' | 'weekNever' | 'weekAlways' | 'weekAllDay' | 'pickerLabel'
     | 'pickerSearch' | 'pickerAdd' | 'filesDrop' | 'filesBig' | 'filesMany' | 'filesType' | 'filesNoPlace' | 'filesFolder' | 'viewerPlay' | 'updateReady' | 'updateReload'
     | 'viewerPlayError' | 'viewerShowError' | 'viewerLoading' | 'viewerOpen' | 'viewerPlaying' | 'viewerStart' | 'viewerPause' | 'viewerPlace' | 'viewerMute' | 'viewerUnmute' | 'viewerVolume' | 'viewerSpeed' | 'viewerFull'
     | 'filesFailed' | 'filesNotSent' | 'filesRetry' | 'filesRemove' | 'logLabel' | 'logFind' | 'logLevel'
@@ -244,10 +287,42 @@ declare global {
       saved(): string[];
       refresh(): void;
     };
+    /** Less motion is wanted, on this page or in the system: for what a script moves. */
+    still(): boolean;
+    /** Part themes: cards to choose a theme from. */
+    themes?(host: HTMLElement, options?: { /** What the cards show (default 'chat'). */ picture?: 'chat' | 'page' | ((theme: UIThemeInfo) => Node | Node[]); /** The page wears a theme while the pointer or the focus is on its card. */ try?: boolean; /** Dark and light under headings of their own. */ groups?: boolean; /** Only these, of those the app offers. */ themes?: string[]; /** Which wait behind "More themes" (default: the opt-in ones); false: none. */ more?: string[] | false; /** The card "Your own colour" (default: when the part colour is loaded). */ own?: boolean; /** The card "Match system" (default: when there is a dark and a light theme). */ system?: boolean; label?: string; onChoose?: (slug: string) => void }): { node: HTMLElement; update(): void; destroy(): void };
+    /** Part colour: the settings of a theme from the person's own colour, kept on the device. */
+    ownColour?: {
+      (host: HTMLElement, options?: { onChange?: (from: UIColourFrom) => void }): { node: HTMLElement; destroy(): void };
+      /** Make it, or change what is named, and keep it. */
+      make(from: Partial<UIColourFrom>): UIOwnTheme;
+      /** Choose it: dark, light, or both with the system (default: as the page is now). */
+      use(way?: 'dark' | 'light' | 'auto'): void;
+      /** Which way it is chosen, or null. */
+      chosen(): 'dark' | 'light' | 'auto' | null;
+    };
+    /** Part colour: a dark and a light theme worked out from one colour, as `forgeui theme` does. */
+    colourTheme?: {
+      (brand: string, options?: { name?: string; second?: string | null; black?: boolean; corners?: 'sharp' | 'normal' | 'soft' }): (UIOwnTheme['themes'][number] & { tokens: Record<string, string> })[];
+      css(themes: object[], brand: string, second?: string | null): string;
+      own(themes: object[]): string;
+      contrast(a: string, b: string): number;
+      oklch(colour: string): [number, number, number];
+    };
+    /** Part comfort: the settings for UITheme.comfort(). In a .ui-settings of yours the rows alone. */
+    comfort?(host: HTMLElement, options?: { only?: (keyof UIComfort)[]; sample?: boolean; reset?: boolean; onChange?: (now: UIComfort) => void }): { node: HTMLElement; destroy(): void };
+    /** Part pages: a change of the page that slides or fades. The change runs a moment later, once the browser has its picture of the page. */
+    transition?<T>(change: () => T | Promise<T>, options?: { /** Default: 'back' or 'forward' while the page answers those buttons, else 'fade'. */ type?: 'forward' | 'back' | 'fade'; /** What grows into what: an element, [before, after], or several of these by name ('picture' fills its box). A function is asked at its moment. */ shared?: UIShared | Record<string, UIShared>; /** Only this part of the page moves (default: [data-ui-view]). */ within?: HTMLElement }): { /** What the change returned. */ changed: Promise<Awaited<T>>; finished: Promise<void>; skip(): void };
     /** Part update. */
     updates?(options: { worker?: string; scope?: string; version?: string; every?: number; onReady?: (updates: { ready: boolean; check(): Promise<void>; reload(): void }) => boolean | void }): { ready: boolean; check(): Promise<void>; reload(): void };
     /** Part viewer. */
-    viewer?(options: { items: (string | UIViewerItem)[]; index?: number; actions?: UIViewerAction[] | ((data: any, item: UIViewerItem) => UIViewerAction[]); onAction?: (id: string, data: unknown, item: UIViewerItem) => unknown; /** The words of the button on a video the browser will not start (default true); false: no button by itself. */ unmute?: boolean | string }): (HTMLDialogElement & { /** Close it, at once. */ dismiss(): void; update(which: number | string, more: Partial<UIViewerItem>): boolean; /** Show the button (a tap runs retry, or plays the video), or with false take it away. */ blocked(retry?: (() => unknown) | false): HTMLDialogElement; on(type: 'blocked', fn: (state: { blocked: boolean }) => void): () => void }) | null;
+    viewer?(options: { items: (string | UIViewerItem)[]; index?: number; actions?: UIViewerAction[] | ((data: any, item: UIViewerItem) => UIViewerAction[]); onAction?: (id: string, data: unknown, item: UIViewerItem) => unknown; /** What it grows out of and goes back into (with the part pages). */ origin?: (item: UIViewerItem, index: number) => Element | null; onShow?: (index: number, item: UIViewerItem) => void; onClose?: (index: number, item: UIViewerItem) => void; /** The words of the button on a video the browser will not start (default true); false: no button by itself. */ unmute?: boolean | string }): (HTMLDialogElement & { /** Close it, at once. */ dismiss(): void; /** More at the end, while it is open. */ add(items: string | UIViewerItem | (string | UIViewerItem)[]): void; update(which: number | string, more: Partial<UIViewerItem>): boolean; /** Show the button (a tap runs retry, or plays the video), or with false take it away. */ blocked(retry?: (() => unknown) | false): HTMLDialogElement; on(type: 'blocked', fn: (state: { blocked: boolean }) => void): () => void }) | null;
+    /** Part gallery: a grid of pictures, videos and other files. */
+    gallery?: { <Item extends UIGalleryItem = UIGalleryItem>(host: HTMLElement, options?: UIGalleryOptions<Item>): UIGallery<Item>; of(host: Element): UIGallery | undefined };
+    /** Part compare: two pictures, or two videos in step. */
+    compare?: { (host: HTMLElement, options?: UICompareOptions): UICompare; /** Over the whole screen. */ open(options: UICompareOptions & { onClose?: () => void }): HTMLDialogElement & { compare: UICompare; dismiss(): void }; of(host: Element): UICompare | undefined; fits(a: UICompareItem, b: UICompareItem): boolean };
+    /** Part crop: cut, turn, light and mask of a picture. */
+    crop?: { (host: HTMLElement, options: UICropOptions): UICrop; /** Over the whole screen; null when it was left. */ open(options: UICropOptions & { title?: string; done?: string; /** The dialog waits for it, and stays when it fails. */ onDone?: (result: UICropResult) => unknown }): Promise<UICropResult | null>; of(host: Element): UICrop | undefined };
     /** For parts of your own: an element from a tag, attributes (`class`, `text`, `on`), and children; text is never read as HTML. */
     node?(tag: string, attributes?: Record<string, unknown> | null, ...children: unknown[]): HTMLElement;
     /** Whether an address may go into a link or a picture (no javascript: and the like). */
@@ -328,6 +403,8 @@ declare global {
       hear(native: HTMLElement, props: string[], changed: () => void, also?: Node | null): () => void;
       nameOf(native: HTMLElement): { text: string; by?: string };
     };
+    /** Part charts: numbers drawn as bars, lines, rings, gauges and maps of heat, into an element or in the place of a table. */
+    chart?(host: HTMLElement, options?: UIChartOptions): UIChart;
     /** Part picker: the bar to choose a character, a voice, a model or an account with. */
     picker?(host: HTMLElement, options: { items: UIPickerItem[]; value?: string | number | null; label?: string; name?: string; size?: 'sm' | 'md' | 'lg'; orientation?: 'horizontal' | 'vertical' | 'grid'; /** true, or the headings in their order: those stand also with nothing in them. */ groups?: boolean | string[]; face?: (item: UIPickerItem) => Node | null | undefined; dot?: (item: UIPickerItem) => Node | null | undefined; order?: boolean | 'keep'; tab?: 'one' | 'each'; search?: boolean | 'auto'; recent?: number; addLabel?: string; addTile?: 'start' | 'end'; /** The group the tile stands in. */ addGroup?: string; add?: () => void; menu?: (item: UIPickerItem) => UIMenuList; onPick?: (item: UIPickerItem, before: string | number | undefined) => void; onOrder?: (ids: (string | number)[]) => void }): { /** null: nothing chosen. */ value: string | number | null; items: UIPickerItem[]; update(id: string | number, change: Partial<UIPickerItem>): void; next(by?: number): void; orientation: 'horizontal' | 'vertical' | 'grid'; search(): Promise<void>; destroy(): void };
     /** Part files: files dropped, pasted or chosen. */
@@ -373,8 +450,10 @@ declare global {
     /** Part lips: mouth shapes read from the voice itself. */
     lips?: { (options: { from: string }): UILips; create(options: { from: string }): UILips; readonly files: string[]; readonly feel: Record<string, unknown>; load(url: string): Promise<unknown> };
     maker?: UIMakerPart;
+    /** Part talk: characters say a script, saved as a video. */
+    talk?: { (host: HTMLElement, options: UITalkOptions): UITalk; create(host: HTMLElement, options: UITalkOptions): UITalk; parse(script: string, names?: string[] | null): { who: string; text: string; does: { who: string; what: string; at: number }[] }[]; words: Record<string, string>; answers: Record<string, string> };
     /** Part finder: the face in a picture, found in the browser. */
-    finder?: { (options: { from: string }): UIFinder; create(options: { from: string }): UIFinder };
+    finder?: { (options: { from: string; pets?: string }): UIFinder; create(options: { from: string; pets?: string }): UIFinder };
     /** Part frames: mark the panels of a page or the parts of a picture. */
     frames?(host: HTMLElement, options: UIFramesOptions): UIFrames;
   }
@@ -426,6 +505,42 @@ declare global {
   /** '24:00' is the end of a day. */
   type UIWeekHours = Partial<Record<'mon' | 'tue' | 'wed' | 'thu' | 'fri' | 'sat' | 'sun', [string, string][]>>;
   interface UIPanel { node: HTMLElement; readonly sheet: boolean; readonly open: boolean; place(): void; close(): void }
+  /** A place in the theme's series (1, 2, …), a status, 'muted', a token ('--accent') or any CSS colour. */
+  type UIChartColor = number | string;
+  type UIChartValue = number | null | undefined;
+  interface UIChartSeries {
+    name?: string; values: UIChartValue[]; color?: UIChartColor; type?: 'bar' | 'line' | 'area'; dash?: boolean;
+    /** Points on top of the value: a hashed piece at the end of the bar. */
+    bonus?: UIChartValue[]; bonusName?: string;
+    /** From and to of what is usual, for each value or one pair for all. */
+    range?: ([number, number] | null)[] | [number, number]; rangeName?: string;
+    target?: UIChartValue[] | number; targetName?: string; colors?: (UIChartColor | null | undefined)[];
+  }
+  type UIChartData = number | string | UIChartValue[] | [string | number | Date, ...UIChartValue[]][] | Record<string, UIChartValue> | Map<string, UIChartValue>
+    | { label?: string | number | Date; value?: UIChartValue; x?: string | number | Date; y?: UIChartValue; bonus?: UIChartValue; range?: [number, number]; target?: number; color?: UIChartColor }[]
+    | (UIChartSeries & { labels?: (string | number | Date)[] }) | { labels?: (string | number | Date)[]; series: (UIChartSeries | UIChartValue[])[] };
+  interface UIChartLevel { from: number; color: UIChartColor; label?: string }
+  interface UIChartPick { index: number; label: string | number | Date; title: string; rows: { name: string; value: string }[] }
+  interface UIChartOptions {
+    type?: 'bar' | 'line' | 'area' | 'spark' | 'gauge' | 'meter' | 'stat' | 'donut' | 'heatmap' | 'calendar';
+    data?: UIChartData | null | Promise<UIChartData | null> | (() => UIChartData | null | Promise<UIChartData | null>);
+    title?: string; note?: string; label?: string; unit?: string; labels?: (string | number)[]; names?: string[]; labelName?: string; file?: string;
+    format?: Intl.NumberFormatOptions | ((value: number) => string); labelFormat?: (label: string | number | Date, index: number, short: boolean) => string;
+    height?: number; color?: UIChartColor; horizontal?: boolean; stacked?: boolean; smooth?: boolean; points?: boolean | number[];
+    values?: boolean | ((index: number, value: number | null, series: string) => boolean);
+    min?: number; max?: number; zero?: boolean; marks?: (number | { value: number; label?: string; color?: UIChartColor })[]; bands?: { from?: string | number; to?: string | number; label?: string }[];
+    bonusName?: string; rangeName?: string; targetName?: string; legend?: boolean; hidden?: string[]; actions?: boolean; keys?: boolean; empty?: string; failed?: string;
+    /** gauge, meter */ value?: number | string; levels?: UIChartLevel[]; target?: number; text?: string;
+    /** stat */ delta?: number | string; deltaFormat?: Intl.NumberFormatOptions; good?: 'up' | 'down' | 'none'; spark?: 'line' | 'area' | 'bar';
+    /** donut */ center?: string;
+    /** heatmap, calendar */ steps?: number[]; diverging?: boolean; year?: number; from?: string | Date; to?: string | Date; cell?: number; gaps?: boolean;
+    onPick?: (value: UIChartPick) => void; onHide?: (names: string[]) => void;
+  }
+  interface UIChart {
+    data: UIChartData | null | undefined; hidden: string[]; table: boolean; readonly state: '' | 'loading' | 'ready' | 'empty' | 'failed'; readonly host: HTMLElement;
+    update(data?: UIChartOptions['data'], options?: UIChartOptions): Promise<void>; set(options: UIChartOptions): Promise<void>; redraw(): void; destroy(): void;
+    svg(): string | null; png(scale?: number): Promise<Blob>; csv(): string; download(kind: 'png' | 'svg' | 'csv'): Promise<void>;
+  }
   interface UISelectItem { value: string | number; label?: string; hint?: string; icon?: UIIconName | Node; image?: string; picture?: (item: UISelectItem) => Node; badge?: string | number; group?: string; disabled?: boolean; words?: string; [more: string]: unknown }
   /** `more`: there are further pages, asked for as the list is scrolled. */
   type UISelectAnswer = (UISelectItem | string | number)[] | { items: (UISelectItem | string | number)[]; more?: boolean };
@@ -469,6 +584,8 @@ declare global {
     read(options?: { pace?: number; behind?: number }): UIStageVoice;
     /** Says it in the voice of the device, or without sound where there is none; `done` tells which. */
     speak(text: string, options?: UISpeakOptions): { readonly done: Promise<string>; stop(): void };
+    /** A face for a model's reply: thinks, talks, and reacts to what it says. */
+    reply(options?: { pace?: number; behind?: number; sense?: (sentence: string) => string }): UIStageReply;
     react(name: UIReaction | (string & {})): boolean; watch(on?: boolean): UIStage;
     /** The character follows a waiting line until it ends; returns what lets it go. One at a time; null lets go. */
     follow(wait: Pick<UIWait, 'on' | 'state' | 'phase'> | null, map?: UIStageFollow): () => void;
@@ -497,6 +614,7 @@ declare global {
     rigs: Record<string, UIRig>;
     scenes: Record<string, UIScene>;
     checkScene(scene: unknown, base?: string): object;
+    readonly reactions: string[]; readonly ways: string[]; /** What a sentence calls for: `[pattern, reaction]`, the first that fits. Yours to change. */ senses: [RegExp, string][]; sense(sentence: string): string;
     readonly states: string[]; readonly follows: Record<string, string>; readonly moods: string[]; readonly visemes: string[]; readonly feel: Record<string, unknown>;
   }
 
@@ -524,9 +642,9 @@ declare global {
   interface UIFace { head: { x: number; y: number; w: number; h: number; turn?: number }; neck?: UIPoint; eyes: UIFaceEye[]; mouth: { from: UIPoint; to: UIPoint; top: UIPoint; bottom: UIPoint; chin: UIPoint; nose?: number; open?: number; inside?: string; tongue?: string; teeth?: string } | null; bones?: { at: UIPoint; tip: UIPoint; wide?: number; how: UIWay; name?: string }[] }
   interface UITaps { eyes: UIPoint[]; mouth: UIPoint | null }
   /** What the part finder found: the points of the features, in dots of the picture. */
-  interface UIFound { score: number; eyeL: Omit<UIFaceEye, 'brow'>; eyeR: Omit<UIFaceEye, 'brow'>; browL: UIPoint[]; browR: UIPoint[]; mouth: Record<'from' | 'to' | 'top' | 'bottom' | 'above' | 'below', UIPoint>; chin: UIPoint; top: UIPoint; nose: UIPoint; left: UIPoint; right: UIPoint }
+  interface UIFound { score: number; seen: number; eyeL: Omit<UIFaceEye, 'brow'>; eyeR: Omit<UIFaceEye, 'brow'>; browL: UIPoint[]; browR: UIPoint[]; mouth: Record<'from' | 'to' | 'top' | 'bottom' | 'above' | 'below', UIPoint>; chin: UIPoint; top: UIPoint; nose: UIPoint; left: UIPoint; right: UIPoint }
   type UIPicture = HTMLImageElement | HTMLCanvasElement | ImageBitmap;
-  interface UIFinder { face(picture: UIPicture, hint?: UITaps): Promise<UIFound | null>; body?(picture: UIPicture, face: UIFound): Promise<{ elbow: UIPoint; hand: UIPoint }[]>; person?(picture: UIPicture): Promise<{ size: number; data: Float32Array }> }
+  interface UIFinder { face(picture: UIPicture, hint?: UITaps): Promise<UIFound | null>; body?(picture: UIPicture, face: UIFound): Promise<{ elbow: UIPoint; hand: UIPoint }[]>; pet?(picture: UIPicture): Promise<{ eyes: [UIPoint, UIPoint]; mouth: UIPoint; ears: [UIPoint, UIPoint]; agree: number } | null>; person?(picture: UIPicture): Promise<{ size: number; data: Float32Array }> }
   /** The maker's texts (docs/parts/maker.words.md). `{name}` places take the values. */
   interface UIMakerWords {
     drop?: string; dropMore?: string; choose?: string; camera?: string; other?: string; finding?: string; loading?: string; asking?: string;
@@ -539,7 +657,7 @@ declare global {
     cancel?: string; provider?: string; more?: string; addPiece?: string; addTop?: string; addArms?: string; noArms?: string; how?: string;
     remove?: string; tapShow?: string; tapRoot?: string; tapTip?: string; root?: string; tip?: string; extra?: string; extraSize?: string;
     goes?: string; sways?: string; twitches?: string; bounces?: string; wags?: string; feels?: string; waves?: string; stays?: string;
-    use?: string; save?: string; fileName?: string; notPicture?: string; emptyPicture?: string; cantOpen?: string; cantRead?: string; elsewhere?: string;
+    wrong?: string; use?: string; save?: string; fileName?: string; notPicture?: string; emptyPicture?: string; cantOpen?: string; cantRead?: string; elsewhere?: string;
     notRead?: string; noPicture?: string; failed?: string;
     [more: string]: string | undefined;
   }
@@ -556,6 +674,19 @@ declare global {
   }
   interface UIMaker { el: HTMLElement; picture(source: string | Blob): Promise<boolean>; find(): Promise<boolean>; mark(points: Partial<UITaps>): Promise<void>; ask(): Promise<boolean>; draw(words?: string): Promise<boolean>; readonly extras: { list: object[]; clear(): void }; readonly face: UIFace | null; readonly made: { rig: UIRig } | null; readonly stage: UIStage | null; readonly busy: boolean; ready: Promise<boolean>; destroy(): void }
   interface UIMakerPart { (host: HTMLElement, options?: UIMakerOptions): UIMaker; words: Record<string, string> }
+  interface UITalkLine { who: string; text: string; words: { text: string; start: number; end: number }[]; length: number }
+  type UITalkSound = Blob | string | AudioBuffer | null;
+  interface UITalkFilm { size?: [number, number]; fps?: number; captions?: boolean }
+  interface UITalkVideo { blob: Blob; type: string; ext: 'mp4' | 'webm'; seconds: number; /** False when only the device's voice spoke, which no browser records. */ sound: boolean }
+  interface UITalkOptions {
+    characters: Record<string, UIRig | string>; script?: string; /** Who of the script is played by whom. */ cast?: Record<string, string>; edit?: boolean; film?: UITalkFilm;
+    /** A voice of your own: the sound of a line. */
+    voice?: ((line: { name: string; text: string; signal: AbortSignal }) => Promise<UITalkSound | { audio: UITalkSound; words?: { text: string; start: number; end: number }[] }>) | null;
+    voices?: Record<string, UISpeakOptions>; sense?: (sentence: string) => string; words?: Record<string, string>;
+  }
+  interface UITalk { el: HTMLElement; play(): Promise<void>; pause(): void; script(next: string): void; record(more?: UITalkFilm): Promise<UITalkVideo | null>; readonly lines: UITalkLine[]; readonly playing: boolean; stages(): Record<string, UIStage>; on(type: 'play' | 'line' | 'pause' | 'end' | 'film', fn: (detail: any) => void): () => void; destroy(): void }
+  /** The verbs of UIComponents.markdown, for a face. */
+  interface UIStageReply { push(piece: string): UIStageReply; think(): UIStageReply; tool(step?: { state?: string }): UIStageReply; done(): UIStageReply; stop(): void; fail(): void }
   interface UISpeakOptions { voice?: SpeechSynthesisVoice; lang?: string; rate?: number; pitch?: number; volume?: number }
   type UIReaction = 'agree' | 'disagree' | 'laugh' | 'surprise' | 'celebrate' | 'wink' | 'greet' | 'sympathy';
 
@@ -685,6 +816,65 @@ declare global {
   }
 
   interface UIDrag { x: number; y: number; dx: number; dy: number; vx: number; vy: number; event: PointerEvent }
+
+  interface UICompareItem { src?: string; type?: string; mime?: string; label?: string; name?: string; alt?: string; poster?: string; width?: number; height?: number }
+  type UICompareMode = 'slide' | 'side' | 'over' | 'flicker' | 'difference';
+  interface UICompareOptions {
+    items?: (string | UICompareItem)[]; mode?: UICompareMode; modes?: UICompareMode[]; labels?: [string, string]; /** Where the divider stands, 0 to 100. */ at?: number; /** 'y': the divider lies flat, the first above it. */ along?: 'x' | 'y'; /** ms between two turns. */ pace?: number;
+    /** The wheel zooms without Ctrl. */ wheel?: boolean; autoplay?: boolean; loop?: boolean; tools?: boolean; onMode?: (mode: UICompareMode) => void;
+  }
+  interface UICompare { readonly node: HTMLElement; get items(): UICompareItem[]; set items(items: (string | UICompareItem)[]); mode: UICompareMode; at: number; zoom: number; swap(): void; play(): void; pause(): void; seek(seconds: number): void; destroy(): void }
+  type UICropTool = 'crop' | 'light' | 'mask' | 'file';
+  type UICropShape = 'free' | 'original' | 'square' | 'circle' | `${number}:${number}`;
+  type UICropType = 'image/jpeg' | 'image/png' | 'image/webp';
+  interface UICropSize { width?: number; height?: number; /** The longer side. */ long?: number }
+  /** Plain numbers: turn by quarters, flip, turn by `angle`, cut at x, y (from the corner of the picture as it lies then), `matrix` for the colours, `size`. */
+  interface UICropEdit {
+    turn: 0 | 90 | 180 | 270; flipX: boolean; flipY: boolean; angle: number; x: number; y: number; width: number; height: number; shape: UICropShape;
+    light: number; contrast: number; colour: number; warmth: number; /** Three rows of red, green, blue and what is added, or null. */ matrix: number[] | null; original: { width: number; height: number }; size: { width: number; height: number };
+  }
+  type UICropStroke = { size: number; soft: number; erase: boolean; fill: boolean; points: number[] } | { invert: true };
+  interface UICropResult { blob: Blob; mask: Blob | null; edit: UICropEdit; strokes: UICropStroke[] }
+  interface UICropOptions extends UICropSize {
+    src: string | Blob | HTMLImageElement | HTMLCanvasElement | ImageBitmap; tools?: UICropTool[]; tool?: UICropTool; shapes?: UICropShape[]; shape?: UICropShape; edit?: Partial<UICropEdit>; strokes?: UICropStroke[];
+    type?: UICropType; quality?: number; maskAs?: 'white' | 'black' | 'clear'; brush?: number; soft?: number; wheel?: boolean; onChange?: (edit: UICropEdit) => void;
+  }
+  interface UICrop {
+    readonly node: HTMLElement; readonly ready: Promise<void>; get edit(): UICropEdit; set edit(edit: Partial<UICropEdit>); strokes: UICropStroke[]; tool: UICropTool; shape: UICropShape; readonly canUndo: boolean; readonly canRedo: boolean;
+    turn(way?: 1 | -1): void; flip(upDown?: boolean): void; undo(): void; redo(): void; reset(): void; load(src: UICropOptions['src']): Promise<void>;
+    blob(ask?: UICropSize & { type?: UICropType; quality?: number }): Promise<Blob>; mask(ask?: UICropSize & { as?: 'white' | 'black' | 'clear'; whole?: boolean; type?: UICropType }): Promise<Blob | null>; result(): Promise<UICropResult>; destroy(): void;
+  }
+  /** What is chosen: everything there is but `except`, or `ids`. */
+  type UIGalleryChosen = { all: true; except: string[] } | { all: false; ids: string[] };
+  interface UIGalleryItem extends UIViewerItem {
+    id?: string | number; /** Of the picture itself: with them nothing moves while pictures load. */ width?: number; height?: number;
+    caption?: string; meta?: string; date?: string | number | Date; seconds?: number; srcset?: string;
+    /** Shown until the small picture is there: a colour, or a tiny picture that is drawn blurred. */ color?: string; blur?: string;
+    badges?: (string | { text?: string; icon?: UIIconName; label?: string; kind?: 'accent' | 'success' | 'warning' | 'danger' } | Node)[];
+    /** Not there yet, or never: a tile with `note` instead of a picture, which does not open. */ state?: 'busy' | 'failed';
+    /** Your own drawing in place of the picture. */ face?: (item: any) => Node;
+  }
+  interface UIGalleryAction<Item> { id?: string; label: string; icon?: UIIconName; danger?: boolean; disabled?: boolean; /** Choosing goes on afterwards. */ keep?: boolean; /** Such as 'Delete'. */ key?: string; run: (items: Item[], gallery: UIGallery<Item>, chosen: UIGalleryChosen) => unknown }
+  type UIGalleryLayout = 'square' | 'rows' | 'columns' | 'strip';
+  interface UIGalleryOptions<Item> {
+    items?: (Item | string)[] | Promise<(Item | string)[]> | (() => (Item | string)[] | Promise<(Item | string)[]>);
+    source?: (ask: { offset: number; limit: number; cursor: unknown; signal: AbortSignal }) => Promise<Item[] | { items: Item[]; total?: number; next?: unknown }>; page?: number;
+    layout?: UIGalleryLayout; size?: number; gap?: number; shape?: number; fit?: 'cover' | 'contain'; name?: string;
+    captions?: 'below' | 'over' | false; caption?: (item: Item) => string | (string | null | undefined)[] | Node;
+    tools?: (item: Item) => ({ label: string; icon?: UIIconName; danger?: boolean; disabled?: boolean; href?: string; download?: string; run?: (item: Item, gallery: UIGallery<Item>) => unknown } | null | false)[];
+    group?: 'day' | 'month' | false | ((item: Item) => string); groupLabel?: (key: string) => string; play?: 'hover';
+    select?: boolean; actions?: UIGalleryAction<Item>[] | ((items: Item[]) => UIGalleryAction<Item>[]); onSelect?: (items: Item[], chosen: UIGalleryChosen) => void; /** false: no Compare for two chosen ones. */ compare?: boolean; /** false: two fingers do not change the size. */ pinch?: boolean;
+    onOpen?: (item: Item, event?: Event) => boolean | void; viewer?: Partial<Parameters<NonNullable<UIComponentsApi['viewer']>>[0]>;
+    sort?: boolean; onOrder?: (change: { ids: string[]; index: number; order: string[] }) => void;
+    empty?: string | Node | { icon?: UIIconName; title?: string; text?: string; action?: { label: string; onClick?: () => void; href?: string } };
+  }
+  interface UIGallery<Item = any> {
+    readonly node: HTMLElement; get items(): Item[]; set items(items: (Item | string)[] | Promise<(Item | string)[]>); readonly total: number; layout: UIGalleryLayout; size: number;
+    get selected(): Item[]; set selected(ids: (string | number)[]); selecting: boolean; readonly chosen: UIGalleryChosen;
+    add(items: Item | Item[], where?: 'start' | 'end'): void; update(id?: string | number, more?: Partial<Item>): void; remove(ids: string | number | (string | number)[]): void;
+    open(id: string | number): void; /** Bring one into sight. */ show(id: string | number, focus?: boolean): void; itemAt(node: Element): Item | null; tileOf(id: string | number): HTMLElement | null;
+    reload(): void; loading(): void; fail(why?: Error | { title?: string; text?: string; details?: unknown; retry?: () => unknown }): void; destroy(): void;
+  }
 
   interface UIViewerAction { id: string; label: string; icon?: string; danger?: boolean; keep?: boolean }
   interface UIViewerItem {

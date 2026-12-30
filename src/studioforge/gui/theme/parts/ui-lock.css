@@ -1,7 +1,7 @@
 /* GENERATED part ui-lock.css: ThemeForge 2.6.0, drop-in bundle (ui-theme/).
    https://github.com/LaserLloyd/ThemeForge . Do not edit this copy: update the whole
    folder (python ui-theme/update.py) and keep app styles in the app.
-   body sha256: 61da1e1da814592f */
+   body sha256: 374fd734da09250d */
 /* ui-lock.css: how ui-lock.js looks (optional part of ThemeForge). Directions: docs/parts/lock.md */
 
 .ui-lock { inset: 0; width: 100%; max-width: none; height: 100%; max-height: none; margin: 0; padding: max(var(--space-4), env(safe-area-inset-top)) var(--space-4) max(var(--space-4), env(safe-area-inset-bottom)); overflow: auto; border: 0; background: var(--surface-0); color: var(--text-primary); }
@@ -33,9 +33,9 @@ html[data-ui-locked] body > :not(.ui-lock) { visibility: hidden; }
 .ui-lock__go { width: 100%; }
 .ui-lock [data-ui-busy] .ui-lock__keys { opacity: .6; }
 @media (max-height: 640px) { .ui-lock__icon { display: none; } .ui-lock__key { min-height: 46px; } }
-@media (prefers-reduced-motion: no-preference) {
-  html:not([data-motion="reduce"]) .ui-lock__form[data-ui-shake] .ui-lock__entry { animation: ui-lock-shake .3s var(--ease-standard); }
-}
+.ui-lock__form[data-ui-shake] .ui-lock__entry { animation: ui-lock-shake .3s var(--ease-standard); }
+@media (prefers-reduced-motion: reduce) { html:not([data-motion="full"]) .ui-lock__form[data-ui-shake] .ui-lock__entry { animation: none; } }
+html[data-motion="reduce"] .ui-lock__form[data-ui-shake] .ui-lock__entry { animation: none; }
 @keyframes ui-lock-shake { 25% { translate: -8px 0; } 75% { translate: 8px 0; } }
 @media (forced-colors: active) { .ui-lock__dots > [data-ui-on] { background: Highlight; } }
 

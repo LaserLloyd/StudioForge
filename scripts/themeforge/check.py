@@ -23,7 +23,8 @@ MARKED = re.compile(r"<!-- themeforge:start[^\n]*-->\n.*?<!-- themeforge:end -->
 
 
 def digest(data: bytes) -> str:
-    return hashlib.sha256(data.replace(b"\r\n", b"\n")).hexdigest()
+    # Line ends may differ in a text; a file with a zero byte (a model, a picture) is compared as it is.
+    return hashlib.sha256(data if b"\0" in data else data.replace(b"\r\n", b"\n")).hexdigest()
 
 
 def find_root(start: Path) -> Path:

@@ -1,7 +1,7 @@
 /* GENERATED part ui-waits.css: ThemeForge 2.6.0, drop-in bundle (ui-theme/).
    https://github.com/LaserLloyd/ThemeForge . Do not edit this copy: update the whole
    folder (python ui-theme/update.py) and keep app styles in the app.
-   body sha256: bb5a78f6cf92237f */
+   body sha256: 602217f70c8444bc */
 /* ui-waits.css: how ui-waits.js looks and moves (optional part of ThemeForge). Directions: docs/parts/waits.md
    One little picture for each state, made of plain <i> pieces in a square of --ui-wait-size. */
 
@@ -82,7 +82,7 @@
 @keyframes ui-wait-talk { 0% { transform: scaleY(.2); } 35% { transform: scaleY(.75); } 60% { transform: scaleY(.35); } 100% { transform: scaleY(1); } }
 
 /* Less motion: the same pictures standing still; the words and the time say the rest. */
-@media (prefers-reduced-motion: reduce) { .ui-wait__mark.ui-wait__mark, .ui-wait__mark.ui-wait__mark.ui-wait__mark > i { animation: none; } }
+@media (prefers-reduced-motion: reduce) { :where(html:not([data-motion="full"])) .ui-wait__mark.ui-wait__mark, :where(html:not([data-motion="full"])) .ui-wait__mark.ui-wait__mark.ui-wait__mark > i { animation: none; } }
 html[data-motion="reduce"] :is(.ui-wait__mark, .ui-wait__mark > i) { animation: none; }
 @media (forced-colors: active) { .ui-wait__mark > i { forced-color-adjust: none; background: CanvasText; } [data-ui-mark="searching"] > i:last-child { border-color: CanvasText; background: none; } }
 

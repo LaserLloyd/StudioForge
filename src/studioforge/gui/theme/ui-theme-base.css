@@ -1,7 +1,7 @@
 /* GENERATED base layer: ThemeForge 2.6.0, drop-in bundle (ui-theme/).
    https://github.com/LaserLloyd/ThemeForge . Do not edit this copy: update the whole
    folder (python ui-theme/update.py) and keep app styles in the app.
-   body sha256: d421582688e10c5a */
+   body sha256: a327d99eaa00a540 */
 /* ==========================================================================
    C. THEME-AGNOSTIC LAYER
    ========================================================================== */
@@ -118,22 +118,22 @@ progress { accent-color: var(--accent); }
 @keyframes ui-send-stop  { 0%,100% { box-shadow: 0 0 0 0 var(--danger-subtle); } 50% { box-shadow: 0 0 0 5px transparent; } }
 
 /* ---- Reduced motion ----
-   Under the system setting, or html[data-motion="reduce"] (an app's own
-   switch for people whose system setting is off):
+   Under the system setting, or html[data-motion="reduce"] (a person's choice
+   for this app; "full" is the opposite one, against the system setting):
    the motion tokens go to 0 (in ui-theme.css, below the themes), so the
    components change state at once; and, as a safety net for animations that
    do not read the tokens, every loop stops (pulse, breathe, typing, spin,
    shimmer, send-stop), ambient backgrounds stop, and every animation and
    transition finishes at once. */
 @media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after {
+  :where(html:not([data-motion="full"])) *, :where(html:not([data-motion="full"])) *::before, :where(html:not([data-motion="full"])) *::after {
     animation-duration: 1ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: 1ms !important;
     scroll-behavior: auto !important;
   }
-  .ambient, .ambient::before, .ambient::after { animation: none !important; opacity: .5; }
-  .skeleton { background-image: none !important; }
+  :where(html:not([data-motion="full"])) :is(.ambient, .ambient::before, .ambient::after) { animation: none !important; opacity: .5; }
+  :where(html:not([data-motion="full"])) .skeleton { background-image: none !important; }
 }
 html[data-motion="reduce"] *, html[data-motion="reduce"] *::before, html[data-motion="reduce"] *::after {
   animation-duration: 1ms !important;
