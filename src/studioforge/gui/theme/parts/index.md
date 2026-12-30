@@ -13,11 +13,14 @@ An app names the ones it uses under `parts` in its `forgeui.json`; what a part n
 | lock | a PIN or password page, locking after a time of quiet | core |
 | lists | lists put in order by dragging, tables that sort and filter | layers |
 | select | a drop-down with search, pictures, several at once, free text, choices from a server | layers |
+| dates | days, times, months and weeks in fields one can type in, a span of two days, a calendar, the hours of a week | layers |
 | picker | a bar of characters, voices, models or accounts to choose from | layers, menus, lists |
 | files | files dropped, pasted or chosen, with small pictures, progress and retry | core |
 | live | a log that follows, jobs with progress, a lost connection | core |
 | update | "a new version is ready, reload" in an open tab, and the service worker registered | core |
 | waits | what to show while something takes time: thinking, drafting, loading, queued | core |
+| thinking | a model's reasoning told apart from its answer, whatever marks it uses, and the box it is shown in | core |
+| markdown | the text of a message: Markdown, role play or your own rules, drawn steadily while it arrives | thinking |
 | chat | a conversation with a model: growing replies, tools, versions, following the end | waits |
 | forms | a field for a secret, a form in steps | core |
 | board | a surface to arrange things on: drag, resize, line up, undo | layers, menus |
@@ -25,18 +28,21 @@ An app names the ones it uses under `parts` in its `forgeui.json`; what a part n
 | stage | a character in a circle that listens, thinks and talks, from a picture or a rig | core |
 | rigs | two ready characters for the stage: a person and a pixel frog | stage |
 | animals | eleven more characters for the stage: owl, penguin, tortoise, bee, bat, octopus, lobster, duck, cat, dog, robot | stage |
+| faces | eleven characters made from pictures: people in photos, drawings, pets, a robot, a monster | stage |
 | scenes | backgrounds and overlays for the stage: meadow, night, under water, room, code; rain, snow, confetti, thinking, asleep | stage |
 | motion | a movement for any character made with sliders and a time line, no code | layers, stage |
 | lips | mouth shapes read from the voice itself, for speech without word timings | stage |
-| maker | make such a character from one picture, with or without an image service | stage |
+| maker | make such a character from any picture: a photo, a drawing, an animal | stage |
+| finder | find the face in a picture, in the browser: eyes, brows, mouth, chin, and what is background | core |
 
 **Packs** are parts that go together: name one under `packs` and its parts come along with those under `parts`.
 
 | Pack | For | Parts |
 |---|---|---|
-| chat | an app people talk with: replies, waiting lines, menus, files in and out, full screen | chat, waits, menus, viewer, files |
+| chat | an app people talk with: replies, waiting lines, menus, files in and out, full screen | chat, markdown, waits, menus, viewer, files |
 | files | an app full of files: drop, sort, look at anything | viewer, files, lists |
-| data | tables, drop-downs, logs and jobs side by side | lists, select, live, panes |
+| data | tables, drop-downs, dates, logs and jobs side by side | lists, select, dates, live, panes |
+| characters | characters that talk, and making one from any picture | stage, faces, rigs, animals, scenes, maker, finder, files |
 
 **Core in pieces:** `ui-components.js` comes whole unless `core` names the pieces an app uses, `[]` for the base alone (icons, words, closing dialogs, keys in toolbars). What a part needs comes along by itself.
 

@@ -1,7 +1,7 @@
 /* GENERATED part ui-chat.js: ThemeForge 2.5.0, drop-in bundle (ui-theme/).
    https://github.com/LaserLloyd/ThemeForge . Do not edit this copy: update the whole
    folder (python ui-theme/update.py) and keep app styles in the app.
-   body sha256: 0e48bad61cc79605 */
+   body sha256: 35f9d64083ed11d1 */
 /* ui-chat.js: a conversation with a model: replies that grow while they are written, following the
    end, thinking to fold away, tools to allow, versions of a reply (optional part of ThemeForge; needs
    ui-components.js and ui-waits.js).
@@ -229,7 +229,7 @@
     const thread = node('div', { class: 'ui-thread ui-chat__thread', role: 'log', tabindex: '0' });
     host.classList.add('ui-chat'); host.append(thread);
     const end = followEnd(thread, { onFollow: o.onFollow });
-    const draw = (el, mine) => { if (typeof o.markdown === 'function') return { set: (text, open) => o.markdown(el, text, open) }; if (o.markdown) return markdown(el, { highlight: o.highlight, images: o.images, breaks: mine || o.breaks }); el.classList.add('ui-chat__plain'); return { set: (text) => { el.textContent = text; } }; };
+    const draw = (el, mine) => { if (typeof o.markdown === 'function') return { set: (text, open) => o.markdown(el, text, open) }; if (o.markdown) return (UI.markdown.ready && UI.markdown.ready() ? UI.markdown : markdown)(el, Object.assign({ highlight: o.highlight, images: o.images, breaks: mine || o.breaks }, o.text, mine ? { thinking: 'text' } : null)); el.classList.add('ui-chat__plain'); return { set: (text) => { el.textContent = text; } }; };
     const forget = (m) => { const i = all.indexOf(m); if (i >= 0) all.splice(i, 1); }, fresh = () => { do count++; while (all.some((m) => m.id === 'm' + count)); return 'm' + count; };
 
     function add(from = {}) {
@@ -241,12 +241,13 @@
       const bubble = node('div', { class: 'ui-bubble ui-bubble--' + (mine ? 'user' : 'prose') }), body = node('div', { class: 'ui-chat__body', dir: 'auto' }), extras = node('div', { class: 'ui-chat__extras' }), meta = node('div', { class: 'ui-chat__meta' }), foot = node('div', { class: 'ui-chat__foot' }), slot = node('div');
       const el = node('article', { class: 'ui-chat__message', 'data-ui-role': role, 'data-id': id }, extras, bubble, slot, foot);
       bubble.append(body);
-      const writer = draw(body, mine), v = () => versions[at];
-      const now = () => { frame = 0; if (thought) thought.writer.set(v().thought || '', thought.el.hasAttribute('data-ui-live')); writer.set(v().text, open); bubble.hidden = !v().text && !editing; };
+      const writer = draw(body, mine), v = () => versions[at], own = !mine && !!writer.think;                 // the markdown part shows the thinking itself
+      const now = () => { frame = 0; if (thought) thought.writer.set(v().thought || '', thought.el.hasAttribute('data-ui-live')); if (own) writer.set(v().text, open, { thinking: v().thought, stats: { seconds: v().thoughtFor, tokens: v().thoughtTokens }, ended: v().ended }); else writer.set(v().text, open); bubble.hidden = !v().text && !(own && v().thought) && !editing; };
       const soon = () => { if (!frame) frame = global.requestAnimationFrame(now); };
       let thought = null, editing = null, editButton = null, steps = new Map();
 
       function think(piece, over) {
+        if (own) { if (piece) { if (!thinkBegan) thinkBegan = Date.now(); v().thought = (v().thought || '') + piece; } if (over && thinkBegan && !v().thoughtFor) v().thoughtFor = (Date.now() - thinkBegan) / 1000; soon(); return; }
         if (!thought) { thinkBegan = piece ? Date.now() : 0; const sum = node('summary'), text = node('div', { class: 'ui-chat__thought', dir: 'auto' }); thought = { el: node('details', { class: 'ui-details ui-chat__think' }, sum, text), sum, writer: draw(text), text }; extras.prepend(thought.el); }
         if (piece) v().thought = (v().thought || '') + piece;
         if (over && thinkBegan && !v().thoughtFor) v().thoughtFor = (Date.now() - thinkBegan) / 1000;
@@ -316,12 +317,12 @@
         get waiting() { return waiting && waiting.el.parentNode ? waiting : [...named.values()].pop() || null; },
         /* wait(state or options): what it is doing before the first word. With an id, a line of its own until state 'done'. */
         wait(w) { const q = typeof w === 'string' ? { state: w } : w || { state: 'thinking' }; if (q.id !== undefined && q.id !== null) { line(q); return me; } begin(); if (waiting && waiting.el.parentNode) waiting.set(q); else waiting = UI.wait(slot, q); return me; },
-        append(piece) { begin(); stopWait(); if (thought && thought.el.hasAttribute('data-ui-live')) think('', true); v().text += piece; soon(); return me; },
+        append(piece) { begin(); stopWait(); if (own ? v().thought && !v().thoughtFor : thought && thought.el.hasAttribute('data-ui-live')) think('', true); v().text += piece; soon(); return me; },
         think(piece) { begin(); stopWait(); think(piece, false); return me; },
         step(s) { lines().forEach((w) => w.beat()); step(s); return me; },
         sources(list) { v().sources = list; sources(list); return me; },
-        done(m) { if (m) v().meta = Object.assign({}, v().meta, m); finish(); return me; },
-        fail(message, retry) { lines().forEach((w) => w.fail(message)); finish(); clearError(); el.dataset.uiState = 'failed'; el.append(node('div', { class: 'ui-callout ui-callout--danger ui-chat__error', role: 'alert' }, node('span', { text: message || t('waitFailed', el) }), retry && node('button', { class: 'ui-btn ui-btn--sm', type: 'button', text: t('viewerRetry', el), on: { click: () => { clearError(); retry(me); } } }))); return me; },
+        done(m) { delete v().ended; if (m) v().meta = Object.assign({}, v().meta, m); finish(); return me; },
+        fail(message, retry) { lines().forEach((w) => w.fail(message)); v().ended = 'failed'; finish(); clearError(); el.dataset.uiState = 'failed'; el.append(node('div', { class: 'ui-callout ui-callout--danger ui-chat__error', role: 'alert' }, node('span', { text: message || t('waitFailed', el) }), retry && node('button', { class: 'ui-btn ui-btn--sm', type: 'button', text: t('viewerRetry', el), on: { click: () => { clearError(); retry(me); } } }))); return me; },
         /* again(): a new, empty version of this reply to write into; the older ones stay to look at. */
         again() { clearError(); versions.push({ text: '', steps: [] }); at = versions.length - 1; paint(); begin(); return me; },
         version(n) { if (n === undefined) return at; if (open || !versions[n]) return me; at = n; paint(); if (o.onVersion) o.onVersion(me, n); const b = foot.querySelector('.ui-chat__versions button:not(:disabled)'); if (b) b.focus(); return me; },
@@ -331,7 +332,7 @@
       const clearError = () => { delete el.dataset.uiState; const e = el.querySelector('.ui-chat__error'); if (e) e.remove(); };
       // While a reply grows it is busy, so a screen reader hears it once, whole.
       function begin() { if (open) return; clearError(); open = true; el.setAttribute('aria-busy', 'true'); foots(); if (o.onBusy) o.onBusy(true, me); }
-      function finish() { stopLines(); const was = open; open = false; if (thought) think('', true); global.cancelAnimationFrame(frame); now(); el.removeAttribute('aria-busy'); foots(); if (was && o.onBusy) o.onBusy(false, me); }
+      function finish() { stopLines(); const was = open; open = false; if (thought || (own && v().thought)) think('', true); global.cancelAnimationFrame(frame); now(); el.removeAttribute('aria-busy'); foots(); if (was && o.onBusy) o.onBusy(false, me); }
       relabel.add(reword);
       all.push(me); paint(); thread.append(el); end.grew(1); if (mine) end.toEnd();
       return me;
@@ -349,7 +350,7 @@
 
   UI.chat = chat;
   UI.followEnd = followEnd;
-  UI.markdown = markdown;
+  if (!UI.markdown) UI.markdown = markdown;                          // the part markdown brings a fuller one, before or after this file
   UI.draft = draft;
   UI.chat.sums = { blocks, address };
   UI.part('chat', /*@version*/'2.5.0', true);

@@ -1,0 +1,57 @@
+/* GENERATED part ui-thinking.css: ThemeForge 2.5.0, drop-in bundle (ui-theme/).
+   https://github.com/LaserLloyd/ThemeForge . Do not edit this copy: update the whole
+   folder (python ui-theme/update.py) and keep app styles in the app.
+   body sha256: 89be1f3fb36f8878 */
+/* ui-thinking.css: how the box around a model's reasoning looks (optional part of ThemeForge). Directions: docs/parts/thinking.md
+   It is alive while the model thinks and steps back once the answer is there. */
+
+.ui-think { --ui-think-line: var(--border); margin: 0 0 var(--space-3); border: 1px solid transparent; border-radius: var(--radius-control); color: var(--text-secondary); font-size: var(--fs-sm); transition: border-color .2s, background-color .2s; }
+.ui-think[hidden] { display: none; }
+.ui-think__head { display: flex; flex-wrap: wrap; align-items: center; gap: 0 var(--space-2); width: fit-content; max-width: 100%; min-height: var(--target-min); padding: var(--space-1) var(--space-2); border-radius: var(--radius-control); cursor: pointer; list-style: none; user-select: none; }
+.ui-think__head::-webkit-details-marker { display: none; }
+.ui-think__head:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 1px; }
+.ui-think__head::after { content: ""; flex: none; width: .4em; height: .4em; margin-inline-start: var(--space-1); border: solid currentColor; border-width: 0 1.5px 1.5px 0; transform: rotate(-45deg); transition: transform .15s; }
+.ui-think__head:dir(rtl)::after { transform: rotate(135deg); }
+.ui-think[open] > .ui-think__head::after { transform: rotate(45deg) translate(-1px, -1px); }
+.ui-think[data-ui-empty] > .ui-think__head { cursor: default; }
+.ui-think[data-ui-empty] > .ui-think__head::after { display: none; }
+.ui-think__mark { position: relative; display: inline-grid; place-items: center; flex: none; width: 22px; height: 22px; }
+.ui-think__label { overflow-wrap: anywhere; }
+.ui-think__stat { font-size: var(--fs-xs); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.ui-think__stat:empty { display: none; }
+.ui-think__text { max-height: min(46vh, 420px); margin: 0 var(--space-2) var(--space-2); padding: var(--space-1) var(--space-3); overflow: auto; border-inline-start: 2px solid var(--ui-think-line); overflow-wrap: anywhere; white-space: pre-wrap; overscroll-behavior: contain; }
+.ui-think__in { position: relative; }
+.ui-think__copy { position: absolute; inset-block-start: 0; inset-inline-end: var(--space-2); opacity: 0; transition: opacity .12s; }
+.ui-think__in:is(:hover, :focus-within) > .ui-think__copy { opacity: 1; }
+@media (hover: none) { .ui-think__copy { opacity: 1; } .ui-think__text { padding-inline-end: var(--space-7, 48px); } }
+.ui-think__text:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
+.ui-think__text .ui-markdown { line-height: var(--lh-base); white-space: normal; }
+.ui-think:last-child { margin-bottom: 0; }
+
+/* While it thinks: a frame, a mark that breathes, and light that passes over the word. */
+.ui-think[data-ui-state="live"] { --ui-think-line: var(--accent); border-color: var(--border); background: var(--surface-1); }
+.ui-think[data-ui-state="live"] > .ui-think__head { width: auto; min-height: var(--control-h-sm); }
+.ui-think[data-ui-state="live"] .ui-think__mark { color: var(--accent-text); }
+.ui-think[data-ui-state="live"] .ui-think__mark::before { content: ""; position: absolute; inset: 0; border-radius: 50%; background: currentColor; opacity: .18; animation: ui-think-breathe 1.8s ease-in-out infinite; }
+.ui-think[data-ui-state="live"] .ui-think__mark > .ui-icon { animation: ui-think-lift 1.8s ease-in-out infinite; }
+.ui-think[data-ui-state="live"] .ui-think__label { background: linear-gradient(100deg, var(--text-secondary) 35%, var(--text-primary) 50%, var(--text-secondary) 65%) 100% 0 / 300% 100%; background-clip: text; -webkit-background-clip: text; color: transparent; animation: ui-think-pass 2.4s linear infinite; }
+
+/* Done: one quiet line. */
+.ui-think[data-ui-state="done"] > .ui-think__head { color: var(--text-tertiary); }
+.ui-think[data-ui-state="done"] > .ui-think__head:hover, .ui-think[data-ui-state="done"][open] > .ui-think__head { color: var(--text-secondary); }
+.ui-think[data-ui-state="stopped"] > .ui-think__head { color: var(--warning-text); }
+.ui-think[data-ui-state="failed"] > .ui-think__head { color: var(--danger-text); }
+
+@media (pointer: coarse) { .ui-think__head, .ui-think[data-ui-state="live"] > .ui-think__head { min-height: var(--touch-target); } }
+
+@keyframes ui-think-breathe { 0%, 100% { transform: scale(.72); opacity: .1; } 50% { transform: scale(1.25); opacity: .28; } }
+@keyframes ui-think-lift { 0%, 100% { transform: scale(.94); } 50% { transform: scale(1.06); } }
+@keyframes ui-think-pass { to { background-position: 0 0; } }
+@media (prefers-reduced-motion: reduce) { .ui-think.ui-think .ui-think__mark::before, .ui-think.ui-think .ui-think__mark > .ui-icon, .ui-think.ui-think .ui-think__label { animation: none; } .ui-think.ui-think .ui-think__label { background: none; color: inherit; } }
+html[data-motion="reduce"] .ui-think :is(.ui-think__mark::before, .ui-think__mark > .ui-icon, .ui-think__label) { animation: none; }
+html[data-motion="reduce"] .ui-think .ui-think__mark::before { animation: none; }
+html[data-motion="reduce"] .ui-think .ui-think__label { background: none; color: inherit; }
+@media (forced-colors: active) { .ui-think[data-ui-state="live"] .ui-think__label { background: none; color: CanvasText; } }
+@media print { .ui-think { display: none; } }
+
+:root { --ui-file-thinking: "2.5.0"; }

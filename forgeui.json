@@ -9,7 +9,9 @@
     "live",
     "forms",
     "waits",
-    "chat"
+    "chat",
+    "thinking",
+    "markdown"
   ],
   "extra_files": {
     "adapters/studioforge-extra.css": "src/studioforge/gui/overlays/studioforge-extra.css"

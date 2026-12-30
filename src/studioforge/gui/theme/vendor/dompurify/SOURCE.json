@@ -1,0 +1,19 @@
+{
+  "name": "DOMPurify",
+  "version": "3.5.2",
+  "license": "Apache-2.0 (or MPL-2.0)",
+  "author": "Cure53 and contributors",
+  "source": "https://github.com/cure53/DOMPurify",
+  "npm": "dompurify-3.5.2",
+  "changed": "nothing",
+  "files": {
+    "LICENSE": {
+      "from": "LICENSE",
+      "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
+    },
+    "purify.min.js": {
+      "from": "dist/purify.min.js",
+      "sha256": "4393b00a2550753ce7ea2b54034f88d9a0759242af9d28c4315823ee52aaf4f9"
+    }
+  }
+}

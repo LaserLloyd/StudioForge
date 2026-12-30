@@ -1,0 +1,124 @@
+/* GENERATED part ui-markdown.css: ThemeForge 2.5.0, drop-in bundle (ui-theme/).
+   https://github.com/LaserLloyd/ThemeForge . Do not edit this copy: update the whole
+   folder (python ui-theme/update.py) and keep app styles in the app.
+   body sha256: 80cd03bb05ac3216 */
+/* ui-markdown.css: what ui-markdown.js adds to the core's text and code styles (optional part of ThemeForge).
+   Directions: docs/parts/markdown.md */
+
+.ui-message-text { position: relative; min-width: 0; overflow-wrap: anywhere; }
+.ui-md + .ui-md { margin-block-start: .8em; }
+.ui-md-plain { white-space: pre-wrap; }
+.ui-md-nolink { text-decoration: underline dotted; text-underline-offset: .2em; }
+.ui-md-host { color: var(--warning-text); font-size: .86em; }
+.ui-md-link > .ui-icon { width: 1em; height: 1em; vertical-align: -.12em; }
+.ui-md .ui-callout { margin: 0 0 .8em; }
+.ui-md .ui-callout > div > :last-child { margin-bottom: 0; }
+.ui-md .ui-callout :is(p, li) { color: inherit; }
+.ui-md .ui-callout--info > .ui-icon { color: var(--info-text); }
+.ui-md .ui-callout--success > .ui-icon { color: var(--success-text); }
+.ui-md .ui-callout--warning > .ui-icon { color: var(--warning-text); }
+.ui-md .ui-callout--danger > .ui-icon { color: var(--danger-text); }
+.ui-md details { margin: 0 0 .8em; }
+.ui-md summary { cursor: pointer; }
+.ui-md center { text-align: center; }
+
+/* ---- Tasks, footnotes, formulas ---- */
+.ui-md .ui-md-task { list-style: none; margin-inline-start: -1.5em; }
+.ui-md-task > .ui-checkbox, .ui-md-task > p > .ui-checkbox { margin-inline-end: .5em; vertical-align: -3px; }
+.ui-md-check { pointer-events: none; }
+.ui-md-foot { min-height: 1.4em; padding: 0 .3em; border: 0; border-radius: var(--radius-xs); background: none; color: var(--text-link); font: inherit; cursor: pointer; }
+.ui-md-foot:hover { background: var(--wash-2); }
+.ui-md-feet { color: var(--text-secondary); font-size: .88em; }
+.ui-md-feet li:focus { outline: none; background: var(--mark-bg); }
+.ui-md-feet li > p { margin: 0; }
+.ui-md-maths { font-family: var(--font-serif, 'Cambria Math', 'STIX Two Math', serif); font-size: 1.05em; }
+div.ui-md-maths { margin: 0 0 .8em; overflow-x: auto; text-align: center; }
+
+/* ---- Tables and code ---- */
+.ui-md .ui-table-wrap { margin: 0 0 .8em; overflow-x: auto; }
+.ui-md .ui-table-wrap > table { margin: 0; }
+.ui-md th > .ui-table__sort { font: inherit; }
+.ui-md th { position: relative; }
+.ui-md .ui-table :is(th, td)[data-md-side="start"] { text-align: start; }
+.ui-md .ui-table :is(th, td)[data-md-side="center"] { text-align: center; }
+.ui-md .ui-table :is(th, td)[data-md-side="end"] { text-align: end; }
+.ui-md-grip { position: absolute; inset-block: 0; inset-inline-end: -5px; z-index: 1; width: 10px; cursor: col-resize; touch-action: none; }
+.ui-md-grip:hover, .ui-md-grip:active { background: linear-gradient(90deg, transparent 4px, var(--accent) 4px 6px, transparent 6px); }
+@media (pointer: coarse) { .ui-md-grip { inset-inline-end: -12px; width: 24px; } }
+.ui-md .ui-codeblock { margin: 0 0 .8em; }
+.ui-md .ui-codeblock pre { margin: 0; border: 0; border-radius: 0; }
+.ui-md-said { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; letter-spacing: normal; text-transform: none; }
+.ui-md-acts { flex: none; display: inline-flex; align-items: center; gap: var(--space-1); }
+.ui-md-acts .ui-icon { width: 14px; height: 14px; vertical-align: -2px; }
+.ui-md-acts [aria-pressed="true"] { background: color-mix(in srgb, var(--syn-fg) 18%, transparent); }
+.ui-md .ui-codeblock pre[data-md-art] { line-height: 1.2; }
+.ui-codeblock[data-md-wrap] pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+.ui-codeblock[data-md-fold="shut"] pre { max-height: 32em; overflow-y: hidden; mask-image: linear-gradient(currentColor calc(100% - 4em), transparent); }
+.ui-md-more { display: block; width: 100%; min-height: var(--control-h-sm); border: 0; border-block-start: 1px solid var(--code-stroke); background: var(--code-header-bg); color: var(--syn-fg); font: var(--fs-xs) var(--font-sans); cursor: pointer; }
+.ui-md-more--all { border: 1px solid var(--border); border-radius: var(--radius-control); background: var(--surface-2); color: var(--text-primary); }
+.ui-md-more[hidden] { display: none; }
+.ui-message-text[data-md-fold="shut"] { max-height: var(--ui-md-fold); overflow: hidden; mask-image: linear-gradient(currentColor calc(100% - 5em), transparent); }
+
+/* ---- Pictures, video, sound: they open in the viewer ---- */
+.ui-md-media { position: relative; display: inline-block; max-width: 100%; line-height: 0; border-radius: var(--radius-container); cursor: zoom-in; }
+.ui-md-media > :is(img, video) { max-width: 100%; max-height: 60vh; border-radius: inherit; }
+.ui-md-play { position: absolute; inset: 0; display: grid; place-items: center; pointer-events: none; }
+.ui-md-play > .ui-icon { box-sizing: content-box; width: 24px; height: 24px; padding: 14px; border-radius: 50%; background: var(--surface-overlay); color: var(--text-primary); box-shadow: var(--shadow-2); }
+.ui-md audio { width: min(100%, 360px); }
+
+/* ---- Tools ---- */
+.ui-md-tool { margin: 0 0 var(--space-3); border: 1px solid var(--border); border-radius: var(--radius-control); background: var(--surface-1); color: var(--text-secondary); font-size: var(--fs-sm); }
+.ui-md-tool > summary { display: flex; align-items: center; gap: var(--space-2); min-height: var(--control-h-sm); padding: var(--space-1) var(--space-3); cursor: pointer; list-style: none; }
+.ui-md-tool > summary::-webkit-details-marker { display: none; }
+.ui-md-tool > summary:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; border-radius: inherit; }
+.ui-md-tool__mark { display: inline-grid; place-items: center; width: 16px; }
+.ui-md-tool__mark > .ui-spinner { width: 1em; height: 1em; }
+.ui-md-tool__name { flex: 1 1 auto; min-width: 0; font-family: var(--font-mono); font-size: var(--fs-xs); overflow-wrap: anywhere; }
+.ui-md-tool__state { font-size: var(--fs-xs); }
+.ui-md-tool[data-ui-state="failed"] :is(.ui-md-tool__mark, .ui-md-tool__state) { color: var(--danger-text); }
+.ui-md-tool__text { max-height: 280px; margin: 0; padding: var(--space-2) var(--space-3); overflow: auto; border-block-start: 1px solid var(--border); font: var(--fs-xs)/1.5 var(--font-mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+
+/* ---- What the rules of a mode look like. --ui-voice is the colour of who speaks. ---- */
+.ui-md .ui-md-speech { color: var(--ui-voice, var(--rp-speech)); }
+.ui-md .ui-md-action { color: var(--rp-action); font-style: italic; }
+.ui-md .ui-md-thought { color: var(--rp-thought); font-style: italic; }
+.ui-md code.ui-md-thought { padding: 0; border: 0; background: none; font-family: inherit; font-size: inherit; }
+.ui-md .ui-md-whisper { color: var(--rp-whisper); font-size: .95em; font-style: italic; letter-spacing: .02em; }
+.ui-md .ui-md-shout { color: var(--rp-shout); font-weight: var(--fw-bold); letter-spacing: .03em; text-shadow: 0 0 6px var(--rp-shout-glow); }
+.ui-md .ui-md-critical { color: var(--rp-critical); font-weight: var(--fw-bold); text-shadow: 0 0 6px var(--rp-critical-glow); }
+.ui-md .ui-md-ooc { color: var(--rp-ooc); font-size: .9em; font-style: italic; }
+.ui-md .ui-md-ooc[data-md-label] { padding-inline-start: .5em; border-inline-start: 2px solid var(--border-strong); }
+.ui-md [data-md-label]::before { content: "[" attr(data-md-label) "] "; font-size: .85em; font-style: normal; font-weight: var(--fw-semibold); letter-spacing: .04em; }
+/* A whole paragraph of telling or shouting gets a thin rail, a whole thought is a little smaller. */
+.ui-md p[data-md-whole="action"] { padding-inline-start: .75em; border-inline-start: 2px solid color-mix(in srgb, var(--md-italic) 60%, transparent); }
+.ui-md p[data-md-whole="shout"] { padding-inline-start: .75em; border-inline-start: 3px solid var(--rp-shout); }
+.ui-md p[data-md-whole="thought"] { font-size: .95em; }
+.ui-md .ui-md-name { color: var(--ui-voice, var(--text-link)); font-weight: var(--fw-semibold); }
+.ui-md .ui-md-system { color: var(--text-secondary); font-size: .9em; }
+.ui-md p.ui-md-system { padding: var(--space-1) var(--space-3); border-inline-start: 2px solid var(--border-strong); background: var(--wash-1); }
+.ui-md .ui-md-scene { color: var(--text-tertiary); letter-spacing: .5em; }
+.ui-md p.ui-md-scene { margin-block: 1.4em; text-align: center; }
+.ui-md .ui-md-aside { color: var(--text-secondary); }
+.ui-md .ui-md-accent { color: var(--accent-text); }
+.ui-md .ui-md-quiet { color: var(--text-tertiary); }
+.ui-md .ui-md-bold { font-weight: var(--fw-bold); }
+.ui-md .ui-md-italic { font-style: italic; }
+.ui-md .ui-md-own { color: var(--ui-md-color); }
+/* Bold and italic inside speech stay in the colour of the voice. */
+.ui-md .ui-md-speech :is(em, strong), .ui-md :is(em, strong) > .ui-md-speech { color: var(--ui-voice, var(--rp-speech)); text-shadow: none; }
+
+/* Role play: once somebody speaks in quotes, the rest is telling and steps back. A reply without quotes is all speech. */
+.ui-md[data-ui-mode="roleplay"] :is(p, li) { transition: color .25s; }
+.ui-md[data-ui-mode="roleplay"][data-ui-spoken] :is(p, li) { color: var(--rp-action); }
+.ui-md[data-ui-mode="roleplay"][data-ui-spoken] .ui-md-speech { font-weight: var(--fw-medium); }
+.ui-md[data-ui-mode="roleplay"] hr { width: 40%; margin: 1.6em auto; }
+
+/* ---- Copying the source, quoting, finding, being written again ---- */
+.ui-md-source { margin: 0; padding: var(--space-3); border: 1px solid var(--border); border-radius: var(--radius-control); background: var(--surface-sunken); color: var(--text-primary); font: var(--fs-xs)/1.6 var(--font-mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+.ui-message-text[data-ui-source] > :not(.ui-md-source) { display: none; }
+.ui-md-quote { position: absolute; z-index: 1; white-space: nowrap; box-shadow: var(--shadow-2); }
+.ui-message-text[data-ui-state="again"] { opacity: .55; transition: opacity .2s; }
+::highlight(ui-find) { background-color: var(--mark-bg); color: var(--text-primary); text-decoration: underline 2px var(--warning); }
+@media print { .ui-md-acts, .ui-md-more { display: none; } .ui-codeblock[data-md-fold="shut"] pre, .ui-message-text[data-md-fold="shut"] { max-height: none; mask-image: none; } }
+
+:root { --ui-file-markdown: "2.5.0"; }

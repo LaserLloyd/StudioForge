@@ -26,6 +26,8 @@ Copied from ThemeForge 2.5.0 into `src/studioforge/gui/theme/`. **Never edit fil
 | forms | a field for a secret, a form in steps | `src/studioforge/gui/theme/parts/forms.md` |
 | waits | what to show while something takes time: thinking, drafting, loading, queued | `src/studioforge/gui/theme/parts/waits.md` |
 | chat | a conversation with a model: growing replies, tools, versions, following the end | `src/studioforge/gui/theme/parts/chat.md` |
+| thinking | a model's reasoning told apart from its answer, whatever marks it uses, and the box it is shown in | `src/studioforge/gui/theme/parts/thinking.md` |
+| markdown | the text of a message: Markdown, role play or your own rules, drawn steadily while it arrives | `src/studioforge/gui/theme/parts/markdown.md` |
 
 - Read the one page above that you need, never the scripts and stylesheets themselves.
 - Something else needed? `src/studioforge/gui/theme/parts/index.md` lists every part; add its name to `parts` in `forgeui.json`.

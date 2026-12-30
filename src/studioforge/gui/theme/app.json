@@ -6,7 +6,9 @@
     "live",
     "forms",
     "waits",
-    "chat"
+    "chat",
+    "thinking",
+    "markdown"
   ],
   "adapters": [
     "quasar"
@@ -16,6 +18,7 @@
     "VERSION",
     "adapters/quasar.css",
     "adapters/quasar.js",
+    "changes.json",
     "files.json",
     "icons-LICENSE.txt",
     "icons.json",
@@ -34,6 +37,9 @@
     "parts/index.md",
     "parts/live.md",
     "parts/lock.md",
+    "parts/markdown.md",
+    "parts/markdown.rules.md",
+    "parts/thinking.md",
     "parts/ui-chat.css",
     "parts/ui-chat.js",
     "parts/ui-forms.css",
@@ -42,6 +48,10 @@
     "parts/ui-live.js",
     "parts/ui-lock.css",
     "parts/ui-lock.js",
+    "parts/ui-markdown.css",
+    "parts/ui-markdown.js",
+    "parts/ui-thinking.css",
+    "parts/ui-thinking.js",
     "parts/ui-waits.css",
     "parts/ui-waits.js",
     "parts/waits.md",

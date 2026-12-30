@@ -1,7 +1,7 @@
 /* GENERATED component helpers: ThemeForge 2.5.0, drop-in bundle (ui-theme/).
    https://github.com/LaserLloyd/ThemeForge . Do not edit this copy: update the whole
    folder (python ui-theme/update.py) and keep app styles in the app.
-   body sha256: b1c55dc40971cd5e */
+   body sha256: 6c6f69702e3f55bc */
 /* ============================================================================
    ui-components.js — behaviour for the component layer (optional) · ThemeForge
    ----------------------------------------------------------------------------
@@ -223,6 +223,39 @@
     selectAll: 'All',
     selectNone: 'None',
     selectDone: 'Done',
+    // the dates part
+    dateFrom: 'From',
+    dateTo: 'To',
+    dateThen: 'Now choose the last day',
+    dateOpen: 'Open the calendar',
+    dateOpenTime: 'Choose a time',
+    dateType: 'Type it',
+    dateNotDay: 'This is not a date. Write it like {example}.',
+    dateNotTime: 'This is not a time. Write it like {example}.',
+    dateOff: 'This day cannot be chosen.',
+    datePrevious: 'Earlier',
+    dateNextPage: 'Later',
+    dateFar: 'choose a month or a year',
+    dateWeek: 'Week {n}, {year}',
+    dateWeekShort: 'Week',
+    dateLast: 'Last {n} days',
+    dateNext: 'Next {n} days',
+    dateTime: 'Time',
+    dateHours: 'Hours',
+    dateMinutes: 'Minutes',
+    dateSeconds: 'Seconds',
+    dateHalf: 'Before or after noon',
+    weekLabel: 'Hours of the week',
+    weekAdd: 'Add hours on {day}',
+    weekEvery: 'Every day',
+    weekWork: 'Weekdays',
+    weekEnd: 'Weekend',
+    weekAlsoAll: 'Also every day',
+    weekAlsoWork: 'Also weekdays',
+    weekRemove: 'Remove',
+    weekNever: 'No hours chosen',
+    weekAlways: 'Always',
+    weekAllDay: 'all day',
     // the picker, files, live, forms, board and other parts
     pickerLabel: 'Choose',
     pickerSearch: 'Search all',
@@ -363,7 +396,29 @@
     chatDeny: 'Do not allow',
     // the update part
     updateReady: 'A new version is ready.',
-    updateReload: 'Reload'
+    updateReload: 'Reload',
+    thinkWords: 'Words: {n}',
+    thinkStopped: 'Thinking was interrupted',
+    thinkFailed: 'Thinking failed',
+    thinkCut: 'interrupted',
+    mdWrap: 'Wrap long lines',
+    mdAllLines: 'Show all {n} lines',
+    mdMore: 'Show more',
+    mdLess: 'Show less',
+    mdDone: 'Done',
+    mdNotDone: 'Not done',
+    mdFoot: 'Note {n}',
+    mdBack: 'Back to the text',
+    mdTool: 'Tool',
+    mdToolResult: 'Tool result',
+    mdQuote: 'Quote',
+    mdNote: 'Note',
+    mdInfo: 'Info',
+    mdTip: 'Tip',
+    mdImportant: 'Important',
+    mdWarning: 'Warning',
+    mdCaution: 'Caution',
+    mdDanger: 'Danger'
   };
   // The languages in locales/ besides English (a test compares them with the folder).
   var SHIPPED = ['ar', 'de', 'es', 'fr', 'ja', 'pt', 'zh'];

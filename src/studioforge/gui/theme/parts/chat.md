@@ -32,6 +32,7 @@ send.onclick = () => { ask(textarea.value); textarea.value = ''; kept.clear(); }
 | `wait({ id, state, ... })` | a line of its own, started or changed by `id`; `state: 'done'` ends it. The first words end only the line without an `id`; `done()`, `fail()` and `remove()` end all |
 | `followEnd(scroller)` | the following alone, for a thread you draw yourself: `toEnd()`, `grew(count)`, `following`, `destroy()`. A box the browser puts back right after a jump to the end (WebKit can) is not taken for the reader going up |
 | `markdown(element, options)` | the text alone: `set(text, open)`; `open` while more is coming |
+| the part [markdown](markdown.md) | loaded beside this one, it draws the replies: role play, sorting tables, a box for the thinking. Its options: `text: { mode: 'roleplay' }` |
 
 **Built in, do not write again:** following the end until someone scrolls up, and a button back with the number of new messages; half a code block, table or bold word drawn well while it grows; redrawing only the last piece; versions of an answer; copy, answer again, edit; tokens per second and how full the context is; a reply read out once, when it is whole.
 

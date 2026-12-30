@@ -1,0 +1,12 @@
+{
+  "2.5.0": {
+    "internal": [
+      "ui-maker__box",
+      "ui-maker__check",
+      "ui-maker__grip",
+      "ui-maker__pick",
+      "ui-maker__slots",
+      "ui-maker__tag"
+    ]
+  }
+}

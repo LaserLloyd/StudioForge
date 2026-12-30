@@ -1,0 +1,19 @@
+{
+  "name": "marked",
+  "version": "18.4.5",
+  "license": "MIT",
+  "author": "Christopher Jeffrey and the marked contributors",
+  "source": "https://github.com/markedjs/marked",
+  "npm": "marked-18.4.5",
+  "changed": "nothing",
+  "files": {
+    "LICENSE": {
+      "from": "LICENSE",
+      "sha256": "8e3a3f82f59a60958f56ca08f445647c32a4733dc7ca6c2c46f6eb898471ab9c"
+    },
+    "marked.umd.js": {
+      "from": "lib/marked.umd.js",
+      "sha256": "f87bccdf9b1d7003932eccc61bf8c1057ffa480122c341ef2daaa6c8c2bc21b3"
+    }
+  }
+}

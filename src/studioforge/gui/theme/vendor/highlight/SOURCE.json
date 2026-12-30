@@ -1,0 +1,19 @@
+{
+  "name": "highlight.js",
+  "version": "11.13.0",
+  "license": "BSD-3-Clause",
+  "author": "Ivan Sagalaev and the highlight.js contributors",
+  "source": "https://github.com/highlightjs/highlight.js",
+  "npm": "highlightjs-cdn-assets-11.13.0",
+  "changed": "nothing",
+  "files": {
+    "LICENSE": {
+      "from": "LICENSE",
+      "sha256": "6c081431591d9df696c82dc598fe1423765b8a299b200ed00b281afd0f64c490"
+    },
+    "highlight.min.js": {
+      "from": "highlight.min.js",
+      "sha256": "06304a5de1d3fa5b5d4029e6036b083d061e9f023f27e1ee9cc03a504fa92aba"
+    }
+  }
+}
