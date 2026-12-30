@@ -1,7 +1,7 @@
-/* GENERATED component helpers: ThemeForge 2.6.0, drop-in bundle (ui-theme/).
+/* GENERATED component helpers: ThemeForge 2.6.1, drop-in bundle (ui-theme/).
    https://github.com/LaserLloyd/ThemeForge . Do not edit this copy: update the whole
    folder (python ui-theme/update.py) and keep app styles in the app.
-   body sha256: c7b0a53616a0a0ec */
+   body sha256: a37fb80379679e60 */
 /* ============================================================================
    ui-components.js — behaviour for the component layer (optional) · ThemeForge
    ----------------------------------------------------------------------------
@@ -518,6 +518,107 @@
     galleryLabel: 'Pictures and files',
     galleryEnd: 'Stop choosing',
     galleryMoreFailed: 'The rest could not be loaded.',
+    // the part lanes
+    lanesCount: 'Cards: {count}',
+    lanesHint: 'The arrow keys go through the cards; with Alt they move the card.',
+    lanesMoved: '{name}: {lane}, place {n} of {total}',
+    lanesTo: 'Move to',
+    lanesRename: 'Rename',
+    lanesGone: '{name} removed',
+    lanesAdd: 'Add a card',
+    lanesNew: 'Title of the card',
+    lanesEmpty: 'No cards here',
+    lanesFold: 'Fold {name}',
+    lanesUnfold: 'Open {name}',
+    lanesMore: 'More for {name}',
+    // the part composer
+    composerText: 'Message',
+    composerFiles: 'Add files',
+    composerStop: 'Stop the answer',
+    composerWaits: 'Goes out once the files are there',
+    composerFailed: 'A file did not go through. Send it again or remove it.',
+    composerBack: 'Not sent. Your message is back in the box.',
+    composerUnquote: 'Remove the quote',
+    // the part voice
+    voiceLabel: 'Voice input',
+    voiceSpeak: 'Speak',
+    voiceHint: 'Speak: press once, or hold while you talk',
+    voiceStop: 'Stop listening',
+    voiceDone: 'Done, use the words',
+    voiceOpening: 'Opening the microphone',
+    voiceAsking: 'Your browser is asking whether this page may use the microphone.',
+    voiceLetGo: 'Let go when you are done. Slide away to cancel.',
+    voiceAway: 'Let go to cancel',
+    voiceNothing: 'Nothing heard yet. Is it the right microphone?',
+    voiceWorking: 'Turning speech into text',
+    voiceRefused: 'The microphone is blocked for this page. Open the page’s settings beside its address, allow the microphone, and try again.',
+    voiceMissing: 'No microphone was found. Connect one and try again.',
+    voiceInsecure: 'The microphone works only on a secure page, one whose address begins with https.',
+    voiceBroken: 'The microphone did not open. Another program may be using it.',
+    voiceFailed: 'The words could not be made out. What you said is not lost: try again.',
+    voiceEmpty: 'No words were heard.',
+    voiceAgain: 'Speak again',
+    voiceUse: 'Use these words',
+    voiceMicrophone: 'Microphone',
+    voiceDefault: 'The device’s choice',
+    // the part diff
+    diffLabel: 'What changed',
+    diffCounts: 'Added: {added}, removed: {removed}',
+    diffSame: 'No differences',
+    diffHidden: 'Unchanged lines: {count}',
+    diffDown: 'Show more below the change above',
+    diffUp: 'Show more above the change below',
+    diffFrom: 'Line {n}',
+    diffOldLine: 'Old line',
+    diffNewLine: 'New line',
+    diffText: 'Text',
+    diffNew: 'New file',
+    diffGone: 'File deleted',
+    diffBinary: 'Not a text file',
+    diffNoEndOld: 'The old text has no line break at its end',
+    diffNoEndNew: 'The new text has no line break at its end',
+    diffFiles: 'Files: {count}',
+    diffView: 'View',
+    diffOne: 'One column',
+    diffSide: 'Side by side',
+    diffWrap: 'Wrap long lines',
+    diffPrevious: 'Previous change',
+    diffNext: 'Next change',
+    diffAt: 'Change {n} of {total}',
+    diffCopyNew: 'Copy the new text',
+    diffCopyOld: 'Copy the old text',
+    diffCopyPatch: 'Copy as a patch',
+    // the part approvals
+    approvalsLabel: 'Requests to allow',
+    approvalNeeds: 'Needs your answer',
+    approvalAsks: '{name} asks',
+    approvalNew: 'Needs your answer: {name}',
+    approvalWaiting: 'Waiting for you: {count}',
+    approvalOnce: 'Allow once',
+    approvalAlways: 'Always allow',
+    approvalNo: 'Do not allow',
+    approvalNoWhy: 'No, and say why',
+    approvalReason: 'Why not, or what to do instead',
+    approvalAllowAll: 'Allow all once',
+    approvalDenyAll: 'Allow none',
+    approvalAllowed: 'Allowed',
+    approvalDenied: 'Not allowed',
+    approvalExpired: 'Expired, nobody answered',
+    approvalLeft: '{time} left',
+    approvalFailed: 'The answer did not get through. Try again.',
+    approvalArgs: 'Details',
+    approvalCommand: 'Command',
+    approvalChange: 'Change',
+    // the part reactions
+    reactionsLabel: 'Reactions',
+    reactionsAdd: 'React',
+    reactionsAll: 'More of them',
+    reactionsYou: 'You',
+    reactionsMore: '{count} more',
+    reactionsWho: 'Who reacted',
+    reactionsOn: '{emoji} added',
+    reactionsOff: '{emoji} taken away',
+    reactionsFailed: 'Your reaction was not saved.',
     // the part compare
     compareLabel: 'Compare',
     compareBefore: 'Before',
@@ -586,7 +687,10 @@
     chartBonus: 'Bonus',
     chartTarget: 'Target',
     chartUsual: 'Usual range',
-    chartNone: 'no value'
+    chartNone: 'no value',
+    chartSecond: 'Change',
+    chartUp: 'up {value}',
+    chartDown: 'down {value}'
   };
   // The languages in locales/ besides English (a test compares them with the folder).
   var SHIPPED = ['ar', 'de', 'es', 'fr', 'ja', 'pt', 'zh'];
@@ -1180,9 +1284,33 @@
     return d.offsetHeight > 0 && d.offsetTop + d.offsetHeight >= doc.documentElement.clientHeight - 2;
   }
 
+  // A bar at the bottom of the page (.ui-tabbar, or what is marked data-ui-bottom, such as a
+  // composer) keeps its place: toasts stand above it, also when it comes, goes or grows meanwhile.
+  var bars = null;
+  function lift() {
+    var high = doc.documentElement.clientHeight, up = 0;
+    if (region.parentNode === doc.body) {
+      Array.prototype.forEach.call(doc.querySelectorAll('.ui-tabbar, [data-ui-bottom]'), function (bar) {
+        var r = bar.getBoundingClientRect();
+        if (r.height && r.top < high && r.bottom > high - 32) up = Math.max(up, high - r.top);
+      });
+    }
+    region.style.setProperty('--ui-toasts-lift', Math.round(up) + 'px');
+  }
+  function watchBars(on) {
+    if (bars) { bars.disconnect(); bars = null; global.removeEventListener('resize', lift); }
+    if (!on) return;
+    lift();
+    global.addEventListener('resize', lift);
+    if (!global.ResizeObserver) return;
+    bars = new global.ResizeObserver(lift);
+    Array.prototype.forEach.call(doc.querySelectorAll('.ui-tabbar, [data-ui-bottom]'), function (bar) { bars.observe(bar); });
+  }
+
   function placeRegion(host) {
     if (region.parentNode !== host) host.appendChild(region);
     if (isSheet(host)) region.setAttribute('data-ui-at', 'top'); else region.removeAttribute('data-ui-at');
+    lift();
     showRegion();
   }
 
@@ -1248,6 +1376,7 @@
       if (wasFocused && node.__uiReturn && node.__uiReturn.isConnected) {
         try { node.__uiReturn.focus(); } catch (e) { /* gone */ }
       }
+      if (region && !region.firstElementChild) watchBars(false);
       if (region && !region.firstElementChild && canPopover) {
         try { region.hidePopover(); } catch (e) { /* already hidden */ }
       }
@@ -1292,6 +1421,7 @@
     }
     node.__uiReturn = doc.activeElement;
     host.appendChild(node);
+    watchBars(true);
     announce(String(message == null ? '' : message) + (action ? ' ' + action.label : ''), host);
     var entry = { message: String(message == null ? '' : message), kind: kind || 'info', time: Date.now() };
     log.push(entry);
@@ -2621,7 +2751,7 @@
 
   // A browser cache or a half-finished copy can pair this script with stylesheets of another
   // release, and the page then looks broken for no visible reason. Say so once, in the console.
-  var VERSION = /*@version*/'2.6.0';
+  var VERSION = /*@version*/'2.6.1';
   function checkBundle() {
     if (!VERSION || !global.console || !global.getComputedStyle) return;
     var css = global.getComputedStyle(doc.documentElement);

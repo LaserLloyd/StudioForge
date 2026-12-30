@@ -45,6 +45,6 @@ UIComponents.timeAgo(date);                            // "just now", "3 minutes
 
 `empty` action takes `label` and `onClick` or `href`. `fault` without `title` says "That did not work"; `retry` gives Try again, busy until its promise ends, then replace the card yourself.
 
-**Rules:** no colour code and no `z-index` number in an app's CSS. Never redefine a token; give an app's own the app's prefix. Errors sit beside what failed and say what to do. Ask before a delete, or offer Undo. A switch acts at once, a checkbox waits for Save. Every icon button has a name. Test in one dark theme, one light one and at 390 px.
+**Rules:** no colour code and no `z-index` number in an app's CSS. Never redefine a token; give an app's own the app's prefix. Errors sit beside what failed and say what to do. Ask before a delete, or offer Undo. Mark your own bar at the bottom of the page with `data-ui-bottom`: toasts stand above it, as above `ui-tabbar`. A switch acts at once, a checkbox waits for Save. Every icon button has a name. Test in one dark theme, one light one and at 390 px.
 
 **No script:** pages, forms, links, menus and `<details>` work; themes stay on the default; toasts and copy buttons need the script.

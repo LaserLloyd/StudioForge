@@ -1,7 +1,7 @@
-/* GENERATED part ui-lock.css: ThemeForge 2.6.0, drop-in bundle (ui-theme/).
+/* GENERATED part ui-lock.css: ThemeForge 2.6.1, drop-in bundle (ui-theme/).
    https://github.com/LaserLloyd/ThemeForge . Do not edit this copy: update the whole
    folder (python ui-theme/update.py) and keep app styles in the app.
-   body sha256: 374fd734da09250d */
+   body sha256: 8725a683959a2c57 */
 /* ui-lock.css: how ui-lock.js looks (optional part of ThemeForge). Directions: docs/parts/lock.md */
 
 .ui-lock { inset: 0; width: 100%; max-width: none; height: 100%; max-height: none; margin: 0; padding: max(var(--space-4), env(safe-area-inset-top)) var(--space-4) max(var(--space-4), env(safe-area-inset-bottom)); overflow: auto; border: 0; background: var(--surface-0); color: var(--text-primary); }
@@ -31,6 +31,17 @@ html[data-ui-locked] body > :not(.ui-lock) { visibility: hidden; }
 .ui-lock__key:active { background: var(--selected); color: var(--on-selected); }
 .ui-lock__stay { display: flex; align-items: center; gap: var(--space-2); min-height: var(--target-min); font-size: var(--fs-control); }
 .ui-lock__go { width: 100%; }
+.ui-lock__quit { width: 100%; }
+/* Whose it is: faces in a row, the chosen one ringed. One without a secret needs only the button. */
+.ui-lock__people { display: flex; flex-wrap: wrap; justify-content: center; gap: var(--space-2); max-width: 100%; }
+.ui-lock__person { position: relative; display: flex; flex-direction: column; align-items: center; gap: var(--space-2); width: 88px; padding: var(--space-2); border-radius: var(--radius-container); color: var(--text-secondary); font-size: var(--fs-control); cursor: pointer; }
+.ui-lock__person:hover { background: var(--surface-2); }
+.ui-lock__person > .ui-avatar { outline: 2px solid transparent; outline-offset: 3px; --ui-icon-size: 24px; }
+.ui-lock__person:has(:checked) { color: var(--text-primary); font-weight: var(--fw-medium); }
+.ui-lock__person:has(:checked) > .ui-avatar { outline-color: var(--selected); }
+.ui-lock__person:has(:focus-visible) { outline: var(--focus-ring-width) solid var(--focus-ring); }
+.ui-lock__name { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ui-lock__form[data-ui-free] :is(.ui-lock__entry, .ui-lock__label, .ui-lock__keys) { display: none; }
 .ui-lock [data-ui-busy] .ui-lock__keys { opacity: .6; }
 @media (max-height: 640px) { .ui-lock__icon { display: none; } .ui-lock__key { min-height: 46px; } }
 .ui-lock__form[data-ui-shake] .ui-lock__entry { animation: ui-lock-shake .3s var(--ease-standard); }
@@ -39,4 +50,4 @@ html[data-motion="reduce"] .ui-lock__form[data-ui-shake] .ui-lock__entry { anima
 @keyframes ui-lock-shake { 25% { translate: -8px 0; } 75% { translate: 8px 0; } }
 @media (forced-colors: active) { .ui-lock__dots > [data-ui-on] { background: Highlight; } }
 
-:root { --ui-file-lock: "2.6.0"; }
+:root { --ui-file-lock: "2.6.1"; }

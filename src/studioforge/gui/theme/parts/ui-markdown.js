@@ -1,7 +1,7 @@
-/* GENERATED part ui-markdown.js: ThemeForge 2.6.0, drop-in bundle (ui-theme/).
+/* GENERATED part ui-markdown.js: ThemeForge 2.6.1, drop-in bundle (ui-theme/).
    https://github.com/LaserLloyd/ThemeForge . Do not edit this copy: update the whole
    folder (python ui-theme/update.py) and keep app styles in the app.
-   body sha256: c3fe4a48d8c41acd */
+   body sha256: 8cadd09f3a690ad8 */
 /* ui-markdown.js: the text of a message, from a model or a person: Markdown, role play, or your own rules
    (optional part of ThemeForge; needs ui-components.js and ui-thinking.js, and two libraries before it:
    vendor/marked/marked.umd.js and vendor/dompurify/purify.min.js. vendor/highlight/highlight.min.js colours code).
@@ -294,10 +294,10 @@
         return m ? '<blockquote data-md-note="' + m[1].toLowerCase() + '" data-md-title="' + fact(m[2]) + '">' + this.parser.parse(reader.lexer(m[3] || '')) + '</blockquote>' : '<blockquote>' + this.parser.parse(k.tokens) + '</blockquote>';
       }
     };
-    const maths = (k) => '<span data-md-math="' + fact(k.text) + '" data-md-raw="' + fact(k.raw.trim()) + '"' + (k.block ? ' data-md-block' : '') + '></span>';
+    const maths = (k) => '<span data-md-math="' + fact(k.text) + '" data-md-raw="' + fact(k.raw.trim()) + '"' + (k.block ? ' data-md-block' : '') + (k.half ? ' data-md-half' : '') + '></span>';
     const extensions = [
       { name: 'mathsBlock', level: 'block', start: (s) => { const m = now.hasMaths && s.match(/\n {0,3}(?:\$\$|\\\[)/); return m ? m.index : undefined; }, renderer: maths,
-        tokenizer(s) { const m = s.match(/^ {0,3}(?:\$\$([\s\S]{1,5000}?)\$\$|\\\[([\s\S]{1,5000}?)\\\])[ \t]*(?:\n|$)/); return m ? { type: 'mathsBlock', raw: m[0], text: (m[1] || m[2]).trim(), block: true } : undefined; } },
+        tokenizer(s) { const m = s.match(/^ {0,3}(?:\$\$([\s\S]{1,5000}?)\$\$|\\\[([\s\S]{1,5000}?)\\\])[ \t]*(?:\n|$)/), h = !m && now.open && mathsOf(now.options) && s.match(/^ {0,3}(?:\$\$|\\\[)(?![\s\S]*(?:\$\$|\\\]))[\s\S]*$/); if (h) return { type: 'mathsBlock', raw: h[0], text: h[0], block: true, half: true }; return m ? { type: 'mathsBlock', raw: m[0], text: (m[1] || m[2]).trim(), block: true } : undefined; } },
       { name: 'maths', level: 'inline', start: (s) => { const n = s.search(/\$|\\[([]/); return n < 0 ? undefined : n; }, renderer: maths,
         tokenizer(s) {
           const m = s.match(/^(?:\$\$([^$]{1,2000})\$\$|\\\(([\s\S]{1,2000}?)\\\)|\\\[([\s\S]{1,2000}?)\\\])/) || s.match(/^\$((?=\S)[^$\n]{0,300}[^\s$])\$(?!\d)/);
@@ -401,7 +401,7 @@
     const line = told(pre, 'mdCode'), lang = line.split(/[\s{:,]/)[0].replace(/[^\p{L}\p{N}_+#.-]/gu, ''), code = pre.querySelector('code'), lines = code.textContent.split('\n').length, art = /[\u2500-\u259f\u2800-\u28ff]/.test(code.textContent), wrap = PROSE.test(lang) && !art;
     // A block the app draws itself, such as ```chart.
     if (!open && o.fences && has(o.fences, lang)) { let made = null; try { made = o.fences[lang](code.textContent); } catch (e) { global.console.error('markdown: fence ' + lang, e); } if (made && made.nodeType === 1) { made.setAttribute('data-md-made', ''); pre.replaceWith(made); return; } }
-    if (!open && o.maths && /^(?:math|latex|tex|asciimath)$/i.test(lang)) { const m = node('div', { 'data-md-math': fact(code.textContent.trim()), 'data-md-raw': fact(code.textContent.trim()), 'data-md-block': true }); pre.replaceWith(m); dressMaths(m, o); return; }
+    if (!open && mathsOf(o) && /^(?:math|latex|tex|asciimath)$/i.test(lang)) { const m = node('div', { 'data-md-math': fact(code.textContent.trim()), 'data-md-raw': fact(code.textContent.trim()), 'data-md-block': true }); pre.replaceWith(m); dressMaths(m, o); return; }
     pre.removeAttribute('data-md-code'); pre.dir = 'ltr'; if (art) pre.dataset.mdArt = ''; if (lang) code.className = 'language-' + lang;
     colour(code, lang.toLowerCase(), o, open);
     const copy = node('button', { class: 'ui-codeblock__button', type: 'button' }), fig = node('figure', { class: 'ui-codeblock', 'data-md-wrap': wrap }, node('figcaption', { class: 'ui-codeblock__bar' }, node('span', { class: /^\S*$/.test(line) ? null : 'ui-md-said', text: line }), node('span', { class: 'ui-md-acts' }, button('wrap', 'mdWrap', 'columns', { 'aria-pressed': String(wrap) }), copy)));
@@ -422,12 +422,17 @@
     q.replaceWith(node('div', { class: 'ui-callout ui-callout--' + look, role: 'note' }, UI.icon(icon), node('div', null, node('strong', { class: 'ui-callout__title', text: told(q, 'mdTitle') || t('md' + kind[0].toUpperCase() + kind.slice(1)) }), ...q.childNodes)));
   }
 
+  /* Who draws formulas: the app's own function, else the part maths when it is there; maths: false for neither. */
+  const mathsOf = (o) => o.maths || (o.maths !== false && UI.maths ? UI.maths.element : null);
   function dressMaths(el, o) {
-    const tex = told(el, 'mdMath'), block = el.hasAttribute('data-md-block'), raw = told(el, 'mdRaw'); let made = null;
-    if (o.maths) { try { made = o.maths(tex, block); } catch (e) { global.console.error('markdown: maths', e); } if (typeof made === 'string') made = cleanMaths(made); }
-    if (!made) { const s = symbols(tex); made = /\\[a-z]/i.test(s) ? node('code', { text: raw }) : s.split(/([\u0002\u0003][^\u0004]*\u0004)/).map((x) => (x[0] === '\u0002' ? node('sup', { text: x.slice(1, -1) }) : x[0] === '\u0003' ? node('sub', { text: x.slice(1, -1) }) : x)); }
-    el.replaceWith(node(block ? 'div' : 'span', { class: 'ui-md-maths', title: raw }, made));
+    const tex = told(el, 'mdMath'), block = el.hasAttribute('data-md-block'), raw = told(el, 'mdRaw'), draws = mathsOf(o); let made = null;
+    // Not all of it is there yet: as it is written, in its place, until it can be drawn.
+    if (el.hasAttribute('data-md-half')) { el.replaceWith(node('div', { class: 'ui-md-maths', 'data-md-half': true }, node('code', { dir: 'ltr', text: raw }))); return; }
+    if (draws) { try { made = draws === o.maths ? draws(tex, block) : draws(tex, block, { raw, meanwhile: signs(tex, raw) }); } catch (e) { global.console.error('markdown: maths', e); } if (typeof made === 'string') made = cleanMaths(made); }
+    if (!made) made = signs(tex, raw);
+    el.replaceWith(node(block ? 'div' : 'span', { class: 'ui-md-maths', title: made.nodeType && made.matches && made.matches('.ui-maths') ? null : raw }, made));
   }
+  function signs(tex, raw) { const s = symbols(tex); return /\\[a-z]/i.test(s) ? node('code', { text: raw }) : s.split(/([\u0002\u0003][^\u0004]*\u0004)/).map((x) => (x[0] === '\u0002' ? node('sup', { text: x.slice(1, -1) }) : x[0] === '\u0003' ? node('sub', { text: x.slice(1, -1) }) : x)); }
 
   function dressEmbed(el, o) {
     const e = list(o.embeds)[Number(el.dataset.mdEmbed)], raw = told(el, 'mdRaw'); let made = null;
@@ -647,7 +652,7 @@
   /* ==== The whole message ============================================================================= */
 
   const quoted = (s) => s.trim().split('\n').map((l) => ('> ' + l).trimEnd()).join('\n');
-  const plainOf = (root) => { let out = ''; (function walk(n) { n.childNodes.forEach((c) => { if (c.nodeType === 3) { if (!/^\s*\n\s*$/.test(c.data) || c.parentElement.closest('pre')) out += c.data; return; } if (c.nodeType !== 1 || c.matches('button:not(.ui-table__sort), svg, .ui-think, .ui-md-tool, .ui-md-host, .ui-codeblock__bar')) return; if (c.matches('br')) { out += '\n'; return; } if (c.matches('li') && !c.matches('.ui-md-task')) out += '- '; walk(c); if (c.matches('td, th')) out += '\t'; else if (c.matches(APART) && !/\n$/.test(out)) out += '\n'; if (c.matches('p, pre, table, h1, h2, h3, h4, h5, h6') && !c.closest('li, td, th')) out += '\n'; }); })(root); return out.replace(/\t\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim(); };
+  const plainOf = (root) => { let out = ''; (function walk(n) { n.childNodes.forEach((c) => { if (c.nodeType === 3) { if (!/^\s*\n\s*$/.test(c.data) || c.parentElement.closest('pre')) out += c.data; return; } if (c.nodeType !== 1 || c.matches('button:not(.ui-table__sort), svg, .ui-think, .ui-md-tool, .ui-md-host, .ui-codeblock__bar')) return; if (c.matches('br')) { out += '\n'; return; } if (c.matches('.ui-maths')) { out += UI.maths.source(c); return; } if (c.matches('li') && !c.matches('.ui-md-task')) out += '- '; walk(c); if (c.matches('td, th')) out += '\t'; else if (c.matches(APART) && !/\n$/.test(out)) out += '\n'; if (c.matches('p, pre, table, h1, h2, h3, h4, h5, h6') && !c.closest('li, td, th')) out += '\n'; }); })(root); return out.replace(/\t\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim(); };
 
   /* markdown(el, options): a message in el. docs/parts/markdown.md lists the options and what comes back. */
   function markdown(el, options = {}) {
@@ -721,7 +726,7 @@
       /* source(true): the text as it came in, in place of its form. */
       source(on = !source) { if (on && !source) { source = node('pre', { class: 'ui-md-source', dir: 'auto', tabindex: '0', text: me.text }); el.append(source); } else if (!on && source) { source.remove(); source = null; } el.toggleAttribute('data-ui-source', !!source); return me; },
       /* quote(): what is selected in this message, or all of it, as a Markdown quote for the composer. */
-      quote() { const sel = global.getSelection(); return quoted(sel && !sel.isCollapsed && el.contains(sel.anchorNode) && el.contains(sel.focusNode) ? sel.toString() : me.plain()); },
+      quote() { const sel = global.getSelection(); if (!sel || sel.isCollapsed || !el.contains(sel.anchorNode) || !el.contains(sel.focusNode)) return quoted(me.plain()); const part = sel.getRangeAt(0).cloneContents(); return quoted(part.querySelector('.ui-maths') ? plainOf(part) : sel.toString()); },
       /* find(words): marks them in the message and says how many there are; '' takes the marks away. */
       find(what) { marks = what || null; return findIn(el, marks); },
       destroy() { frame = 0; findIn(el, null); shown.forEach((s) => { if (s.end) s.end(); s.el.remove(); }); shown = []; if (source) source.remove(); el.classList.remove('ui-message-text'); }
@@ -824,5 +829,5 @@
   markdown.check = (mode) => readMode(mode).problems;
   markdown.sums = { repair, finish, symbols, pairsIn, readRule, plainOf, valueOf };
   UI.markdown = markdown;
-  UI.part('markdown', /*@version*/'2.6.0', true);
+  UI.part('markdown', /*@version*/'2.6.1', true);
 })(window);

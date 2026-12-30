@@ -23,11 +23,14 @@ const idle = UIComponents.autoLock({ minutes: 15, busy: () => recording, onLock:
 | `title` `hint` `icon` `user` | words, an icon name, the name password managers save it under | "Locked" |
 | `userField` | a field for the user name (true, or your own label): `user` is what it starts with, the focus goes to it while empty, nothing is sent without a name, and `verify` gets `user` | off |
 | `userOptional` | the name may stay empty, for an app where a key alone signs in: `verify` gets `user: ''` and decides. The focus starts on the secret, and a PIN of a known `length` without a name waits for Enter or the button | off |
+| `people` | faces to choose from instead of a name to type: `{ id, name, picture, icon, length, free }`. `verify` gets the chosen `id` as `user`; `user` is who is chosen first; `length` is for a PIN of another length; `free: true` is a person without one, who only presses the button (`verify` gets `''`) | none |
 | `openLabel` | your words on the button that sends (not `open`, which would read as a switch) | "Unlock" |
 | `save` | false: ask password managers not to save the secret (below) | true |
 | `remember` | shows "Remember this device" (true, or your own words) | off |
 | `mount` | an element to fill, for a sign-in page of its own | over the page |
 | `onUnlock(result)` | after the right secret | |
+| `cancel` | a button that closes the page again, and Escape does too (true, or your own words): for asking the PIN before one action, not over a locked app | off |
+| `onCancel()` | after that; `closed` gives `{ ok: false, cancelled: true }` | |
 
 `lock()` returns `{ node, closed, unlock(), locked }`; `closed` is a promise. `autoLock()` locks once and returns `{ start(), stop(), touch(), now() }`; `start()` counts again after the person is back. It keeps several tabs of one app in step.
 

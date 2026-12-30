@@ -1,7 +1,7 @@
-/* GENERATED component layer: ThemeForge 2.6.0, drop-in bundle (ui-theme/).
+/* GENERATED component layer: ThemeForge 2.6.1, drop-in bundle (ui-theme/).
    https://github.com/LaserLloyd/ThemeForge . Do not edit this copy: update the whole
    folder (python ui-theme/update.py) and keep app styles in the app.
-   body sha256: 0f129787e2205e88 */
+   body sha256: 956faee39e2d1ba1 */
 /* ============================================================================
    components.css — the component layer. Theme-agnostic.
    ----------------------------------------------------------------------------
@@ -1680,7 +1680,8 @@ dialog.ui-dialog:not([open])::backdrop { opacity: 0; }
   position: fixed;
   inset: auto;
   inset-inline-end: max(var(--space-4), env(safe-area-inset-right));
-  bottom: max(var(--space-4), env(safe-area-inset-bottom));
+  /* ui-components.js measures the page's bottom bar: .ui-tabbar, or anything marked data-ui-bottom. */
+  bottom: max(var(--space-4), env(safe-area-inset-bottom), calc(var(--ui-toasts-lift, 0px) + var(--space-3)));
   z-index: var(--z-toast);
   display: flex;
   flex-direction: column;
@@ -3065,4 +3066,4 @@ select[data-ui-theme-picker]:empty { display: none; }
 
 :where(svg.ui-icon:dir(rtl):not(.ui-icon--no-mirror):has(> :is(use[href$="#undo-2"], use[href$="#ui-icon-undo-2"], use[href$="#redo-2"], use[href$="#ui-icon-redo-2"], use[href$="#reply"], use[href$="#ui-icon-reply"], use[href$="#external-link"], use[href$="#ui-icon-external-link"], use[href$="#chevron-right"], use[href$="#ui-icon-chevron-right"], use[href$="#chevron-left"], use[href$="#ui-icon-chevron-left"], use[href$="#arrow-left"], use[href$="#ui-icon-arrow-left"], use[href$="#arrow-right"], use[href$="#ui-icon-arrow-right"], use[href$="#send"], use[href$="#ui-icon-send"], use[href$="#log-out"], use[href$="#ui-icon-log-out"]))) { transform: scaleX(-1); }
 
-:root { --ui-file-components: "2.6.0"; }
+:root { --ui-file-components: "2.6.1"; }

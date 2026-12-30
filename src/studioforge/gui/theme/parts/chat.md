@@ -36,6 +36,6 @@ send.onclick = () => { ask(textarea.value); textarea.value = ''; kept.clear(); }
 
 **Built in, do not write again:** following the end until someone scrolls up, and a button back with the number of new messages; half a code block, table or bold word drawn well while it grows; redrawing only the last piece; versions of an answer; copy, answer again, edit; tokens per second and how full the context is; a reply read out once, when it is whole.
 
-**Safe by itself:** HTML from the model shows as text, links open only as http, https or mailto, a picture is a link unless you set `images`, because loading one tells its server it was read. With your own `markdown` function this is your job. A step in state `ask` is only a question: the server must hold the tool until your `onAllow` call arrives.
+**Safe by itself:** HTML from the model shows as text, links open only as http, https or mailto, a picture is a link unless you set `images`, because loading one tells its server it was read. With your own `markdown` function this is your job. A fuller card for it, with the command or the change: [approvals](approvals.md). A step in state `ask` is only a question: the server must hold the tool until your `onAllow` call arrives.
 
-The composer is the core's `.ui-composer`; swap its Send for a Stop button in `onBusy`.
+The box to write in is the part [composer](composer.md): `onBusy: (busy) => { composer.busy = busy; }`. By hand it is the core's `.ui-composer`.

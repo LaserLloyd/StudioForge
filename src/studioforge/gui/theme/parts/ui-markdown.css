@@ -1,7 +1,7 @@
-/* GENERATED part ui-markdown.css: ThemeForge 2.6.0, drop-in bundle (ui-theme/).
+/* GENERATED part ui-markdown.css: ThemeForge 2.6.1, drop-in bundle (ui-theme/).
    https://github.com/LaserLloyd/ThemeForge . Do not edit this copy: update the whole
    folder (python ui-theme/update.py) and keep app styles in the app.
-   body sha256: 1e5f7ff539d82e1c */
+   body sha256: 66b46813bc1ebc7b */
 /* ui-markdown.css: what ui-markdown.js adds to the core's text and code styles (optional part of ThemeForge).
    Directions: docs/parts/markdown.md */
 
@@ -23,8 +23,9 @@
 .ui-md center { text-align: center; }
 
 /* ---- Tasks, footnotes, formulas ---- */
-.ui-md .ui-md-task { list-style: none; margin-inline-start: -1.5em; }
-.ui-md-task > .ui-checkbox, .ui-md-task > p > .ui-checkbox { margin-inline-end: .5em; vertical-align: -3px; }
+/* The box hangs in front of the words (20px and a gap, part of it the space that is in the text, less what a list has already), so a second line stands under the first. */
+.ui-md .ui-md-task { list-style: none; margin-inline-start: calc(20px + .5em - 1.4em); }
+.ui-md-task > .ui-checkbox, .ui-md-task > p > .ui-checkbox { margin-inline: calc(-20px - .5em) .22em; vertical-align: -3px; }
 .ui-md-check { pointer-events: none; }
 .ui-md-foot { min-height: 1.4em; padding: 0 .3em; border: 0; border-radius: var(--radius-xs); background: none; color: var(--text-link); font: inherit; cursor: pointer; }
 .ui-md-foot:hover { background: var(--wash-2); }
@@ -121,4 +122,4 @@ div.ui-md-maths { margin: 0 0 .8em; overflow-x: auto; text-align: center; }
 ::highlight(ui-find) { background-color: var(--mark-bg); color: var(--text-primary); text-decoration: underline 2px var(--warning); }
 @media print { .ui-md-acts, .ui-md-more { display: none; } .ui-codeblock[data-md-fold="shut"] pre, .ui-message-text[data-md-fold="shut"] { max-height: none; mask-image: none; } }
 
-:root { --ui-file-markdown: "2.6.0"; }
+:root { --ui-file-markdown: "2.6.1"; }

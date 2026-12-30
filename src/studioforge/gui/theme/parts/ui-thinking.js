@@ -1,7 +1,7 @@
-/* GENERATED part ui-thinking.js: ThemeForge 2.6.0, drop-in bundle (ui-theme/).
+/* GENERATED part ui-thinking.js: ThemeForge 2.6.1, drop-in bundle (ui-theme/).
    https://github.com/LaserLloyd/ThemeForge . Do not edit this copy: update the whole
    folder (python ui-theme/update.py) and keep app styles in the app.
-   body sha256: 7ef5c115b30f4099 */
+   body sha256: 3c490815e58ce66e */
 /* ui-thinking.js: tells a model's reasoning from its answer, and the box the reasoning is shown in
    (optional part of ThemeForge; needs ui-components.js).
    Directions: docs/parts/thinking.md
@@ -242,5 +242,5 @@
   UI.splitThinking = splitThinking;
   UI.splitThinking.markers = MARKERS;
   UI.thinkingBox = thinkingBox;
-  UI.part('thinking', /*@version*/'2.6.0', true);
+  UI.part('thinking', /*@version*/'2.6.1', true);
 })(window);

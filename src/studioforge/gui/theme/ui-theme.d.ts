@@ -131,7 +131,7 @@ declare global {
     | 'undo' | 'redo' | 'menu' | 'recent' | 'pickSearch' | 'pickNone' | 'commands' | 'commandsHint'
     | 'shortcuts' | 'keysPress' | 'keysNone' | 'splitBar' | 'resizeGrip' | 'lockTitle' | 'lockPin' | 'lockUser'
     | 'lockPassword' | 'lockOpen' | 'lockKeys' | 'lockDelete' | 'lockRemember' | 'lockWait' | 'lockOffline'
-    | 'lockWrongPin' | 'lockWrong' | 'stageUnmute' | 'sortMoved' | 'sortOnto' | 'sortOntoAt' | 'sortDropped' | 'sortKept' | 'sortNoTarget' | 'sortedUp' | 'sortedDown' | 'tableFound' | 'tableSearch' | 'tableFilter' | 'tableView' | 'tableColumns' | 'tableSortBy' | 'tableGroupBy' | 'tableNoGroups' | 'tableRows' | 'tableCompact' | 'tableComfortable' | 'tableSpacious' | 'tableCopy' | 'tableExport' | 'tableReset' | 'tableMenu' | 'tableUp' | 'tableDown' | 'tableThen' | 'tableFilterThis' | 'tableGroup' | 'tableEarlier' | 'tableLater' | 'tableFit' | 'tableHide' | 'tableMoved' | 'tableContains' | 'tableMin' | 'tableMax' | 'tableYes' | 'tableNo' | 'tableBlank' | 'tableNoFilters' | 'tableNoMatch' | 'tableEmpty' | 'tableCount' | 'tableOf' | 'tableTotal' | 'tableAll' | 'tablePick' | 'tableMore' | 'selectChoose' | 'selectCreate' | 'selectRemove' | 'selectEmpty' | 'selectFailed' | 'selectFound' | 'selectAll' | 'selectNone' | 'selectDone' | 'chartTable' | 'chartPicture' | 'chartDownload' | 'chartPng' | 'chartSvg' | 'chartCsv' | 'chartEmpty' | 'chartLoading' | 'chartFailed' | 'chartKeys' | 'chartRange' | 'chartTotal' | 'chartBonus' | 'chartTarget' | 'chartUsual' | 'chartNone' | 'dateFrom' | 'dateTo' | 'dateThen' | 'dateOpen' | 'dateOpenTime' | 'dateType' | 'dateNotDay' | 'dateNotTime' | 'dateOff' | 'datePrevious' | 'dateNextPage' | 'dateFar' | 'dateWeek' | 'dateWeekShort' | 'dateLast' | 'dateNext' | 'dateTime' | 'dateHours' | 'dateMinutes' | 'dateSeconds' | 'dateHalf' | 'weekLabel' | 'weekAdd' | 'weekEvery' | 'weekWork' | 'weekEnd' | 'weekAlsoAll' | 'weekAlsoWork' | 'weekRemove' | 'weekNever' | 'weekAlways' | 'weekAllDay' | 'pickerLabel'
+    | 'lockWrongPin' | 'lockWrong' | 'stageUnmute' | 'sortMoved' | 'sortOnto' | 'sortOntoAt' | 'sortDropped' | 'sortKept' | 'sortNoTarget' | 'sortedUp' | 'sortedDown' | 'tableFound' | 'tableSearch' | 'tableFilter' | 'tableView' | 'tableColumns' | 'tableSortBy' | 'tableGroupBy' | 'tableNoGroups' | 'tableRows' | 'tableCompact' | 'tableComfortable' | 'tableSpacious' | 'tableCopy' | 'tableExport' | 'tableReset' | 'tableMenu' | 'tableUp' | 'tableDown' | 'tableThen' | 'tableFilterThis' | 'tableGroup' | 'tableEarlier' | 'tableLater' | 'tableFit' | 'tableHide' | 'tableMoved' | 'tableContains' | 'tableMin' | 'tableMax' | 'tableYes' | 'tableNo' | 'tableBlank' | 'tableNoFilters' | 'tableNoMatch' | 'tableEmpty' | 'tableCount' | 'tableOf' | 'tableTotal' | 'tableAll' | 'tablePick' | 'tableMore' | 'selectChoose' | 'selectCreate' | 'selectRemove' | 'selectEmpty' | 'selectFailed' | 'selectFound' | 'selectAll' | 'selectNone' | 'selectDone' | 'chartTable' | 'chartPicture' | 'chartDownload' | 'chartPng' | 'chartSvg' | 'chartCsv' | 'chartEmpty' | 'chartLoading' | 'chartFailed' | 'chartKeys' | 'chartRange' | 'chartTotal' | 'chartBonus' | 'chartTarget' | 'chartUsual' | 'chartNone' | 'chartSecond' | 'lanesCount' | 'lanesHint' | 'lanesMoved' | 'lanesTo' | 'lanesRename' | 'lanesGone' | 'lanesAdd' | 'lanesNew' | 'lanesEmpty' | 'lanesFold' | 'lanesUnfold' | 'lanesMore' | 'composerText' | 'composerFiles' | 'composerStop' | 'composerWaits' | 'composerFailed' | 'composerBack' | 'composerUnquote' | 'voiceLabel' | 'voiceSpeak' | 'voiceHint' | 'voiceStop' | 'voiceDone' | 'voiceOpening' | 'voiceAsking' | 'voiceLetGo' | 'voiceAway' | 'voiceNothing' | 'voiceWorking' | 'voiceRefused' | 'voiceMissing' | 'voiceInsecure' | 'voiceBroken' | 'voiceFailed' | 'voiceEmpty' | 'voiceAgain' | 'voiceUse' | 'voiceMicrophone' | 'voiceDefault' | 'chartUp' | 'chartDown' | 'dateFrom' | 'dateTo' | 'dateThen' | 'dateOpen' | 'dateOpenTime' | 'dateType' | 'dateNotDay' | 'dateNotTime' | 'dateOff' | 'datePrevious' | 'dateNextPage' | 'dateFar' | 'dateWeek' | 'dateWeekShort' | 'dateLast' | 'dateNext' | 'dateTime' | 'dateHours' | 'dateMinutes' | 'dateSeconds' | 'dateHalf' | 'weekLabel' | 'weekAdd' | 'weekEvery' | 'weekWork' | 'weekEnd' | 'weekAlsoAll' | 'weekAlsoWork' | 'weekRemove' | 'weekNever' | 'weekAlways' | 'weekAllDay' | 'pickerLabel' | 'diffLabel' | 'diffCounts' | 'diffSame' | 'diffHidden' | 'diffDown' | 'diffUp' | 'diffFrom' | 'diffOldLine' | 'diffNewLine' | 'diffText' | 'diffNew' | 'diffGone' | 'diffBinary' | 'diffNoEndOld' | 'diffNoEndNew' | 'diffFiles' | 'diffView' | 'diffOne' | 'diffSide' | 'diffWrap' | 'diffPrevious' | 'diffNext' | 'diffAt' | 'diffCopyNew' | 'diffCopyOld' | 'diffCopyPatch' | 'approvalsLabel' | 'approvalNeeds' | 'approvalAsks' | 'approvalNew' | 'approvalWaiting' | 'approvalOnce' | 'approvalAlways' | 'approvalNo' | 'approvalNoWhy' | 'approvalReason' | 'approvalAllowAll' | 'approvalDenyAll' | 'approvalAllowed' | 'approvalDenied' | 'approvalExpired' | 'approvalLeft' | 'approvalFailed' | 'approvalArgs' | 'approvalCommand' | 'approvalChange' | 'reactionsLabel' | 'reactionsAdd' | 'reactionsAll' | 'reactionsYou' | 'reactionsMore' | 'reactionsWho' | 'reactionsOn' | 'reactionsOff' | 'reactionsFailed'
     | 'pickerSearch' | 'pickerAdd' | 'filesDrop' | 'filesBig' | 'filesMany' | 'filesType' | 'filesNoPlace' | 'filesFolder' | 'viewerPlay' | 'updateReady' | 'updateReload'
     | 'viewerPlayError' | 'viewerShowError' | 'viewerLoading' | 'viewerOpen' | 'viewerPlaying' | 'viewerStart' | 'viewerPause' | 'viewerPlace' | 'viewerMute' | 'viewerUnmute' | 'viewerVolume' | 'viewerSpeed' | 'viewerFull'
     | 'filesFailed' | 'filesNotSent' | 'filesRetry' | 'filesRemove' | 'logLabel' | 'logFind' | 'logLevel'
@@ -358,7 +358,7 @@ declare global {
     resizable?(element: HTMLElement, options?: { name?: string; minWidth?: number; minHeight?: number; centred?: boolean; edges?: string[] }): { readonly size: { width: number; height: number } | null; set(width: number, height: number): void; reset(): void; full(on?: boolean): void; destroy(): void };
     /** Part lock: the PIN or password page. It only asks: the server has to keep the data back (docs/parts/lock.md). */
     lock?: {
-      (options: { verify: (secret: string, extra: { remember: boolean; user?: string }) => UIUnlock | boolean | Promise<UIUnlock | boolean>; kind?: 'pin' | 'password'; length?: number; title?: string; hint?: string; icon?: UIIconName; user?: string; userField?: boolean | string; userOptional?: boolean; save?: boolean; openLabel?: string; remember?: boolean | string; mount?: Element; onUnlock?: (result: UIUnlock) => void }): { node: HTMLElement; closed: Promise<UIUnlock>; readonly locked: boolean; unlock(): void };
+      (options: { verify: (secret: string, extra: { remember: boolean; user?: string }) => UIUnlock | boolean | Promise<UIUnlock | boolean>; kind?: 'pin' | 'password'; length?: number; title?: string; hint?: string; icon?: UIIconName; user?: string; userField?: boolean | string; userOptional?: boolean; people?: { id: string; name: string; picture?: string; icon?: UIIconName; length?: number; free?: boolean }[]; save?: boolean; openLabel?: string; remember?: boolean | string; cancel?: boolean | string; onCancel?: () => void; mount?: Element; onUnlock?: (result: UIUnlock) => void }): { node: HTMLElement; closed: Promise<UIUnlock>; readonly locked: boolean; unlock(): void };
       server(url: string, options?: { headers?: Record<string, string>; field?: string; userField?: string }): (secret: string, extra: { remember: boolean; user?: string }) => Promise<UIUnlock>;
     };
     /** Part lock: runs onLock when nobody did anything in any tab for that long. */
@@ -372,7 +372,7 @@ declare global {
     };
     /** Part layers: something opened at a button: beside it, on a phone a sheet from below. */
     panel?: {
-      (at: Element, options: { content: Node | (Node | null)[]; label?: string; title?: string; className?: string; sheet?: boolean; match?: boolean; focus?: HTMLElement | null; back?: HTMLElement; onClose?: () => void }): UIPanel;
+      (at: Element, options: { content: Node | (Node | null)[]; label?: string; title?: string; className?: string; sheet?: boolean; above?: boolean; match?: boolean; focus?: HTMLElement | null; back?: HTMLElement; onClose?: () => void }): UIPanel;
       /** Whether this is a small touch screen, where it is a sheet. */
       phone(): boolean;
     };
@@ -408,7 +408,7 @@ declare global {
     /** Part picker: the bar to choose a character, a voice, a model or an account with. */
     picker?(host: HTMLElement, options: { items: UIPickerItem[]; value?: string | number | null; label?: string; name?: string; size?: 'sm' | 'md' | 'lg'; orientation?: 'horizontal' | 'vertical' | 'grid'; /** true, or the headings in their order: those stand also with nothing in them. */ groups?: boolean | string[]; face?: (item: UIPickerItem) => Node | null | undefined; dot?: (item: UIPickerItem) => Node | null | undefined; order?: boolean | 'keep'; tab?: 'one' | 'each'; search?: boolean | 'auto'; recent?: number; addLabel?: string; addTile?: 'start' | 'end'; /** The group the tile stands in. */ addGroup?: string; add?: () => void; menu?: (item: UIPickerItem) => UIMenuList; onPick?: (item: UIPickerItem, before: string | number | undefined) => void; onOrder?: (ids: (string | number)[]) => void }): { /** null: nothing chosen. */ value: string | number | null; items: UIPickerItem[]; update(id: string | number, change: Partial<UIPickerItem>): void; next(by?: number): void; orientation: 'horizontal' | 'vertical' | 'grid'; search(): Promise<void>; destroy(): void };
     /** Part files: files dropped, pasted or chosen. */
-    dropZone?(zone: HTMLElement | null, options?: { accept?: string; strict?: boolean; multiple?: boolean; maxSize?: number; maxFiles?: number; page?: boolean; paste?: boolean | Element; button?: Element; targets?: UIDropTarget[] | ((drag: UIDrag) => (UIDropTarget | false | null | undefined)[] | null | undefined); /** A line over the areas. */ hint?: string | ((drag: UIDrag) => string); onFiles?: (files: File[], target?: string) => void; onRefused?: (list: { file: File; why: 'type' | 'size' | 'count' | 'target' }[]) => void }): { choose(): void; take(files: Iterable<File>, target?: string): void; disabled: boolean; destroy(): void };
+    dropZone?(zone: HTMLElement | null, options?: { accept?: string; strict?: boolean; multiple?: boolean; maxSize?: number; maxFiles?: number; page?: boolean; paste?: boolean | Element; button?: Element; targets?: UIDropTarget[] | ((drag: UIDropDrag) => (UIDropTarget | false | null | undefined)[] | null | undefined); /** A line over the areas. */ hint?: string | ((drag: UIDropDrag) => string); onFiles?: (files: File[], target?: string) => void; onRefused?: (list: { file: File; why: 'type' | 'size' | 'count' | 'target' }[]) => void }): { choose(): void; take(files: Iterable<File>, target?: string): void; disabled: boolean; destroy(): void };
     /** Part files: what waits to be sent. */
     attachments?(tray: HTMLElement, options?: { maxFiles?: number; send?: (file: File, on: { progress(part: number): void; signal: AbortSignal }) => unknown; onChange?: (items: UIAttachment[]) => void; thumbs?: boolean; failed?: string | ((error: unknown, file: File) => string); retry?: string }): { add(files: Iterable<File>): void; have(files: Iterable<{ name: string; size?: number; type?: string; url?: string; result?: unknown }>): void; remove(id: number): void; clear(): void; destroy(): void; readonly items: UIAttachment[]; readonly busy: boolean };
     /** Part files: a file dropped outside every zone no longer replaces the page. Returns what undoes it. */
@@ -443,6 +443,20 @@ declare global {
     steps?(form: HTMLFormElement, options?: { check?: (step: string, form: HTMLFormElement) => boolean | Promise<boolean>; skip?: (step: string) => boolean; onStep?: (n: number) => void; finish?: string; jump?: boolean | 'all'; onFinish?: (data: FormData, form: HTMLFormElement) => void | Promise<void> }): { go(n: number): void; next(): void; back(): void; readonly step: number; readonly total: number; update(): void; destroy(): void };
     /** Part board: things to arrange by hand. */
     board?(host: HTMLElement, options: UIBoardOptions): UIBoard;
+    /** Part voice: a microphone button; the words go into a composer, a field, or to onText. */
+    voice?: UIVoiceMaker;
+    /** Part maths: formulas in TeX. */
+    maths?: { (host: HTMLElement, tex: string, options?: { block?: boolean }): UIMaths; element(tex: string, block?: boolean, more?: { raw?: string; meanwhile?: Node | (Node | string)[] }): HTMLElement; source(formula: HTMLElement): string; from: string };
+    /** Part reactions: the emoji under a message. */
+    reactions?: { (host: HTMLElement, options?: UIReactionsOptions): UIReactions; of(host: HTMLElement): UIReactions | null };
+    /** Part approvals: what an agent wants to do, for a person to allow. */
+    approvals?: { (host: HTMLElement, options?: UIApprovalsOptions): UIApprovals; of(host: HTMLElement): UIApprovals | null };
+    /** Part diff: what changed between two texts or in a patch. */
+    diff?: { (host: HTMLElement, options?: UIDiffOptions): UIDiff; of(host: HTMLElement): UIDiff | null; sums: any };
+    /** Part composer: the box a message is written in. */
+    composer?: { (host: HTMLElement, options?: UIComposerOptions): UIComposer; of(host: HTMLElement): UIComposer | null };
+    /** Part lanes: columns of cards. */
+    lanes?: { (host: HTMLElement, options?: UILanesOptions): UILanes; of(host: HTMLElement): UILanes | null };
     /** Part motion: a movement for any character, made with sliders and a time line. */
     motion?: UIMotionPart;
     /** Part stage: a character in a circle that listens, thinks and talks. */
@@ -508,16 +522,19 @@ declare global {
   /** A place in the theme's series (1, 2, …), a status, 'muted', a token ('--accent') or any CSS colour. */
   type UIChartColor = number | string;
   type UIChartValue = number | null | undefined;
+  /** The second figure of a bar: a change as a part (0.12 is 12% up), a text, or a text with its way and colour; or several. */
+  type UIChartFigure = number | string | { text: string; way?: 'up' | 'down'; color?: UIChartColor };
+  type UIChartSecond = UIChartFigure | UIChartFigure[] | null | undefined;
   interface UIChartSeries {
     name?: string; values: UIChartValue[]; color?: UIChartColor; type?: 'bar' | 'line' | 'area'; dash?: boolean;
     /** Points on top of the value: a hashed piece at the end of the bar. */
     bonus?: UIChartValue[]; bonusName?: string;
     /** From and to of what is usual, for each value or one pair for all. */
     range?: ([number, number] | null)[] | [number, number]; rangeName?: string;
-    target?: UIChartValue[] | number; targetName?: string; colors?: (UIChartColor | null | undefined)[];
+    target?: UIChartValue[] | number; targetName?: string; second?: UIChartSecond[]; secondName?: string; good?: 'up' | 'down' | 'none'; colors?: (UIChartColor | null | undefined)[];
   }
   type UIChartData = number | string | UIChartValue[] | [string | number | Date, ...UIChartValue[]][] | Record<string, UIChartValue> | Map<string, UIChartValue>
-    | { label?: string | number | Date; value?: UIChartValue; x?: string | number | Date; y?: UIChartValue; bonus?: UIChartValue; range?: [number, number]; target?: number; color?: UIChartColor }[]
+    | { label?: string | number | Date; value?: UIChartValue; x?: string | number | Date; y?: UIChartValue; bonus?: UIChartValue; range?: [number, number]; target?: number; second?: UIChartSecond; color?: UIChartColor }[]
     | (UIChartSeries & { labels?: (string | number | Date)[] }) | { labels?: (string | number | Date)[]; series: (UIChartSeries | UIChartValue[])[] };
   interface UIChartLevel { from: number; color: UIChartColor; label?: string }
   interface UIChartPick { index: number; label: string | number | Date; title: string; rows: { name: string; value: string }[] }
@@ -529,9 +546,9 @@ declare global {
     height?: number; color?: UIChartColor; horizontal?: boolean; stacked?: boolean; smooth?: boolean; points?: boolean | number[];
     values?: boolean | ((index: number, value: number | null, series: string) => boolean);
     min?: number; max?: number; zero?: boolean; marks?: (number | { value: number; label?: string; color?: UIChartColor })[]; bands?: { from?: string | number; to?: string | number; label?: string }[];
-    bonusName?: string; rangeName?: string; targetName?: string; legend?: boolean; hidden?: string[]; actions?: boolean; keys?: boolean; empty?: string; failed?: string;
+    bonusName?: string; rangeName?: string; targetName?: string; secondName?: string; legend?: boolean; hidden?: string[]; actions?: boolean; keys?: boolean; empty?: string; failed?: string;
     /** gauge, meter */ value?: number | string; levels?: UIChartLevel[]; target?: number; text?: string;
-    /** stat */ delta?: number | string; deltaFormat?: Intl.NumberFormatOptions; good?: 'up' | 'down' | 'none'; spark?: 'line' | 'area' | 'bar';
+    /** stat, second figures */ good?: 'up' | 'down' | 'none'; /** stat */ delta?: number | string; deltaFormat?: Intl.NumberFormatOptions; spark?: 'line' | 'area' | 'bar';
     /** donut */ center?: string;
     /** heatmap, calendar */ steps?: number[]; diverging?: boolean; year?: number; from?: string | Date; to?: string | Date; cell?: number; gaps?: boolean;
     onPick?: (value: UIChartPick) => void; onHide?: (names: string[]) => void;
@@ -718,7 +735,7 @@ declare global {
   interface UIMarkdownProblem { rule?: unknown; name?: string; message: string }
   interface UIMarkdownOptions {
     mode?: string | UIMarkdownMode | UIMarkdownRule[]; thinking?: 'closed' | 'open' | 'hidden' | 'text'; markers?: UIThinkingMarker[]; images?: boolean | ((url: string) => boolean); link?: (url: string) => string | false | void; media?: (url: string) => string;
-    voices?: Record<string, string>; breaks?: boolean; html?: false; highlight?: false | ((code: HTMLElement, language: string) => void); maths?: (tex: string, block: boolean) => Node | string | null; embeds?: { pattern: RegExp; render: (match: RegExpMatchArray) => Node | string | null }[];
+    voices?: Record<string, string>; breaks?: boolean; html?: false; highlight?: false | ((code: HTMLElement, language: string) => void); maths?: false | ((tex: string, block: boolean) => Node | string | null); embeds?: { pattern: RegExp; render: (match: RegExpMatchArray) => Node | string | null }[];
     fences?: Record<string, (text: string) => HTMLElement | null>; fold?: number; album?: string; onQuote?: (markdown: string) => void; onProblem?: (problem: UIMarkdownProblem) => void;
   }
   interface UIMarkdown {
@@ -764,7 +781,7 @@ declare global {
   }
   interface UIDropTarget { id: string; label: string; detail?: string; icon?: UIIconName; accept?: string }
   /** What is known of files before they are dropped. event: the drag, paste or change event; none for take(). */
-  interface UIDrag { types: string[]; count: number; event?: Event }
+  interface UIDropDrag { types: string[]; count: number; event?: Event }
   type UIMenuList = (UIMenuItem | '-' | { heading: string })[];
   interface UIPickItem { id?: unknown; label: string; hint?: string; icon?: UIIconName; group?: string; keys?: string; words?: string; disabled?: boolean; picture?: () => Node; [more: string]: any }
   interface UICommand {
@@ -780,6 +797,86 @@ declare global {
   interface UIJob { label?: string; value?: number | null; detail?: string; state?: 'running' | 'paused' | 'done' | 'failed' | 'cancelled' | 'unknown' }
   interface UIJobAction { id: string; label: string; icon?: UIIconName; danger?: boolean }
 
+  interface UIMaths { readonly node: HTMLElement; readonly state: 'waiting' | 'done' | 'broken'; readonly ready: Promise<void>; tex: string; destroy(): void }
+  interface UIReactionItem { emoji: string; count?: number; mine?: boolean; who?: string[] }
+  interface UIReactionsOptions {
+    items?: UIReactionItem[]; quick?: string[]; all?: false | { emoji: string; name: string; words?: string; group?: string }[]; add?: boolean; readOnly?: boolean; onChange?: (emoji: string, on: boolean, items: UIReactionItem[]) => unknown;
+  }
+  interface UIReactions { readonly node: HTMLElement; items: UIReactionItem[]; toggle(emoji: string): void; open(at?: Element): void; destroy(): void }
+  type UIApprovalScope = string | { id: string; label?: string; hint?: string };
+  interface UIApprovalRequest {
+    id: string; tool?: string; title?: string; agent?: string | { name: string; image?: string }; why?: string; target?: string; targetIcon?: UIIconName; command?: string; args?: any; diff?: string | UIDiffOptions;
+    danger?: boolean; icon?: UIIconName; note?: string; scopes?: UIApprovalScope[]; answer?: boolean; expires?: number | string | Date; state?: 'waiting' | 'allowed' | 'denied' | 'expired'; scope?: string; by?: string; reason?: string; time?: number | string;
+  }
+  interface UIApprovalsOptions {
+    items?: UIApprovalRequest[]; scopes?: UIApprovalScope[]; all?: boolean; label?: string; onExpire?: (request: UIApprovalRequest) => void;
+    onAnswer?: (request: UIApprovalRequest, answer: { allow: boolean; scope?: string; reason?: string }) => unknown;
+  }
+  interface UIApprovals {
+    readonly node: HTMLElement; items: UIApprovalRequest[]; readonly waiting: number; add(request: UIApprovalRequest): void; update(id: string, change: Partial<UIApprovalRequest>): void; remove(id: string): void; focus(id?: string): void; destroy(): void;
+  }
+  interface UIDiffOptions {
+    before?: string; after?: string; patch?: string; title?: string; from?: string; to?: string; view?: 'one' | 'side'; context?: number; wrap?: boolean; words?: boolean;
+    language?: string; highlight?: boolean; height?: number | string; tools?: boolean; name?: string; label?: string;
+  }
+  interface UIDiff {
+    readonly node: HTMLElement; readonly added: number; readonly removed: number; readonly files: { from: string; to: string; added: number; removed: number }[]; view: 'one' | 'side'; wrap: boolean;
+    set(next: UIDiffOptions): void; next(): void; previous(): void; openAll(): void; patch(): string; destroy(): void;
+  }
+  interface UIComposerQuote { markdown: string; name?: string; id?: string }
+  interface UIComposerMessage { text: string; markdown: string; quotes: UIComposerQuote[]; files: { file: File; result?: any }[]; mentions: { id?: string; label: string; sign: string }[]; chat: string }
+  interface UIComposerOption { id?: string; label: string; hint?: string; icon?: UIIconName; picture?: () => Node; words?: string; group?: string; disabled?: boolean; insert?: string; run?: (composer: UIComposer) => void }
+  type UIComposerMenu = UIComposerOption[] | ((query: string) => UIComposerOption[] | Promise<UIComposerOption[]>);
+  interface UIComposerOptions {
+    label?: string; placeholder?: string; chat?: string; enter?: 'auto' | 'send' | 'line' | boolean; layout?: 'stack';
+    files?: boolean | { accept?: string; maxSize?: number; maxFiles?: number; page?: boolean; multiple?: boolean; send?: (file: File, on: { progress: (n: number) => void; signal: AbortSignal }) => Promise<any>; thumbs?: boolean; failed?: string | ((error: any, file: File) => string); retry?: string };
+    start?: Node | (Node | null | false)[]; end?: Node | (Node | null | false)[]; voice?: Node; above?: Node | Node[]; menus?: Record<string, UIComposerMenu | { items: UIComposerMenu; first?: boolean; label?: string }>;
+    onSend?: (message: UIComposerMessage) => unknown; onStop?: () => void; onInput?: (text: string) => void;
+  }
+  interface UIComposer {
+    readonly node: HTMLFormElement; readonly field: HTMLTextAreaElement; readonly slots: { above: HTMLElement; start: HTMLElement; end: HTMLElement; voice: HTMLElement };
+    text: string; readonly quotes: UIComposerQuote[]; quote(from: string | { text?: string; markdown?: string; name?: string; id?: string }): void; readonly files: any; choose(): void;
+    insert(text: string, options?: { focus?: boolean }): void; send(): boolean; focus(): void; busy: boolean; disabled: boolean; enter: 'auto' | 'send' | 'line' | boolean; chat: string; clear(): void; destroy(): void;
+  }
+  type UIVoiceText = string | null | undefined | AsyncIterable<string>;
+  interface UIVoiceFacts { signal: AbortSignal; language: string; seconds?: number }
+  /** Gets the finished recording. */
+  type UIVoiceRecogniser = (file: File, facts: UIVoiceFacts) => UIVoiceText | Promise<UIVoiceText>;
+  /** Gets the pieces of 16 kHz sound as they come. */
+  type UIVoiceLive = ((sound: AsyncIterable<Int16Array>, facts: UIVoiceFacts) => UIVoiceText | Promise<UIVoiceText>) & { live: true };
+  type UIVoiceState = 'idle' | 'asking' | 'listening' | 'working' | 'failed';
+  type UIVoiceWhy = '' | 'refused' | 'missing' | 'insecure' | 'broken' | 'failed' | 'empty';
+  interface UIVoiceQuiet { playing?: boolean; paused?: boolean; pause(): unknown; play(): unknown }
+  interface UIVoiceOptions<R = UIVoiceRecogniser | UIVoiceLive> {
+    transcribe: R; pause?: number | false; format?: 'wav' | 'browser'; language?: string | (() => string); hush?: UIVoiceQuiet | UIVoiceQuiet[];
+    failed?: string | ((error: any) => string); onText?: (text: string, recording: File | null) => void; onState?: (state: UIVoiceState, why: UIVoiceWhy, error: any) => void;
+  }
+  interface UIVoice {
+    readonly button: HTMLButtonElement; readonly strip: HTMLElement; readonly state: UIVoiceState; readonly error: UIVoiceWhy; readonly stream: MediaStream | null; readonly recording: File | null;
+    start(): void; stop(): Promise<void>; cancel(): void; retry(): void; microphones(): Promise<{ id: string; label: string }[]>; microphone: string; disabled: boolean; destroy(): void;
+  }
+  interface UIVoiceMaker {
+    (to: UIComposer | HTMLElement, options: UIVoiceOptions<UIVoiceRecogniser>): UIVoice; (to: UIComposer | HTMLElement, options: UIVoiceOptions): UIVoice; of(to: UIComposer | HTMLElement): UIVoice | null;
+    post(address: string, options?: { field?: string; fields?: Record<string, string | null>; headers?: HeadersInit | (() => HeadersInit | Promise<HeadersInit>); method?: string; credentials?: RequestCredentials; read?: (response: Response) => UIVoiceText | Promise<UIVoiceText> }): UIVoiceRecogniser;
+    browser(options?: { local?: boolean }): UIVoiceLive | null;
+  }
+  interface UILanesCard {
+    id: string; title: string; text?: string; image?: string; labels?: (string | { text: string; colour?: number; kind?: 'accent' | 'success' | 'warning' | 'danger' | 'info' })[];
+    meta?: (string | { text: string; icon?: UIIconName; label?: string; kind?: 'success' | 'warning' | 'danger' | 'info' })[]; people?: (string | { name: string; image?: string })[]; data?: any;
+  }
+  interface UILane { id: string; title: string; colour?: number; folded?: boolean; cards: UILanesCard[]; data?: any }
+  interface UILanesChange { kind: 'move' | 'add' | 'edit' | 'remove' | 'fold' | 'undo' | 'redo'; id?: string; card?: UILanesCard; from?: string; to?: string; oldIndex?: number; index?: number; folded?: boolean }
+  interface UILanesOptions {
+    lanes?: (Omit<UILane, 'cards'> & { cards?: Partial<UILanesCard>[] })[]; label?: string; name?: string; add?: boolean | ((lane: string) => void); readOnly?: boolean; narrow?: number;
+    card?: (card: UILanesCard) => Node | null | undefined; menu?: (card: UILanesCard) => UIMenuList; laneMenu?: (lane: UILane) => UIMenuList;
+    onOpen?: (card: UILanesCard, lane: string) => void; onChange?: (lanes: UILane[], change: UILanesChange) => void;
+  }
+  interface UILanes {
+    readonly node: HTMLElement; lanes: UILane[]; card(id: string): UILanesCard | null; add(lane: string, card: Partial<UILanesCard>, index?: number): string;
+    update(id: string, change: Partial<UILanesCard>): boolean; remove(id: string): boolean; move(id: string, lane?: string, index?: number): boolean;
+    write(lane: string): void; rename(id: string): void; fold(lane: string, on?: boolean): void; show(lane: string): void; focus(id: string): void;
+    undo(): boolean; redo(): boolean; readonly canUndo: boolean; readonly canRedo: boolean; destroy(): void;
+  }
   interface UIBoardItem { id: string; type: string; x: number; y: number; w: number; h: number; title?: string; data?: any; locked?: boolean }
   interface UIBoardType { label: string; icon?: UIIconName; width?: number; height?: number; minWidth?: number; minHeight?: number; data?: unknown | (() => unknown); render: (item: UIBoardItem, body: HTMLElement) => Node | void }
   interface UIBoardOptions {
@@ -792,7 +889,6 @@ declare global {
     remove(): unknown; duplicate(): unknown; front(): unknown; back(): unknown; lock(): unknown; update(id: string, change: Partial<UIBoardItem>): unknown; undo(): unknown; redo(): unknown; destroy(): void;
   }
 
-  type UIPoint = [number, number];
   interface UIFrame { key?: string | null; polygon: UIPoint[]; over?: UIPoint[][]; bbox?: [number, number, number, number]; reading_idx?: number; check?: string | null; [more: string]: any }
   type UIFrameFeature = 'snapFrames' | 'snapEdges' | 'snapGaps' | 'gaps' | 'sketch' | 'glass' | 'sizes' | 'tips';
   interface UIFramesOptions {

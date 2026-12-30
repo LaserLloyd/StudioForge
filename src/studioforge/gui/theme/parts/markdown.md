@@ -33,7 +33,7 @@ With the part and its libraries loaded, [chat](chat.md) uses it for its replies;
 | `breaks` | a single line break stays one (role play: always) |
 | `html: false` | HTML for form (`<b>`, `<details>`, `<sub>`, `<br>` …) shows as it was typed, like all other HTML does |
 | `highlight(code, language)` | colours a code element your way; `false` for none |
-| `maths(tex, block)` | gives back an element, or HTML, which is cleaned: `temml.renderToString(tex, { displayMode: block })`. Without it what has a sign of its own is shown with it (α², a ≤ b) |
+| `maths(tex, block)` | your own drawing of formulas: an element, or HTML, which is cleaned. The part [maths](maths.md) needs no option; without either, signs stand in (α², a ≤ b) |
 | `embeds` | `[{ pattern: /\[\[doc:(\w+)\]\]/, render: (match) => element }]`: your own things inside a text |
 | `fences` | `{ chart: (text) => element }`: code blocks of that language, drawn by your app once they are whole |
 | `fold` | a stored message higher than so many pixels starts closed, with a button |
