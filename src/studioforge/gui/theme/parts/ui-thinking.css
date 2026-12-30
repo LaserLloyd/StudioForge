@@ -1,7 +1,7 @@
-/* GENERATED part ui-thinking.css: ThemeForge 2.5.0, drop-in bundle (ui-theme/).
+/* GENERATED part ui-thinking.css: ThemeForge 2.6.0, drop-in bundle (ui-theme/).
    https://github.com/LaserLloyd/ThemeForge . Do not edit this copy: update the whole
    folder (python ui-theme/update.py) and keep app styles in the app.
-   body sha256: 89be1f3fb36f8878 */
+   body sha256: 59556bb9bd5d94c5 */
 /* ui-thinking.css: how the box around a model's reasoning looks (optional part of ThemeForge). Directions: docs/parts/thinking.md
    It is alive while the model thinks and steps back once the answer is there. */
 
@@ -54,4 +54,4 @@ html[data-motion="reduce"] .ui-think .ui-think__label { background: none; color:
 @media (forced-colors: active) { .ui-think[data-ui-state="live"] .ui-think__label { background: none; color: CanvasText; } }
 @media print { .ui-think { display: none; } }
 
-:root { --ui-file-thinking: "2.5.0"; }
+:root { --ui-file-thinking: "2.6.0"; }

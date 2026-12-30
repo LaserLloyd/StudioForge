@@ -45,14 +45,15 @@ With the part and its libraries loaded, [chat](chat.md) uses it for its replies;
 |---|---|
 | `set(text, open, { thinking, stats })` | the whole text so far; `open` while more is coming |
 | `push` `think` `tool({ id, name, text, state })` `done(stats)` `stop()` `fail()` | piece by piece; `tool` again with the same `id` changes it |
-| `options({ mode })` | changes any option and draws again. `redraw()` after a library came late |
-| `text`, `plain()`, `copy('markdown')`, `copy('plain')`, `source(on)` | the text as it came, as words, to the clipboard, and shown in place of its form |
+| `options({ mode })` | changes any option; `redraw()` after a library came late |
+| `text`, `answer`, `plain()`, `rich()` | what came, the answer alone, its words, its HTML for another program |
+| `copy('markdown')`, `copy('plain')`, `source(on)` | the answer to the clipboard; its source shown |
 | `quote()` | what is selected, or all, as a Markdown quote for the composer |
 | `find('word')` | marks it in the message and gives the number; `''` takes the marks away |
 
-`UIComponents.markdown.html(text, options)` gives clean HTML to put into a `<div class="ui-markdown ui-md">` yourself; its buttons work (call `UIComponents.init(div)`).
+`UIComponents.markdown.html(text, options)` gives the same, box and all, as clean HTML to put in place yourself (then `UIComponents.init(div)`).
 
-**Built in, do not write again:** headings, lists, tasks, quotes, note boxes (`> [!WARNING] Title`), footnotes, tables that sort (numbers with their units) and have columns to pull wider, code with copy, wrap and colours, long code folded, links that show their real host when their words name another, each paragraph in the direction of its own language, tools and their results. A long reply is drawn less often, never cut.
+**Built in, do not write again:** headings, tasks, quotes, note boxes (`> [!WARNING] Title`), footnotes, tables that sort (numbers with their units) and have columns to pull wider, code with copy, wrap and colours, long code folded, links that show their real host when their words name another, each paragraph in the direction of its own language, tools and their results. A long reply is drawn less often, never cut.
 
 **Safe by itself.** Nothing in a text can run: HTML is taken apart, only elements without attributes are left and comments go, addresses other than http, https, mailto and tel are dropped, and DOMPurify goes over all of it. `link`, `media`, `embeds` and `maths` give back what your app vouches for.
 

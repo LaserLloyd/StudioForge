@@ -88,7 +88,7 @@ declare global {
     | 'undo' | 'redo' | 'menu' | 'recent' | 'pickSearch' | 'pickNone' | 'commands' | 'commandsHint'
     | 'shortcuts' | 'keysPress' | 'keysNone' | 'splitBar' | 'resizeGrip' | 'lockTitle' | 'lockPin' | 'lockUser'
     | 'lockPassword' | 'lockOpen' | 'lockKeys' | 'lockDelete' | 'lockRemember' | 'lockWait' | 'lockOffline'
-    | 'lockWrongPin' | 'lockWrong' | 'stageUnmute' | 'sortMoved' | 'sortOnto' | 'sortOntoAt' | 'sortDropped' | 'sortKept' | 'sortNoTarget' | 'sortedUp' | 'sortedDown' | 'tableFound' | 'selectChoose' | 'selectCreate' | 'selectRemove' | 'selectEmpty' | 'selectFailed' | 'selectFound' | 'selectAll' | 'selectNone' | 'selectDone' | 'dateFrom' | 'dateTo' | 'dateThen' | 'dateOpen' | 'dateOpenTime' | 'dateType' | 'dateNotDay' | 'dateNotTime' | 'dateOff' | 'datePrevious' | 'dateNextPage' | 'dateFar' | 'dateWeek' | 'dateWeekShort' | 'dateLast' | 'dateNext' | 'dateTime' | 'dateHours' | 'dateMinutes' | 'dateSeconds' | 'dateHalf' | 'weekLabel' | 'weekAdd' | 'weekEvery' | 'weekWork' | 'weekEnd' | 'weekAlsoAll' | 'weekAlsoWork' | 'weekRemove' | 'weekNever' | 'weekAlways' | 'weekAllDay' | 'pickerLabel'
+    | 'lockWrongPin' | 'lockWrong' | 'stageUnmute' | 'sortMoved' | 'sortOnto' | 'sortOntoAt' | 'sortDropped' | 'sortKept' | 'sortNoTarget' | 'sortedUp' | 'sortedDown' | 'tableFound' | 'tableSearch' | 'tableFilter' | 'tableView' | 'tableColumns' | 'tableSortBy' | 'tableGroupBy' | 'tableNoGroups' | 'tableRows' | 'tableCompact' | 'tableComfortable' | 'tableSpacious' | 'tableCopy' | 'tableExport' | 'tableReset' | 'tableMenu' | 'tableUp' | 'tableDown' | 'tableThen' | 'tableFilterThis' | 'tableGroup' | 'tableEarlier' | 'tableLater' | 'tableFit' | 'tableHide' | 'tableMoved' | 'tableContains' | 'tableMin' | 'tableMax' | 'tableYes' | 'tableNo' | 'tableBlank' | 'tableNoFilters' | 'tableNoMatch' | 'tableEmpty' | 'tableCount' | 'tableOf' | 'tableTotal' | 'tableAll' | 'tablePick' | 'tableMore' | 'selectChoose' | 'selectCreate' | 'selectRemove' | 'selectEmpty' | 'selectFailed' | 'selectFound' | 'selectAll' | 'selectNone' | 'selectDone' | 'dateFrom' | 'dateTo' | 'dateThen' | 'dateOpen' | 'dateOpenTime' | 'dateType' | 'dateNotDay' | 'dateNotTime' | 'dateOff' | 'datePrevious' | 'dateNextPage' | 'dateFar' | 'dateWeek' | 'dateWeekShort' | 'dateLast' | 'dateNext' | 'dateTime' | 'dateHours' | 'dateMinutes' | 'dateSeconds' | 'dateHalf' | 'weekLabel' | 'weekAdd' | 'weekEvery' | 'weekWork' | 'weekEnd' | 'weekAlsoAll' | 'weekAlsoWork' | 'weekRemove' | 'weekNever' | 'weekAlways' | 'weekAllDay' | 'pickerLabel'
     | 'pickerSearch' | 'pickerAdd' | 'filesDrop' | 'filesBig' | 'filesMany' | 'filesType' | 'filesNoPlace' | 'filesFolder' | 'viewerPlay' | 'updateReady' | 'updateReload'
     | 'viewerPlayError' | 'viewerShowError' | 'viewerLoading' | 'viewerOpen' | 'viewerPlaying' | 'viewerStart' | 'viewerPause' | 'viewerPlace' | 'viewerMute' | 'viewerUnmute' | 'viewerVolume' | 'viewerSpeed' | 'viewerFull'
     | 'filesFailed' | 'filesNotSent' | 'filesRetry' | 'filesRemove' | 'logLabel' | 'logFind' | 'logLevel'
@@ -290,8 +290,11 @@ declare global {
     autoLock?(options: { minutes: number; onLock: () => void; busy?: () => boolean; name?: string }): { start(): void; stop(): void; touch(): void; now(): void };
     /** Part lists: a list people put in order by dragging or with keys. */
     sortable?(list: HTMLElement, options?: { items?: string; handle?: string; grip?: string; group?: string; id?: (element: Element) => string; name?: (element: Element) => string; filter?: (element: Element, list: Element) => boolean; selected?: (element: Element) => Iterable<Element>; image?: (element: Element, all: Element[]) => Element | null; onto?: string; onDrop?: (drop: { item: Element; id: string; items: Element[]; ids: string[]; from: Element; target: Element }) => void | Promise<unknown>; onChange?: (change: { item: Element; id: string; items: Element[]; ids: string[]; from: Element; to: Element; oldIndex: number; index: number; order: string[] }) => void }): { order(): string[]; readonly dragging: boolean; move(item: Element | string, index: number): void; destroy(): void };
-    /** Part lists: a table that sorts, filters and hides columns. */
-    table?(table: HTMLTableElement, options?: { filter?: string | HTMLInputElement; name?: string }): { sort(column: string | number, way?: 'asc' | 'desc'): void; update(): number; show(column: string, on: boolean): void; columns(): UIMenuItem[]; destroy(): void };
+    /** Part lists: a table that sorts, filters and hides columns. Part tables: all of the options. */
+    table?: {
+      <Row = any>(place: HTMLElement, options?: UITableOptions<Row>): UITable<Row>;
+      of(place: HTMLElement): UITable | null;
+    };
     /** Part layers: something opened at a button: beside it, on a phone a sheet from below. */
     panel?: {
       (at: Element, options: { content: Node | (Node | null)[]; label?: string; title?: string; className?: string; sheet?: boolean; match?: boolean; focus?: HTMLElement | null; back?: HTMLElement; onClose?: () => void }): UIPanel;
@@ -376,6 +379,38 @@ declare global {
     frames?(host: HTMLElement, options: UIFramesOptions): UIFrames;
   }
 
+  /** What a column can be filtered by. */
+  type UITableFilter = { text?: string } | { min?: number | null; max?: number | null } | { from?: string; to?: string } | { in?: (string | number | boolean)[] };
+  interface UITableColumn<Row = any> {
+    key: string; label?: string; type?: 'text' | 'number' | 'date' | 'choice' | 'switch';
+    value?: (row: Row) => unknown; show?: (row: Row, value: any) => Node | string | null | undefined; text?: (row: Row) => string; set?: (row: Row, value: any) => void;
+    format?: Intl.NumberFormatOptions | Intl.DateTimeFormatOptions; choices?: (string | number | { value: string | number; label: string; icon?: UIIconName; hint?: string })[];
+    sort?: boolean; first?: 'desc'; filter?: boolean | 'text' | 'number' | 'date' | 'choice' | 'switch'; total?: 'sum' | 'mean' | 'min' | 'max' | 'count' | ((rows: Row[]) => string);
+    /** True, or attributes for the field. */
+    edit?: boolean | Record<string, unknown>; always?: boolean; hidden?: boolean; width?: number; align?: 'start' | 'end'; className?: string; hint?: string;
+  }
+  interface UITableState { sort: { key: string; way: 1 | -1 }[]; filters: Record<string, UITableFilter>; order: string[]; hidden: string[]; widths: Record<string, number>; group: string; density: string }
+  interface UITableQuery { offset: number; limit: number; sort: { key: string; way: 'asc' | 'desc' }[]; filters: Record<string, UITableFilter>; search: string; signal: AbortSignal }
+  interface UITableAction<Row = any> { label: string; icon?: UIIconName; danger?: boolean; disabled?: boolean; run: (rows: Row[], table: UITable<Row>) => void }
+  interface UITableOptions<Row = any> {
+    name?: string; columns?: (string | UITableColumn<Row>)[]; rows?: Row[] | Promise<Row[]> | (() => Row[] | Promise<Row[]>);
+    source?: (query: UITableQuery) => Promise<{ rows: Row[]; total: number; totals?: Record<string, unknown> } | Row[]>;
+    id?: string | ((row: Row) => string | number); filter?: string | HTMLInputElement; tools?: boolean; toolbar?: Node | Node[];
+    sort?: string | { key: string; way?: 'asc' | 'desc' } | { key: string; way?: 'asc' | 'desc' }[]; group?: string | ((row: Row) => string);
+    sticky?: 'head' | 'both' | false; height?: number | string; density?: 'compact' | 'comfortable' | 'spacious'; phone?: 'cards' | 'scroll';
+    select?: boolean | 'one'; actions?: UITableAction<Row>[] | ((rows: Row[]) => UITableAction<Row>[]); onSelect?: (rows: Row[]) => void;
+    expand?: (row: Row, cell: HTMLElement) => Node | string | void | Promise<Node | string>; onOpen?: (row: Row, event: Event) => void;
+    /** False, a text or an error: not saved, and said at the cell. */
+    onEdit?: (row: Row, key: string, value: any) => boolean | string | void | Promise<boolean | string | void>;
+    onState?: (state: UITableState) => void; rowClass?: (row: Row) => string; empty?: string | Node | { icon?: UIIconName; title?: string; text?: string; action?: { label: string; onClick?: () => void; href?: string } };
+  }
+  interface UITable<Row = any> {
+    sort(column: string | number, way?: 'asc' | 'desc'): void; update(id?: string | number): number; show(column: string, on: boolean): void; columns(): UIMenuItem[]; destroy(): void;
+    readonly node: HTMLElement; rows: Row[]; readonly shown: Row[]; selected: Row[]; state: UITableState;
+    filter(column: string, filter: UITableFilter | null): void; group(key: string | ((row: Row) => string)): void; expand(id: string | number, on?: boolean): void; edit(id: string | number, column: string): void;
+    reload(): void; loading(): void; fail(why?: Error | { title?: string; text?: string; details?: unknown; retry?: () => unknown }): void; reset(): void;
+    csv(): Promise<string>; copy(): Promise<boolean>; export(file?: string): Promise<void>;
+  }
   type UIDateKind = 'date' | 'time' | 'datetime-local' | 'month' | 'week';
   type UIDateMark = (day: string) => { label?: string; tone?: 'success' | 'warning' | 'danger' | 'info' } | null | undefined | false;
   interface UIDateOptions {
@@ -560,11 +595,11 @@ declare global {
     set(text: string, open?: boolean, extra?: { thinking?: string; stats?: UIThinkingStats | UIThinkingStats[]; ended?: 'done' | 'stopped' | 'failed' }): HTMLElement;
     push(piece: string): UIMarkdown; think(piece: string): UIMarkdown; tool(call: { id?: string | number; name?: string; text?: string; state?: 'running' | 'done' | 'failed'; result?: boolean }): UIMarkdown;
     done(stats?: UIThinkingStats | UIThinkingStats[]): UIMarkdown; stop(): UIMarkdown; fail(): UIMarkdown; options(change: UIMarkdownOptions): UIMarkdown; redraw(): UIMarkdown;
-    plain(): string; copy(as?: 'markdown' | 'plain'): Promise<boolean>; source(on?: boolean): UIMarkdown; quote(): string; find(words: string): number; destroy(): void;
+    readonly answer: string; plain(): string; rich(): string; copy(as?: 'markdown' | 'plain'): Promise<boolean>; source(on?: boolean): UIMarkdown; quote(): string; find(words: string): number; destroy(): void;
   }
   interface UIMarkdownPart {
     (element: HTMLElement, options?: UIMarkdownOptions): UIMarkdown;
-    html(text: string, options?: UIMarkdownOptions): string; check(mode: UIMarkdownOptions['mode']): UIMarkdownProblem[]; ready(): boolean; readonly modes: Record<string, UIMarkdownMode>; readonly styles: string[];
+    html(text: string, options?: UIMarkdownOptions & { stats?: UIThinkingStats | UIThinkingStats[] }): string; check(mode: UIMarkdownOptions['mode']): UIMarkdownProblem[]; ready(): boolean; readonly modes: Record<string, UIMarkdownMode>; readonly styles: string[];
   }
   interface UIFollow { readonly following: boolean; toEnd(smooth?: boolean): void; grew(count?: number): void; destroy(): void }
   interface UIChatStep { id: string | number; label?: string; detail?: unknown; state?: 'running' | 'done' | 'failed' | 'denied' | 'ask' }

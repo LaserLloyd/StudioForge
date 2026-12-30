@@ -1,7 +1,7 @@
-/* GENERATED part ui-markdown.js: ThemeForge 2.5.0, drop-in bundle (ui-theme/).
+/* GENERATED part ui-markdown.js: ThemeForge 2.6.0, drop-in bundle (ui-theme/).
    https://github.com/LaserLloyd/ThemeForge . Do not edit this copy: update the whole
    folder (python ui-theme/update.py) and keep app styles in the app.
-   body sha256: fd01901d71a8025a */
+   body sha256: c3fe4a48d8c41acd */
 /* ui-markdown.js: the text of a message, from a model or a person: Markdown, role play, or your own rules
    (optional part of ThemeForge; needs ui-components.js and ui-thinking.js, and two libraries before it:
    vendor/marked/marked.umd.js and vendor/dompurify/purify.min.js. vendor/highlight/highlight.min.js colours code).
@@ -647,7 +647,7 @@
   /* ==== The whole message ============================================================================= */
 
   const quoted = (s) => s.trim().split('\n').map((l) => ('> ' + l).trimEnd()).join('\n');
-  const plainOf = (root) => { let out = ''; (function walk(n) { n.childNodes.forEach((c) => { if (c.nodeType === 3) { if (!/^\s*\n\s*$/.test(c.data) || c.parentElement.closest('pre')) out += c.data; return; } if (c.nodeType !== 1 || c.matches('button, svg, .ui-think, .ui-md-host, .ui-codeblock__bar')) return; if (c.matches('br')) { out += '\n'; return; } if (c.matches('li') && !c.matches('.ui-md-task')) out += '- '; walk(c); if (c.matches('td, th')) out += '\t'; else if (c.matches(APART) && !/\n$/.test(out)) out += '\n'; if (c.matches('p, pre, table, h1, h2, h3, h4, h5, h6') && !c.closest('li, td, th')) out += '\n'; }); })(root); return out.replace(/\t\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim(); };
+  const plainOf = (root) => { let out = ''; (function walk(n) { n.childNodes.forEach((c) => { if (c.nodeType === 3) { if (!/^\s*\n\s*$/.test(c.data) || c.parentElement.closest('pre')) out += c.data; return; } if (c.nodeType !== 1 || c.matches('button:not(.ui-table__sort), svg, .ui-think, .ui-md-tool, .ui-md-host, .ui-codeblock__bar')) return; if (c.matches('br')) { out += '\n'; return; } if (c.matches('li') && !c.matches('.ui-md-task')) out += '- '; walk(c); if (c.matches('td, th')) out += '\t'; else if (c.matches(APART) && !/\n$/.test(out)) out += '\n'; if (c.matches('p, pre, table, h1, h2, h3, h4, h5, h6') && !c.closest('li, td, th')) out += '\n'; }); })(root); return out.replace(/\t\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim(); };
 
   /* markdown(el, options): a message in el. docs/parts/markdown.md lists the options and what comes back. */
   function markdown(el, options = {}) {
@@ -668,7 +668,7 @@
     function make(kind) {
       if (kind === 'text') { const w = writer(node('div'), state); return { kind, el: w.el, set: (p, more) => w.draw(p.text, more), forget: w.forget }; }
       if (kind === 'tool') { const w = toolBlock(); return { kind, el: w.el, set: w.set, forget() {} }; }
-      const pens = new WeakMap(), box = UI.thinkingBox({ open: o.thinking === 'open', write: (body, text, live) => { if (!pens.has(body)) { const w = writer(node('div'), () => thinks); body.append(w.el); pens.set(body, w); } pens.get(body).draw(text, live); } });
+      const pens = new WeakMap(), box = UI.thinkingBox({ open: o.thinking === 'open', whole: o.whole, write: (body, text, live) => { if (!pens.has(body)) { const w = writer(node('div'), () => thinks); body.append(w.el); pens.set(body, w); } pens.get(body).draw(text, live); } });
       return { kind, el: box.el, set: box.set, forget: box.say, end: box.destroy };
     }
 
@@ -710,7 +710,14 @@
       options(more) { Object.assign(o, more); thinks.o = Object.assign({}, o, { images: false, embeds: [] }); pick(); shown.forEach((s) => s.forget()); if ('thinking' in more) shown.splice(0).forEach((s) => { if (s.end) s.end(); s.el.remove(); }); draw(); return me; },
       redraw() { return me.options({}); },
       plain: () => plainOf(el),
-      copy(as = 'markdown') { return UI.copy(as === 'plain' ? me.plain() : shown.length && o.thinking !== 'text' ? pieces().filter((p) => p.kind === 'text').map((p) => p.text.trim()).join('\n\n') : me.text); },
+      /* answer: the Markdown of the answer alone, without thinking, tools and stray marks. */
+      get answer() { return o.thinking === 'text' ? me.text : pieces().filter((p) => p.kind === 'text').map((p) => p.text.trim()).join('\n\n'); },
+      copy: (as = 'markdown') => UI.copy(as === 'plain' ? me.plain() : me.answer),
+      /* rich(): the answer as HTML for a word processor or a mail: no box, no bars, no buttons, but the words on them. */
+      rich() {
+        const c = el.cloneNode(true); c.querySelectorAll('.ui-think, .ui-md-tool, .ui-codeblock__bar, .ui-md-grip, .ui-md-more, .ui-md-source, .ui-md-quote, .ui-md-feet .ui-md-foot, svg').forEach((n) => n.remove());
+        c.querySelectorAll('.ui-table__sort, .ui-md-foot').forEach((b) => b.replaceWith(...b.childNodes)); return c.innerHTML;
+      },
       /* source(true): the text as it came in, in place of its form. */
       source(on = !source) { if (on && !source) { source = node('pre', { class: 'ui-md-source', dir: 'auto', tabindex: '0', text: me.text }); el.append(source); } else if (!on && source) { source.remove(); source = null; } el.toggleAttribute('data-ui-source', !!source); return me; },
       /* quote(): what is selected in this message, or all of it, as a Markdown quote for the composer. */
@@ -801,8 +808,12 @@
     grip.onpointerup = grip.onpointercancel = () => { grip.onpointermove = null; };
   });
 
-  /* html(text, options): the answer alone as clean HTML, for an app that puts it in place itself. The buttons in it work. */
-  function html(text, options = {}) { const el = node('div'); writer(el, () => ({ mode: readMode(options.mode, options.onProblem), o: options, problem: options.onProblem || (() => {}) })).draw(String(text), false); return el.innerHTML; }
+  /* html(text, options): the whole message as clean HTML, for an app that puts it in place itself: the box around the thinking, tools and
+     the answer, as markdown() draws them. The buttons in it work. options.stats says what the thinking took. */
+  function html(text, options = {}) {
+    const el = node('div'), m = markdown(el, Object.assign({}, options, { onQuote: null, fold: 0, whole: true })); m.set(text, false, { stats: options.stats });
+    el.querySelectorAll('.ui-think__copy').forEach((n) => n.remove()); return el.innerHTML;
+  }
 
   /* ready(): are both libraries there? The part chat keeps to its own, smaller Markdown until they are. */
   markdown.ready = () => !!(global.marked && global.DOMPurify);
@@ -813,5 +824,5 @@
   markdown.check = (mode) => readMode(mode).problems;
   markdown.sums = { repair, finish, symbols, pairsIn, readRule, plainOf, valueOf };
   UI.markdown = markdown;
-  UI.part('markdown', /*@version*/'2.5.0', true);
+  UI.part('markdown', /*@version*/'2.6.0', true);
 })(window);

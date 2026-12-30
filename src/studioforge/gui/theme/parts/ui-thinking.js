@@ -1,7 +1,7 @@
-/* GENERATED part ui-thinking.js: ThemeForge 2.5.0, drop-in bundle (ui-theme/).
+/* GENERATED part ui-thinking.js: ThemeForge 2.6.0, drop-in bundle (ui-theme/).
    https://github.com/LaserLloyd/ThemeForge . Do not edit this copy: update the whole
    folder (python ui-theme/update.py) and keep app styles in the app.
-   body sha256: 5c4e2be6b4a26cdc */
+   body sha256: 7ef5c115b30f4099 */
 /* ui-thinking.js: tells a model's reasoning from its answer, and the box the reasoning is shown in
    (optional part of ThemeForge; needs ui-components.js).
    Directions: docs/parts/thinking.md
@@ -193,11 +193,12 @@
   const words = (text) => { if (!global.Intl || !global.Intl.Segmenter) return (text.match(/[\p{L}\p{N}]+/gu) || []).length; let n = 0; for (const s of new global.Intl.Segmenter(undefined, { granularity: 'word' }).segment(text)) if (s.isWordLike) n++; return n; };
   const span = (s) => (s < 60 ? t('chatSeconds', null, { n: UI.formatNumber(s, { maximumFractionDigits: s < 10 ? 1 : 0 }) }) : Math.floor(s / 60) + ':' + String(Math.floor(s % 60)).padStart(2, '0'));
 
-  /* thinkingBox({ open, write }): el, and set({ text, state, seconds, tokens, words, only }).
+  /* thinkingBox({ open, write, whole }): el, and set({ text, state, seconds, tokens, words, only }).
        state   'live' while it thinks, then 'done', 'stopped' (it was cut off) or 'failed'
        only    there is no answer after it: the box opens by itself, so the reply is not empty
        write   (element, text, live) => {} draws the text; without it the text is shown as it is
-     The time is measured from the first 'live' to the end of it unless you give `seconds`. The text is drawn only while the box is open. */
+     The time is measured from the first 'live' to the end of it unless you give `seconds`. The text is drawn only while the box is open,
+     or always with `whole`. */
   function thinkingBox(options = {}) {
     const label = node('span', { class: 'ui-think__label' }), stat = node('span', { class: 'ui-think__stat' });
     const head = node('summary', { class: 'ui-think__head' }, node('span', { class: 'ui-think__mark', 'aria-hidden': 'true' }, UI.icon('brain')), label, stat);
@@ -206,7 +207,7 @@
     let now = { text: '', state: 'live' }, began = 0, took, timer = 0, touched = false, drawn = null;
     const put = (n, s) => { if (n.textContent !== s) n.textContent = s; };
     const draw = () => {
-      if (!el.open || drawn === now.text + now.state) return;
+      if (!(el.open || options.whole) || drawn === now.text + now.state) return;
       const end = body.scrollHeight - body.scrollTop - body.clientHeight < 24; drawn = now.text + now.state;
       if (options.write) options.write(body, now.text, now.state === 'live'); else body.textContent = now.text;
       if (end && now.state === 'live') body.scrollTop = body.scrollHeight;
@@ -241,5 +242,5 @@
   UI.splitThinking = splitThinking;
   UI.splitThinking.markers = MARKERS;
   UI.thinkingBox = thinkingBox;
-  UI.part('thinking', /*@version*/'2.5.0', true);
+  UI.part('thinking', /*@version*/'2.6.0', true);
 })(window);

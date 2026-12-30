@@ -1,4 +1,4 @@
-# ui-theme 2.5.0
+# ui-theme 2.6.0
 
 A drop-in theme for web apps: thirteen colour themes, a theme picker, design tokens, a base
 element layer, a text standard, ready-made component classes and 120 icons that follow the theme. Plain CSS and two small

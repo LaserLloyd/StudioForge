@@ -1,7 +1,7 @@
-/* GENERATED component helpers: ThemeForge 2.5.0, drop-in bundle (ui-theme/).
+/* GENERATED component helpers: ThemeForge 2.6.0, drop-in bundle (ui-theme/).
    https://github.com/LaserLloyd/ThemeForge . Do not edit this copy: update the whole
    folder (python ui-theme/update.py) and keep app styles in the app.
-   body sha256: 6c6f69702e3f55bc */
+   body sha256: 9aaadca500d51be0 */
 /* ============================================================================
    ui-components.js — behaviour for the component layer (optional) · ThemeForge
    ----------------------------------------------------------------------------
@@ -213,6 +213,47 @@
     sortedUp: 'Sorted by {name}, lowest first',
     sortedDown: 'Sorted by {name}, highest first',
     tableFound: 'Rows found: {count}',
+    // the tables part
+    tableSearch: 'Search the table',
+    tableFilter: 'Filter',
+    tableView: 'View',
+    tableColumns: 'Columns',
+    tableSortBy: 'Sort by',
+    tableGroupBy: 'Group by',
+    tableNoGroups: 'No groups',
+    tableRows: 'Height of the rows',
+    tableCompact: 'Tight',
+    tableComfortable: 'Normal',
+    tableSpacious: 'Roomy',
+    tableCopy: 'Copy the table',
+    tableExport: 'Save as CSV',
+    tableReset: 'Back to the first view',
+    tableMenu: '{name}: sort, filter, move',
+    tableUp: 'Lowest first',
+    tableDown: 'Highest first',
+    tableThen: 'Then by this',
+    tableFilterThis: 'Filter this column',
+    tableGroup: 'Group by this',
+    tableEarlier: 'Move towards the start',
+    tableLater: 'Move towards the end',
+    tableFit: 'Fit the width',
+    tableHide: 'Hide this column',
+    tableMoved: '{name}: column {n} of {total}',
+    tableContains: 'Contains',
+    tableMin: 'At least',
+    tableMax: 'At most',
+    tableYes: 'Yes',
+    tableNo: 'No',
+    tableBlank: '(empty)',
+    tableNoFilters: 'Take the filters away',
+    tableNoMatch: 'No row fits',
+    tableEmpty: 'Nothing here yet',
+    tableCount: 'Rows: {count}',
+    tableOf: '{n} of {total} rows',
+    tableTotal: 'Total',
+    tableAll: 'Choose all rows',
+    tablePick: 'Choose {name}',
+    tableMore: 'Details of {name}',
     // the select part
     selectChoose: 'Choose',
     selectCreate: 'Add “{text}”',
@@ -2453,7 +2494,7 @@
 
   // A browser cache or a half-finished copy can pair this script with stylesheets of another
   // release, and the page then looks broken for no visible reason. Say so once, in the console.
-  var VERSION = /*@version*/'2.5.0';
+  var VERSION = /*@version*/'2.6.0';
   function checkBundle() {
     if (!VERSION || !global.console || !global.getComputedStyle) return;
     var css = global.getComputedStyle(doc.documentElement);

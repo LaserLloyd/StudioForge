@@ -1,7 +1,7 @@
-/* GENERATED part ui-waits.js: ThemeForge 2.5.0, drop-in bundle (ui-theme/).
+/* GENERATED part ui-waits.js: ThemeForge 2.6.0, drop-in bundle (ui-theme/).
    https://github.com/LaserLloyd/ThemeForge . Do not edit this copy: update the whole
    folder (python ui-theme/update.py) and keep app styles in the app.
-   body sha256: 09a5484af0dd7b60 */
+   body sha256: 8ec5f8e55e7bee47 */
 /* ui-waits.js: what to show while something takes time: one call that is told the state and draws it,
    says how long it has been, and offers a way out when it stalls (optional part of ThemeForge; needs
    ui-components.js).
@@ -135,5 +135,5 @@
   UI.waitMark = waitMark;
   UI.wait.states = Object.keys(STATES);
   UI.wait.sums = { phase, clock };
-  UI.part('waits', /*@version*/'2.5.0', true);
+  UI.part('waits', /*@version*/'2.6.0', true);
 })(window);
