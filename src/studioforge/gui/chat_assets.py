@@ -139,12 +139,7 @@ CHAT_JS = r"""
 
   // The answer as it is shown, for a word processor or a mail: no thinking, no buttons.
   async function copyHtml(id) {
-    const element = document.getElementById(id);
-    const plain = element.sfText.plain();
-    const clone = element.cloneNode(true);
-    clone.querySelectorAll('button, svg, .ui-think, .ui-codeblock__bar, .ui-md-host, .ui-md-grip')
-      .forEach((n) => n.remove());
-    const html = clone.innerHTML;
+    const said = document.getElementById(id).sfText, plain = said.plain(), html = said.rich();
     let ok = false;
     if (window.isSecureContext && navigator.clipboard && window.ClipboardItem) {
       try {
