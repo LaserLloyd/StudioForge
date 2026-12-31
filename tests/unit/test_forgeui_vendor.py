@@ -35,7 +35,7 @@ def test_the_copy_is_whole_and_unedited() -> None:
 
 def test_vendored_copy_is_the_version_the_manifest_accepts() -> None:
     stamp = (_dest() / "VERSION").read_text(encoding="utf-8").split()
-    assert stamp[0] in {"ThemeForge", "ForgeUI"}, stamp
+    assert stamp[0] in {"CoreForge", "ThemeForge", "ForgeUI"}, stamp
     want = _manifest()["version"]
     assert stamp[1] == want or stamp[1].startswith(want + "."), (stamp, want)
     assert re.fullmatch(r"\d+\.\d+\.\d+", stamp[1]), stamp
