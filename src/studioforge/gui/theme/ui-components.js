@@ -1,7 +1,7 @@
 /* GENERATED component helpers: CoreForge 3.0.0, drop-in bundle (ui-theme/).
    https://github.com/LaserLloyd/CoreForge . Do not edit this copy: update the whole
    folder (python ui-theme/update.py) and keep app styles in the app.
-   body sha256: 058b646cfa4d7088 */
+   body sha256: f2f582747022390c */
 /* ============================================================================
    ui-components.js — behaviour for the component layer (optional) · CoreForge
    ----------------------------------------------------------------------------
@@ -1960,6 +1960,18 @@
       var shut = e.target.closest('.ui-settings-page__close');
       if (shut && root.contains(shut)) close();
     }
+    // The close button says what it does to the eye as well: a name alone is for a screen reader.
+    function closers() {
+      var all = [].slice.call(root.querySelectorAll('.ui-settings-page__close'));
+      if (o.close && all.indexOf(o.close) < 0) all.push(o.close);
+      return all;
+    }
+    function nameClosers() {
+      closers().forEach(function (b) {
+        name(b, 'closeSettings');
+        if (!b.title || b.title === b.__uiTip) { b.__uiTip = t('closeSettings', b); b.title = b.__uiTip; }
+      });
+    }
     // Close settings. What is not saved stays in its fields, so nothing is lost by closing: the
     // app takes the page away (onClose, or the event), a page inside a <dialog> closes with it.
     function close() {
@@ -1983,7 +1995,10 @@
     function decode(s) { try { return decodeURIComponent(s); } catch (e) { return s; } }
 
     [].forEach.call(main.querySelectorAll('.ui-settings-pane__back'), function (b) { name(b, 'back'); });
-    [].forEach.call(root.querySelectorAll('.ui-settings-page__close'), function (b) { name(b, 'closeSettings'); root.setAttribute('data-ui-closable', ''); });
+    nameClosers();
+    if (root.querySelector(':scope > .ui-settings-page__close')) root.setAttribute('data-ui-closable', '');
+    // A window with a bar of its own keeps the button there and hands it over: { close: button }.
+    if (o.close && !root.contains(o.close)) o.close.addEventListener('click', close);
     if (input) { input.addEventListener('input', onInput); input.addEventListener('keydown', onKey); }
     root.addEventListener('click', onClick);
     main.addEventListener('focusin', onFocus);
@@ -2003,8 +2018,10 @@
       show: show,
       search: function (text) { if (input) input.value = text; return search(text); },
       current: current,
+      words: nameClosers,   // after a change of language
       destroy: function () {
         search('');
+        if (o.close && !root.contains(o.close)) o.close.removeEventListener('click', close);
         if (input) { input.removeEventListener('input', onInput); input.removeEventListener('keydown', onKey); }
         root.removeEventListener('click', onClick);
         main.removeEventListener('focusin', onFocus);
@@ -2921,7 +2938,7 @@
     if (root.matches && root.matches('.ui-settings-page')) pages.unshift(root);
     pages.forEach(function (page) {
       if (page.__uiSettingsPage) [].forEach.call(page.querySelectorAll('.ui-settings-pane__back'), function (b) { name(b, 'back'); });
-      if (page.__uiSettingsPage) [].forEach.call(page.querySelectorAll('.ui-settings-page__close'), function (b) { name(b, 'closeSettings'); });
+      if (page.__uiSettingsPage && page.__uiSettingsPage.words) page.__uiSettingsPage.words();
       else settingsPage(page);
     });
     [].forEach.call(root.querySelectorAll('.ui-savebar'), function (bar) { if (bar.__uiSaveBar) bar.__uiSaveBar.speak(); });

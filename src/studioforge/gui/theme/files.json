@@ -1,7 +1,7 @@
 {
   "name": "CoreForge",
   "version": "3.0.0",
-  "hash": "b9871ae68291",
+  "hash": "475ce5b709a8",
   "repo": "LaserLloyd/CoreForge",
   "parts": {
     "core": {
@@ -421,7 +421,7 @@
   },
   "files": {
     "README.md": "b01400896967986155e1d2d1b858aa53fd68f75d2f416f32523fb28d018dbd88",
-    "VERSION": "accda62471e7ea6341bf18d83ffd071358390e8f7a0e8ed672662c9a3a2c99af",
+    "VERSION": "49835e852de7a145bb0c5e30f782a7c662b3a47bd386412afd1f686932745277",
     "adapters/quasar.css": "293198ca571fb692496e94decdcd34591191b69cc294e24952ea9477b10c69b1",
     "adapters/quasar.js": "05c464364c2870f2c2938cbac3c7e516fb118148e6a8b9d6a06101983cdb7cde",
     "changes.json": "8a967951b48f5734ff584eb54b0a6608ec16d407291e17320fe34b9bc01ff34a",
@@ -461,14 +461,14 @@
     "parts/ui-waits.js": "9ea3f156c35b7db9d75eb33ecdc572f0c2c58ae2626543156cde674a98ebec25",
     "parts/waits.md": "08de6210b79f1defe55bc13b2b72d018d3d8c9e4be2f8132bff4aae1f9d195fc",
     "themes.json": "1860aefa4433280fa7762e4692484ac8b050ccd14c27b86e735f432f10e33aca",
-    "ui-components.css": "a0763b5f4f37771516401c38ea7cdadf4ef49510f8a37b1d5eddf0a39e4a07cf",
-    "ui-components.js": "88dd5966a9a4f91599c0c2405828cbcbcacbe11d0bd54fd424b58ce3a50f53b4",
+    "ui-components.css": "5ee1d7e516f67de21f3e3e84422eacca3c1472416e97301300a727f00f21c625",
+    "ui-components.js": "56770a1de83d482da111d4e5ae494c234327b787a343516b33b2f283b23b5079",
     "ui-icon-masks.css": "24217120cd0bb80dcc388c47f60fcf59a06e2f9a37d48f81a186e9c3f41c6aea",
     "ui-layered-nobase.css": "3777036edfc8a497d0068abab056b1970d4a228d28c9b8f25bca0e42761d8d83",
     "ui-layered.css": "68daa08cae83335a62d37fd5b2ca0829a0c71670790d2f2ec14ec7c78783c54e",
     "ui-theme-base.css": "e043f1ee36fd39876da350e0cacf75daeb72c96d48b820b7eb5ff8f3e69a0430",
     "ui-theme.css": "c74ab54033382c697c3406467c9c7e80af97dd6a61d5d217ed7c4c6b005d9d4a",
-    "ui-theme.d.ts": "bfe847943acebb612e4129cbbcd379514763fff2cc79aa5224aa399f08ffb43d",
+    "ui-theme.d.ts": "ca93abb2bdcecee982d07f2179a5efb0e2f3737c3b104f2da0e20fe770140e8e",
     "ui-theme.js": "b9121f51190129f5a10f3d8bb4252cc9101aadcb76c91d4f5db29ed629b3129b",
     "update.py": "19e402936cf54b00355a7a1728969d2f2df76acbb6745d9fdb65be7f2dec5e27"
   },
