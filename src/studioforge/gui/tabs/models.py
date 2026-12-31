@@ -219,7 +219,9 @@ _GRIP_TIP = "drag to resize this column · double-click to reset it"
 def _install_table_chrome() -> None:
     """Add the grid stylesheet and the column-resize handlers to this page."""
     ui.add_css(_TABLE_CSS)
-    ui.add_body_html(f"<script>{_TABLE_JS}</script>")
+    # Run, not added as a <script>: a tab is built when it is first opened, and a script that is put
+    # into a page that is there already never runs.
+    n.run_js(_TABLE_JS)
 
 
 def _grip(column_key: str) -> None:

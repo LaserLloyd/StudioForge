@@ -204,6 +204,19 @@ CHAT_JS = r"""
   window.addEventListener('resize', fit);
   window.addEventListener('load', fit);
 
+  // A picture that is pasted anywhere on the page goes to the message being written.
+  document.addEventListener('paste', (event) => {
+    for (const item of (event.clipboardData || {}).items || []) {
+      const picture = item.kind === 'file' && (item.type || '').startsWith('image/');
+      const file = picture && item.getAsFile();
+      if (!file) continue;
+      const reader = new FileReader();
+      reader.onload = () => emitEvent('sf_paste_image',
+        { data: reader.result, name: file.name || 'pasted-image' });
+      reader.readAsDataURL(file);
+    }
+  });
+
   window.sfChat = { copyText, copyHtml, bottom, fit };
 })();
 """

@@ -76,24 +76,6 @@ _SELECT_ALL_ON_FOCUS = (
     "(e) => { const i = e && e.target; if (i && i.select) setTimeout(() => i.select(), 0); }"
 )
 
-_PASTE_SCRIPT = """
-<script>
-document.addEventListener('paste', (event) => {
-  const items = (event.clipboardData || {}).items || [];
-  for (const item of items) {
-    if (item.kind === 'file' && (item.type || '').startsWith('image/')) {
-      const file = item.getAsFile();
-      if (!file) continue;
-      const reader = new FileReader();
-      reader.onload = () => emitEvent('sf_paste_image',
-        {data: reader.result, name: file.name || 'pasted-image'});
-      reader.readAsDataURL(file);
-    }
-  }
-});
-</script>
-"""
-
 _EMPTY_HINT = "Every reply shows how long it took and how fast the model read and wrote."
 
 _STOP_FIRST = "Stop the reply first."
@@ -188,9 +170,10 @@ def render(  # noqa: C901, PLR0915 - one screen, one flow
     view: dict[str, Any] = {"options": None, "card": None, "actions": None}
     unloadable = _unloadable_check(ctx)
 
-    ui.add_head_html(_PASTE_SCRIPT)
     ui.add_css(CHAT_CSS)
-    ui.add_body_html(f"<script>{CHAT_JS}</script>")
+    # Run, not added as a <script>: a tab is built when it is first opened, and a script that is put
+    # into a page that is there already never runs.
+    n.run_js(CHAT_JS)
 
     def records_now() -> list[Any]:
         return list(ctx.registry.all()) if ctx.registry is not None else []

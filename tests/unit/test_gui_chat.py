@@ -602,8 +602,16 @@ def test_the_chat_tab_has_a_conversation_window_with_its_actions(tmp_path: Path)
     app = create_gui_app(config, api_state=state)
     with TestClient(app) as client:
         text = client.get("/?tab=chat").text
-    for needle in ("Conversation", "Clear all", "Copy all", "sfc-window", "window.sfChat"):
+    for needle in ("Conversation", "Clear all", "Copy all", "sfc-window"):
         assert needle in text
+
+
+def test_page_scripts_run_in_a_tab_that_is_opened_later() -> None:
+    """A ``<script>`` added to a page that is there already never runs: Copy, a pasted picture and
+    the width of the models table all did nothing until the page was loaded on that very tab."""
+    for name in ("chat", "models"):
+        source = (Path(st.__file__).parent / "tabs" / f"{name}.py").read_text(encoding="utf-8")
+        assert "add_body_html" not in source
 
 
 def test_what_the_thinking_took_goes_to_the_page_as_far_as_it_is_known() -> None:
