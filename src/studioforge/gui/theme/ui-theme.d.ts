@@ -83,6 +83,8 @@ declare global {
     partner(slug?: string): string | null;
     toggleFamily(): string | null;
     onChange(listener: (change: UIThemeChange) => void): () => void;
+    /** After every choice, also one that repaints nothing ('auto' to the theme already showing). */
+    onChoice(listener: (chosen: string) => void): () => void;
     token(name: string, element?: Element): string;
     tokens<K extends string>(names: K[], element?: Element): Record<K, string>;
     color(name: string): string;
@@ -463,7 +465,10 @@ declare global {
     stage?: UIStageMaker;
     /** Part lips: mouth shapes read from the voice itself. */
     lips?: { (options: { from: string }): UILips; create(options: { from: string }): UILips; readonly files: string[]; readonly feel: Record<string, unknown>; load(url: string): Promise<unknown> };
+    /** Part hearing: mouth shapes heard in a voice by a small network. */
+    hearing?: { (options: UIHearingOptions): UIHearing; create(options: UIHearingOptions): UIHearing; readonly files: string[]; readonly feel: Record<string, unknown> };
     maker?: UIMakerPart;
+    painter?: UIPainterPart;
     /** Part talk: characters say a script, saved as a video. */
     talk?: { (host: HTMLElement, options: UITalkOptions): UITalk; create(host: HTMLElement, options: UITalkOptions): UITalk; parse(script: string, names?: string[] | null): { who: string; text: string; does: { who: string; what: string; at: number }[] }[]; words: Record<string, string>; answers: Record<string, string> };
     /** Part finder: the face in a picture, found in the browser. */
@@ -582,6 +587,8 @@ declare global {
   type UISceneLoop = { kind?: 'drift' | 'sway' | 'pulse'; seconds?: number; from?: number };
   interface UIScene { format: 'forge-scene'; version: 1; size: [number, number]; parts: unknown[]; name?: string; layer?: 'back' | 'front'; states?: string[]; palette?: Record<string, string>; loops?: Record<string, UISceneLoop>; images?: Record<string, string>; [more: string]: any }
   type UISceneSource = UIScene | HTMLElement | string | null;
+  interface UIHearingOptions { from: string; late?: number; script?: string }
+  interface UIHearing extends UILipsReader { readonly on: boolean; readonly why: string; readonly ready: Promise<boolean> | null; hear(clip: AudioBuffer | ArrayBuffer | Blob): Promise<[number, number][]>; destroy(): void }
   interface UIStageOptions { back?: UISceneSource; front?: UISceneSource; avatar?: UIRig | string | null; audio?: UIStageSound | null; lips?: UILipsReader | null; name?: string; still?: string; ring?: boolean; size?: number; /** 'full': the whole picture in a frame, not a face in a circle. */ shape?: 'circle' | 'full'; /** An element that shows the words as they are said. */ captions?: HTMLElement | null; /** The eyes follow the pointer. */ watch?: boolean; seed?: number; /** A button on the character when the browser holds sound back: true, or your own words. */ unmute?: boolean | string; clock?: 'page' | 'manual' | UIStageClock; /** Drawings a second at most: one number, or one for each state, such as { idle: 8 }. */ fps?: number | Partial<Record<UIStageState, number>>; personality?: { energy?: number; curiosity?: number; sleepiness?: number; sleep?: boolean } }
   interface UILipsReader { open(node: AudioNode): void; read(seconds: number): string | number | Record<string, number> | null; close(): void }
   interface UILips extends UILipsReader { readonly on: boolean; readonly why: string; ready?: Promise<boolean> }
@@ -653,15 +660,19 @@ declare global {
 
   type UIPoint = [number, number];
   /** How a piece of a picture moves (docs/RIGS.md, "A face on a picture"). */
-  type UIWay = 'sways' | 'twitches' | 'bounces' | 'wags' | 'feels' | 'waves' | 'stays';
+  type UIWay = 'sways' | 'twitches' | 'bounces' | 'wags' | 'feels' | 'waves' | 'hangs' | 'perks' | 'stays';
   interface UIFaceEye { from: UIPoint; to: UIPoint; up: UIPoint; down: UIPoint; iris?: UIPoint; brow?: UIPoint; lid?: string; lash?: string }
   /** Where the face is on a picture, in dots of it. */
-  interface UIFace { head: { x: number; y: number; w: number; h: number; turn?: number }; neck?: UIPoint; eyes: UIFaceEye[]; mouth: { from: UIPoint; to: UIPoint; top: UIPoint; bottom: UIPoint; chin: UIPoint; nose?: number; open?: number; inside?: string; tongue?: string; teeth?: string } | null; bones?: { at: UIPoint; tip: UIPoint; wide?: number; how: UIWay; name?: string }[] }
+  interface UIFace { head: { x: number; y: number; w: number; h: number; turn?: number }; neck?: UIPoint; eyes: UIFaceEye[]; mouth: { from: UIPoint; to: UIPoint; top: UIPoint; bottom: UIPoint; chin: UIPoint; nose?: number; open?: number; inside?: string; tongue?: string; teeth?: string } | null; bones?: { at: UIPoint; tip: UIPoint; wide?: number | [number, number]; soft?: number; piece?: [number, number, number, number]; from?: [number, number, number, number]; how: UIWay; name?: string }[]; pieces?: string; drawn?: boolean; keep?: string; keeps?: [number, number, number][] }
   interface UITaps { eyes: UIPoint[]; mouth: UIPoint | null }
   /** What the part finder found: the points of the features, in dots of the picture. */
   interface UIFound { score: number; seen: number; eyeL: Omit<UIFaceEye, 'brow'>; eyeR: Omit<UIFaceEye, 'brow'>; browL: UIPoint[]; browR: UIPoint[]; mouth: Record<'from' | 'to' | 'top' | 'bottom' | 'above' | 'below', UIPoint>; chin: UIPoint; top: UIPoint; nose: UIPoint; left: UIPoint; right: UIPoint }
   type UIPicture = HTMLImageElement | HTMLCanvasElement | ImageBitmap;
-  interface UIFinder { face(picture: UIPicture, hint?: UITaps): Promise<UIFound | null>; body?(picture: UIPicture, face: UIFound): Promise<{ elbow: UIPoint; hand: UIPoint }[]>; pet?(picture: UIPicture): Promise<{ eyes: [UIPoint, UIPoint]; mouth: UIPoint; ears: [UIPoint, UIPoint]; agree: number } | null>; person?(picture: UIPicture): Promise<{ size: number; data: Float32Array }> }
+  /** What `find` adds: which eye cannot be seen, how sure each part is, how the head is held (degrees), and every face there is. */
+  interface UIFaceHeld { score: number; seen: number; hidden: '' | 'left' | 'right'; sure: { eyes: number[]; mouth: number }; angle: { turn: number; nod: number | null; tilt: number | null }; all: { at: UIPoint; size: number; score: number; main: boolean }[] }
+  /** A head straight from the side has only its points. */
+  type UIFaceFound = (UIFound & UIFaceHeld & { side?: undefined }) | (UIFaceHeld & { side: 'left' | 'right'; eyes: [UIPoint]; mouth: UIPoint; nose: UIPoint });
+  interface UIFinder { find?(picture: UIPicture, options?: { at?: UIPoint; signal?: AbortSignal }): Promise<UIFaceFound | null>; face(picture: UIPicture, hint?: UITaps): Promise<UIFound | null>; body?(picture: UIPicture, face: UIFound): Promise<{ elbow: UIPoint; hand: UIPoint }[]>; pet?(picture: UIPicture): Promise<{ eyes: [UIPoint, UIPoint]; mouth: UIPoint; nose: UIPoint; ears: [UIPoint, UIPoint]; agree: number } | null>; person?(picture: UIPicture): Promise<{ size: number; data: Float32Array }> }
   /** The maker's texts (docs/parts/maker.words.md). `{name}` places take the values. */
   interface UIMakerWords {
     drop?: string; dropMore?: string; choose?: string; camera?: string; other?: string; finding?: string; loading?: string; asking?: string;
@@ -669,27 +680,83 @@ declare global {
     noMouth?: string; nothing?: string; adjust?: string; again?: string; find?: string; ask?: string; eye?: string; eyeWide?: string;
     eyeHigh?: string; mouth?: string; mouthLeft?: string; mouthRight?: string; upper?: string; lower?: string; chin?: string; tryIt?: string;
     talk?: string; listen?: string; think?: string; happy?: string; worried?: string; laugh?: string; hello?: string; blinks?: string;
-    talks?: string; teeth?: string; cutout?: string; cutting?: string; noCutout?: string; opens?: string; shows?: string; front?: string; describe?: string;
+    talks?: string; teeth?: string; cutout?: string; cutting?: string; noCutout?: string; opens?: string; shows?: string; whole?: string; front?: string; describe?: string;
     describeHint?: string; make?: string; cost?: string; costPlan?: string; costNone?: string; goesTo?: string; goesWords?: string; go?: string;
     cancel?: string; provider?: string; more?: string; addPiece?: string; addTop?: string; addArms?: string; noArms?: string; how?: string;
     remove?: string; tapShow?: string; tapRoot?: string; tapTip?: string; root?: string; tip?: string; extra?: string; extraSize?: string;
     goes?: string; sways?: string; twitches?: string; bounces?: string; wags?: string; feels?: string; waves?: string; stays?: string;
-    wrong?: string; use?: string; save?: string; fileName?: string; notPicture?: string; emptyPicture?: string; cantOpen?: string; cantRead?: string; elsewhere?: string;
+    wrong?: string; fix?: string; use?: string; save?: string; fileName?: string; notPicture?: string; emptyPicture?: string; cantOpen?: string; cantRead?: string; elsewhere?: string;
     notRead?: string; noPicture?: string; failed?: string;
+    describeMore?: string; withBody?: string; scene?: string; sceneHint?: string; smoothing?: string; smoothOffer?: string; smoothAgain?: string; smoothFailed?: string; smoothNone?: string; fetchNets?: string; fetching?: string; lookAgain?: string; helloStill?: string; toTalk?: string; connect?: string; drawnTalk?: string; letTalk?: string; special?: string; specialHint?: string; photoDrawn?: string; drawingLook?: string; isDrawing?: string; keepPhoto?: string; otherLook?: string; [style: `style_${string}`]: string | undefined; thenSmooth?: string; drawingFaces?: string; stopped?: string; someOff?: string; retryOff?: string; onlyNew?: string; noService?: string; takes?: string; takesSeconds?: string; takesMore?: string; many?: string;
+    manyPlan?: string; manyNone?: string; retry?: string; goOn?: string; notFront?: string; service?: string; faces?: string; facesMore?: string; allFaces?: string;
+    madeOf?: string; redraw?: string; drawIt?: string; useAnyway?: string; leaveOut?: string; useAgain?: string; ownPicture?: string; face_open?: string; face_wide?: string;
+    face_round?: string; face_teeth?: string; face_small?: string; face_ajar?: string; face_soft?: string; face_half?: string; badStep?: string; badSmall?: string; face_laugh?: string; face_shut?: string; face_smile?: string; face_frown?: string; face_happy?: string; face_sad?: string; face_surprised?: string;
+    face_angry?: string; face_left?: string; face_right?: string; face_scene?: string; is_empty?: string; is_waiting?: string; is_drawing?: string; is_checking?: string; is_ready?: string;
+    is_used?: string; is_doubt?: string; is_out?: string; is_failed?: string; muchMore?: string; badHead?: string; badFace?: string; badMore?: string; badSame?: string; badOpen?: string; badRound?: string;
+    badShut?: string; badTurn?: string; badSide?: string;
     [more: string]: string | undefined;
   }
   type UIMakerDrawn = Promise<string | Blob | { b64_json: string }>;
+  interface UIPainterRequest { prompt: string; /** What the maker wants it for: `base`, `open`, … Services do not get it; an address of yours does. */ name?: string; aspect?: string; seed?: number; avoid?: string; signal?: AbortSignal }
+  /** An image service (docs/parts/painter.md). Pictures are data: addresses; a mask is clear where the picture may change. */
+  interface UIPainter {
+    name: string; kind?: string; can: { create?: boolean; edit?: boolean; cut?: boolean; mask?: boolean; seed?: boolean; references?: boolean };
+    /** Requests at once. */ parallel?: number; /** Dollars for one picture. */ price?: number; /** How long one picture takes. */ seconds?: number; /** A subscription pays. */ plan?: boolean; says?: 'instruction' | 'caption'; /** Pictures between two pictures. */ between?: UIPainterBetween;
+    create?(request: UIPainterRequest): UIMakerDrawn; edit?(request: UIPainterRequest & { image: string; mask?: string; strength?: number; references?: string[] }): UIMakerDrawn;
+    /** The same picture with its background taken away, clear there. */ cut?(request: { name: string; image: string; aspect?: string; signal?: AbortSignal }): UIMakerDrawn;
+  }
+  interface UIPainterOptions {
+    kind: 'endpoint' | 'openai' | 'minimax' | 'workflow'; name?: string; price?: number; plan?: boolean; parallel?: number; says?: 'instruction' | 'caption'; can?: UIPainter['can']; fetch?: typeof fetch;
+    key?: string; base?: string; model?: string; area?: '1K' | '2K' | '4K'; more?: object; /** `false`: this service has no masks. */ mask?: boolean;
+    url?: string; headers?: Record<string, string> | (() => Record<string, string> | Promise<Record<string, string>>); /** Workflows with {{slots}}. */ create?: object | string; edit?: object | string; cut?: object | string; strength?: number; avoid?: string; wait?: number;
+  }
+  interface UIPainterBetween { nets(signal?: AbortSignal): Promise<string[]>; pair(request: { first: string; last: string; count: number; by: string; signal?: AbortSignal }): Promise<string[]> }
+  interface UIPainterCard { kinds?: string[]; value?: Partial<UIPainterOptions>; more?: Partial<UIPainterOptions>; words?: Record<string, string>; /** `settings` has the key in it. */ onPainter?: (painter: UIPainter, settings: UIPainterOptions) => void }
+  interface UIPainterFailure extends Error { kind: 'key' | 'money' | 'plan' | 'refused' | 'busy' | 'input' | 'service' | 'unreachable'; text: string }
+  interface UIPainterPart { (options: UIPainterOptions): UIPainter; words: Record<string, string>; kinds: Record<string, (options: object) => object>; failure(kind: UIPainterFailure['kind'], text?: string): UIPainterFailure; toData(value: unknown): Promise<string>; card(host: HTMLElement, options?: UIPainterCard): { el: HTMLElement; use(): UIPainter | null; readonly settings: UIPainterOptions; destroy(): void } }
+  type UIMakerFace = 'open' | 'wide' | 'round' | 'teeth' | 'small' | 'ajar' | 'soft' | 'half' | 'laugh' | 'smile' | 'frown' | 'shut' | 'happy' | 'sad' | 'surprised' | 'angry' | 'left' | 'right' | 'scene';
+  /** One picture of the same head: what came, whether it is used, and why not. */
+  interface UIMakerPiece { name: UIMakerFace; state: 'waiting' | 'drawing' | 'checking' | 'ready' | 'used' | 'doubt' | 'out' | 'failed'; why: string; picture: string; used: boolean; /** What was measured on it. */ numbers: Record<string, unknown> | null }
+  type UIMakerStep = (done: number, count: number) => void;
+  /** Draws the pictures between drawn faces. `get` fetches what is missing, after a press. */
+  interface UIMakerBetween {
+    state(signal: AbortSignal): Promise<{ ready: boolean; minutes?: number; text?: string; license?: string; command?: string; get?: (onStep: UIMakerStep, signal: AbortSignal) => Promise<void> }>;
+    make(request: { rig: UIRig; all: object; onStep: UIMakerStep; signal: AbortSignal }): Promise<{ strips: object; images: Record<string, string>; notes?: string[] } | null>;
+  }
   interface UIMakerOptions {
     picture?: string | Blob; name?: string; finder?: UIFinder | null; price?: number; plan?: boolean; provider?: string; size?: number; words?: UIMakerWords;
+    /** When a connected service (`look`, or a painter that edits) is asked where the face is: offered beside the taps, or by itself before them. */
+    point?: 'offer' | 'auto';
     /** Asks a vision model where the eyes and the mouth are. */
     look?: ((request: { picture: string; prompt: string; signal: AbortSignal }) => Promise<string | object>) | null;
     /** Draws the character of a picture again, from the front. */
     edit?: ((request: { pictures: string[]; prompt: string; aspect: string; area: string; signal: AbortSignal }) => UIMakerDrawn) | null;
     /** Draws a new character from words. */
     create?: ((request: { prompt: string; aspect: string; area: string; signal: AbortSignal }) => UIMakerDrawn) | null;
-    onAccept?: (made: { rig: UIRig; face: UIFace }) => void; onChange?: (made: { rig: UIRig }) => void;
+    /** The image service that draws a character and its faces; `edit` and `create` are the short form of it. */
+    painter?: UIPainter | null;
+    /** What the picture shows, in a few words, for a service that works from captions. */ description?: string;
+    /** `true`, or the options of the card: the person may name a service of their own (needs the part painter). */
+    settings?: boolean | UIPainterCard | null;
+    /** What draws the pictures between the faces (docs/parts/maker.smooth.md). A workflow server does it by itself. */ between?: UIMakerBetween | null;
+    /** Your way to the app's settings; may answer with a painter. */ connect?: () => void | UIPainter | Promise<void | UIPainter>;
+    /** `true`: without drawn mouths the mouth is bent, as before; else it stays shut (`"speaks": "still"` in its face). */ bends?: boolean;
+    /** Looks a person in a photo can be drawn in first (docs/parts/maker.drawn.md); false: none are offered. */ styles?: string[] | false;
+    /** The picture is a drawing in this look. */ style?: string;
+    /** What belongs to this head and has to be in every picture. */ keep?: string | { always?: string; open?: string; lids?: string } | null;
+    /** How long one picture takes, when the painter does not say. */ seconds?: number;
+    onAccept?: (made: { rig: UIRig; face: UIFace; /** For the option `shape` of the stage. */ shape: 'circle' | 'full' }) => void; onChange?: (made: { rig: UIRig }) => void;
+    /** All faces that were asked for have come back. The place for a name, a voice and a personality. */
+    onBuilt?: (built: { rig: UIRig; description: string; pieces: UIMakerPiece[] }) => void;
   }
-  interface UIMaker { el: HTMLElement; picture(source: string | Blob): Promise<boolean>; find(): Promise<boolean>; mark(points: Partial<UITaps>): Promise<void>; ask(): Promise<boolean>; draw(words?: string): Promise<boolean>; readonly extras: { list: object[]; clear(): void }; readonly face: UIFace | null; readonly made: { rig: UIRig } | null; readonly stage: UIStage | null; readonly busy: boolean; ready: Promise<boolean>; destroy(): void }
+  interface UIMaker {
+    /** A new character from words, then its faces. True when the first picture has a face. */
+    invent(who: string, how?: { keys?: UIMakerFace[]; body?: boolean; scene?: string }): Promise<boolean>;
+    /** Faces for the picture that is there; without names the six that matter most. Done when all are back. */
+    build(names?: UIMakerFace[]): Promise<boolean>;
+    readonly pieces: { readonly pieces: UIMakerPiece[]; readonly busy: boolean; own(name: UIMakerFace, picture: string | Blob): Promise<boolean>; use(name: UIMakerFace, yes?: boolean): boolean; halt(): void };
+    painter: UIPainter | null;
+    el: HTMLElement; picture(source: string | Blob): Promise<boolean>; find(): Promise<boolean>; mark(points: Partial<UITaps>): Promise<void>; ask(): Promise<boolean>; draw(words?: string): Promise<boolean>; readonly extras: { list: object[]; clear(): void }; /** The points of the face; may be set. */ face: UIFace | null; /** Where the picture lies in the one that was brought: left, top, dots of that one for each dot. */ readonly from: [number, number, number] | null; readonly made: { rig: UIRig } | null; readonly stage: UIStage | null; readonly busy: boolean; ready: Promise<boolean>; destroy(): void }
   interface UIMakerPart { (host: HTMLElement, options?: UIMakerOptions): UIMaker; words: Record<string, string> }
   interface UITalkLine { who: string; text: string; words: { text: string; start: number; end: number }[]; length: number }
   type UITalkSound = Blob | string | AudioBuffer | null;

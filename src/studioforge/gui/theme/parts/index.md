@@ -48,7 +48,9 @@ An app names the ones it uses under `parts` in its `forgeui.json`; what a part n
 | scenes | backgrounds and overlays for the stage: meadow, night, under water, room, code; rain, snow, confetti, thinking, asleep | stage |
 | motion | a movement for any character made with sliders and a time line, no code | layers, stage |
 | lips | mouth shapes read from the voice itself, for speech without word timings | stage |
+| hearing | mouth shapes heard in a voice by a small network, for a clip without times or a live voice | stage |
 | maker | make such a character from any picture: a photo, a drawing, an animal | stage |
+| painter | ask an image service for a picture: OpenAI's shape, MiniMax, a workflow server, or your own address | core |
 | talk | characters that say a script, alone or in conversation, saved as a video | stage |
 | finder | find the face in a picture, in the browser: eyes, brows, mouth, chin, and what is background | core |
 
@@ -59,7 +61,7 @@ An app names the ones it uses under `parts` in its `forgeui.json`; what a part n
 | chat | an app people talk with: replies, the message box, speaking instead of typing, questions to allow a tool, waiting lines, menus, files in and out, full screen | chat, composer, voice, approvals, diff, markdown, waits, menus, viewer, files |
 | files | an app full of files: drop, sort, a grid of pictures, look at anything | gallery, compare, crop, viewer, files, lists |
 | data | tables, charts, drop-downs, dates, logs, jobs and boards of cards side by side | tables, select, dates, live, panes, charts, lanes |
-| characters | characters that talk, and making one from any picture | stage, faces, rigs, animals, scenes, talk, maker, finder, files |
+| characters | characters that talk, and making one from any picture | stage, faces, rigs, animals, scenes, talk, maker, finder, painter, files |
 | look | how the app looks, reads and moves: themes, text, motion, pages that slide | themes, colour, comfort, pages |
 
 **Core in pieces:** `ui-components.js` comes whole unless `core` names the pieces an app uses, `[]` for the base alone (icons, words, closing dialogs, keys in toolbars). What a part needs comes along by itself.
