@@ -33,6 +33,7 @@
   "unsaved": "Modifications non enregistrées : {count}",
   "settingsFound": "Réglages trouvés : {count}",
   "settingsNone": "Aucun réglage ne correspond à « {query} ».",
+  "closeSettings": "Fermer les réglages",
   "timeNow": "à l’instant",
   "faultTitle": "Cela n’a pas fonctionné",
   "faultRetry": "Réessayer",

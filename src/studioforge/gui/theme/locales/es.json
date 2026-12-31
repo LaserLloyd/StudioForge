@@ -33,6 +33,7 @@
   "unsaved": "Cambios sin guardar: {count}",
   "settingsFound": "Ajustes encontrados: {count}",
   "settingsNone": "Ningún ajuste coincide con «{query}».",
+  "closeSettings": "Cerrar ajustes",
   "timeNow": "ahora mismo",
   "faultTitle": "Eso no ha funcionado",
   "faultRetry": "Reintentar",

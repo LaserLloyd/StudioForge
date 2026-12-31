@@ -1,9 +1,9 @@
-# ui-theme 2.6.3
+# ui-theme 3.0.0
 
 A drop-in theme for web apps: thirteen colour themes, a theme picker, design tokens, a base
 element layer, a text standard, ready-made component classes and 120 icons that follow the theme. Plain CSS and two small
 scripts; no build step, no dependencies. Source and full docs:
-https://github.com/LaserLloyd/ThemeForge
+https://github.com/LaserLloyd/CoreForge
 
 **Do not edit anything in this folder.** It is replaced whole on every update. Keep your
 app's own styles in your app's own CSS files.
@@ -119,5 +119,5 @@ python ui-theme/update.py --check    # is there one?
 ```
 
 It replaces only the files it owns and refuses if one was edited by hand. A Python repository can
-install the `themeforge` package (import name `forgeui`) from a release tag and run `python -m forgeui vendor` instead (a `forgeui.json` says where the
+install the `coreforge` package (import name `forgeui`) from a release tag and run `python -m forgeui vendor` instead (a `forgeui.json` says where the
 copy lives; `--check` verifies it in CI).

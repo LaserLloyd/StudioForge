@@ -61,17 +61,17 @@ import urllib.request
 import zlib
 from pathlib import Path, PurePosixPath
 
-REPO = "LaserLloyd/ThemeForge"
+REPO = "LaserLloyd/CoreForge"
 BUNDLE = "ui-theme"
 MANIFEST = "files.json"
 VERSION = "VERSION"
 TIMEOUT = 60
 #: Far above the size of the repository (a few MB): a wrong or hostile answer stops here.
 MAX_BYTES = 64 * 1024 * 1024
-NAME = "ThemeForge"
+NAME = "CoreForge"
 #: Names this bundle shipped under before; a folder whose VERSION carries one is
-#: still recognised as this bundle (ThemeForge was released as unifyingTheme).
-LEGACY_NAMES = ("unifyingTheme", "ui-theme")
+#: still recognised as this bundle (it was released as ThemeForge up to 2.6.3, and first as unifyingTheme).
+LEGACY_NAMES = ("ThemeForge", "unifyingTheme", "ui-theme")
 
 
 class UpdateError(Exception):
@@ -357,7 +357,7 @@ def local_state(folder: Path, new_files: dict):
     open on Windows) resumes cleanly. A missing bundle file is simply written
     again. A file the installed manifest does not list, at a path the new bundle
     adds, is the app's own and counts as edited too. With no readable files.json the
-    bundle owns exactly the paths the new bundle ships: every ThemeForge x.y.z had that
+    bundle owns exactly the paths the new bundle ships: every CoreForge x.y.z had that
     table, so its loss hides edits and each file that differs counts as edited; a copy
     from before it (a date stamp or an older name in VERSION) has none to lose. A non-empty
     folder without a VERSION that names the bundle is refused."""
@@ -379,7 +379,7 @@ def local_state(folder: Path, new_files: dict):
                               "pick an empty or new folder")
         owned = set(new_files)
         edited = []
-        if version_file.is_file() and re.match(NAME + r" \d+\.\d+\.\d+ ", version_file.read_text(encoding="utf-8", errors="replace")):
+        if version_file.is_file() and re.match("(?:CoreForge|ThemeForge)" + r" \d+\.\d+\.\d+ ", version_file.read_text(encoding="utf-8", errors="replace")):
             edited = [rel for rel, data in sorted(new_files.items()) if rel not in (MANIFEST, VERSION)
                       and (folder / rel).is_file() and digest((folder / rel).read_bytes()) != digest(data)]
         return None, edited, [rel for rel in have if rel not in owned and rel != MANIFEST
@@ -491,7 +491,7 @@ def main(argv=None) -> int:
     locked = next((p for p in target.parents if (p / "forgeui.lock.json").is_file()), None)
     if locked and not (args.check or args.verify):
         print(f"error: {locked.name} has a forgeui.lock.json, so its copy is updated by "
-              "python -m forgeui refresh <repository> from a ThemeForge checkout; this script would leave the "
+              "python -m forgeui refresh <repository> from a CoreForge checkout; this script would leave the "
               "lock and the directions behind", file=sys.stderr)
         return 2
     try:

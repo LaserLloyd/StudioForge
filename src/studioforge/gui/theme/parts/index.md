@@ -1,4 +1,4 @@
-# The parts of ThemeForge
+# The parts of CoreForge
 
 An app names the ones it uses under `parts` in its `forgeui.json`; what a part needs comes along.
 

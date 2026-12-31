@@ -1,9 +1,9 @@
-/* GENERATED part ui-lock.js: ThemeForge 2.6.3, drop-in bundle (ui-theme/).
-   https://github.com/LaserLloyd/ThemeForge . Do not edit this copy: update the whole
+/* GENERATED part ui-lock.js: CoreForge 3.0.0, drop-in bundle (ui-theme/).
+   https://github.com/LaserLloyd/CoreForge . Do not edit this copy: update the whole
    folder (python ui-theme/update.py) and keep app styles in the app.
-   body sha256: 6bf8e514125ebdca */
+   body sha256: 368cf115fc14e187 */
 /* ui-lock.js: the PIN or password page that covers the app, and locking after a while
-   (optional part of ThemeForge; needs ui-components.js). Directions: docs/parts/lock.md
+   (optional part of CoreForge; needs ui-components.js). Directions: docs/parts/lock.md
 
      UIComponents.lock({ kind: 'pin', length: 6, title: 'Notes', verify: UIComponents.lock.server('/api/unlock') });
      UIComponents.autoLock({ minutes: 10, onLock: () => location.reload() });
@@ -256,5 +256,5 @@
 
   UI.lock = lock;
   UI.autoLock = autoLock;
-  UI.part('lock', /*@version*/'2.6.3', true);
+  UI.part('lock', /*@version*/'3.0.0', true);
 })(window);

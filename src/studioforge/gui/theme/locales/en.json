@@ -33,6 +33,7 @@
   "unsaved": "Unsaved changes: {count}",
   "settingsFound": "Settings found: {count}",
   "settingsNone": "No setting matches “{query}”.",
+  "closeSettings": "Close settings",
   "timeNow": "just now",
   "faultTitle": "That did not work",
   "faultRetry": "Try again",

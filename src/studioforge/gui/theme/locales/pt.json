@@ -33,6 +33,7 @@
   "unsaved": "Alterações não salvas: {count}",
   "settingsFound": "Configurações encontradas: {count}",
   "settingsNone": "Nenhuma configuração corresponde a “{query}”.",
+  "closeSettings": "Fechar configurações",
   "timeNow": "agora mesmo",
   "faultTitle": "Isso não funcionou",
   "faultRetry": "Tentar novamente",

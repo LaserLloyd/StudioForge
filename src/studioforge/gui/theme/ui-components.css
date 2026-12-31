@@ -1,7 +1,7 @@
-/* GENERATED component layer: ThemeForge 2.6.3, drop-in bundle (ui-theme/).
-   https://github.com/LaserLloyd/ThemeForge . Do not edit this copy: update the whole
+/* GENERATED component layer: CoreForge 3.0.0, drop-in bundle (ui-theme/).
+   https://github.com/LaserLloyd/CoreForge . Do not edit this copy: update the whole
    folder (python ui-theme/update.py) and keep app styles in the app.
-   body sha256: 956faee39e2d1ba1 */
+   body sha256: 3a41b4145d87e5bb */
 /* ============================================================================
    components.css — the component layer. Theme-agnostic.
    ----------------------------------------------------------------------------
@@ -61,19 +61,19 @@
 .ui-btn, .ui-nav__item, .ui-menu__item, .ui-chip, .ui-item, .ui-tabbar__item,
 .ui-reaction, .ui-segmented > button, .ui-details > summary, .ui-codeblock__button,
 .ui-chip__remove, .ui-dialog__close, .ui-toast__close, .ui-search__clear,
-.ui-attachment__remove, .ui-jump {
+.ui-attachment__remove, .ui-jump, .ui-settings-page__close {
   background-image: linear-gradient(var(--ui-layer, transparent), var(--ui-layer, transparent));
 }
 :where(.ui-btn, .ui-nav__item, .ui-menu__item, .ui-chip:is(button, a), .ui-item:is(a, button, [tabindex]),
        .ui-tabbar__item, .ui-reaction, .ui-segmented > button, .ui-details > summary,
        .ui-codeblock__button, .ui-chip__remove, .ui-dialog__close, .ui-toast__close,
-       .ui-search__clear, .ui-attachment__remove, .ui-jump):hover {
+       .ui-search__clear, .ui-attachment__remove, .ui-jump, .ui-settings-page__close):hover {
   --ui-layer: color-mix(in srgb, var(--state-layer) var(--state-hover), transparent);
 }
 :where(.ui-btn, .ui-nav__item, .ui-menu__item, .ui-chip:is(button, a), .ui-item:is(a, button, [tabindex]),
        .ui-tabbar__item, .ui-reaction, .ui-segmented > button, .ui-details > summary,
        .ui-codeblock__button, .ui-chip__remove, .ui-dialog__close, .ui-toast__close,
-       .ui-search__clear, .ui-attachment__remove, .ui-jump):active {
+       .ui-search__clear, .ui-attachment__remove, .ui-jump, .ui-settings-page__close):active {
   --ui-layer: color-mix(in srgb, var(--state-layer) var(--state-pressed), transparent);
 }
 
@@ -2001,6 +2001,33 @@ dialog.ui-dialog:not([open])::backdrop { opacity: 0; }
   text-wrap: pretty;
 }
 .ui-settings-pane__back { display: none; }
+/* Close settings: one place on every settings page, at the end of its first line, and it stays
+   there while the page scrolls. */
+.ui-settings-page__close {
+  order: 9;
+  position: sticky;
+  top: var(--ui-settings-top, 0px);
+  z-index: var(--z-sticky);
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: var(--control-h-sm);
+  height: var(--control-h-sm);
+  border: 0;
+  border-radius: var(--radius-pill);
+  background-color: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+/* A container's own query cannot style it: the narrow page puts the button in this corner. */
+.ui-settings-page[data-ui-closable] { position: relative; }
+.ui-settings-page__close:empty::before {
+  content: "";
+  width: 14px;
+  height: 14px;
+  background: currentColor;
+  clip-path: polygon(14% 0, 50% 36%, 86% 0, 100% 14%, 64% 50%, 100% 86%, 86% 100%, 50% 64%, 14% 100%, 0 86%, 36% 50%, 0 14%);
+}
 
 .ui-settings-group { display: flex; flex-direction: column; gap: var(--space-2); min-width: 0; }
 .ui-settings-group__title { margin: 0; color: var(--text-primary); font-size: var(--fs-control); font-weight: var(--fw-semibold); }
@@ -2051,17 +2078,18 @@ dialog.ui-dialog:not([open])::backdrop { opacity: 0; }
 .ui-setting__control:has(> :is(.ui-switch, .ui-check > .ui-switch)) > .ui-setting__status[data-state="error"] { order: -1; }
 .ui-settings-page .ui-setting__control:has(> :is(.ui-switch, .ui-check > .ui-switch)) > .ui-setting__reset { display: none; }
 
-/* Unsaved changes. Shown only while there are some; it stays in view at the bottom of the
-   page or dialog that scrolls. */
+/* Unsaved changes. Shown only while there are some; it stays in view at the top of the page or
+   dialog that scrolls, under whatever the app keeps there (--scroll-pad-top). With
+   data-ui-place="bottom" it stays at the bottom instead. */
 .ui-savebar {
   position: sticky;
-  bottom: calc(var(--space-3) + env(safe-area-inset-bottom));
+  top: calc(var(--ui-settings-top, 0px) + var(--scroll-pad-top, 0px) + var(--space-3) + env(safe-area-inset-top));
   z-index: var(--z-sticky);
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: var(--space-2) var(--space-3);
-  margin-top: var(--space-5);
+  margin-bottom: var(--space-5);
   padding: var(--space-3) var(--space-4);
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-container);
@@ -2071,8 +2099,10 @@ dialog.ui-dialog:not([open])::backdrop { opacity: 0; }
 .ui-savebar__text { flex: 1 1 12rem; min-width: 0; color: var(--text-primary); font-size: var(--fs-control); overflow-wrap: anywhere; }
 /* A field the keyboard moves to stops above the bar, not behind it. saveBar() sets both the
    mark and the room on the bar's parent; :has() here would cost every page on every change. */
-[data-ui-savebar] :is(input, select, textarea, button, summary, a) { scroll-margin-bottom: var(--ui-savebar-room, 7rem); }
-.ui-savebar :is(button, a) { scroll-margin-bottom: 0; }
+.ui-savebar[data-ui-place="bottom"] { top: auto; bottom: calc(var(--space-3) + env(safe-area-inset-bottom)); margin-top: var(--space-5); margin-bottom: 0; }
+[data-ui-savebar] :is(input, select, textarea, button, summary, a) { scroll-margin-top: var(--ui-savebar-room, 7rem); }
+[data-ui-savebar="bottom"] :is(input, select, textarea, button, summary, a) { scroll-margin-top: 0; scroll-margin-bottom: var(--ui-savebar-room, 7rem); }
+.ui-savebar :is(button, a) { scroll-margin-top: 0; scroll-margin-bottom: 0; }
 .ui-savebar[data-state="error"] { border-color: var(--danger-border); }
 .ui-savebar[data-state="error"] .ui-savebar__text { color: var(--danger-text); font-weight: var(--fw-medium); }
 
@@ -2108,6 +2138,9 @@ dialog.ui-dialog:not([open])::backdrop { opacity: 0; }
   [data-ui-ready]:not([data-searching]) .ui-settings-pane__back { display: inline-flex; margin-inline-start: calc(-1 * var(--space-2)); }
   [data-ui-ready]:not([data-searching]) .ui-settings-pane__desc { grid-column: 1 / -1; }
   .ui-savebar > .ui-btn { flex: 1 1 auto; }
+  /* One column: the close button keeps its corner, and the headings leave it room. */
+  .ui-settings-page__close { position: absolute; top: 0; inset-inline-end: 0; }
+  [data-ui-closable] :is(.ui-settings-page__title, .ui-settings-pane__head) { padding-inline-end: calc(var(--control-h-sm) + var(--space-2)); }
   /* Controls take the whole line, so nothing is squeezed; a switch still sits at the end. */
   .ui-setting__control:not(:has(> :is(.ui-switch, .ui-check > .ui-switch))) { flex: 1 1 100%; }
 }
@@ -2844,7 +2877,7 @@ html[data-motion="reduce"] .ui-typing > span { animation: none; }
    filled by ui-theme.js, so an empty one is hidden too. */
 
 :where(html:not([data-ui-js])) :is(.ui-copy__button, .ui-codeblock__button, .ui-setting__reset, .ui-search__clear,
-  .ui-settings-pane__back, .ui-dialog__close[type="button"]):empty:not([aria-label], [aria-labelledby], [title], [commandfor], [onclick]),
+  .ui-settings-pane__back, .ui-settings-page__close, .ui-dialog__close[type="button"]):empty:not([aria-label], [aria-labelledby], [title], [commandfor], [onclick]),
 :where(html:not([data-ui-js])) .ui-dialog .ui-dialog__handle:not([aria-label], [aria-labelledby]),
 select[data-ui-theme-picker]:empty { display: none; }
 
@@ -2916,7 +2949,7 @@ select[data-ui-theme-picker]:empty { display: none; }
   .ui-reaction[aria-pressed="true"],
   .ui-pagination > [aria-current]:not([aria-current="false"]) { outline: 2px solid Highlight; outline-offset: -2px; }
   .ui-tabbar__item[aria-current]:not([aria-current="false"]) > .ui-icon { outline: 2px solid Highlight; outline-offset: -2px; }
-  :is(.ui-attachment__remove, .ui-chip__remove, .ui-toast__close, .ui-search__clear, .ui-dialog__close):empty::before,
+  :is(.ui-attachment__remove, .ui-chip__remove, .ui-toast__close, .ui-search__clear, .ui-dialog__close, .ui-settings-page__close):empty::before,
   .ui-dialog__handle::before { background: ButtonText; forced-color-adjust: none; }
   .ui-bubble--prose { border: 0; }
   .ui-toast, .ui-menu, .ui-popover, .ui-dialog, .ui-drawer, .ui-jump, .ui-composer { border: 1px solid CanvasText; }
@@ -3066,4 +3099,4 @@ select[data-ui-theme-picker]:empty { display: none; }
 
 :where(svg.ui-icon:dir(rtl):not(.ui-icon--no-mirror):has(> :is(use[href$="#undo-2"], use[href$="#ui-icon-undo-2"], use[href$="#redo-2"], use[href$="#ui-icon-redo-2"], use[href$="#reply"], use[href$="#ui-icon-reply"], use[href$="#external-link"], use[href$="#ui-icon-external-link"], use[href$="#chevron-right"], use[href$="#ui-icon-chevron-right"], use[href$="#chevron-left"], use[href$="#ui-icon-chevron-left"], use[href$="#arrow-left"], use[href$="#ui-icon-arrow-left"], use[href$="#arrow-right"], use[href$="#ui-icon-arrow-right"], use[href$="#send"], use[href$="#ui-icon-send"], use[href$="#log-out"], use[href$="#ui-icon-log-out"]))) { transform: scaleX(-1); }
 
-:root { --ui-file-components: "2.6.3"; }
+:root { --ui-file-components: "3.0.0"; }

@@ -1,9 +1,9 @@
-/* GENERATED part ui-thinking.js: ThemeForge 2.6.3, drop-in bundle (ui-theme/).
-   https://github.com/LaserLloyd/ThemeForge . Do not edit this copy: update the whole
+/* GENERATED part ui-thinking.js: CoreForge 3.0.0, drop-in bundle (ui-theme/).
+   https://github.com/LaserLloyd/CoreForge . Do not edit this copy: update the whole
    folder (python ui-theme/update.py) and keep app styles in the app.
-   body sha256: 11f064ad236d85be */
+   body sha256: 0c835dd6cc238429 */
 /* ui-thinking.js: tells a model's reasoning from its answer, and the box the reasoning is shown in
-   (optional part of ThemeForge; needs ui-components.js).
+   (optional part of CoreForge; needs ui-components.js).
    Directions: docs/parts/thinking.md
 
      UIComponents.splitThinking('<think>Let me see.</think>Four.')
@@ -242,5 +242,5 @@
   UI.splitThinking = splitThinking;
   UI.splitThinking.markers = MARKERS;
   UI.thinkingBox = thinkingBox;
-  UI.part('thinking', /*@version*/'2.6.3', true);
+  UI.part('thinking', /*@version*/'3.0.0', true);
 })(window);

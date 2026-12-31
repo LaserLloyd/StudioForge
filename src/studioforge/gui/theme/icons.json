@@ -1,11 +1,11 @@
 {
-  "name": "ThemeForge",
-  "version": "2.6.3",
+  "name": "CoreForge",
+  "version": "3.0.0",
   "sprite": "icons.svg",
   "source": {
-    "name": "ThemeForge",
+    "name": "CoreForge",
     "license": "MIT-0",
-    "url": "https://github.com/LaserLloyd/ThemeForge"
+    "url": "https://github.com/LaserLloyd/CoreForge"
   },
   "icons": {
     "plus": {

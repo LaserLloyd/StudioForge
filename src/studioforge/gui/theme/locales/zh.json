@@ -33,6 +33,7 @@
   "unsaved": "未保存的更改：{count} 项",
   "settingsFound": "找到的设置：{count} 项",
   "settingsNone": "没有与“{query}”匹配的设置。",
+  "closeSettings": "关闭设置",
   "timeNow": "刚刚",
   "faultTitle": "操作未成功",
   "faultRetry": "重试",

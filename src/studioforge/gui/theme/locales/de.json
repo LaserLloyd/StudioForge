@@ -33,6 +33,7 @@
   "unsaved": "Nicht gespeicherte Änderungen: {count}",
   "settingsFound": "Gefundene Einstellungen: {count}",
   "settingsNone": "Keine Einstellung passt zu „{query}“.",
+  "closeSettings": "Einstellungen schließen",
   "timeNow": "gerade eben",
   "faultTitle": "Das hat nicht geklappt",
   "faultRetry": "Erneut versuchen",

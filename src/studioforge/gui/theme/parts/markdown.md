@@ -2,7 +2,7 @@
 
 The text of a message, from a model or a person: Markdown, role play, or rules of your own, drawn steadily while it arrives. Files: `ui-markdown.js`, `ui-markdown.css`. Needs: core, [thinking](thinking.md).
 
-**Two libraries load before it,** and a third if you like. They have licenses of their own, so they are not in `ui-theme/`: `marked` (MIT) reads the Markdown, `dompurify` (Apache-2.0) cleans it, `highlight` (BSD-3-Clause) colours code and may come later or never. `forgeui refresh` puts them into `ui-theme/vendor/`; without it copy the folders from `vendor/` of the ThemeForge repository, each with its `LICENSE`.
+**Two libraries load before it,** and a third if you like. They have licenses of their own, so they are not in `ui-theme/`: `marked` (MIT) reads the Markdown, `dompurify` (Apache-2.0) cleans it, `highlight` (BSD-3-Clause) colours code and may come later or never. `forgeui refresh` puts them into `ui-theme/vendor/`; without it copy the folders from `vendor/` of the CoreForge repository, each with its `LICENSE`.
 
 ```html
 <script src="/static/ui-theme/vendor/marked/marked.umd.js" defer></script>

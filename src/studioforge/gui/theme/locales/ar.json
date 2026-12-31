@@ -33,6 +33,7 @@
   "unsaved": "تغييرات غير محفوظة: {count}",
   "settingsFound": "الإعدادات التي عُثر عليها: {count}",
   "settingsNone": "لا يوجد إعداد يطابق «{query}».",
+  "closeSettings": "إغلاق الإعدادات",
   "timeNow": "الآن",
   "faultTitle": "لم ينجح ذلك",
   "faultRetry": "إعادة المحاولة",

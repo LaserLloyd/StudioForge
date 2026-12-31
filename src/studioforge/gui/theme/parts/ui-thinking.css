@@ -1,8 +1,8 @@
-/* GENERATED part ui-thinking.css: ThemeForge 2.6.3, drop-in bundle (ui-theme/).
-   https://github.com/LaserLloyd/ThemeForge . Do not edit this copy: update the whole
+/* GENERATED part ui-thinking.css: CoreForge 3.0.0, drop-in bundle (ui-theme/).
+   https://github.com/LaserLloyd/CoreForge . Do not edit this copy: update the whole
    folder (python ui-theme/update.py) and keep app styles in the app.
-   body sha256: 55b90d35be0f4b12 */
-/* ui-thinking.css: how the box around a model's reasoning looks (optional part of ThemeForge). Directions: docs/parts/thinking.md
+   body sha256: 922c79e60163e8ba */
+/* ui-thinking.css: how the box around a model's reasoning looks (optional part of CoreForge). Directions: docs/parts/thinking.md
    It is alive while the model thinks and steps back once the answer is there. */
 
 .ui-think { --ui-think-line: var(--border); margin: 0 0 var(--space-3); border: 1px solid transparent; border-radius: var(--radius-control); color: var(--text-secondary); font-size: var(--fs-sm); transition: border-color .2s, background-color .2s; }
@@ -54,4 +54,4 @@ html[data-motion="reduce"] .ui-think .ui-think__label { background: none; color:
 @media (forced-colors: active) { .ui-think[data-ui-state="live"] .ui-think__label { background: none; color: CanvasText; } }
 @media print { .ui-think { display: none; } }
 
-:root { --ui-file-thinking: "2.6.3"; }
+:root { --ui-file-thinking: "3.0.0"; }

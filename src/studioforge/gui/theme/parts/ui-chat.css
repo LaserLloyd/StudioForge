@@ -1,8 +1,8 @@
-/* GENERATED part ui-chat.css: ThemeForge 2.6.3, drop-in bundle (ui-theme/).
-   https://github.com/LaserLloyd/ThemeForge . Do not edit this copy: update the whole
+/* GENERATED part ui-chat.css: CoreForge 3.0.0, drop-in bundle (ui-theme/).
+   https://github.com/LaserLloyd/CoreForge . Do not edit this copy: update the whole
    folder (python ui-theme/update.py) and keep app styles in the app.
-   body sha256: f1e094783e4b4467 */
-/* ui-chat.css: how ui-chat.js looks (optional part of ThemeForge). Directions: docs/parts/chat.md
+   body sha256: dc4c2bfd1485222e */
+/* ui-chat.css: how ui-chat.js looks (optional part of CoreForge). Directions: docs/parts/chat.md
    Bubbles, code, tables and the composer are the core's; this only sets out what stands around them. */
 
 .ui-chat { position: relative; display: flex; flex-direction: column; min-width: 0; min-height: 0; }
@@ -56,4 +56,4 @@
 .ui-chat__sources { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-4); max-width: 72ch; margin: 0; padding-inline-start: 1.4em; color: var(--text-secondary); font-size: var(--fs-sm); }
 .ui-chat__error { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2); max-width: 72ch; }
 
-:root { --ui-file-chat: "2.6.3"; }
+:root { --ui-file-chat: "3.0.0"; }

@@ -1,8 +1,8 @@
-/* GENERATED part ui-forms.css: ThemeForge 2.6.3, drop-in bundle (ui-theme/).
-   https://github.com/LaserLloyd/ThemeForge . Do not edit this copy: update the whole
+/* GENERATED part ui-forms.css: CoreForge 3.0.0, drop-in bundle (ui-theme/).
+   https://github.com/LaserLloyd/CoreForge . Do not edit this copy: update the whole
    folder (python ui-theme/update.py) and keep app styles in the app.
-   body sha256: c0685671f72f01f5 */
-/* ui-forms.css: how ui-forms.js looks (optional part of ThemeForge). Directions: docs/parts/forms.md */
+   body sha256: 81b1d665aeb0e1d1 */
+/* ui-forms.css: how ui-forms.js looks (optional part of CoreForge). Directions: docs/parts/forms.md */
 
 .ui-secret { display: flex; align-items: center; gap: var(--space-1); min-width: 0; }
 .ui-secret > .ui-input { flex: 1 1 auto; min-width: 0; font-family: var(--font-mono); }
@@ -29,4 +29,4 @@
 .ui-steps__foot > [hidden] { display: none; }
 @media (max-width: 480px) { .ui-steps__item:not([data-state="now"]) .ui-steps__name { display: none; } .ui-steps__item[data-state="now"] { flex-grow: 3; } }
 
-:root { --ui-file-forms: "2.6.3"; }
+:root { --ui-file-forms: "3.0.0"; }

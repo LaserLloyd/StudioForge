@@ -1,9 +1,9 @@
-/* GENERATED theme runtime: ThemeForge 2.6.3, drop-in bundle (ui-theme/).
-   https://github.com/LaserLloyd/ThemeForge . Do not edit this copy: update the whole
+/* GENERATED theme runtime: CoreForge 3.0.0, drop-in bundle (ui-theme/).
+   https://github.com/LaserLloyd/CoreForge . Do not edit this copy: update the whole
    folder (python ui-theme/update.py) and keep app styles in the app.
-   body sha256: a9349af20896045d */
+   body sha256: 866a4e993248a5d8 */
 /* ============================================================================
-   ui-theme.js — the theme runtime · ThemeForge
+   ui-theme.js — the theme runtime · CoreForge
    ----------------------------------------------------------------------------
    Load it as a BLOCKING script in <head>, before the theme stylesheets, so the
    theme is on the page before first paint:
@@ -882,7 +882,7 @@
                                        mounted picker that did not get its own
      document 'ui-theme-change' event carries the same detail as onChange. */
   global.UITheme = {
-    version: /*@version*/'2.6.3',
+    version: /*@version*/'3.0.0',
     config: config,
     current: function () { return current; },
     theme: function (slug) { var t = find(slug || current); return t ? copy(t) : null; },

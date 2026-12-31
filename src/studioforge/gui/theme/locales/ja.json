@@ -33,6 +33,7 @@
   "unsaved": "未保存の変更: {count}件",
   "settingsFound": "見つかった設定: {count}件",
   "settingsNone": "「{query}」に一致する設定はありません。",
+  "closeSettings": "設定を閉じる",
   "timeNow": "たった今",
   "faultTitle": "うまくいきませんでした",
   "faultRetry": "もう一度試す",

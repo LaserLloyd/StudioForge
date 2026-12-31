@@ -1,7 +1,7 @@
 # core
 
 Themes, controls, dialogs and settings. Every app has it. Files: `ui-theme.js`, `ui-theme-base.css`, `ui-components.css`, `ui-theme.css`, `ui-components.js`, `icons.svg`.
-Full markup of any class: `docs/COMPONENTS.md` in ThemeForge; look up that one heading, not the whole file.
+Full markup of any class: `docs/COMPONENTS.md` in CoreForge; look up that one heading, not the whole file.
 
 **Head, in this order:** `ui-theme.js` (blocking, first; `data-themes`, `data-default="auto"`, `data-storage-key="myapp.theme"`), `ui-theme-base.css`, `ui-components.css`, your CSS, `ui-theme.css`, then `ui-components.js` with `defer`, then the parts, then your scripts.
 
