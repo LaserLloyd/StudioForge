@@ -1,7 +1,7 @@
-/* GENERATED part ui-live.css: ThemeForge 2.6.1, drop-in bundle (ui-theme/).
+/* GENERATED part ui-live.css: ThemeForge 2.6.2, drop-in bundle (ui-theme/).
    https://github.com/LaserLloyd/ThemeForge . Do not edit this copy: update the whole
    folder (python ui-theme/update.py) and keep app styles in the app.
-   body sha256: d4a7d6f761369d30 */
+   body sha256: ab9f1f2654fa74e6 */
 /* ui-live.css: how ui-live.js looks (optional part of ThemeForge). Directions: docs/parts/live.md */
 
 .ui-log { position: relative; display: flex; flex-direction: column; gap: var(--space-2); min-width: 0; min-height: 0; height: 360px; }
@@ -31,4 +31,4 @@
 }
 .ui-link { position: sticky; inset-block-start: 0; z-index: var(--z-toast); }
 
-:root { --ui-file-live: "2.6.1"; }
+:root { --ui-file-live: "2.6.2"; }

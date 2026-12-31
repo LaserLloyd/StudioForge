@@ -1,7 +1,7 @@
-/* GENERATED part ui-chat.js: ThemeForge 2.6.1, drop-in bundle (ui-theme/).
+/* GENERATED part ui-chat.js: ThemeForge 2.6.2, drop-in bundle (ui-theme/).
    https://github.com/LaserLloyd/ThemeForge . Do not edit this copy: update the whole
    folder (python ui-theme/update.py) and keep app styles in the app.
-   body sha256: f2ff3fd75e2e3a78 */
+   body sha256: 15ba0b67114c30e4 */
 /* ui-chat.js: a conversation with a model: replies that grow while they are written, following the
    end, thinking to fold away, tools to allow, versions of a reply (optional part of ThemeForge; needs
    ui-components.js and ui-waits.js).
@@ -276,7 +276,7 @@
         const box = node('textarea', { class: 'ui-textarea ui-textarea--auto', rows: '1' }); box.value = v().text; name(box, 'chatEdit', el); box.removeAttribute('title');
         const shut = () => { editing.remove(); editing = null; body.hidden = false; foot.hidden = false; editButton.focus(); };
         const go = () => { const text = box.value.trim(); if (!text) return; const was = v().text; shut(); if (text !== was && o.onEdit(me, text) !== false) { me.text = text; editButton.focus(); } };
-        editing = node('div', { class: 'ui-chat__edit', on: { keydown: (e) => { if (e.isComposing) return; if (e.key === 'Escape') { e.stopPropagation(); shut(); } else if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) go(); } } }, box, node('span', { class: 'ui-chat__acts' }, node('button', { class: 'ui-btn ui-btn--ghost ui-btn--sm', type: 'button', text: t('cancel', el), on: { click: shut } }), node('button', { class: 'ui-btn ui-btn--primary ui-btn--sm', type: 'button', text: t('chatSend', el), on: { click: go } })));
+        editing = node('div', { class: 'ui-chat__edit', on: { keydown: (e) => { if (e.isComposing || e.keyCode === 229) return; if (e.key === 'Escape') { e.stopPropagation(); shut(); } else if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) go(); } } }, box, node('span', { class: 'ui-chat__acts' }, node('button', { class: 'ui-btn ui-btn--ghost ui-btn--sm', type: 'button', text: t('cancel', el), on: { click: shut } }), node('button', { class: 'ui-btn ui-btn--primary ui-btn--sm', type: 'button', text: t('chatSend', el), on: { click: go } })));
         body.hidden = true; foot.hidden = true; bubble.append(editing); UI.autosize(box); box.focus(); box.setSelectionRange(box.value.length, box.value.length);
       }
       /* step({ id, label, detail, state }): something the model does. State ask puts Allow and Deny beside it. */
@@ -353,5 +353,5 @@
   if (!UI.markdown) UI.markdown = markdown;                          // the part markdown brings a fuller one, before or after this file
   UI.draft = draft;
   UI.chat.sums = { blocks, address };
-  UI.part('chat', /*@version*/'2.6.1', true);
+  UI.part('chat', /*@version*/'2.6.2', true);
 })(window);

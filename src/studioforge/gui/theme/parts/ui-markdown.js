@@ -1,7 +1,7 @@
-/* GENERATED part ui-markdown.js: ThemeForge 2.6.1, drop-in bundle (ui-theme/).
+/* GENERATED part ui-markdown.js: ThemeForge 2.6.2, drop-in bundle (ui-theme/).
    https://github.com/LaserLloyd/ThemeForge . Do not edit this copy: update the whole
    folder (python ui-theme/update.py) and keep app styles in the app.
-   body sha256: 8cadd09f3a690ad8 */
+   body sha256: 081d4530aadb8fc8 */
 /* ui-markdown.js: the text of a message, from a model or a person: Markdown, role play, or your own rules
    (optional part of ThemeForge; needs ui-components.js and ui-thinking.js, and two libraries before it:
    vendor/marked/marked.umd.js and vendor/dompurify/purify.min.js. vendor/highlight/highlight.min.js colours code).
@@ -210,6 +210,7 @@
     text.split('\n').forEach((line) => { const m = line.match(FENCE); if (m && !fence && !(m[2][0] === '`' && m[3].includes('`'))) fence = m[2]; else if (m && fence && m[2][0] === fence[0] && m[2].length >= fence.length && !m[3].trim()) { fence = ''; last = at + line.length + 1; } else if (!fence && !line.trim()) last = at + line.length + 1; at += line.length + 1; });
     if (fence) return text.replace(/\n[ \t]*[`~]{1,2}$/, '');
     let head = text.slice(0, last), s = text.slice(last);
+    if (/(?:^|\n)[ \t]*\$\$(?![\s\S]*\$\$)|\\[(\[](?![\s\S]*\\[)\]])/.test(s)) return text;                                                                // half a formula: its signs are not Markdown
     const row = s.match(/(?:^|\n)([ \t]*\|[^\n]*)(?:\n[ \t|:-]*)?$/);                                                                      // the first row of a table
     if (row && !/\n[ \t]*\|?[ \t]*:?-+[ \t:|-]*\n/.test(s)) { const names = row[1].trim().replace(/\|$/, '').split(/(?<!\\)\|/).length - 1; return head + s.slice(0, row.index) + '\n' + row[1].trim().replace(/([^|])$/, '$1|') + '\n|' + '---|'.repeat(names); }
     // Only the last line can have something half written at its end.
@@ -217,7 +218,7 @@
     const tag = line.lastIndexOf('<'); if (tag >= 0 && /^<\/?[a-z][^<>]*$/i.test(line.slice(tag))) line = line.slice(0, tag);
     if (/^[ \t]*(?:`{1,3}|~{1,3}|#{1,6}|>|[-*+]|\d+[.)])?[ \t]*$/.test(line)) line = '';
     const to = line.lastIndexOf(']('), from = to < 0 || line.includes(')', to) ? line.lastIndexOf('[') : line.lastIndexOf('[', to), shut = line.indexOf(']', from);
-    if (from >= 0 && (shut < 0 || shut === to) && !/^\[(?:\^|[ xX]?$)/.test(line.slice(from))) line = line[from - 1] === '!' ? line.slice(0, from - 1) : line.slice(0, from) + line.slice(from + 1, shut < 0 ? undefined : shut);
+    if (from >= 0 && line[from - 1] !== '\\' && (shut < 0 || shut === to) && !/^\[(?:\^|[ xX]?$)/.test(line.slice(from))) line = line[from - 1] === '!' ? line.slice(0, from - 1) : line.slice(0, from) + line.slice(from + 1, shut < 0 ? undefined : shut);
     s = s.slice(0, cut) + line;
     const open = []; let code = '';
     for (const m of s.matchAll(/\\.|`+|\*{1,3}|~~|==/g)) {
@@ -300,7 +301,8 @@
         tokenizer(s) { const m = s.match(/^ {0,3}(?:\$\$([\s\S]{1,5000}?)\$\$|\\\[([\s\S]{1,5000}?)\\\])[ \t]*(?:\n|$)/), h = !m && now.open && mathsOf(now.options) && s.match(/^ {0,3}(?:\$\$|\\\[)(?![\s\S]*(?:\$\$|\\\]))[\s\S]*$/); if (h) return { type: 'mathsBlock', raw: h[0], text: h[0], block: true, half: true }; return m ? { type: 'mathsBlock', raw: m[0], text: (m[1] || m[2]).trim(), block: true } : undefined; } },
       { name: 'maths', level: 'inline', start: (s) => { const n = s.search(/\$|\\[([]/); return n < 0 ? undefined : n; }, renderer: maths,
         tokenizer(s) {
-          const m = s.match(/^(?:\$\$([^$]{1,2000})\$\$|\\\(([\s\S]{1,2000}?)\\\)|\\\[([\s\S]{1,2000}?)\\\])/) || s.match(/^\$((?=\S)[^$\n]{0,300}[^\s$])\$(?!\d)/);
+          const m = s.match(/^(?:\$\$([^$]{1,2000})\$\$|\\\(([\s\S]{1,2000}?)\\\)|\\\[([\s\S]{1,2000}?)\\\])/) || s.match(/^\$((?=\S)[^$\n]{0,300}[^\s$])\$(?!\d)/), h = !m && now.open && mathsOf(now.options) && s.match(/^\\[(\[](?![\s\S]*\\[)\]])[\s\S]*$/);
+          if (h) return { type: 'maths', raw: h[0], text: h[0], half: true };
           return m && (m[2] || m[3] || MATHS.test(m[1])) ? { type: 'maths', raw: m[0], text: (m[1] || m[2] || m[3]).trim() } : undefined;                  // $5 and $10 are money
         } },
       { name: 'footnote', level: 'block', start: (s) => { const m = now.hasNotes && s.match(/\n {0,3}\[\^[^\]\s]+\]:/); return m ? m.index : undefined; }, renderer: () => '',
@@ -427,8 +429,8 @@
   function dressMaths(el, o) {
     const tex = told(el, 'mdMath'), block = el.hasAttribute('data-md-block'), raw = told(el, 'mdRaw'), draws = mathsOf(o); let made = null;
     // Not all of it is there yet: as it is written, in its place, until it can be drawn.
-    if (el.hasAttribute('data-md-half')) { el.replaceWith(node('div', { class: 'ui-md-maths', 'data-md-half': true }, node('code', { dir: 'ltr', text: raw }))); return; }
-    if (draws) { try { made = draws === o.maths ? draws(tex, block) : draws(tex, block, { raw, meanwhile: signs(tex, raw) }); } catch (e) { global.console.error('markdown: maths', e); } if (typeof made === 'string') made = cleanMaths(made); }
+    if (el.hasAttribute('data-md-half')) { el.replaceWith(node(block ? 'div' : 'span', { class: 'ui-md-maths', 'data-md-half': true }, node('code', { dir: 'ltr', text: raw }))); return; }
+    if (draws) { try { made = draws === o.maths ? draws(tex, block) : draws(tex, block, { raw, meanwhile: signs(tex, raw), undrawn: o.undrawn }); } catch (e) { global.console.error('markdown: maths', e); } if (typeof made === 'string') made = cleanMaths(made); }
     if (!made) made = signs(tex, raw);
     el.replaceWith(node(block ? 'div' : 'span', { class: 'ui-md-maths', title: made.nodeType && made.matches && made.matches('.ui-maths') ? null : raw }, made));
   }
@@ -721,7 +723,9 @@
       /* rich(): the answer as HTML for a word processor or a mail: no box, no bars, no buttons, but the words on them. */
       rich() {
         const c = el.cloneNode(true); c.querySelectorAll('.ui-think, .ui-md-tool, .ui-codeblock__bar, .ui-md-grip, .ui-md-more, .ui-md-source, .ui-md-quote, .ui-md-feet .ui-md-foot, svg').forEach((n) => n.remove());
-        c.querySelectorAll('.ui-table__sort, .ui-md-foot').forEach((b) => b.replaceWith(...b.childNodes)); return c.innerHTML;
+        c.querySelectorAll('.ui-table__sort, .ui-md-foot').forEach((b) => b.replaceWith(...b.childNodes));
+        c.querySelectorAll('[data-md-side]').forEach((n) => { n.setAttribute('align', { center: 'center', end: 'right' }[n.dataset.mdSide] || 'left'); n.removeAttribute('data-md-side'); });       // no stylesheet goes along
+        return c.innerHTML;
       },
       /* source(true): the text as it came in, in place of its form. */
       source(on = !source) { if (on && !source) { source = node('pre', { class: 'ui-md-source', dir: 'auto', tabindex: '0', text: me.text }); el.append(source); } else if (!on && source) { source.remove(); source = null; } el.toggleAttribute('data-ui-source', !!source); return me; },
@@ -814,10 +818,11 @@
   });
 
   /* html(text, options): the whole message as clean HTML, for an app that puts it in place itself: the box around the thinking, tools and
-     the answer, as markdown() draws them. The buttons in it work. options.stats says what the thinking took. */
+     the answer, as markdown() draws them. Formulas of the part maths come as they were written, and init() draws them where they stand: what
+     lays them out would not survive as text under a strict content policy. The buttons in it work. options.stats says what the thinking took. */
   function html(text, options = {}) {
-    const el = node('div'), m = markdown(el, Object.assign({}, options, { onQuote: null, fold: 0, whole: true })); m.set(text, false, { stats: options.stats });
-    el.querySelectorAll('.ui-think__copy').forEach((n) => n.remove()); return el.innerHTML;
+    const el = node('div'), m = markdown(el, Object.assign({}, options, { onQuote: null, fold: 0, whole: true, undrawn: true })); m.set(text, false, { stats: options.stats });
+    el.querySelectorAll('.ui-think__copy').forEach((n) => n.remove()); el.querySelectorAll('.ui-maths[data-ui-state="kept"]').forEach((n) => { n.dataset.uiState = 'waiting'; }); return el.innerHTML;
   }
 
   /* ready(): are both libraries there? The part chat keeps to its own, smaller Markdown until they are. */
@@ -829,5 +834,5 @@
   markdown.check = (mode) => readMode(mode).problems;
   markdown.sums = { repair, finish, symbols, pairsIn, readRule, plainOf, valueOf };
   UI.markdown = markdown;
-  UI.part('markdown', /*@version*/'2.6.1', true);
+  UI.part('markdown', /*@version*/'2.6.2', true);
 })(window);
