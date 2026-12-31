@@ -43,8 +43,7 @@ the build implements, and the `build` field on `/health` names the exact commit.
 
 ### Fixed
 
-- **Copying in the Test chat, pasting a picture there and pulling a column of the models table wider** did nothing when the tab was
-  opened by a click: their page script was added to a page that was there already, and such a script never runs.
+- **Copying in the Test chat and pasting a picture there** did nothing when the tab was opened by a click: their page script was added to a page that was there already, and such a script never runs.
 - **Models in the Q2_0, Q1_0, PTQ1_0, NVFP4 and F8_E4M3 formats are planned at their real size (D114).** Their tensors
   counted 4.5 bits per weight, so a file that mixes in Q2_0 could be refused although it fits.
 - **A restart no longer looks like "no leases" (D111).** Leases come back before anything is answered; until then the lease routes

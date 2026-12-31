@@ -607,8 +607,8 @@ def test_the_chat_tab_has_a_conversation_window_with_its_actions(tmp_path: Path)
 
 
 def test_page_scripts_run_in_a_tab_that_is_opened_later() -> None:
-    """A ``<script>`` added to a page that is there already never runs: Copy, a pasted picture and
-    the width of the models table all did nothing until the page was loaded on that very tab."""
+    """A ``<script>`` added to a page that is there already never runs: Copy and a pasted
+    picture did nothing until the page was loaded on that very tab."""
     for name in ("chat", "models"):
         source = (Path(st.__file__).parent / "tabs" / f"{name}.py").read_text(encoding="utf-8")
         assert "add_body_html" not in source
