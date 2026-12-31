@@ -2,7 +2,7 @@
   "note": "Written by python -m forgeui refresh. Do not edit.",
   "version": "2.6.1",
   "commit": "562b5d56a1fd",
-  "kind": "dev",
+  "kind": "release",
   "date": "2026-12-31T08:13:05+09:00",
   "hash": "08b8afb2bf9f",
   "parts": [
