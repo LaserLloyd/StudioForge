@@ -672,15 +672,19 @@ class StudioForgeClient:
     async def create_lease(
         self,
         *,
-        devices: list[int],
+        devices: list[int] | str,
         model_ids: list[str] | None = None,
         holder: str = "sfctl",
         reason: str = "",
         idle_ttl_s: float | None = 3600.0,
         force: bool = False,
         instances: list[dict[str, Any]] | None = None,
+        needs: dict[str, Any] | None = None,
     ) -> Any:
+        """``needs``: ``count``, ``class_keys``, ``min_free_gib``, ``host_memory_gib`` and
+        ``expected_duration_s``, as ``POST /api/leases`` takes them."""
         body: dict[str, Any] = {
+            **(needs or {}),
             "devices": devices,
             "model_ids": model_ids,
             "holder": holder,

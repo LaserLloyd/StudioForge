@@ -34,7 +34,7 @@ With an `admin` key, `sfctl keys list`, `create`, `renew`, `rename`, `update`, `
 server's keys. A new secret is printed once, or written with `--out FILE` to a new file only you can read.
 Rotating the key `sfctl` itself uses, `--update-profile` saves the new one in its place.
 
-`sfctl status` shows VRAM per GPU, loaded models, standing leases and the engine. `sfctl models` loads, unloads, pins and plans; `sfctl models load-recommended <model> --ctx N` loads at exactly that context or refuses. `sfctl search` and `sfctl models repo` find a GGUF and give a fit verdict before you download. `sfctl leases` and `sfctl tenants` show the lease book and the other GPU programs. `sfctl recover` talks to the watchdog when the server is wedged. Exit code 4 means the server is unreachable and 5 means the key was refused.
+`sfctl status` shows VRAM per GPU, loaded models, standing leases and the engine. `sfctl models` loads, unloads, pins and plans; `sfctl models load-recommended <model> --ctx N` loads at exactly that context or refuses. `sfctl search` and `sfctl models repo` find a GGUF and give a fit verdict before you download. `sfctl plan` shows who has which GPU until when and what is booked next; `sfctl reservations` books. `sfctl leases` and `sfctl tenants` show the lease book and the other GPU programs. `sfctl recover` talks to the watchdog when the server is wedged. Exit code 4 means the server is unreachable and 5 means the key was refused.
 
 ### Engines from `sfctl`
 

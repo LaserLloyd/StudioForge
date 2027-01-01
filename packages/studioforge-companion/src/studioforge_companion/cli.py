@@ -2889,7 +2889,24 @@ def parse_instance_option(value: str) -> dict[str, Any]:
 
 @leases_app.command("add")
 def leases_add(
-    devices: str = typer.Option(..., "--devices", help="CUDA indices, comma separated: 0,1"),
+    devices: str = typer.Option(
+        ...,
+        "--devices",
+        help="CUDA indices, comma separated: 0,1. Or auto: the server picks free cards that fit.",
+    ),
+    count: int | None = typer.Option(None, "--count", help="With auto: how many cards."),
+    min_free: float | None = typer.Option(
+        None, "--min-free", help="With auto: GiB that must be free on each card."
+    ),
+    card_class: str | None = typer.Option(
+        None, "--class", help="Card classes that will do, comma separated (see sfctl plan)."
+    ),
+    duration: str | None = typer.Option(
+        None, "--for", help="How long you expect to need them: 45m, 2h. Shown in the plan only."
+    ),
+    memory: float | None = typer.Option(
+        None, "--memory", help="System memory in GiB it will use. Shown in the plan only."
+    ),
     models: str | None = typer.Option(
         None, "--models", help="Comma-separated model ids allowed on these cards. Omit for none."
     ),
@@ -2926,12 +2943,16 @@ def leases_add(
     forever. ``--ttl 0`` disables it, so use it only for a holder that
     something is watching.
     """
+    from studioforge_companion.broker import needs_of
+
+    auto = devices.strip().lower() == "auto"
     try:
-        device_list = [int(part) for part in devices.split(",") if part.strip()]
+        device_list = [] if auto else [int(part) for part in devices.split(",") if part.strip()]
     except ValueError:
         STATE.err.print(f"error: --devices must be CUDA indices like '0,1', got {devices!r}")
         raise typer.Exit(EXIT_USAGE) from None
-    if not device_list:
+    needs = needs_of(count, card_class, min_free, memory, duration)
+    if not device_list and not auto:
         STATE.err.print("error: --devices needs at least one CUDA index")
         raise typer.Exit(EXIT_USAGE)
     model_ids = [m.strip() for m in models.split(",") if m.strip()] if models else None
@@ -2943,7 +2964,7 @@ def leases_add(
 
     async def work(client: StudioForgeClient) -> Any:
         return await client.create_lease(
-            devices=device_list,
+            devices="auto" if auto else device_list,
             model_ids=model_ids,
             holder=holder,
             reason=reason,
@@ -2951,6 +2972,7 @@ def leases_add(
             idle_ttl_s=ttl or None,
             force=force,
             instances=instances or None,
+            needs=needs,
         )
 
     payload = with_client(work)

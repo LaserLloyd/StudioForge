@@ -879,3 +879,77 @@ def test_every_word_of_the_contract_and_the_panel_has_words_here() -> None:
     assert set(broker_view.REQUEST_ENDS) == set(broker._REQUEST_ENDS)
     assert set(broker_view.ACTIONS) == set(broker._ACTIONS)
     assert set(broker_view._HELD_BACK) == set(broker._HELD_BACK)
+
+
+# -- the plan (D116) ---------------------------------------------------------------------------
+
+
+def _card(index: int, **more: Any) -> dict[str, Any]:
+    quiet = {"class_key": "sm_120-32g", "status": "free", "free_gib": 31.0, "now": None}
+    return {"index": index, **quiet, "outside": None, "bookings": [], "kept_off": [], **more}
+
+
+PLAN = {
+    "mode": "observe",
+    "cards": [
+        _card(0, bookings=[{"tenant": "video", "from_in_s": 3600, "until": 1, "until_in_s": 7200}]),
+        _card(
+            1,
+            now={
+                "tenant": "images",
+                "holder": None,
+                "priority": 2,
+                "until_in_s": -60,
+                "asked_to_leave": True,
+                "move_to": [0],
+            },
+        ),
+        _card(2, now={"tenant": "other", "priority": 3, "until_in_s": None}),
+        _card(3, outside={"gib": 9.5}),
+    ],
+    "waiting": [],
+    "host_memory": {
+        "commit_free_gib": 90.0,
+        "promised": [{"tenant": "video", "host_memory_gib": 85}],
+    },
+    "system_disk": {"free_gib": 12.0, "level": "low"},
+    "model_disk": {"free_gib": None, "level": "unknown"},
+}
+
+
+class PlanFront(Front):
+    def answer(self, method: str, path: str, body: bytes, headers: Any) -> tuple[int, bytes]:
+        if path == "/api/broker/v1/plan":
+            return 200, json.dumps(PLAN).encode()
+        return super().answer(method, path, body, headers)
+
+
+def test_the_plan_in_words() -> None:
+    front = PlanFront(features=["broker_v1", "gpu_plan"])
+    try:
+        result = sfctl(front.url, "plan")
+        document = json.loads(sfctl(front.url, "plan", "--json").output)
+    finally:
+        front.close()
+    assert result.exit_code == 0, result.output
+    zero, one, two, three = (
+        x for x in borders(result.output).splitlines() if re.match(r"\| \d", x)
+    )
+    assert "booked for video from" in zero and "(1h00m)" in zero
+    assert "images (class 2); asked to leave, may move to GPU 0" in one and "overdue by 1m" in one
+    assert "not said" in two
+    assert "9.5 GiB used by a program without a lease" in three
+    assert "video uses up to 85 GiB" in result.output
+    assert "server disk: 12.0 GiB free (low)" in result.output
+    assert "model disk: unknown free" in result.output
+    assert document == PLAN
+
+
+def test_a_server_from_before_the_plan_is_told_apart() -> None:
+    front = Front(features=["broker_v1"])
+    try:
+        result = sfctl(front.url, "plan")
+    finally:
+        front.close()
+    assert result.exit_code == 1
+    assert "no plan yet" in result.output

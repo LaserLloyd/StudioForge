@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import asyncio
 import re
+import time
 import uuid
 from collections.abc import Awaitable, Callable, Mapping
 from functools import partial
@@ -272,6 +273,25 @@ def parse_gpus(text: str) -> list[int]:
     return cards
 
 
+def needs_of(
+    count: int | None,
+    card_class: str | None,
+    min_free: float | None,
+    memory: float | None,
+    duration: str | None,
+) -> dict[str, Any]:
+    """What a lease or a reservation needs, in the API's words; only what was said."""
+    classes = [part.strip() for part in (card_class or "").split(",") if part.strip()]
+    found = {
+        "count": count,
+        "class_keys": classes or None,
+        "min_free_gib": min_free,
+        "host_memory_gib": memory,
+        "expected_duration_s": None if duration is None else parse_duration(duration),
+    }
+    return {name: value for name, value in found.items() if value is not None}
+
+
 def usage(message: str) -> None:
     """One line and exit 2, or one JSON object with ``--json``."""
     if cli.STATE.json_out:
@@ -424,6 +444,14 @@ def queue_table(state: Mapping[str, Any]) -> Table:
     return table
 
 
+def _override_ends(row: Mapping[str, Any]) -> str:
+    ends = _left(row.get("until_in_s")) if row.get("until") else "until cleared"
+    start, now = row.get("from"), row.get("server_time")
+    if isinstance(start, (int, float)) and isinstance(now, (int, float)) and start > now:
+        return f"{ends} (starts in {_left(start - now)})"
+    return ends
+
+
 def overrides_table(rows: list[dict[str, Any]]) -> Table:
     table = cli._table("Id", "What", "Ends in", "Set by", "Name", "Still on the cards")
     for row in rows:
@@ -432,7 +460,7 @@ def overrides_table(rows: list[dict[str, Any]]) -> Table:
             table,
             str(row.get("id")),
             override_line(row),
-            _left(row.get("until_in_s")) if row.get("until") else "until cleared",
+            _override_ends(row),
             str(by),
             str(row.get("client_ref") or "-"),
             ", ".join(str(i) for i in row.get("waiting_for") or []) or "-",
@@ -480,6 +508,101 @@ def print_state(state: Mapping[str, Any]) -> None:
         level = block.get("level") if isinstance(block, dict) else None
         if level not in (None, "ok"):
             _say(f"{label}: {level}")
+
+
+def _gib(value: Any) -> str:
+    return f"{value:.1f} GiB" if isinstance(value, (int, float)) else "unknown"
+
+
+def _when(in_s: Any) -> str:
+    """``23:40 (1h2m)``: the time on this machine's clock, and how long until then."""
+    if not isinstance(in_s, (int, float)):
+        return "?"
+    at = time.localtime(time.time() + in_s)
+    day = "" if at.tm_yday == time.localtime().tm_yday else time.strftime("%a ", at)
+    return f"{day}{time.strftime('%H:%M', at)} ({_left(in_s)})"
+
+
+def _plan_now(card: Mapping[str, Any]) -> tuple[str, str]:
+    """``(who has it, until when)``."""
+    now, outside = card.get("now"), card.get("outside")
+    parts, until = [], "-"
+    if isinstance(now, dict):
+        who = now.get("holder") or now.get("tenant") or "?"
+        parts.append(f"{who} (class {now.get('priority')})")
+        left = now.get("until_in_s")
+        if not isinstance(left, (int, float)):
+            until = "not said"
+        else:
+            until = _when(left) if left >= 0 else f"overdue by {_left(-left)}"
+        if now.get("asked_to_leave"):
+            to = f", may move to GPU {_cards(now['move_to'])}" if now.get("move_to") else ""
+            parts.append(f"asked to leave{to}")
+    if isinstance(outside, dict):
+        parts.append(f"{outside.get('gib', '?')} GiB used by a program without a lease")
+    status = str(card.get("status") or "?")
+    return "; ".join(parts) or _CARD_WORDS.get(status, status), until
+
+
+def _plan_next(card: Mapping[str, Any]) -> str:
+    parts = []
+    for row in _rows(card.get("bookings")):
+        end = "no end" if row.get("until") is None else f"to {_when(row.get('until_in_s'))}"
+        start = f"from {_when(row['from_in_s'])} " if row.get("from_in_s") else ""
+        parts.append(f"booked for {row.get('tenant') or 'nobody'} {start}{end}")
+    for row in _rows(card.get("kept_off")):
+        who = ", ".join(str(name) for name in row.get("tenants") or [])
+        end = "" if row.get("until") is None else f" to {_when(row.get('until_in_s'))}"
+        parts.append(f"{who} kept off{end}")
+    return "; ".join(parts) or "-"
+
+
+def print_plan(plan: Mapping[str, Any]) -> None:
+    console = cli.STATE.console
+    table = cli._table("GPU", "Class", "Free", "Now", "Until", "Booked", title="GPU plan")
+    for card in _rows(plan.get("cards")):
+        now, until = _plan_now(card)
+        free = card.get("free_gib")
+        _row(
+            table,
+            str(card.get("index")),
+            str(card.get("class_key") or "-"),
+            f"{free:.1f} GiB" if isinstance(free, (int, float)) else "-",
+            now,
+            until,
+            _plan_next(card),
+        )
+    console.print(table)
+    if _rows(plan.get("waiting")):
+        console.print(queue_table({"requests": plan["waiting"]}))
+    else:
+        console.print("nobody is waiting")
+    memory = _dict(plan.get("host_memory"))
+    _say(f"system memory: {_gib(memory.get('commit_free_gib'))} free")
+    for row in _rows(memory.get("promised")):
+        _say(f"  {row.get('tenant') or 'nobody'} uses up to {row.get('host_memory_gib')} GiB")
+    for name, label in (("system_disk", "server disk"), ("model_disk", "model disk")):
+        disk = _dict(plan.get(name))
+        low = f" ({disk['level']})" if disk.get("level") in ("low", "critical") else ""
+        _say(f"{label}: {_gib(disk.get('free_gib'))} free{low}")
+    if plan.get("mode") == "observe":
+        console.print("bookings are shown, not enforced (broker mode observe)")
+
+
+def plan(json_out: bool = cli.JSON_OPTION) -> None:
+    """Who has which GPU until when, what is booked next, and who waits."""
+    cli.want_json(json_out)
+
+    async def work(client: StudioForgeClient, found: set[str]) -> Any:
+        if "gpu_plan" not in found:
+            raise ApiError("this server has no plan yet: update it", code="unsupported_by_server")
+        return await allowed(client, "read the plan", "read", lambda: client.get(f"{BASE}/plan"))
+
+    payload = with_broker(work)
+    if cli.want_json(json_out):
+        cli.emit(payload)
+        return
+    print_plan(payload)
 
 
 async def optional_state(client: StudioForgeClient) -> dict[str, Any] | None:
@@ -1144,7 +1267,11 @@ def _same(row: Mapping[str, Any], body: Mapping[str, Any]) -> bool:
             for name in ("kind", "tenant", "target")
             if body.get(name) is not None or row.get(name) is not None
         )
-        and sorted(row.get("devices") or []) == sorted(body.get("devices") or [])
+        and (
+            len(row.get("devices") or []) == body["count"]
+            if "count" in body
+            else sorted(row.get("devices") or []) == sorted(body.get("devices") or [])
+        )
         and bool(row.get("preempt")) == bool(body.get("preempt"))
     )
 
@@ -1162,12 +1289,14 @@ async def set_override(
     if body.get("client_ref"):
         listing = await client.get(f"{BASE}/overrides")
         for row in _rows(listing.get("overrides") if isinstance(listing, dict) else None):
-            if _same(row, body) and abs((row.get("until_in_s") or 0) - seconds) <= 60:
+            ends_in = seconds + (body.get("starts_in_s") or 0)
+            if _same(row, body) and abs((row.get("until_in_s") or 0) - ends_in) <= 60:
                 return {"enforced": enforced, **row, "already": True}
     made = await _send(client, "POST", f"{BASE}/overrides", {**body, "for_s": seconds})
     if not isinstance(made, dict) or not made.get("id"):
         raise CompanionError("the server answered without a reservation id; check the list")
-    if sorted(made.get("devices") or []) != sorted(body.get("devices") or []):
+    chosen = "count" in body  # the server picked the cards
+    if not chosen and sorted(made.get("devices") or []) != sorted(body.get("devices") or []):
         # A server that dropped the cards would have paused the tenant everywhere.
         await client.delete(f"{BASE}/overrides/{made['id']}")
         raise ApiError(
@@ -1200,7 +1329,7 @@ def _print_set(made: dict[str, Any], json_out: bool) -> None:
         return
     already = " (it was set already)" if made.get("already") else ""
     cli.STATE.console.print(
-        f"{made.get('id')}: {override_line(made)} for {_left(made.get('until_in_s'))}{already}"
+        f"{made.get('id')}: {override_line(made)} for {_override_ends(made)}{already}"
     )
     if not made.get("enforced", True):
         cli.STATE.console.print("note: the broker only watches for now; this has no effect yet")
@@ -1227,8 +1356,23 @@ _PREEMPT = typer.Option(
 
 @reservations_app.command("set")
 def reservations_set(
-    gpus: str = typer.Argument(..., help="The cards, e.g. 2,3."),
+    gpus: str | None = typer.Argument(None, help="The cards, e.g. 2,3. Or leave out, see --count."),
     duration: str = _FOR,
+    starts_in: str | None = typer.Option(
+        None, "--in", help="Start later: 30m, 2h. --for then counts from that start."
+    ),
+    count: int | None = typer.Option(
+        None, "--count", help="How many cards of one class; the server picks them."
+    ),
+    card_class: str | None = typer.Option(
+        None, "--class", help="With --count: classes that will do, comma separated (sfctl plan)."
+    ),
+    min_free: float | None = typer.Option(
+        None, "--min-free", help="With --count: GiB each card must have."
+    ),
+    memory: float | None = typer.Option(
+        None, "--memory", help="System memory in GiB it will use. Shown in the plan only."
+    ),
     to: str = typer.Option(
         "owner", "--to", help="A tenant's name, 'owner' (the person at the machine) or 'nobody'."
     ),
@@ -1241,16 +1385,24 @@ def reservations_set(
     cli.want_json(json_out)
     body: dict[str, Any] = {
         "kind": "reserve_devices",
-        "devices": parse_gpus(gpus),
         "tenant": None if to == "nobody" else to,
         "preempt": preempt,
+        **needs_of(count, card_class, min_free, memory, None),
         **_ref(ref),
     }
+    if (gpus is None) == (count is None):
+        usage("name the cards (2,3), or say --count how many")
+    if gpus is not None:
+        if card_class is not None or min_free is not None:
+            usage("--class and --min-free go with --count")
+        body["devices"] = parse_gpus(gpus)
+    if starts_in is not None:
+        body["starts_in_s"] = parse_duration(starts_in)
     seconds = parse_duration(duration)
     if preempt:
         cli._confirm(
-            f"keep GPU {_cards(body['devices'])} for {to} for {_left(seconds)} and make everyone "
-            "else leave them",
+            f"keep {f'GPU {gpus}' if gpus else f'{count} GPU(s)'} for {to} for "
+            f"{_left(seconds)} and make everyone else leave them",
             yes=yes,
         )
 
@@ -1546,6 +1698,7 @@ def audit(
     cli.STATE.console.print(table)
 
 
+cli.app.command("plan")(plan)
 cli.app.add_typer(queue_app, name="queue")
 cli.app.add_typer(reservations_app, name="reservations")
 cli.app.add_typer(priorities_app, name="priorities")
