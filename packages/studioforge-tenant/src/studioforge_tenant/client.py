@@ -206,8 +206,16 @@ class TenantClient:
         reason: str | None = None,
         model_ids: Sequence[str] = (),
         priority: int | None = None,
+        count: int | None = None,
+        class_keys: Sequence[str] = (),
+        host_memory_gib: float | None = None,
+        expected_duration_s: float | None = None,
     ) -> Outcome:
         """Take an exclusive lease on ``devices`` (``"auto"`` lets StudioForge pick).
+
+        Say what you need rather than which card: ``count`` cards of one of ``class_keys``
+        with ``min_free_gib`` each. ``host_memory_gib`` and ``expected_duration_s`` are
+        shown to everybody in the plan. An older server ignores them.
 
         Never ``force``: a pinned or deliberately placed model is the
         operator's decision (the same rule every tenant on the reference rig follows).
@@ -221,8 +229,16 @@ class TenantClient:
             "force": False,
             "exclusive": True,
         }
+        if class_keys:
+            body["class_keys"] = list(class_keys)
+        if host_memory_gib is not None:
+            body["host_memory_gib"] = float(host_memory_gib)
+        if expected_duration_s is not None:
+            body["expected_duration_s"] = float(expected_duration_s)
         if auto:
             body["devices"] = "auto"
+            if count is not None:
+                body["count"] = int(count)
             if min_free_gib is not None:
                 body["min_free_gib"] = float(min_free_gib)
             if prefer:

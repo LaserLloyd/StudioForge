@@ -51,27 +51,31 @@ class VacateRequest:
     deadline_s: float | None
     deadline_at: float | None
     raw: dict[str, Any] = field(default_factory=dict, repr=False)
+    #: Free cards that fit this holder, as many as it has now: lease these before letting go.
+    #: Empty when there are none, or from a server that does not plan ahead.
+    move_to: list[int] = field(default_factory=list)
 
     @classmethod
     def from_body(cls, body: dict[str, Any], *, header_lease_id: str | None) -> VacateRequest:
-        devices_raw = body.get("devices")
-        devices = (
-            [int(d) for d in devices_raw if isinstance(d, int) and not isinstance(d, bool)]
-            if isinstance(devices_raw, list)
-            else []
-        )
         priority = body.get("requester_priority")
         deadline_s = body.get("deadline_s")
         deadline_at = body.get("deadline_at")
         return cls(
             lease_id=str(body.get("lease_id") or header_lease_id or ""),
-            devices=devices,
+            devices=_cards(body.get("devices")),
             requester=str(body.get("requester") or "")[:120],
             requester_priority=int(priority) if isinstance(priority, int) else None,
             deadline_s=float(deadline_s) if isinstance(deadline_s, int | float) else None,
             deadline_at=float(deadline_at) if isinstance(deadline_at, int | float) else None,
             raw=dict(body),
+            move_to=_cards(body.get("move_to")),
         )
+
+
+def _cards(value: Any) -> list[int]:
+    if not isinstance(value, list):
+        return []
+    return [int(d) for d in value if isinstance(d, int) and not isinstance(d, bool)]
 
 
 def constant_time_matcher(token: str) -> TokenMatcher:
