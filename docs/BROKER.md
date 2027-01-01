@@ -520,7 +520,7 @@ while another one stands empty.
 - In `enforce`, `expected_duration_s` and `host_memory_gib` make the caller a `vt.2` one (section 1). Send `idle_ttl_s` with them: without it a `vt.2` lease lives 90 s between renewals, a `vt.1` one an hour.
 - `host_memory_gib` in the plan is a promise to the others. What the broker does when memory runs short is section 7.
 
-**`leases.plan_ahead`** (default `false`; `sfctl config set leases.plan_ahead=true`, at once) lets bookings count, in `observe` too:
+**`leases.plan_ahead`** (default `false`; `sfctl config set leases.plan_ahead=true`, then restart the server) lets bookings count, in `observe` too:
 
 1. An automatic placement takes a card that nobody else has booked for the time it is wanted before one that somebody has, and a card booked for its own tenant before both. Without `expected_duration_s` every coming booking counts.
    It is an order among the cards that fit: when only booked cards are free, the caller gets one.

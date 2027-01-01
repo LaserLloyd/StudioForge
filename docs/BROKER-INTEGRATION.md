@@ -54,7 +54,7 @@
 | Switch it on, or off | Panel, Settings, Graphics cards; or `sfctl config set broker.mode=enforce` (`=observe`); or `PATCH /api/config {"broker.mode": "enforce"}`. At once, no restart. `off` and back need a restart. If it cannot be switched on: `503 broker_not_ready`, and the setting is as it was |
 | Stop it in a hurry | The same with `observe`. It takes effect before the change is checked or saved, so neither a lock, a full disk nor another invalid setting in the same call stops it, and a switch goes on to its end when whoever asked for it goes away; when it could not be saved the call says so, and `held_back: switched_off` keeps a restart from beginning again. With a server that does not answer: `broker.mode: observe` in `config.yaml` and restart |
 | See who has which card until when, and what is booked | `sfctl plan`, `GET /api/broker/v1/plan`. Book: `sfctl reservations set --count 1 --class sm_120-32g --to <tenant> --in 1h --for 2h` |
-| Let bookings count before it enforces | `sfctl config set leases.plan_ahead=true` (`=false`: as before). At once, no restart (D116) |
+| Let bookings count before it enforces | `sfctl config set leases.plan_ahead=true` (`=false`: as before), then restart the server (D116) |
 | Know why something happened | `GET /api/broker/v1/decisions`: ticket, rule, who had to give way; counters since the start. Kept: 5000. `saved: false`: the state is not on disk right now. For one model: `sfctl queue why <model>`, which joins `GET /api/evictions` (`decision`) with it (`ref`) |
 | Change who may do what | `PATCH /api/broker/v1/tenants/{name}`, `PUT /api/broker/v1/policy` |
 
