@@ -574,6 +574,28 @@ async def test_health_reports_down_when_nothing_is_running(harness: Harness) -> 
     assert result["main"]["attempts"] == 1
 
 
+async def test_a_closed_api_port_in_a_live_server_is_told_as_that(
+    harness: Harness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The process served its panel and the watchdog said that there was none (D117)."""
+    watchdog = harness.watchdog()
+    config, _ = watchdog.load_config()
+    config.gui.enabled = True
+    monkeypatch.setattr(watchdog, "load_config", lambda: (config, None))
+    panel = subprocess.Popen([PYTHON, "-c", "input()", "studioforge", "serve"], stdin=-1)  # noqa: ASYNC220
+    try:
+        ports = {config.gui.port: panel.pid}
+        monkeypatch.setattr(wd_module, "_listening_pid", lambda port: (ports.get(port), True))
+        result = await watchdog.health()
+    finally:
+        panel.kill()
+        panel.wait(10)
+    assert result["status"] == "down"
+    assert result["main"]["api_port_closed_pid"] == panel.pid
+    assert "is closed while the server process is alive" in result["main"]["reason"]
+    assert "No main server" not in result["summary"]
+
+
 # ===========================================================================
 # 3. Wedged, not down
 # ===========================================================================

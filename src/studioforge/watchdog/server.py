@@ -804,6 +804,25 @@ def find_main_process(config: Config, *, exclude_pid: int | None = None) -> Chil
     return None
 
 
+def find_panel_process(config: Config) -> int | None:
+    """The pid of this server when only its panel still listens (D117); ``None`` otherwise.
+
+    For the words of a report. Nothing is stopped or started because of it.
+    """
+    if not config.gui.enabled:
+        return None
+    pid, _ = _listening_pid(config.gui.port)
+    if pid is None or pid == os.getpid():
+        return None
+    try:
+        proc = psutil.Process(pid)
+        name, cmdline = proc.name(), list(proc.cmdline())
+    except psutil.Error:
+        return None
+    ours = _is_our_server(name, cmdline, config.source_path)
+    return pid if ours and not _is_watchdog_cmdline(cmdline) else None
+
+
 # ---------------------------------------------------------------------------
 # GPU reads, done by the watchdog itself
 # ---------------------------------------------------------------------------
@@ -1146,6 +1165,23 @@ class Watchdog:
             self.consecutive_failures += 1
             process = find_main_process(config)
             if process is None:
+                alive = find_panel_process(config)
+                if alive is not None:
+                    return {
+                        "status": "down",
+                        "url": url,
+                        "attempts": len(attempts),
+                        "process_found": False,
+                        "consecutive_failures": self.consecutive_failures,
+                        "error": error,
+                        "api_port_closed_pid": alive,
+                        "reason": (
+                            f"The API port {config.server.port} is closed while the server process "
+                            f"is alive: process {alive} still serves the panel on port "
+                            f"{config.gui.port}. It does not come back by itself. End that process "
+                            "and start the server again; Restart in the tray does both."
+                        ),
+                    }
                 return {
                     "status": "down",
                     "url": url,
@@ -1271,7 +1307,12 @@ class Watchdog:
                 "The main server process exists but is unresponsive. It needs "
                 "restart_server(confirm=true)."
             ),
-            "down": "No main server process found. It needs to be started.",
+            "down": (
+                "The API port is closed while the server process is alive. It needs to be "
+                "stopped and started again."
+                if main.get("api_port_closed_pid")
+                else "No main server process found. It needs to be started."
+            ),
         }[status]
 
         self.last_status = status

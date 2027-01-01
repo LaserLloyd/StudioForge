@@ -6,13 +6,17 @@ import the app machinery, asks the same questions as the gateway.
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import errno
 import logging
 import os
 import selectors
 import socket
+import sys
 import time
+from collections.abc import Callable
+from typing import Any
 
 import psutil
 
@@ -117,3 +121,72 @@ def bind_listeners(host: str, port: int) -> list[socket.socket]:
             sock.close()
         raise
     return sockets
+
+
+class KeepAccepting:
+    """Mixed into asyncio's Windows proactor: a failed accept is tried again.
+
+    A client that connects and is gone in the same instant makes ``AcceptEx`` fail (WinError 64
+    and others). asyncio then closes the LISTENING socket and goes on: the process lives, its
+    other ports answer, and this one is gone until a restart (D117).
+    """
+
+    _loop: Any
+
+    def accept(self, listener: socket.socket) -> asyncio.Future[Any]:
+        loop, start = self._loop, super().accept  # type: ignore[misc]
+        answer: asyncio.Future[Any] = loop.create_future()
+        pending: asyncio.Future[Any] | None = None
+        failures = 0
+
+        def arm() -> None:
+            nonlocal pending
+            if answer.done():
+                return
+            try:
+                pending = start(listener)
+            except OSError as exc:
+                answer.set_exception(exc)
+                return
+            pending.add_done_callback(done)
+
+        def done(accepted: asyncio.Future[Any]) -> None:
+            nonlocal failures
+            error = None if accepted.cancelled() else accepted.exception()
+            if answer.done():
+                return
+            if accepted.cancelled():
+                answer.cancel()
+            elif error is None:
+                answer.set_result(accepted.result())
+            elif isinstance(error, OSError) and listener.fileno() != -1:
+                failures += 1
+                log.warning("a connection failed while it was accepted; still listening: %s", error)
+                loop.call_later(min(1.0, 0.01 * 2**failures), arm)
+            else:
+                answer.set_exception(error)
+
+        def given_up(_answer: asyncio.Future[Any]) -> None:
+            if answer.cancelled() and pending is not None:
+                pending.cancel()
+
+        answer.add_done_callback(given_up)
+        arm()
+        return answer
+
+
+def server_loop_factory() -> Callable[[], asyncio.AbstractEventLoop] | None:
+    """``loop_factory`` of ``asyncio.run`` for a process that listens; ``None``: the usual one."""
+    if sys.platform != "win32":
+        return None
+    from asyncio import IocpProactor
+
+    class Proactor(KeepAccepting, IocpProactor):
+        pass
+
+    def make() -> asyncio.AbstractEventLoop:
+        loop = asyncio.ProactorEventLoop(Proactor())
+        asyncio.set_event_loop(loop)  # as asyncio.run does for a loop of its own making
+        return loop
+
+    return make

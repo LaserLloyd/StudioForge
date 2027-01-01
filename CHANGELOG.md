@@ -11,6 +11,11 @@ the build implements, and the `build` field on `/health` names the exact commit.
 
 ## Unreleased
 
+### Fixed
+
+- **Windows: one connection that broke off at the wrong moment closed the API port until a restart (D117).** The process, the panel and the
+  watchdog went on, and every program was refused. The server and the watchdog now go on listening.
+
 ### Added
 
 - **One plan for the GPUs (D116).** `sfctl plan` and `GET /api/broker/v1/plan` show, card by card, who has it until when, what is booked

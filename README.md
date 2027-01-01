@@ -312,6 +312,7 @@ Built and maintained by Laser Lloyd, [LaserLloyd.com](https://laserlloyd.com). [
 
 ## Recent updates
 
+- **2027-01-02:** On Windows, a client that vanished while it connected could close the API port until the next restart. The server now goes on listening.
 - **2027-01-02:** The Status page shows the plan of the graphics cards, agents can read it with `gpu_plan`, and programs that hold a card are told when a disk is almost full.
 - **2027-01-01:** `sfctl plan` shows who has which GPU until when and what is booked next. Programs can ask for the kind of card they need instead of a card number, bookings can start later, and with `leases.plan_ahead` on, a program that has to leave a card is told which free one fits it.
 - **2026-12-31:** Test chat reads better: replies come in steadily, tables sort, selected text stays selected, and the model's thinking is one quiet line you can open. A View button switches to role-play text and shows or hides the thinking. Reloading the page keeps the conversation.

@@ -23,6 +23,7 @@ from pathlib import Path
 
 from studioforge.config import Config, find_config_path
 from studioforge.logfiles import MB, SafeRotatingFileHandler
+from studioforge.netports import server_loop_factory
 from studioforge.watchdog.server import Watchdog, serve
 
 LOG_FORMAT = "%(asctime)s %(levelname)s [watchdog] %(message)s"
@@ -129,7 +130,8 @@ def main(argv: list[str] | None = None) -> int:
                     port=args.port,
                     path=args.path,
                     poll=not args.no_poll,
-                )
+                ),
+                loop_factory=server_loop_factory(),
             )
     except Exception as exc:  # noqa: BLE001 - report, do not traceback into the void
         log.exception("watchdog exited with an error: %s", exc)

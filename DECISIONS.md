@@ -9048,3 +9048,19 @@ observes, and most callers speak `vt.1`.
 
 **Files.** `types.py`, `db.py`, `core/leases.py`, `core/manager.py`, `core/broker_runtime.py`, `core/broker_hands.py`, `broker/core.py`, `broker/views.py`,
 `broker/api.py`, `broker/wire.py`, `api/mgmt_routes.py`, `packages/`, `tests/unit/test_plan_ahead.py`.
+
+## D117 -- On Windows the server goes on listening after a failed accept
+
+**Context.** The API port of a running server was gone: nothing listened on it, while the process, the panel on its own port and the
+watchdog answered, and Windows had logged no error. asyncio's Windows loop does that. When `AcceptEx` fails once, because a client
+connected and was gone in the same instant (WinError 64 and others), `BaseProactorEventLoop._start_serving` reports "Accept failed on a
+socket", closes the listening socket and goes on without it.
+
+**Decision.**
+
+1. `netports.KeepAccepting` sits in front of the proactor's `accept`: a failure of one connection is logged as a warning and the accept is
+   made again, a moment later each time. A listener that was closed on purpose ends it, as before.
+2. The server and the watchdog run on a loop with it (`asyncio.run(loop_factory=...)`). Other systems keep their loop.
+3. A test runs asyncio's own accept loop without the change and expects it to close the port. When that fails, Python has changed and this may go.
+
+**Files.** `netports.py`, `__main__.py`, `watchdog/__main__.py`, `tests/unit/test_keep_accepting.py`.

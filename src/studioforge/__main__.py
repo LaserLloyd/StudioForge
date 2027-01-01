@@ -109,7 +109,11 @@ def serve(
     _preflight_ports(config)
     _apply_login_reset(config)
     _enforce_security_start(config)
-    exit_code = asyncio.run(_serve_and_leave(config, open_gui=open_gui))
+    from studioforge.netports import server_loop_factory
+
+    exit_code = asyncio.run(
+        _serve_and_leave(config, open_gui=open_gui), loop_factory=server_loop_factory()
+    )
     if exit_code:
         # A restart the server left to whoever launched it (D28): the tray
         # reads EXIT_RESTART_REQUESTED and respawns without counting a crash.
