@@ -132,6 +132,8 @@ better class** asks for cards the lease holds, and every lease in the way regist
    `leases.vacate_callback_timeout_s` (30 s) for your `2xx`.
 2. The lease is marked `vacating`; the asker is answered `409 lease_vacating` with
    `retry_after_s` (15 s) and re-asks on that interval.
+   With `leases.plan_ahead` on, the body also has `move_to` when free cards fit you (D116), as many as you hold
+   now: lease those, start there, then release this one. Without it: free the card, and ask for `"auto"` again.
 3. The holder has **`deadline_s`** (`leases.vacate_timeout_s`, 180 s) — the **drain budget** — to
    stop taking new work, finish the piece in flight, free its VRAM and `DELETE` its lease. The
    moment it does, the asker's next request is granted.
@@ -241,7 +243,10 @@ every retryable refusal also carries a `Retry-After` header.
 
 `devices` is a list of CUDA indices, `"auto"`, or omitted (= auto). `min_free_gib`, `prefer`,
 `avoid` and `count` (cards of one class, default 1) steer an automatic placement only (a 400 beside
-explicit devices). `exclusive` must be `true` (§10). `model_ids` names StudioForge's own models
+explicit devices). `class_keys` names the card classes that will do (`["sm_120-32g"]`).
+`expected_duration_s` and `host_memory_gib` tell the others how long you will need the cards and how
+much system memory; they are shown in the plan (`sfctl plan`, [BROKER.md](BROKER.md) section 20) and come
+back on the lease as `needs`. `exclusive` must be `true` (§10). `model_ids` names StudioForge's own models
 that may be planned onto the cards; a tenant that allocates its own memory sends none.
 `instances` asks for copies of a model on the cards (D91, below and
 [MULTI-INSTANCE.md](MULTI-INSTANCE.md)).

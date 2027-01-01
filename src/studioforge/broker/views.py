@@ -17,6 +17,7 @@ from studioforge.broker.core import Broker
 from studioforge.broker.model import (
     BACKGROUND,
     CLASS_NAMES,
+    OWNER,
     REQUESTED,
     Caller,
     Claim,
@@ -50,7 +51,7 @@ def _r(value: float | None, digits: int = 1) -> float | None:
 
 class Views:
     """``kind_of``: the ``vt.1`` kind of a lease; ``listens``: has this actor a stream open?
-    ``unmatched``: the labels that no tenant answers to."""
+    ``unmatched``: the labels that no tenant answers to. ``lease_base``: the lease book's record."""
 
     def __init__(
         self,
@@ -63,7 +64,9 @@ class Views:
         listens: Callable[[str], bool] = lambda _actor: False,
         unmatched: Callable[[], list[str]] = list,
         lease_table: Callable[[], str] = lambda: "ok",
+        lease_base: Callable[[Lease], Mapping[str, Any]] = lambda _lease: {},
     ) -> None:
+        self._lease_base = lease_base
         self._lease_table = lease_table
         self._unmatched = unmatched
         self._kind_of = kind_of
@@ -345,6 +348,8 @@ class Views:
             out["target"] = dict(override.target)
         if override.priority is not None:
             out["priority"] = override.priority
+        if override.host_memory_gib is not None:
+            out["host_memory_gib"] = override.host_memory_gib
         if override.client_ref and (caller.is_admin or out["mine"]):
             out["client_ref"] = override.client_ref
         if caller.is_admin:
@@ -533,6 +538,102 @@ class Views:
             **({"lease_table": table} if table != "ok" else {}),
         }
 
+    # -- the plan ----------------------------------------------------------------------------
+
+    def plan(self, caller: Caller) -> dict[str, Any]:
+        """Card by card: who has it until when, and who has booked it next (D116)."""
+        state, wall = self.state(caller), self._clock.wall()
+        leases = {x.id: x for x in self._broker.leases.values() if x.standing}
+        holders = {i: self._plan_holder(caller, lease) for i, lease in leases.items()}
+        comes = sorted(
+            (
+                o
+                for o in self._broker.overrides.values()
+                if o.kind in ("reserve_devices", "pause_tenant")
+                and (o.until_wall is None or o.until_wall > wall)
+            ),
+            key=lambda o: (o.from_wall or 0.0, o.created_wall, o.id),
+        )
+        cards = []
+        for device in state["devices"]:
+            here = [o for o in comes if device["index"] in o.devices or not o.devices]
+            held = [holders[i] for i in device["lease_ids"]]
+            names = ("index", "class_key", "status", "total_gib", "free_gib")
+            cards.append(
+                {
+                    **{name: device[name] for name in names},
+                    "now": held[0] if held else None,
+                    "outside": device["occupied"],
+                    "bookings": [
+                        self._plan_booking(caller, o) for o in here if o.kind == "reserve_devices"
+                    ],
+                    "kept_off": [
+                        {**self._plan_span(o), "tenants": list(o.target_tenants)}
+                        for o in here
+                        if o.kind == "pause_tenant"
+                    ],
+                }
+            )
+        promised = [
+            {name: row[name] for name in ("tenant", "host_memory_gib", "from", "until")}
+            for row in (
+                *holders.values(),
+                *(self._plan_booking(caller, o) for o in comes if o.kind == "reserve_devices"),
+            )
+            if row["host_memory_gib"]
+        ]
+        return {
+            "schema": "studioforge.broker.plan/v1",
+            "generated_at": state["generated_at"],
+            "mode": self._mode,
+            "cards": cards,
+            "waiting": state["requests"],
+            "host_memory": {**state["host_memory"], "promised": promised},
+            "system_disk": state["system_disk"],
+            "model_disk": state["model_disk"],
+        }
+
+    def _plan_holder(self, caller: Caller, lease: Lease) -> dict[str, Any]:
+        base = self._lease_base(lease)
+        needs = base.get("needs") or {}
+        until = needs.get("expected_end_at")
+        if lease.expected_remaining_s is not None:
+            until = self._wall(lease.renewed_at + lease.expected_remaining_s)
+        sees = self._sees(caller, lease.actor)
+        return {
+            "lease_id": lease.id,
+            "tenant": self.tenant_name(caller, lease.tenant, sees),
+            "holder": (lease.spec.holder or lease.tenant) if sees else None,
+            "priority": lease.priority,
+            "from": self._wall(lease.created_at),
+            # What the holder said. Without that nobody knows; the lease goes on by renewal.
+            "until": until,
+            "until_in_s": None if until is None else round(until - self._clock.wall(), 1),
+            "renew_by_in_s": self._left(self._expires_at(lease)),
+            "host_memory_gib": needs.get("host_memory_gib") or lease.spec.host_memory_gib,
+            "asked_to_leave": base.get("state") == "vacating" or lease.phase == "preempting",
+            "move_to": list(base.get("vacate_move_to") or ()),
+        }
+
+    def _plan_span(self, override: Override) -> dict[str, Any]:
+        wall = self._clock.wall()
+        start = override.from_wall if override.from_wall is not None else override.created_wall
+        until = override.until_wall
+        return {
+            "override_id": override.id,
+            "from": start,
+            "from_in_s": round(max(0.0, start - wall), 1),
+            "until": until,
+            "until_in_s": None if until is None else round(until - wall, 1),
+        }
+
+    def _plan_booking(self, caller: Caller, override: Override) -> dict[str, Any]:
+        return {
+            **self._plan_span(override),
+            "tenant": self.tenant_name(caller, override.tenant, override.tenant == OWNER),
+            "host_memory_gib": override.host_memory_gib,
+        }
+
     # -- who am I ----------------------------------------------------------------------------
 
     def whoami(
@@ -599,6 +700,8 @@ def _claim_row(claim: Claim) -> dict[str, Any]:
         out["devices"] = list(claim.devices)
     else:
         out["count"] = claim.count
+    if claim.class_keys:
+        out["class_keys"] = list(claim.class_keys)
     if claim.class_key:
         out["class_key"] = claim.class_key
     if claim.min_free_gib:

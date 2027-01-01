@@ -4,7 +4,7 @@
 Priorities, a queue and polite preemption for the GPUs of one machine. This page is **normative**: MUST, SHOULD
 and MAY are used as in RFC 2119. It extends [`TENANTS.md`](TENANTS.md) (`vt.1`) and changes nothing in it.
 
-Status: **contract release candidate `vt2-contract-rc6`** ([changes](contracts/broker/CHANGELOG.md)). The contract, the client and the broker exist. The server
+Status: **contract release candidate `vt2-contract-rc7`** ([changes](contracts/broker/CHANGELOG.md)). The contract, the client and the broker exist. The server
 runs it with `broker.mode: observe` (it watches and decides nothing, D110) or `enforce` (it decides and carries out, D112); section 1 says how a client can tell.
 
 | File | What |
@@ -347,6 +347,7 @@ not restore models onto them.
 - A key MUST give an end, `for_s` (the normal form) or `until`, at most 7 days ahead (else `400 invalid_request_error`, `param: until`). An `until` that has passed is refused the same way. To go on, extend it.
 - The server records `origin` (`panel` or `key`) and who made it. **A key changes and clears only what the same principal made** (`403 not_your_override`); what a person set at
   the panel is changed at the panel.
+- It may start later: `starts_in_s`, and `for_s` then counts from that start. Instead of `devices` it may say `count`, with `class_keys` and `min_free_gib`: the server picks cards that nobody has booked for that time (section 20).
 - Two reservations on one card conflict (`409 override_conflict`); pauses do not.
 - A script that lends cards MUST NOT depend on the broker: it asks first and then pauses its own work whatever the answer was, or if there was none.
 
@@ -506,3 +507,24 @@ Order: owner override, class, original time, arrival. Class 3 ages after 4 h and
 **Host memory beside cards.** A request may need cards, memory, or both, and is granted when both are there. A tenant's row may say what its programs need (`host_memory_gib`), which counts for every acquire that does not say it itself, `vt.1` ones included. When the cards could be had and the memory could not, a class 1 or 2
 request moves **one** thing at a time that is strictly worse (or idle for long enough to give way to anybody, section 6), cheapest first: an idle model with enough; idle models that together have enough, the largest first; and only for class 1 a busy model with enough (drained), then a lease with enough (notified). It does not matter which card they are on. After each one memory is measured again. Nobody is moved if it would still
 not be enough.
+
+## 20. The plan
+
+`GET /api/broker/v1/plan` (`read`; `sfctl plan`) is one page that every tenant and a person can read, in `observe` as in `enforce`. For each card: `now`, the lease on it and when its holder said it will be done;
+`outside`, memory used by a program without a lease; `bookings`, the reservations on it, the earliest first; `kept_off`, the pauses. Then who waits, the system memory that leases and bookings say they use, and the two disks.
+
+**Say what you need, not which card.** An acquire with `devices: "auto"` takes `count`, `min_free_gib` and `class_keys` (`["sm_120-32g"]`, as the plan shows them), and says `expected_duration_s` and `host_memory_gib`. A tenant that names a card takes that card, free or not,
+while another one stands empty.
+
+- `expected_duration_s` is information. Nothing ends because of it: a lease lives by renewal. A holder that needs longer, or less, says so with `PATCH {"renew_time": "now", "expected_remaining_s": 1800}`.
+- In `enforce`, `expected_duration_s` and `host_memory_gib` make the caller a `vt.2` one (section 1). Send `idle_ttl_s` with them: without it a `vt.2` lease lives 90 s between renewals, a `vt.1` one an hour.
+- `host_memory_gib` in the plan is a promise to the others. What the broker does when memory runs short is section 7.
+
+**`leases.plan_ahead`** (default `false`; `sfctl config set leases.plan_ahead=true`, at once) lets bookings count, in `observe` too:
+
+1. An automatic placement takes a card that nobody else has booked for the time it is wanted before one that somebody has, and a card booked for its own tenant before both. Without `expected_duration_s` every coming booking counts.
+   It is an order among the cards that fit: when only booked cards are free, the caller gets one.
+2. A holder that is asked to leave is told where it can go: the vacate request ([`TENANTS.md`](TENANTS.md) section 4) has `move_to`, as many free cards as it holds, chosen as an automatic placement of its own would be, from what it said it needs.
+   A holder that said nothing is sent only to cards of the class it is on. Two holders on their way out are never sent to one card. No free card fits: no `move_to`.
+
+Nobody is moved by the server. The holder takes a lease on those cards, starts there, and releases the old one.

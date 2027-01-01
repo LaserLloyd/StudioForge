@@ -33,6 +33,7 @@ Ways to change a key:
 | `models.ttl_by_priority` | `1: 900, 2: 900, 3: 600` | Idle seconds per [priority tier](HOW-IT-WORKS.md#priority-tiers) |
 | `models.auto_unload_idle_s` | unset | One idle timer for every model nobody gave a duration; replaces the two keys above |
 | `watchdog.wedged_after_failures` | `3` | Consecutive failed probes before the watchdog calls the gateway wedged |
+| `leases.plan_ahead` | `false` | Automatic placement prefers cards nobody has booked; a holder asked to leave is told which free cards fit it ([BROKER.md](BROKER.md) section 20) |
 | `leases.vacate_timeout_s` | `180` | How long a lease holder has to release after a vacate request |
 | `leases.vacate_retry_after_s` | `15` | Re-ask interval handed to the requester while a holder is vacating |
 | `tenants.registry` | `[]` | Declare other GPU programs so they appear with live health ([`TENANTS.md`](TENANTS.md)) |

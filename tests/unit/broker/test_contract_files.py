@@ -320,6 +320,28 @@ def test_every_embedded_example_validates() -> None:
 
 # --------------------------------------------------------------------------- samples
 
+PLAN: dict[str, Any] = {
+    "schema": "studioforge.broker.plan/v1",
+    "generated_at": 1.8e9,
+    "mode": "observe",
+    "cards": [
+        {
+            "index": 0,
+            "class_key": "sm_120-32g",
+            "status": "free",
+            "total_gib": 32.0,
+            "free_gib": 31.0,
+            "now": None,
+            "outside": None,
+            "bookings": [],
+            "kept_off": [],
+        }
+    ],
+    "waiting": [],
+    "host_memory": {"level": "ok", "promised": []},
+    "system_disk": {},
+    "model_disk": {},
+}
 LEASE = {
     "id": "ab12cd34ef56",
     "devices": [0],
@@ -547,6 +569,7 @@ SAMPLES: dict[str, tuple[list[Any], list[Any]]] = {
                 "for_s": 7200,
             },
             _with(RESERVATION, tenant=None),
+            {"kind": "reserve_devices", "tenant": "tenant-a", "count": 1, "starts_in_s": 60},
         ],
         [
             _without(RESERVATION, "tenant"),
@@ -637,6 +660,14 @@ SAMPLES: dict[str, tuple[list[Any], list[Any]]] = {
             _without(STATE, "unleased"),
             _with(STATE, schema="x"),
             _with(STATE, devices=[_with(STATE["devices"][0], status="busy")]),
+        ],
+    ),
+    "plan": (
+        [PLAN],
+        [
+            _without(PLAN, "cards"),
+            _with(PLAN, mode="off"),
+            _with(PLAN, cards=[_without(PLAN["cards"][0], "now")]),
         ],
     ),
     "whoami": (

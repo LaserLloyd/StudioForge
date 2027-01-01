@@ -66,6 +66,7 @@ from studioforge.core.leases import (
     VERDICT_TOO_LITTLE_FREE,
     AutoPlacement,
     LeaseBook,
+    card_class_key,
     choose_auto_devices,
     holder_family,
     lease_store_for,
@@ -118,6 +119,7 @@ from studioforge.types import (
     GpuLease,
     InstanceInfo,
     LeaseInstance,
+    LeaseNeeds,
     LoadPlan,
     LoadRejected,
     ModelRecord,
@@ -653,6 +655,29 @@ def _requested_parallel(rejected: LoadRejected) -> int | None:
     return None
 
 
+def _lease_needs(
+    min_free_gib: float | None,
+    class_keys: Sequence[str],
+    host_memory_gib: float | None,
+    expected_duration_s: float | None,
+) -> LeaseNeeds | None:
+    """What the caller of an acquire said it needs (D116), or ``None``: nothing."""
+    for name, value in (
+        ("host_memory_gib", host_memory_gib),
+        ("expected_duration_s", expected_duration_s),
+    ):
+        if value is not None and (isinstance(value, bool) or not value > 0):
+            raise BadRequestError(f"{name} must be a positive number", param=name)
+    if min_free_gib is None and not class_keys and not host_memory_gib and not expected_duration_s:
+        return None
+    return LeaseNeeds(
+        min_free_gib=min_free_gib,
+        class_keys=list(class_keys),
+        host_memory_gib=host_memory_gib,
+        expected_end_at=None if not expected_duration_s else time.time() + expected_duration_s,
+    )
+
+
 def _busy_rows(instances: Iterable[InstanceInfo]) -> list[dict[str, Any]]:
     """The ``busy_models`` rows a 503 ``model_busy`` carries for these instances (D87)."""
     return [
@@ -947,6 +972,8 @@ class ModelManager:
         #: What a broker that decides has to say about loads and calls (D112); ``None``: there is
         #: none, or it only watches. See :mod:`studioforge.core.broker_gate`.
         self.broker_gate: BrokerGate | None = None
+        #: The broker's bookings, asked by :meth:`_booked`; ``None`` without a broker.
+        self.bookings: Callable[..., dict[int, int]] | None = None
         #: Free commit charge of the system in GiB, ``None`` when it has no such limit. Set by the
         #: app; without it no load is refused for memory.
         self.commit_free_gib: Callable[[], float | None] | None = None
@@ -7291,6 +7318,9 @@ class ModelManager:
         count: int | None = None,
         instances: Sequence[Any] | None = None,
         holder_label: str | None = None,
+        class_keys: Sequence[str] = (),
+        host_memory_gib: float | None = None,
+        expected_duration_s: float | None = None,
     ) -> LeaseGrant:
         """Give ``devices`` to ``model_ids`` (or to nobody) until released or idle.
 
@@ -7347,6 +7377,11 @@ class ModelManager:
         marked ``vacating``, and the answer is 409 ``lease_vacating`` with a
         re-ask interval until the holder releases or the window lapses.
 
+        ``class_keys`` are the card classes the holder can run on: an automatic
+        placement keeps to them. With ``min_free_gib``, ``host_memory_gib`` and
+        ``expected_duration_s`` they are kept on the lease (D116), for the plan
+        and for the day the holder is asked to move.
+
         Every 409 keeps ``error.code: lease_conflict`` and its words; the
         specific refusal is ``details.code`` (D87): ``resident_pinned``,
         ``resident_outranks``, ``lease_outranked`` (the holder's class is equal
@@ -7368,6 +7403,7 @@ class ModelManager:
             self._refuse_unsupported(source, skip_if_ready=True)
             self._validate_launch(source, request.launch, f"{where}.launch")
             sources.append(source)
+        needs = _lease_needs(min_free_gib, class_keys, host_memory_gib, expected_duration_s)
         placement: AutoPlacement | None = None
         if devices is None or isinstance(devices, str):
             placement = self.auto_lease_placement(
@@ -7379,8 +7415,20 @@ class ModelManager:
                 prefer=prefer,
                 avoid=avoid,
                 count=count,
+                class_keys=class_keys,
+                booked=self._booked(holder, holder_key, holder_label, expected_duration_s),
             )
             wanted = list(placement.devices or [])
+            log.info(
+                "gpu lease placed automatically",
+                devices=wanted,
+                count=placement.count,
+                priority=tier,
+                prefer=list(prefer) or None,
+                avoid=list(avoid) or None,
+                min_free_gib=min_free_gib,
+                class_keys=list(class_keys) or None,
+            )
         else:
             if min_free_gib is not None or prefer or avoid:
                 raise BadRequestError(
@@ -7599,6 +7647,7 @@ class ModelManager:
             holder_peer=holder_peer,
             holder_key=holder_key,
             holder_label=holder_label,
+            needs=needs,
         )
         evicted: list[dict[str, Any]] = []
         try:
@@ -7853,6 +7902,8 @@ class ModelManager:
         prefer: Sequence[int] = (),
         avoid: Sequence[int] = (),
         count: int | None = None,
+        class_keys: Sequence[str] = (),
+        booked: Mapping[int, int] | None = None,
     ) -> AutoPlacement:
         """Choose the card(s) for an automatic lease, or raise the refusal (D78).
 
@@ -7933,6 +7984,10 @@ class ModelManager:
             else:
                 continue
             allowed = cards if allowed is None else allowed & cards
+        if class_keys:
+            cards = {int(g.index) for g in gpus if card_class_key(g) in class_keys}
+            why.append(f"the request accepts {', '.join(class_keys)}")
+            allowed = cards if allowed is None else allowed & cards
         gate = self.broker_gate
         placement = choose_auto_devices(
             gpus,
@@ -7949,17 +8004,9 @@ class ModelManager:
             allowed_reason="; ".join(why) or None,
             count=count or 1,
             keeps=None if gate is None else functools.partial(gate.keeps, against=priority),
+            booked=booked,
         )
         if not placement.refused:
-            log.info(
-                "gpu lease placed automatically",
-                devices=placement.devices,
-                count=placement.count,
-                priority=priority,
-                prefer=list(prefer) or None,
-                avoid=list(avoid) or None,
-                min_free_gib=min_free_gib,
-            )
             return placement
         raise self._auto_placement_refusal(placement, priority=priority)
 
@@ -8064,6 +8111,57 @@ class ModelManager:
             details=considered,
         )
 
+    def _booked(
+        self,
+        holder: str,
+        holder_key: str | None,
+        holder_label: str | None,
+        for_s: float | None,
+    ) -> dict[int, int]:
+        """Who has booked which card for the time this holder wants one (``booked`` of
+        :func:`choose_auto_devices`); empty unless ``leases.plan_ahead`` is on (D116)."""
+        if self.bookings is None or not self.config.leases.plan_ahead:
+            return {}
+        return self.bookings(holder, holder_key, holder_label, for_s)
+
+    def cards_to_move_to(self, lease: GpuLease, wanted: Iterable[int]) -> list[int]:
+        """Free cards that fit the holder of ``lease``, which is asked to leave ``wanted`` (D116).
+
+        As many as it has now, placed as an automatic lease of its own would be. What it can run on
+        is what it said (``needs``); a holder that said nothing gets cards of the class it is on.
+        Cards already named to another holder on its way out are left alone. Empty when there are
+        none, and while ``leases.plan_ahead`` is off.
+        """
+        if not self.config.leases.plan_ahead:
+            return []
+        needs = lease.needs or LeaseNeeds()
+        taken = {*wanted, *lease.devices}
+        for other in self.leases.all():
+            if other.id != lease.id and other.vacating():
+                taken |= set(other.vacate_move_to)
+        left_s = None if needs.expected_end_at is None else needs.expected_end_at - time.time()
+        try:
+            classes = needs.class_keys
+            if not classes and needs.min_free_gib is None:
+                gpus = self.planner.probe.list_gpus()
+                classes = sorted({card_class_key(g) for g in gpus if g.index in lease.devices})
+            return list(
+                self.auto_lease_placement(
+                    None,
+                    priority=lease.priority,
+                    model_ids=lease.model_ids,
+                    min_free_gib=needs.min_free_gib,
+                    avoid=sorted(taken),
+                    count=len(lease.devices),
+                    class_keys=classes,
+                    booked=self._booked(lease.holder, lease.holder_key, lease.holder_label, left_s),
+                ).devices
+                or []
+            )
+        except Exception as exc:  # noqa: BLE001 - a hint: the request to leave goes out without it
+            log.info("no card to move to", lease_id=lease.id, reason=type(exc).__name__)
+            return []
+
     def _vacate_or_conflict(
         self, wanted: list[int], clash: list[GpuLease], *, holder: str, priority: int
     ) -> None:
@@ -8093,7 +8191,13 @@ class ModelManager:
         for lease in askable:
             if not vacate_reaskable(lease, now):
                 continue  # in flight (dedupe) or inside the post-lapse quiet period
-            self.leases.mark_vacating(lease.id, requested_by=holder, deadline_s=window_s, now=now)
+            self.leases.mark_vacating(
+                lease.id,
+                requested_by=holder,
+                deadline_s=window_s,
+                now=now,
+                move_to=self.cards_to_move_to(lease, wanted),
+            )
             body = vacate_request_body(
                 lease, requester=holder, requester_priority=priority, deadline_s=window_s
             )

@@ -132,6 +132,38 @@
     "server_time": {
       "type": "number",
       "readOnly": true
+    },
+    "starts_in_s": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 31536000,
+      "writeOnly": true,
+      "description": "The start, counted from now on the server's clock; `for_s` then counts from that start. Not beside `from`."
+    },
+    "count": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 16,
+      "writeOnly": true,
+      "description": "reserve_devices, instead of `devices`: this many cards of one class; the server picks them and answers with `devices`."
+    },
+    "class_keys": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "With `count`. Card classes that will do (`class_key` of a card). The first is taken first.",
+      "writeOnly": true
+    },
+    "min_free_gib": {
+      "type": "number",
+      "minimum": 0,
+      "writeOnly": true,
+      "description": "With `count`: a card must have this much memory in all."
+    },
+    "host_memory_gib": {
+      "$ref": "common.schema.json#/$defs/gib",
+      "description": "System memory it will use. Shown in the plan, kept from nobody."
     }
   },
   "allOf": [
@@ -145,8 +177,19 @@
       },
       "then": {
         "required": [
-          "devices",
           "tenant"
+        ],
+        "anyOf": [
+          {
+            "required": [
+              "devices"
+            ]
+          },
+          {
+            "required": [
+              "count"
+            ]
+          }
         ]
       }
     },

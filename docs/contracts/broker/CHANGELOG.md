@@ -1,6 +1,16 @@
 <!-- SPDX-License-Identifier: MIT-0 -->
 # Changes of the `vt.2` contract
 
+## rc6 → rc7 (2027-01-01)
+
+Planning ahead (D116, `BROKER.md` section 20). Everything is new and optional.
+
+- `GET /api/broker/v1/plan` (`read`): card by card who has it until when, who has booked it next, and the system memory that is promised. Schema `plan.schema.json`. Also while the broker only observes.
+- A reservation may start later with `starts_in_s`, and name `count`, `class_keys` and `min_free_gib` instead of `devices`. `host_memory_gib` on it is shown in the plan.
+- `class_keys` on an acquire: the card classes that will do.
+- `vt.1` leases keep `expected_duration_s`, `host_memory_gib`, `class_keys` and `min_free_gib` in `needs`; `PATCH` takes `expected_remaining_s` beside `renew_time`.
+- The vacate request has `move_to` when `leases.plan_ahead` is on and free cards fit the holder.
+
 ## rc5 → rc6 (2026-12-24)
 
 The server can now run `broker.mode: enforce` (D112). Everything here is new and optional; no field, code or status changed its meaning. **Nothing to re-vendor**: replace the `studioforge_tenant` folder only if your tests run its fake broker with a policy that

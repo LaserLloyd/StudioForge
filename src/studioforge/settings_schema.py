@@ -512,6 +512,8 @@ _FALLBACK_DESCRIPTIONS: dict[str, str] = {
     "leases.vacate_retry_after_s": "Retry-After given to a caller waiting on a vacating lease.",
     "leases.vacate_callback_timeout_s": "Seconds allowed for the holder's vacate callback "
     "to answer.",
+    "leases.plan_ahead": "Automatic placement prefers cards nobody has booked, and a holder asked "
+    "to leave is told which free cards fit it.",
     "tenants.registry": "Programs declared as sharing the GPUs (name, URLs, kind).",
     "tenants.health_interval_s": "Seconds between tenant health checks.",
     "tenants.health_timeout_s": "Seconds a tenant has to answer a health check.",

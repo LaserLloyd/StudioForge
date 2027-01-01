@@ -667,6 +667,23 @@ async def create_lease(
             'With devices "auto": how many cards, all of one class (class_key). Default 1.'
         ),
     ),
+    class_keys: list[str] | None = Body(
+        None,
+        description=(
+            'Card classes the program can run on, e.g. ["sm_120-32g"] (class_key of a card). An '
+            "automatic placement keeps to them. Default: any."
+        ),
+    ),
+    host_memory_gib: float | None = Body(
+        None, description="System memory the program will use. Shown in the plan."
+    ),
+    expected_duration_s: float | None = Body(
+        None,
+        description=(
+            "How long the program expects to keep the cards. Shown in the plan as the end of the "
+            "lease; nothing ends because of it (idle_ttl_s does that)."
+        ),
+    ),
     instances: list[Any] | None = Body(
         None,
         description=(
@@ -714,6 +731,8 @@ async def create_lease(
     residents are gone; ``avoid`` rules cards out. The reply carries the chosen
     ``devices`` and a ``placement`` block with every card ``considered``; so
     does a refusal, in ``error.studioforge.considered``, under the usual codes.
+    ``class_keys`` names the card classes that will do. With ``leases.plan_ahead`` a card nobody
+    has booked for ``expected_duration_s`` comes before one somebody has (D116).
     ``exclusive`` must be ``true``: a lease is a whole card (the partial-card
     share lease is the documented extension point, docs/TENANTS.md).
 
@@ -819,6 +838,9 @@ async def create_lease(
             # Stored in the form every later request is compared in (whitespace
             # collapsed, parentheses dropped, capped), never the raw header.
             holder_label=clean_client_label(request.headers.get("x-sf-client")),
+            class_keys=class_keys or [],
+            host_memory_gib=host_memory_gib,
+            expected_duration_s=expected_duration_s,
         )
     except StudioForgeError as exc:
         beside.refused(exc)
@@ -958,8 +980,9 @@ async def renew_lease(
     The canonical twin of ``POST /api/leases/{id}/touch``: the server stamps its
     OWN clock into ``renew_time`` whatever value was sent (a holder's clock
     neither shortens nor stretches its lease), and the idle TTL
-    (``lease_duration_seconds``) runs from there. ``renew_time`` is the only
-    field this route changes; any other key is a 400 naming it. Same ownership
+    (``lease_duration_seconds``) runs from there. ``expected_remaining_s`` beside it
+    says anew how long the holder will need (D116; ``null``: it does not know).
+    Any other key is a 400 naming it. Same ownership
     rule as the release: an ``inference`` key renews only its own lease.
     """
     state = _state(request)
@@ -969,15 +992,21 @@ async def renew_lease(
             "stamps its own clock)",
             param="renew_time",
         )
-    unknown = sorted(set(body) - {"renew_time"})
+    unknown = sorted(set(body) - {"renew_time", "expected_remaining_s"})
     if unknown:
         raise BadRequestError(
             f"PATCH /api/leases/{{id}} changes renew_time only; not changeable here: "
             f"{', '.join(unknown)}. Release the lease and take a new one to change anything else.",
             param=unknown[0],
         )
+    left = body.get("expected_remaining_s")
+    if left is not None and (isinstance(left, bool) or not isinstance(left, int | float)):
+        raise BadRequestError("expected_remaining_s must be a number", param="expected_remaining_s")
     _require_lease_owner(state, request, lease_id)
-    return lease_view(state.manager.renew_lease(lease_id), gpu_uuids=_lease_uuids(state))
+    lease = state.manager.renew_lease(lease_id)
+    if "expected_remaining_s" in body:
+        lease = state.manager.leases.expect_end(lease_id, left)
+    return lease_view(lease, gpu_uuids=_lease_uuids(state))
 
 
 @lease_router.post("/leases/{lease_id}/touch")

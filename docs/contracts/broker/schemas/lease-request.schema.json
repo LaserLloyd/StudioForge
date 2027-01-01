@@ -74,7 +74,8 @@
       "description": "Processes of this program that are already running. Accepted only from the same machine."
     },
     "expected_duration_s": {
-      "$ref": "common.schema.json#/$defs/seconds"
+      "$ref": "common.schema.json#/$defs/seconds",
+      "description": "Shown in the plan as the end of the lease. Nothing ends because of it."
     },
     "termination_grace_period_seconds": {
       "type": "number",
@@ -214,6 +215,13 @@
         "null"
       ],
       "writeOnly": true
+    },
+    "class_keys": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "Card classes that will do (`class_key` of a card). Beside `devices: \"auto\"`, `count` and the like; an automatic placement keeps to them."
     }
   }
 }

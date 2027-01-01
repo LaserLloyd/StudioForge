@@ -47,6 +47,7 @@ _VT1_FIELDS = frozenset(
         "devices",
         "count",
         "min_free_gib",
+        "class_keys",
         "prefer",
         "avoid",
         "model_ids",
@@ -259,14 +260,15 @@ def _plain_claim(body: Mapping[str, Any]) -> Claim:
     if named is not None and str(named).strip().lower() != "auto":
         raise wrong("devices", "must be a list of card numbers, 'auto', or left out")
     return Claim(
-        count=_count(body.get("count"), "count"),
+        count=count_of(body.get("count"), "count"),
+        class_keys=texts(body, "class_keys"),
         min_free_gib=number(body, "min_free_gib") or 0.0,
         prefer=cards(body.get("prefer"), "prefer"),
         avoid=cards(body.get("avoid"), "avoid"),
     )
 
 
-def _count(value: Any, param: str) -> int:
+def count_of(value: Any, param: str) -> int:
     if value is None:
         return 1
     if type(value) is not int or not 1 <= value <= 16:
@@ -304,7 +306,7 @@ def _claim(row: Any, at: str, index: int, warnings: list[str]) -> Claim:
     return Claim(
         name=name,
         devices=None if named is None else cards(named, f"{at}.devices"),
-        count=_count(row.get("count"), f"{at}.count"),
+        count=count_of(row.get("count"), f"{at}.count"),
         class_key=class_key,
         min_free_gib=room,
         prefer=cards(row.get("prefer"), f"{at}.prefer"),

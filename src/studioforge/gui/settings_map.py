@@ -863,6 +863,11 @@ GPUS: Final[tuple[Item, ...]] = (
         "Sharing rules",
         (
             Row(
+                "leases.plan_ahead",
+                "Plan with bookings",
+                keywords="schedule booking reservation plan move",
+            ),
+            Row(
                 "leases.vacate_timeout_s",
                 "Time a program gets to give a card back",
                 unit=_SECONDS,

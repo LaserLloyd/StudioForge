@@ -328,6 +328,10 @@ leases:
   # as "wait and re-ask" and benchmark as "stand down". Read at start.
   #   holder_kinds: {myrenderer: render}
   holder_kinds: {}
+  # Plan with bookings (D116): `devices: "auto"` takes a card nobody has booked for that
+  # time before one somebody has, and a holder asked to leave is told which free cards
+  # fit it (`move_to`). It refuses nothing. The plan: `sfctl plan`.
+  plan_ahead: false
 broker:
   # The GPU broker (docs/BROKER.md): off | observe | enforce. `observe` runs it beside
   # today's lease logic: it decides nothing, shows what it sees under

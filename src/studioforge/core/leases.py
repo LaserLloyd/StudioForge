@@ -56,7 +56,7 @@ from studioforge.errors import (
     StudioForgeError,
 )
 from studioforge.logging import get_logger
-from studioforge.types import GpuLease, LeaseInstance
+from studioforge.types import GpuLease, LeaseInstance, LeaseNeeds
 
 log = get_logger(__name__)
 
@@ -256,6 +256,7 @@ def lease_row(lease: GpuLease) -> dict[str, Any]:
         "holder_label": lease.holder_label,
         # D91: the instances the lease created, spec and last-loaded shape.
         "instances": [spec.model_dump(mode="json") for spec in lease.instances],
+        "needs": lease.needs.model_dump(mode="json") if lease.needs else None,
         "updated_at": time.time(),
     }
 
@@ -280,7 +281,16 @@ def lease_from_row(row: Mapping[str, Any]) -> GpuLease:
         # The same normal form a request's label is compared in (D91, N1).
         holder_label=client_label(row.get("holder_label")),
         instances=_instances_from_row(row),
+        needs=_needs_from_row(row),
     )
+
+
+def _needs_from_row(row: Mapping[str, Any]) -> LeaseNeeds | None:
+    try:
+        return LeaseNeeds.model_validate(row["needs"]) if row.get("needs") else None
+    except ValueError:  # it is only information: the lease stands without it
+        log.warning("lease needs not restored: unreadable", lease_id=row.get("id"))
+        return None
 
 
 def _instances_from_row(row: Mapping[str, Any]) -> list[LeaseInstance]:
@@ -625,6 +635,7 @@ class LeaseBook:
         now: float | None = None,
         holder_label: str | None = None,
         lease_id: str | None = None,
+        needs: LeaseNeeds | None = None,
     ) -> GpuLease:
         """Record a lease, or raise :class:`LeaseConflictError` if a card is taken.
 
@@ -668,6 +679,7 @@ class LeaseBook:
             holder_peer=(holder_peer or "").strip() or None,
             holder_key=(holder_key or "").strip() or None,
             holder_label=client_label(holder_label),
+            needs=needs,
         )
         self._leases[lease.id] = lease
         self._persist(lease, at=stamp)
@@ -680,6 +692,19 @@ class LeaseBook:
         if lease is not None and lease.priority != priority:
             lease.priority = priority
             self._persist(lease, at=time.time())
+
+    def expect_end(self, lease_id: str, remaining_s: float | None) -> GpuLease:
+        """The holder says anew how long it will take; ``None``: it does not know (D116)."""
+        lease = self._leases.get(lease_id)
+        if lease is None:
+            raise LeaseNotFoundError(f"no lease '{lease_id}'", param="lease_id")
+        needs = lease.needs or LeaseNeeds()
+        now = time.time()
+        end = None if remaining_s is None else now + remaining_s
+        lease.needs = needs.model_copy(update={"expected_end_at": end})
+        self._persist(lease, at=now)
+        self._changed(lease)
+        return lease
 
     def resize(self, lease_id: str, devices: Iterable[int]) -> GpuLease:
         """The lease goes on with these cards. The caller has checked that nobody else has them."""
@@ -757,7 +782,13 @@ class LeaseBook:
         )
 
     def mark_vacating(
-        self, lease_id: str, *, requested_by: str, deadline_s: float, now: float | None = None
+        self,
+        lease_id: str,
+        *,
+        requested_by: str,
+        deadline_s: float,
+        now: float | None = None,
+        move_to: Iterable[int] = (),
     ) -> GpuLease:
         """Open a vacate window on a lease: stamped, never sent from here."""
         lease = self._leases.get(lease_id)
@@ -766,6 +797,7 @@ class LeaseBook:
         stamp = time.time() if now is None else now
         lease.vacate_requested_at = stamp
         lease.vacate_requested_by = requested_by
+        lease.vacate_move_to = list(move_to)
         lease.vacate_deadline = stamp + deadline_s
         # A quiet period equal to the window follows a lapse: bounded on both
         # sides, so a requester that keeps re-asking costs the holder one POST
@@ -1229,6 +1261,7 @@ def lease_view(
     if reveal_vacate_url:
         data["vacate_url"] = url
     uuids = gpu_uuids or {}
+    needs = lease.needs
     from studioforge.core.instances import instance_row
 
     data["instances"] = [
@@ -1262,6 +1295,17 @@ def lease_view(
         "allocation": {
             "devices": [{"index": int(d), "uuid": uuids.get(int(d))} for d in lease.devices]
         },
+        # Not for ``min_free_gib`` alone: callers from before D116 send that one.
+        **(
+            {"needs": needs.model_dump(mode="json")}
+            if needs and (needs.class_keys or needs.host_memory_gib or needs.expected_end_at)
+            else {}
+        ),
+        **(
+            {"vacate_move_to": list(lease.vacate_move_to)}
+            if lease.vacate_move_to and lease.vacating(stamp)
+            else {}
+        ),
         # -- legacy spellings clients read (deprecated aliases) ---------------
         "lease_id": lease.id,
         "expires_in_s": None if expires is None else round(max(0.0, expires - stamp)),
@@ -1495,7 +1539,11 @@ def _ssl_context() -> ssl.SSLContext | None:
 def vacate_request_body(
     lease: GpuLease, *, requester: str, requester_priority: int, deadline_s: float
 ) -> dict[str, Any]:
-    """The wire body of a vacate request -- one place, so the docs cannot drift."""
+    """The wire body of a vacate request -- one place, so the docs cannot drift.
+
+    ``move_to`` is there only when free cards that fit the holder were found (D116).
+    """
+    move_to = {"move_to": list(lease.vacate_move_to)} if lease.vacate_move_to else {}
     return {
         "lease_id": lease.id,
         "devices": list(lease.devices),
@@ -1503,6 +1551,7 @@ def vacate_request_body(
         "requester_priority": requester_priority,
         "deadline_s": int(deadline_s),
         "deadline_at": lease.vacate_deadline,
+        **move_to,
     }
 
 
@@ -1647,6 +1696,7 @@ def choose_auto_devices(
     allowed_reason: str | None = None,
     count: int = 1,
     keeps: Callable[[str], bool] | None = None,
+    booked: Mapping[int, int] | None = None,
 ) -> AutoPlacement:
     """Pick the card(s) for an exclusive lease, the way the grant itself would judge them (D78).
 
@@ -1681,6 +1731,9 @@ def choose_auto_devices(
     mix. The class whose best ``count`` cards rank best (same keys, summed)
     wins. No class with ``count`` candidates is a refusal like any other.
     ``keeps(model_id)`` names residents that no ``force`` moves (docs/BROKER.md section 6).
+    ``booked`` (``leases.plan_ahead``, D116) ranks before everything else: -1 for a card that is
+    booked for this holder, 1 for one that somebody else has booked for the time it is wanted. It
+    only orders the cards that fit; it rules none out.
     """
     owner_ids = set(owners)
     prefer_rank = {int(d): i for i, d in enumerate(prefer)}
@@ -1760,8 +1813,12 @@ def choose_auto_devices(
             continue
         row["evictions"] = len(here)
 
-    def rank(row: dict[str, Any]) -> tuple[int, int, float, int]:
+        if booked and booked.get(device):
+            row["booked"] = "for_you" if booked[device] < 0 else "for_others"
+
+    def rank(row: dict[str, Any]) -> tuple[int, int, int, float, int]:
         return (
+            (booked or {}).get(int(row["device"]), 0),
             int(row.get("evictions", 0)),
             prefer_rank.get(int(row["device"]), len(prefer_rank)),
             -float(row.get("projected_free_gib", row["free_gib"])),
@@ -1788,6 +1845,7 @@ def choose_auto_devices(
                     sum(rank(row)[0] for row in group),
                     sum(rank(row)[1] for row in group),
                     sum(rank(row)[2] for row in group),
+                    sum(rank(row)[3] for row in group),
                     min(int(row["device"]) for row in group),
                 ),
             )

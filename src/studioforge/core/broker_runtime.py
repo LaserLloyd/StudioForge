@@ -27,6 +27,7 @@ import contextlib
 import functools
 import ipaddress
 import json
+import math
 import sqlite3
 import threading
 import time
@@ -78,6 +79,7 @@ from studioforge.errors import (
 )
 from studioforge.logging import get_logger
 from studioforge.netguard import TenantUrlError, validate_tenant_url
+from studioforge.types import LeaseNeeds
 
 log = get_logger(__name__)
 
@@ -326,6 +328,7 @@ class BrokerRuntime:
         self._install_key_policy()
         self._book.on_change = self._note_book
         self._look_at_the_book()
+        self._state.manager.bookings = self.bookings
         if self._start_deciding and self._loop is not None:
             self._decide_from_now_on()
         else:
@@ -816,6 +819,9 @@ class BrokerRuntime:
             self.service.note_label(caller)
         tenant, matched_by = self.policy.match(caller, holder)
         starting = wall - lease.created_at < STARTING_S
+        needs = lease.needs or LeaseNeeds()
+        memory_gib = needs.host_memory_gib or self.policy.tenant(tenant).host_memory_gib
+        end = needs.expected_end_at
         return Lease(
             id=lease.id,
             spec=Spec(
@@ -826,7 +832,8 @@ class BrokerRuntime:
                 model_ids=tuple(str(m)[:MAX_TEXT] for m in lease.model_ids[:MAX_MODELS]),
                 # A broker that only watches must not even think of asking.
                 vacate_url=lease.vacate_url if self.mode == "enforce" else None,
-                host_memory_gib=self.policy.tenant(tenant).host_memory_gib if starting else None,
+                host_memory_gib=memory_gib if starting else None,
+                expected_duration_s=None if end is None else max(0.0, end - lease.created_at),
             ),
             actor=actor,
             tenant=tenant,
@@ -910,6 +917,33 @@ class BrokerRuntime:
         return await self._ask(
             lambda broker: classic.judge(broker, classic.read(body, caller, holder)), classic.GO
         )
+
+    def bookings(
+        self, holder: str, holder_key: str | None, holder_label: str | None, for_s: float | None
+    ) -> dict[int, int]:
+        """Booked cards during the next ``for_s`` seconds (``None``: at any time): -1 for this
+        holder's tenant, 1 for somebody else or because that tenant is kept off.
+
+        On the event loop, so without the lock: a booking made this instant counts next time.
+        """
+        caller = Caller(holder_key or "local", label=str(holder_label or holder)[:MAX_TEXT])
+        tenant, _ = self.policy.match(caller, holder[:MAX_TEXT])
+        now = self._wall()
+        end = math.inf if for_s is None else now + for_s
+        out: dict[int, int] = {}
+        for override in calmly(self.service.broker.overrides.values):
+            over = override.until_wall is not None and override.until_wall <= now
+            if over or (override.from_wall or 0.0) >= end:
+                continue
+            if override.kind == "reserve_devices":
+                mark = -1 if override.tenant == tenant else 1
+            elif override.kind == "pause_tenant" and tenant in override.target_tenants:
+                mark = 1
+            else:
+                continue
+            for device in override.devices:
+                out[device] = max(mark, out.get(device, mark))
+        return out
 
     async def check_call(self, caller: Caller, lease_id: str | None, loads: bool) -> Any:
         """The refusal for a call under a lease that was cut, or ``None``."""

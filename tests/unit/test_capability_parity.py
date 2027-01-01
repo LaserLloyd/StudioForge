@@ -354,6 +354,7 @@ def test_every_mcp_tool_and_sfctl_command_is_in_the_registry_or_exempt(
         "queue rehearse",
         "queue show",
         "queue why",
+        "plan",
         "reservations clear",
         "reservations extend",
         "reservations pause",

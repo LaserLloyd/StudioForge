@@ -40,7 +40,7 @@ log = get_logger(__name__)
 
 #: Highest migration version this build of the code ships. ``migrate()``
 #: brings any older database up to this.
-SCHEMA_VERSION: int = 23
+SCHEMA_VERSION: int = 24
 
 #: SQLite's own words for "this file is not a usable database". Only a message
 #: carrying one of these is treated as corruption by ``migrate_with_recovery``;
@@ -1418,6 +1418,8 @@ class Database:
             "holder_label": row.get("holder_label"),
             # D91 (migration 012): the instances the lease created, with their specs.
             "instances_json": json.dumps(list(row.get("instances") or []), default=str),
+            # D116 (migration 024): what the holder said it needs.
+            "needs_json": json.dumps(row["needs"]) if row.get("needs") else None,
             "updated_at": float(row.get("updated_at") or now),
         }
         columns = list(values)
@@ -1465,6 +1467,12 @@ class Database:
                 log.warning("db.lease_instances_unreadable", lease_id=record.get("id"))
                 instances = []
             record["instances"] = instances
+            # As with the instances: a torn one is lost, the lease is not.
+            try:
+                record["needs"] = json.loads(record.pop("needs_json", None) or "null")
+            except (TypeError, ValueError):
+                log.warning("db.lease_needs_unreadable", lease_id=record.get("id"))
+                record["needs"] = None
             out.append(record)
         return out
 

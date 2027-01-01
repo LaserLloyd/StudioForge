@@ -2,7 +2,7 @@
 openapi: 3.1.0
 info:
   title: StudioForge broker (vt.2)
-  version: "1.0.0-rc6"
+  version: "1.0.0-rc7"
   summary: Priorities, a queue and polite preemption for the GPUs of one machine.
   description: >-
     The normative text is docs/BROKER.md. Leases stay at /api/leases; everything new is under /api/broker/v1.
@@ -180,6 +180,17 @@ paths:
           headers: {ETag: {schema: {type: string}}}
           content: {application/json: {schema: {$ref: schemas/state.schema.json}}}
         "304": {description: Not modified}
+        "401": {$ref: "#/components/responses/Problem"}
+        "403": {$ref: "#/components/responses/Problem"}
+  /api/broker/v1/plan:
+    get:
+      tags: [status]
+      operationId: getPlan
+      summary: Card by card, who has it until when and who has booked it next
+      responses:
+        "200":
+          description: The plan
+          content: {application/json: {schema: {$ref: schemas/plan.schema.json}}}
         "401": {$ref: "#/components/responses/Problem"}
         "403": {$ref: "#/components/responses/Problem"}
   /api/broker/v1/requests:
@@ -386,6 +397,7 @@ paths:
             examples:
               lendMyLanesCards: {value: {kind: pause_tenant, target: {tenants: [bench, bench-judge]}, devices: [0, 1], for_s: 7200, preempt: true, client_ref: lend-7f3a}}
               keepForMyself: {value: {kind: reserve_devices, devices: [2, 3], tenant: owner, for_s: 7200}}
+              bookForLater: {value: {kind: reserve_devices, count: 1, class_keys: [sm_120-32g], tenant: video, starts_in_s: 3600, for_s: 7200, host_memory_gib: 85}}
       responses:
         "201":
           description: Set

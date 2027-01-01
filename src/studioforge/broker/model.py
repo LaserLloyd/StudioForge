@@ -295,6 +295,8 @@ class Claim:
     devices: tuple[int, ...] | None = None
     count: int = 1
     class_key: str | None = None
+    #: Several classes will do; empty: as ``class_key`` says.
+    class_keys: tuple[str, ...] = ()
     min_free_gib: float = 0.0
     prefer: tuple[int, ...] = ()
     avoid: tuple[int, ...] = ()
@@ -527,6 +529,8 @@ class Override:
     from_wall: float | None = None
     until_wall: float | None = None
     client_ref: str | None = None
+    #: ``reserve_devices``: the system memory it will use. Shown in the plan, kept from nobody.
+    host_memory_gib: float | None = None
 
     def active(self, wall: float) -> bool:
         return (self.from_wall is None or wall >= self.from_wall) and (

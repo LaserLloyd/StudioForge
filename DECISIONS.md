@@ -9017,3 +9017,28 @@ more, and that the values are the model maker's own recommendation when possible
 
 **Files.** `core/model_defaults.py`, `data/model_defaults.json`, `core/registry.py`, `db.py`, `api/mgmt_routes.py`, `mcp/management.py`,
 `gui/tabs/models_page.py`, `tests/unit/test_model_defaults.py`.
+
+## D116 -- Planning ahead: needs instead of card numbers, bookings with a start, one plan, and where to move to
+
+**Context.** Four programs wanted four cards on one evening and a person sorted it out by messages. An image service sat on one RTX 5090; a
+video pipeline took the same card at priority 1 for two hours while the other 5090 was free; the image service was told to leave and stood
+still. Nobody could see who would have which card until when. The broker has a queue and reservations (D110, D112), but on that machine it only
+observes, and most callers speak `vt.1`.
+
+**Decision.**
+
+1. A lease keeps what its holder said it needs (`needs`, migration 024, additive): memory per card, card classes, system memory, expected
+   end. It is information for the plan and for finding other cards. The expected end never ends a lease.
+2. A booking is the reservation that exists (`reserve_devices`), not a second thing. New: a start counted from now, and a number of cards
+   of a class instead of their numbers; the server picks cards free in that span.
+3. `GET /api/broker/v1/plan` is a view of what the broker knows anyway. It works while observing, for every key with `read`.
+4. What changes a decision is behind `leases.plan_ahead`, off by default and independent of `broker.mode`. Bookings order the cards of an
+   automatic placement and rule none out: work that is accepted today is accepted with it on.
+5. The server tells a holder where to go (`move_to` in the vacate request) and moves nobody. Only the holder knows how to move its own
+   program. It is sent to cards it said it can use, or to cards of the class it is on.
+6. A reservation still needs `admin`. Letting a tenant book for itself would let it pass its own priority once the broker enforces.
+
+**Not there.** The MCP tools and the panel do not show the plan yet. `move_to` is a hint at one moment: another program may take the card first.
+
+**Files.** `types.py`, `db.py`, `core/leases.py`, `core/manager.py`, `core/broker_runtime.py`, `core/broker_hands.py`, `broker/core.py`, `broker/views.py`,
+`broker/api.py`, `broker/wire.py`, `api/mgmt_routes.py`, `packages/`, `tests/unit/test_plan_ahead.py`.

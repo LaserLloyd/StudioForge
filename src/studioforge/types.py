@@ -1450,6 +1450,19 @@ class LeaseInstance(BaseModel):
     loaded_spec: dict[str, Any] | None = None
 
 
+class LeaseNeeds(BaseModel):
+    """What the holder of a lease said it needs (D116), so that other cards can be found for it."""
+
+    #: GiB free per card, as asked for (``min_free_gib``).
+    min_free_gib: float | None = None
+    #: Card classes the program can run on; empty: any.
+    class_keys: list[str] = Field(default_factory=list)
+    #: System memory the program will use, in GiB.
+    host_memory_gib: float | None = None
+    #: When it expects to be done, in Unix seconds. Shown and planned with, never enforced.
+    expected_end_at: float | None = None
+
+
 class GpuLease(BaseModel):
     """A claim on specific CUDA devices that the planner honours (D43).
 
@@ -1499,6 +1512,10 @@ class GpuLease(BaseModel):
     #: The HTTP status or the exception's CLASS NAME behind ``vacate_delivery``.
     #: Never the exception text, which can quote the header (D6).
     vacate_delivery_status: str | None = None
+    #: The free cards named in the last vacate request (D116).
+    vacate_move_to: list[int] = Field(default_factory=list, exclude=True)
+    #: ``None``: the holder said nothing about it. :func:`lease_view` shows it when it did.
+    needs: LeaseNeeds | None = Field(default=None, exclude=True)
     #: When this lease was re-entered from the registry after a restart (D61),
     #: else ``None``. Surfaced so a reader can tell a lease the running server
     #: granted from one it inherited -- whose holder may not have been heard

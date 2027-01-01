@@ -13,6 +13,11 @@ the build implements, and the `build` field on `/health` names the exact commit.
 
 ### Added
 
+- **One plan for the GPUs (D116).** `sfctl plan` and `GET /api/broker/v1/plan` show, card by card, who has it until when, what is booked
+  next, which program is on a card without a lease, who waits, and the system memory that is promised. A program can ask for what it
+  needs (`class_keys`, `count`, `min_free_gib`) and say how long it will take; a reservation can start later and name a number of cards
+  instead of card numbers. With the new setting `leases.plan_ahead` (off by default) automatic placement keeps away from booked cards
+  while others are free, and a program that is asked to leave a card is told which free card fits it (`move_to`).
 - **Curated model defaults (D115).** A model without saved settings starts with the default for it, if there is one: the
   maker's recommended samplers and context, and a cache, slot count and micro-batch chosen to fit the cards. They
   can be made for certain cards (`2x RTX 5090`), one for each set. The first: Qwen3.8-Flash-Next IQ3_XXS on two RTX 5090s, and

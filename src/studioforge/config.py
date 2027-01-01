@@ -1081,6 +1081,10 @@ class LeasesConfig(BaseModel):
     #: e.g. ``{"myrenderer": "render"}``: a client reads ``render``/``agent`` as
     #: "wait and re-ask", ``benchmark`` as "stand down". Read at start.
     holder_kinds: dict[str, LeaseKind] = Field(default_factory=dict)
+    #: Plan with bookings (D116). An automatic placement then takes a card that nobody has booked
+    #: for the time it is wanted before one that somebody has, and a holder that is asked to leave
+    #: is told which free cards fit it (``move_to``). Nothing is refused because of it.
+    plan_ahead: bool = False
 
     @field_validator("holder_kinds")
     @classmethod

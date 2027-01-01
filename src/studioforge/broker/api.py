@@ -124,6 +124,7 @@ class BrokerApi:
             listens=lambda actor: actor in self._streams,
             unmatched=lambda: list(service.unmatched_labels),
             lease_table=lease_table,
+            lease_base=self._lease_base,
         )
 
     @property
@@ -474,6 +475,9 @@ class BrokerApi:
             return Reply(304, None, {"ETag": tag})
         return Reply(200, state, {"ETag": tag})
 
+    def _plan(self, call: Call) -> Reply:
+        return Reply(200, self.views.plan(call.caller))
+
     def _put_presence(self, call: Call) -> Reply:
         body = self._body(call)
         extra = sorted(set(body) - {"present", "ttl_s"})
@@ -778,7 +782,8 @@ def _override_fields(body: Mapping[str, Any]) -> dict[str, Any]:
     """The arguments of :meth:`Broker.add_override`; what belongs together is the core's check."""
     known = {
         *("kind", "devices", "tenant", "target", "priority", "preempt", "from", "until"),
-        *("for_s", "client_ref"),
+        *("for_s", "client_ref", "starts_in_s", "count", "class_keys", "min_free_gib"),
+        "host_memory_gib",
     }
     extra = sorted(set(body) - known)
     if extra:
@@ -822,6 +827,11 @@ def _override_fields(body: Mapping[str, Any]) -> dict[str, Any]:
         "from_wall": wire.number(body, "from"),
         "until_wall": wire.number(body, "until"),
         "client_ref": ref,
+        "starts_in_s": wire.number(body, "starts_in_s", high=MAX_FOR_S),
+        "count": None if body.get("count") is None else wire.count_of(body["count"], "count"),
+        "class_keys": wire.texts(body, "class_keys"),
+        "min_free_gib": wire.number(body, "min_free_gib") or 0.0,
+        "host_memory_gib": wire.number(body, "host_memory_gib"),
     }
 
 
@@ -855,6 +865,7 @@ def _routes() -> list[tuple[str, re.Pattern[str], str, str]]:
         ("POST", f"{LEASES}/{one}/touch", "inference", "_touch"),
         ("GET", f"{BASE}/whoami", "read", "_whoami"),
         ("GET", f"{BASE}/state", "read", "_state"),
+        ("GET", f"{BASE}/plan", "read", "_plan"),
         ("GET", f"{BASE}/requests", "read", "_list_requests"),
         ("GET", f"{BASE}/requests/{one}", "read", "_get_request"),
         ("PATCH", f"{BASE}/requests/{one}", "inference", "_patch_request"),

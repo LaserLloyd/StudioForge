@@ -1,0 +1,97 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$comment": "SPDX-License-Identifier: MIT-0",
+  "title": "GET /api/broker/v1/plan",
+  "description": "Card by card: who has it until when, and who has booked it next. Every `..._in_s` counts from `generated_at`; `from` and `until` are Unix seconds.",
+  "type": "object",
+  "required": ["schema", "generated_at", "mode", "cards", "waiting", "host_memory", "system_disk", "model_disk"],
+  "properties": {
+    "schema": {"const": "studioforge.broker.plan/v1"},
+    "generated_at": {"type": "number"},
+    "mode": {"type": "string", "enum": ["observe", "enforce"], "description": "`observe`: bookings are shown and kept from nobody."},
+    "cards": {"type": "array", "items": {"$ref": "#/$defs/card"}},
+    "waiting": {"type": "array", "items": {"type": "object"}, "description": "As `requests` in the state."},
+    "host_memory": {
+      "type": "object",
+      "required": ["level", "promised"],
+      "properties": {
+        "promised": {
+          "type": "array",
+          "description": "System memory that leases and bookings say they use.",
+          "items": {
+            "type": "object",
+            "required": ["tenant", "host_memory_gib", "from", "until"],
+            "properties": {
+              "tenant": {"type": ["string", "null"]},
+              "host_memory_gib": {"type": "number"},
+              "from": {"type": ["number", "null"]},
+              "until": {"type": ["number", "null"]}
+            }
+          }
+        }
+      }
+    },
+    "system_disk": {"type": "object"},
+    "model_disk": {"type": "object"}
+  },
+  "$defs": {
+    "span": {
+      "type": "object",
+      "required": ["override_id", "from", "from_in_s", "until", "until_in_s"],
+      "properties": {
+        "override_id": {"$ref": "common.schema.json#/$defs/override_id"},
+        "from": {"type": "number"},
+        "from_in_s": {"type": "number", "minimum": 0, "description": "0: it has begun."},
+        "until": {"type": ["number", "null"]},
+        "until_in_s": {"type": ["number", "null"]}
+      }
+    },
+    "card": {
+      "type": "object",
+      "required": ["index", "class_key", "status", "total_gib", "free_gib", "now", "outside", "bookings", "kept_off"],
+      "properties": {
+        "index": {"type": "integer"},
+        "class_key": {"type": "string"},
+        "status": {"type": "string", "description": "As `devices[].status` in the state."},
+        "total_gib": {"type": "number"},
+        "free_gib": {"type": ["number", "null"]},
+        "now": {
+          "description": "The lease on it; null: none.",
+          "type": ["object", "null"],
+          "required": ["lease_id", "tenant", "holder", "priority", "from", "until", "until_in_s", "renew_by_in_s", "host_memory_gib", "asked_to_leave", "move_to"],
+          "properties": {
+            "lease_id": {"type": "string"},
+            "tenant": {"type": ["string", "null"]},
+            "holder": {"type": ["string", "null"], "description": "For the holder itself and for admins."},
+            "priority": {"$ref": "common.schema.json#/$defs/priority"},
+            "from": {"type": ["number", "null"]},
+            "until": {"type": ["number", "null"], "description": "When the holder said it will be done; null: it did not say. Nothing ends because of it."},
+            "until_in_s": {"type": ["number", "null"], "description": "Negative: it is over its time."},
+            "renew_by_in_s": {"type": ["number", "null"], "description": "Without a renewal the lease ends then."},
+            "host_memory_gib": {"type": ["number", "null"]},
+            "asked_to_leave": {"type": "boolean"},
+            "move_to": {"type": "array", "items": {"type": "integer"}, "description": "Free cards it was told of (`leases.plan_ahead`)."}
+          }
+        },
+        "outside": {"type": ["object", "null"], "description": "Memory used by a program that no lease names, as `devices[].occupied` in the state."},
+        "bookings": {
+          "type": "array",
+          "description": "Reservations, the earliest first; one that has begun is among them.",
+          "items": {
+            "$ref": "#/$defs/span",
+            "required": ["tenant", "host_memory_gib"],
+            "properties": {
+              "tenant": {"type": ["string", "null"], "description": "`owner`: the person at the machine; null: nobody."},
+              "host_memory_gib": {"type": ["number", "null"]}
+            }
+          }
+        },
+        "kept_off": {
+          "type": "array",
+          "description": "Pauses: these tenants get nothing new on the card.",
+          "items": {"$ref": "#/$defs/span", "required": ["tenants"], "properties": {"tenants": {"type": "array", "items": {"type": "string"}}}}
+        }
+      }
+    }
+  }
+}

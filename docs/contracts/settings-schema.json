@@ -1,5 +1,5 @@
 {
-  "count": 153,
+  "count": 154,
   "env_nested_delimiter": "__",
   "env_prefix": "SF_",
   "levels": [
@@ -1928,6 +1928,20 @@
       "secret": false,
       "section": "leases",
       "type": "map[string, \"benchmark\" | \"render\" | \"agent\" | \"other\"]"
+    },
+    {
+      "choices": null,
+      "constraints": {},
+      "default": false,
+      "description": "Plan with bookings (D116): `devices: \"auto\"` takes a card nobody has booked for that time before one somebody has, and a holder asked to leave is told which free cards fit it (`move_to`). It refuses nothing. The plan: `sfctl plan`.",
+      "env": "SF_LEASES__PLAN_AHEAD",
+      "key": "leases.plan_ahead",
+      "label": "Plan ahead",
+      "level": "advanced",
+      "restart_required": true,
+      "secret": false,
+      "section": "leases",
+      "type": "bool"
     },
     {
       "choices": null,

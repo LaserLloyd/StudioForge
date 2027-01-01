@@ -35,12 +35,14 @@ from studioforge.broker.model import (
     Lease,
     RestoreResident,
     ShrinkLease,
+    Spec,
     UnloadResident,
 )
 from studioforge.core.broker_gate import answers_class_1, best_in_flight
 from studioforge.core.instances import InstanceRequest, parse_instance_requests
 from studioforge.core.leases import vacate_request_body
 from studioforge.logging import get_logger
+from studioforge.types import LeaseNeeds
 
 log = get_logger(__name__)
 
@@ -56,6 +58,21 @@ BY_THE_HOLDER = ("released", "yielded")
 
 class GrantRefused(RuntimeError):
     """The cards are not as the broker saw them. It asks again a little later."""
+
+
+def needs_of(spec: Spec) -> LeaseNeeds | None:
+    """What a request of the broker's own said it needs, in the lease book's words (D116)."""
+    first = spec.claims[0]
+    classes = list(first.class_keys) or ([first.class_key] if first.class_key else [])
+    duration = spec.expected_duration_s
+    if not (classes or first.min_free_gib or spec.host_memory_gib or duration):
+        return None
+    return LeaseNeeds(
+        min_free_gib=first.min_free_gib or None,
+        class_keys=classes,
+        host_memory_gib=spec.host_memory_gib,
+        expected_end_at=None if duration is None else time.time() + duration,
+    )
 
 
 class ServerHands:
@@ -179,6 +196,7 @@ class ServerHands:
             vacate_token=effect.spec.passthrough.get("vacate_token"),
             holder_key=lease.actor if lease.actor.startswith("key:") else None,
             holder_label=lease.owner_label,
+            needs=needs_of(effect.spec),
         )
         try:
             for request, source, ids, gpus in planned:
@@ -347,7 +365,11 @@ class ServerHands:
         if lease is None or not lease.vacate_url or lease.vacating(now):
             return
         manager.leases.mark_vacating(
-            lease.id, requested_by=effect.requester, deadline_s=effect.deadline_s, now=now
+            lease.id,
+            requested_by=effect.requester,
+            deadline_s=effect.deadline_s,
+            now=now,
+            move_to=manager.cards_to_move_to(lease, effect.devices),
         )
         body = vacate_request_body(
             lease,

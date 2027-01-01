@@ -183,8 +183,10 @@ def test_migration_008_creates_the_lease_table(db: Database) -> None:
         row["name"]: row for row in db.connect().execute("PRAGMA table_info(gpu_leases)").fetchall()
     }
     # 008 created these; 010 (2.0.1) added the owning key; 012 (D91) the lease's
-    # instances; 013 (D91) the X-SF-Client label it was taken with
-    assert set(columns) == LEASE_COLUMNS | {"holder_key", "instances_json", "holder_label"}
+    # instances; 013 (D91) the X-SF-Client label it was taken with; 024 (D116) what it needs
+    assert set(columns) == LEASE_COLUMNS | {
+        *("holder_key", "instances_json", "holder_label", "needs_json")
+    }
     assert columns["id"]["pk"] == 1
     for required in ("devices_json", "holder", "model_ids_json", "created_at", "updated_at"):
         assert columns[required]["notnull"] == 1, required
@@ -312,6 +314,7 @@ def test_acquire_writes_a_row_with_every_field_including_token_and_peer(db: Data
         "holder_key": HOLDER_KEY,
         "holder_label": None,
         "instances": [],
+        "needs": None,
     }
     assert "vacate_token" not in lease.model_dump(), "still excluded from every API dump"
 

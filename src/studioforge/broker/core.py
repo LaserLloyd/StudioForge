@@ -37,6 +37,7 @@ from studioforge.broker.model import (
     AuditNote,
     BrokerRefusal,
     Caller,
+    Card,
     Claim,
     Clock,
     Decision,
@@ -942,8 +943,17 @@ class Broker:
         until_wall: float | None = None,
         for_s: float | None = None,
         client_ref: str | None = None,
+        starts_in_s: float | None = None,
+        count: int | None = None,
+        class_keys: tuple[str, ...] = (),
+        min_free_gib: float = 0.0,
+        host_memory_gib: float | None = None,
     ) -> Override:
-        """``target`` as in the contract; ``target["tenants"]`` goes to ``target_tenants``."""
+        """``target`` as in the contract; ``target["tenants"]`` goes to ``target_tenants``.
+
+        ``count``, ``class_keys`` and ``min_free_gib`` instead of ``devices``: the cards are chosen
+        here. With ``starts_in_s``, ``for_s`` runs from that start and not from now.
+        """
         self._begin()
         self._expire_overrides()  # one that is over conflicts with nothing
         named = dict(target or {})
@@ -951,6 +961,18 @@ class Broker:
         if kind == "pause_tenant" and "tenant" in named:
             tenants = (named.pop("tenant"),)
         self._may_override(caller, kind, tenants)
+        if starts_in_s is not None:
+            if from_wall is not None:
+                raise _wrong("starts_in_s", "Give starts_in_s or from, not both.")
+            from_wall = self._clock.wall() + starts_in_s
+        until_wall = self._end_of(until_wall, for_s)
+        if for_s is not None and starts_in_s is not None:
+            until_wall = self._clock.wall() + starts_in_s + for_s
+        if count is not None:
+            if kind != "reserve_devices" or devices:
+                raise _wrong("count", "is for a reservation that names no devices.")
+            span = (from_wall or self._clock.wall(), until_wall)
+            devices = self._cards_to_book(count, class_keys, min_free_gib, tenant, span)
         override = Override(
             id=self._new_id("ov_"),
             kind=kind,
@@ -964,8 +986,9 @@ class Broker:
             priority=priority,
             preempt=preempt,
             from_wall=from_wall,
-            until_wall=self._end_of(until_wall, for_s),
+            until_wall=until_wall,
             client_ref=client_ref,
+            host_memory_gib=host_memory_gib,
         )
         self._check_end(override)
         self._check_override(override)
@@ -2616,6 +2639,64 @@ class Broker:
             self._withdraw(lease, now)
 
     # -- helpers for overrides -------------------------------------------------------------
+
+    def _cards_to_book(
+        self,
+        count: int,
+        class_keys: tuple[str, ...],
+        min_free_gib: float,
+        tenant: str | None,
+        span: tuple[float, float | None],
+    ) -> tuple[int, ...]:
+        """``count`` cards of one class that no other reservation has in ``span``.
+
+        Cards whose present holder will be gone by then come first, then the class named first
+        (none named: the smallest cards that are large enough), then the lowest number.
+        """
+        if self.reading is None:
+            raise BrokerRefusal("broker_not_ready", "The cards have not been read yet.")
+        start, end = span
+        asked = Override("", "reserve_devices", "key", "", start, from_wall=start, until_wall=end)
+        booked = {
+            d
+            for o in self.overrides.values()
+            if o.kind == "reserve_devices" and _overlap(o, asked)
+            for d in o.devices
+        }
+        held = set()
+        for lease in self._standing_leases():
+            done = _done_at(lease)
+            if lease.tenant != tenant and (done is None or self._clock.to_wall(done) > start):
+                held |= set(lease.devices)
+        fits = [
+            card
+            for card in self.reading.cards
+            if card.total_gib >= min_free_gib and (not class_keys or card.class_key in class_keys)
+        ]
+        by_class: dict[str, list[Card]] = {}
+        for card in fits:
+            by_class.setdefault(card.class_key, []).append(card)
+        if not any(len(cards) >= count for cards in by_class.values()):
+            raise _wrong("count", f"This machine has no {count} cards of one class like that.")
+
+        def cost(cards: list[Card]) -> tuple[int, float]:
+            kind = cards[0]
+            rank = class_keys.index(kind.class_key) if class_keys else kind.total_gib
+            return sum(c.index in held for c in cards), rank
+
+        options = []
+        for cards in by_class.values():
+            open_ = [c for c in cards if c.index not in booked]
+            open_.sort(key=lambda c: (c.index in held, c.index))
+            if len(open_) >= count:
+                options.append(open_[:count])
+        if not options:
+            raise BrokerRefusal(
+                "override_conflict",
+                "Other reservations have too many of these cards in that time.",
+                param="count",
+            )
+        return tuple(sorted(c.index for c in min(options, key=cost)))
 
     def _may_override(self, caller: Caller, kind: str, tenants: tuple[str, ...]) -> None:
         """Keeping your own programs off cards needs no admin; everything else does."""

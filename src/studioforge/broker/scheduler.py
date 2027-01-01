@@ -432,6 +432,8 @@ def _could_take(claim: Claim, card: CardView) -> bool:
         return False
     if claim.devices is not None:
         return card.index in claim.devices
+    if claim.class_keys and card.class_key not in claim.class_keys:
+        return False
     return claim.class_key in (None, card.class_key) and card.index not in claim.avoid
 
 
