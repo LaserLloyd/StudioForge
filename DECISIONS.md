@@ -9059,7 +9059,7 @@ socket", closes the listening socket and goes on without it.
 **Decision.**
 
 1. `netports.KeepAccepting` sits in front of the proactor's `accept`: a failure of one connection is logged as a warning and the accept is
-   made again, a moment later each time. A listener that was closed on purpose ends it, as before.
+   made again at once: such clients wait in the listener's queue until they are accepted, and Windows refuses new ones while it is full. A listener that was closed on purpose ends it, as before.
 2. The server and the watchdog run on a loop with it (`asyncio.run(loop_factory=...)`). Other systems keep their loop.
 3. A test runs asyncio's own accept loop without the change and expects it to close the port. When that fails, Python has changed and this may go.
 

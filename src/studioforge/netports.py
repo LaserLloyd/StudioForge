@@ -123,12 +123,22 @@ def bind_listeners(host: str, port: int) -> list[socket.socket]:
     return sockets
 
 
-class KeepAccepting:
-    """Mixed into asyncio's Windows proactor: a failed accept is tried again.
+#: What an accept says when the client, not the listener, is the trouble: it was gone again
+#: (WinError 64), it reset or aborted (10054, 10053), or it is not connected any more (10057).
+CLIENT_GONE = frozenset({64, 10053, 10054, 10057, errno.ECONNRESET, errno.ECONNABORTED})
+#: Before an accept that Windows refused to start for any other reason is tried again.
+ACCEPT_AGAIN_S = 1.0
 
-    A client that connects and is gone in the same instant makes ``AcceptEx`` fail (WinError 64
-    and others). asyncio then closes the LISTENING socket and goes on: the process lives, its
-    other ports answer, and this one is gone until a restart (D117).
+
+class KeepAccepting:
+    """Mixed into asyncio's Windows proactor: a failed accept is made again.
+
+    A client that connects and is gone in the same instant makes ``AcceptEx`` fail, later or at
+    once. asyncio then closes the LISTENING socket and goes on: the process lives, its other
+    ports answer, and this one is gone until a restart (D117).
+
+    It is made again without a pause. Every failure takes one such client out of the listener's
+    queue, and while nobody accepts, a full queue makes Windows refuse whoever comes next.
     """
 
     _loop: Any
@@ -137,7 +147,17 @@ class KeepAccepting:
         loop, start = self._loop, super().accept  # type: ignore[misc]
         answer: asyncio.Future[Any] = loop.create_future()
         pending: asyncio.Future[Any] | None = None
-        failures = 0
+        told = False
+
+        def failed(error: BaseException, again_in_s: float) -> None:
+            nonlocal told
+            if not isinstance(error, OSError) or listener.fileno() == -1:
+                answer.set_exception(error)
+                return
+            if not told:  # a burst of them is one line
+                told = True
+                log.warning("a connection failed while it was accepted; still listening: %s", error)
+            loop.call_later(again_in_s, arm)
 
         def arm() -> None:
             nonlocal pending
@@ -146,12 +166,12 @@ class KeepAccepting:
             try:
                 pending = start(listener)
             except OSError as exc:
-                answer.set_exception(exc)
+                code = getattr(exc, "winerror", None) or exc.errno
+                failed(exc, 0.0 if code in CLIENT_GONE else ACCEPT_AGAIN_S)
                 return
             pending.add_done_callback(done)
 
         def done(accepted: asyncio.Future[Any]) -> None:
-            nonlocal failures
             error = None if accepted.cancelled() else accepted.exception()
             if answer.done():
                 return
@@ -159,12 +179,8 @@ class KeepAccepting:
                 answer.cancel()
             elif error is None:
                 answer.set_result(accepted.result())
-            elif isinstance(error, OSError) and listener.fileno() != -1:
-                failures += 1
-                log.warning("a connection failed while it was accepted; still listening: %s", error)
-                loop.call_later(min(1.0, 0.01 * 2**failures), arm)
             else:
-                answer.set_exception(error)
+                failed(error, 0.0)
 
         def given_up(_answer: asyncio.Future[Any]) -> None:
             if answer.cancelled() and pending is not None:
