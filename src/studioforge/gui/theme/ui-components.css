@@ -1,7 +1,7 @@
 /* GENERATED component layer: CoreForge 3.0.0, drop-in bundle (ui-theme/).
    https://github.com/LaserLloyd/CoreForge . Do not edit this copy: update the whole
    folder (python ui-theme/update.py) and keep app styles in the app.
-   body sha256: 6d27b670afb79e38 */
+   body sha256: 567f61df7ab0364f */
 /* ============================================================================
    components.css — the component layer. Theme-agnostic.
    ----------------------------------------------------------------------------
@@ -2007,7 +2007,8 @@ dialog.ui-dialog:not([open])::backdrop { opacity: 0; }
   order: 9;
   position: sticky;
   top: var(--ui-settings-top, 0px);
-  z-index: var(--z-sticky);
+  /* Above the save bar, which sticks at the same line and comes later in the page. */
+  z-index: calc(var(--z-sticky) + 1);
 }
 /* The button itself. In a bar of the app's own (a window's header) it is an ordinary button there. */
 .ui-settings-page__close {

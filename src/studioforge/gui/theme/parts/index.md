@@ -24,6 +24,9 @@ An app names the ones it uses under `parts` in its `forgeui.json`; what a part n
 | tables | tables with search, filters, columns to move and resize, rows to choose, open and edit, groups, totals, any number of rows | layers, lists, menus, select, dates |
 | lanes | columns of cards that go from one to the next, as on a kanban board: drag, add, fold, undo | layers, menus, lists |
 | charts | bars, lines, small trend lines, gauges, rings and maps of heat, from numbers or from a table | core |
+| numbers | rows of numbers to set: a slider and a field each, back to the default, a mark on what changed, groups that fold, presets | core |
+| trace | a small graph of values while they change: one to four curves over time, a line for now, a band to reach | charts |
+| timeline | rows of events over time to drag, resize, copy and delete, with a playhead to scrub, a loop range and zoom; the app plays | layers |
 | picker | a bar of characters, voices, models or accounts to choose from | layers, menus, lists |
 | files | files dropped, pasted or chosen, with small pictures, progress and retry | core |
 | composer | the box a message is written in: grows, files, quotes, drafts for each chat, menus on / and @, Send and Stop | layers, menus, files |
@@ -41,6 +44,7 @@ An app names the ones it uses under `parts` in its `forgeui.json`; what a part n
 | forms | a field for a secret, a form in steps | core |
 | board | a surface to arrange things on: drag, resize, line up, undo | layers, menus |
 | frames | a frame editor on a picture: panels, crops, regions | menus |
+| regions | paint the regions of a picture with a brush, and place points and lines on it; each region a small grey picture | viewer |
 | stage | a character in a circle that listens, thinks and talks, from a picture or a rig | core |
 | rigs | two ready characters for the stage: a person and a pixel frog | stage |
 | animals | eleven more characters for the stage: owl, penguin, tortoise, bee, bat, octopus, lobster, duck, cat, dog, robot | stage |
@@ -62,6 +66,7 @@ An app names the ones it uses under `parts` in its `forgeui.json`; what a part n
 | files | an app full of files: drop, sort, a grid of pictures, look at anything | gallery, compare, crop, viewer, files, lists |
 | data | tables, charts, drop-downs, dates, logs, jobs and boards of cards side by side | tables, select, dates, live, panes, charts, lanes |
 | characters | characters that talk, and making one from any picture | stage, faces, rigs, animals, scenes, talk, maker, finder, painter, files |
+| editor | a screen for tuning and editing: rows of numbers with a live graph, regions painted on a picture, events on a time line | numbers, trace, regions, timeline |
 | look | how the app looks, reads and moves: themes, text, motion, pages that slide | themes, colour, comfort, pages |
 
 **Core in pieces:** `ui-components.js` comes whole unless `core` names the pieces an app uses, `[]` for the base alone (icons, words, closing dialogs, keys in toolbars). What a part needs comes along by itself.
