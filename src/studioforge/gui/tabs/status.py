@@ -49,6 +49,8 @@ def render(ctx: GuiContext, go: Go = _noop) -> None:
             _loaded_section(ctx, go)
         with panel_guard("The graphics cards"):
             _gpu_section(ctx)
+        with panel_guard("The plan of the graphics cards"):
+            _plan_section(ctx)
 
 
 # ---------------------------------------------------------------------------
@@ -415,6 +417,64 @@ def _gpu_section(ctx: GuiContext) -> None:
 
     refresh()
     ui.timer(ctx.refresh_interval, refresh)
+
+
+def _plan_section(ctx: GuiContext) -> None:
+    """Who has which card until when (docs/BROKER.md section 20); nothing without a broker."""
+    from studioforge.gui import broker_view as bv
+    from studioforge.gui.tabs import broker_panel
+
+    runtime = getattr(ctx.api_state, "broker", None)
+    if runtime is None:
+        return
+    drawn: dict[str, Any] = {"busy": False, "rows": None, "facts": None}
+    with n.Tag("section", cls="ui-settings-group"):
+        n.Tag("h2", "Plan", cls="ui-settings-group__title")
+        stale = n.note(cls="sf-warn").props('aria-live="polite"')
+        cards = n.Tag("div", cls="sf-gpus")
+        facts = n.Tag("div", cls="sf-box sf-gpus")
+        watching = n.note()
+
+    async def refresh() -> None:
+        if drawn["busy"] or not element_alive(cards) or not broker_panel.on_screen(cards):
+            return
+        drawn["busy"] = True
+        try:
+            plan = await broker_panel.in_worker(lambda: broker_panel.read_plan(runtime))
+            rows, lines = bv.plan_rows(plan), bv.plan_facts(plan)
+        except Exception as exc:  # noqa: BLE001 - keep the last good picture, say so once
+            if element_alive(stale):
+                stale.set_text(st.poll_failure_note(exc))
+            return
+        finally:
+            drawn["busy"] = False
+        if not element_alive(cards):
+            return
+        stale.set_text("")
+        watching.set_text(
+            "Bookings are shown here and not enforced: the GPU queue only watches."
+            if plan["mode"] == "observe"
+            else ""
+        )
+        if rows != drawn["rows"]:
+            drawn["rows"] = rows
+            cards.clear()
+            with cards:
+                for row in rows:
+                    with n.Tag("div", cls="sf-box sf-gpu"):
+                        n.Tag("strong", row.title, cls=f"sf-gpu__name{' sf-warn' * row.warn}")
+                        n.note("\n".join(row.lines), cls="sf-pre")
+        if lines != drawn["facts"]:
+            drawn["facts"] = lines
+            facts.clear()
+            with facts:
+                for name, text, warn in lines:
+                    with n.Tag("div"):
+                        n.Tag("strong", name, cls="sf-gpu__name")
+                        n.note(text, cls="sf-pre sf-warn" if warn else "sf-pre")
+
+    ui.timer(max(broker_panel.MIN_REFRESH_S, ctx.refresh_interval), refresh)
+    ui.timer(0.1, refresh, once=True)
 
 
 def _ctx_text(instance: Any, introspection: dict[str, Any] | None) -> str:

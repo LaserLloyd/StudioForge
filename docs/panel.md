@@ -188,6 +188,7 @@ redirected (307) to the canonical form above, keeping `repo`, `quant` and `model
 |---|---|
 | "Finish setup" banner and link to the setup guide | Status banner |
 | Base URL card with copy button | Status header strip (also Settings > Connect apps) |
+| New in D116: who has each card until when, who booked it next, who waits, system memory, disks | Status, **Plan** (servers with a broker) |
 | GPUs panel (VRAM bar, utilisation, temperature) | Status, one card per GPU, plus what is on it and its leases |
 | VRAM holders and **Reclaim** (orphaned llama-server) | Settings > Graphics cards (now **Free this memory**) |
 | Loaded models cards (busy/idle, slots, tok/s, active requests, engine drift, tier) | Status, loaded models list (same detail lines) |

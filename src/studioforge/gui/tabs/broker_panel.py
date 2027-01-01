@@ -84,6 +84,11 @@ def read_documents(runtime: Any) -> tuple[dict[str, Any], dict[str, Any]]:
     )
 
 
+def read_plan(runtime: Any) -> dict[str, Any]:
+    """Blocks: never on the event loop."""
+    return _locked(runtime, lambda: _ask(runtime, "plan"))
+
+
 def read_rehearsal(runtime: Any) -> dict[str, Any]:
     """Blocks: never on the event loop."""
     return _locked(runtime, lambda: _ask(runtime, "rehearsal"))

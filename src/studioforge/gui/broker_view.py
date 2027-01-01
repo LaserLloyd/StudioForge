@@ -326,6 +326,82 @@ def card_rows(state: Mapping[str, Any], *, show_models: bool = False) -> list[Ca
     return rows
 
 
+def _time_left(seconds: Any) -> str:
+    return format_duration(max(0.0, float(seconds or 0)))
+
+
+def _plan_holder_lines(now: Mapping[str, Any], at: float | None) -> list[str]:
+    left = now.get("until_in_s")
+    if left is None:
+        lines = ["Has not said how long"]
+    elif left < 0:
+        lines = [f"Meant to be done {_time_left(-left)} ago"]
+    else:
+        lines = [f"Until {clock_text(now.get('until'), at)}, {_time_left(left)} left"]
+    if now.get("asked_to_leave"):
+        to = cards_word(now.get("move_to"))
+        lines.append("Asked to leave" + (f"; it can move to {to}" if to else ""))
+    return lines
+
+
+def _booking_line(row: Mapping[str, Any], at: float | None) -> str:
+    whom = {"owner": "the person at the machine", None: "nobody"}.get(
+        row.get("tenant"), str(row.get("tenant"))
+    )
+    end = clock_text(row.get("until"), at)
+    if row.get("from_in_s"):
+        start = f"{clock_text(row.get('from'), at)}, in {_time_left(row['from_in_s'])}"
+        return f"Next: {whom} from {start}" + (f", to {end}" if end else "")
+    return f"Booked for {whom} now" + (f", to {end}" if end else "")
+
+
+def plan_rows(plan: Mapping[str, Any]) -> list[CardRow]:
+    """Who has each card until when, and who comes next (``GET /api/broker/v1/plan``)."""
+    at = plan.get("generated_at")
+    rows = []
+    for card in plan.get("cards") or ():
+        now, outside = card.get("now"), card.get("outside")
+        lines: list[str] = []
+        if now:
+            holder = now.get("holder") or now.get("tenant") or "somebody"
+            word = f"{holder}, {class_word(now.get('priority'))}"
+            lines += _plan_holder_lines(now, at)
+        else:
+            status = str(card.get("status"))
+            word = "used without a lease" if outside else CARD_STATUS.get(status, status)
+        if outside:
+            lines.append(f"{outside.get('gib') or 0:.1f} GiB used by a program without a lease")
+        lines += [_booking_line(row, at) for row in card.get("bookings") or ()]
+        for row in card.get("kept_off") or ():
+            end = clock_text(row.get("until"), at)
+            names = ", ".join(row.get("tenants") or ())
+            lines.append(f"Kept off: {names}" + (f", to {end}" if end else ""))
+        if not now and not outside and not card.get("bookings"):
+            lines.append("Nobody has booked it")
+        rows.append(CardRow(f"Card {card.get('index')}: {word}", lines, warn=bool(outside)))
+    return rows
+
+
+def plan_facts(plan: Mapping[str, Any]) -> list[tuple[str, str, bool]]:
+    """``(name, text, is it a warning)``: who waits, system memory and the disks."""
+    waiting = queue_rows({"requests": plan.get("waiting"), "generated_at": plan["generated_at"]})
+    facts = [("Waiting", "\n".join(waiting) or "Nobody", False)]
+    memory = plan.get("host_memory") or {}
+    free = memory.get("commit_free_gib")
+    words = ["Not known" if free is None else f"{free:.0f} GiB free"]
+    words += [
+        f"{row.get('tenant') or 'nobody'} uses up to {row['host_memory_gib']:g} GiB"
+        for row in memory.get("promised") or ()
+    ]
+    facts.append(("System memory", "\n".join(words), memory.get("level") in _HOST_EFFECT))
+    for name, label in (("system_disk", "Server disk"), ("model_disk", "Model disk")):
+        disk = plan.get(name) or {}
+        free, low = disk.get("free_gib"), disk.get("level") in ("low", "critical")
+        text = "Not known" if free is None else f"{free:.0f} GiB free"
+        facts.append((label, text + (", almost full" if low else ""), low))
+    return facts
+
+
 def host_memory_line(memory: Mapping[str, Any] | None) -> tuple[str, bool]:
     """``(text, is it a warning)``."""
     memory = memory or {}
