@@ -206,7 +206,12 @@ def test_a_smoke_test_child_ends_with_a_server_that_is_killed(tmp_path: Path) ->
     said = tmp_path / "pid.txt"
     server = tmp_path / "server.py"
     server.write_text(
-        "import subprocess, sys, time\n"
+        "import site, subprocess, sys, time\n"
+        # The base interpreter, so that the kill hits the server and not a venv's launcher. It
+        # finds packages through PYTHONPATH, which runs no .pth file, and pywin32's is what makes
+        # its DLLs loadable. A server in a venv has run it.
+        "for folder in list(sys.path):\n"
+        "    site.addsitedir(folder)\n"
         "from studioforge.core.engine import end_with_this_process\n"
         f"p = subprocess.Popen([{PYTHON!r}, {str(child)!r}, {str(said)!r}])\n"
         "end_with_this_process(p.pid)\n"
