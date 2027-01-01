@@ -85,6 +85,8 @@ GRANT_RETRY_S = (5.0, 60.0)
 HOUR_S = 3600.0
 RETRY_AFTER_S = 5.0
 QUEUE_RETRY_AFTER_S = 30.0
+#: A disk that was low is news again after it had this many times ``disk_low_gib`` free.
+DISK_AGAIN = 1.1
 #: Standing overrides of everybody together: far more than anyone needs, and a bound on the state.
 MAX_OVERRIDES = 200
 #: Tenants that no policy describes: how many may have a presence.
@@ -226,6 +228,8 @@ class Broker:
         self.leases: dict[str, Lease] = {}
         self.requests: dict[str, Request] = {}
         self.overrides: dict[str, Override] = {}
+        #: The level last told per disk, while it is low.
+        self._disks_told: dict[str, str] = {}
         self.reading: Reading | None = None
         self.occupancy = Occupancy(healthy=False)
         self.epoch = 1
@@ -331,6 +335,7 @@ class Broker:
         self._note_occupancy(before)
         self._note_bare_cards(reading)
         self._assess_memory(tell=True)
+        self._tell_disks(reading)
         for lease in self._standing_leases():
             if lease.preemption is not None and lease.preemption.resource == "host_memory":
                 self._note_memory_use(lease)
@@ -1260,6 +1265,19 @@ class Broker:
         if tell and level != before and level in ("low", "short", "critical"):
             data = {"level": level, "resource": "host_memory", "gib": free}
             self._events.append(EventNote("host_memory.low", "", None, data))
+
+    def _tell_disks(self, reading: Reading) -> None:
+        """An event when a disk gets low, and another when it gets critical. The next ones come
+        after it has been clearly above the mark again, not each time it crosses it."""
+        for name, free in reading.disks().items():
+            level = hostmem.disk_level(self._limits, free)
+            told = self._disks_told.get(name)
+            if level == "critical" and told != "critical" or level == "low" and told is None:
+                self._disks_told[name] = level
+                data = {"level": level, "resource": name, "gib": free}
+                self._events.append(EventNote("disk.low", "", None, data))
+            elif free is not None and free > self._limits.disk_low_gib * DISK_AGAIN:
+                self._disks_told.pop(name, None)
 
     # -- classes ---------------------------------------------------------------------------
 

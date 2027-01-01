@@ -14,6 +14,7 @@ from collections.abc import Callable, Mapping
 from typing import Any
 
 from studioforge.broker.core import Broker
+from studioforge.broker.hostmem import disk_level
 from studioforge.broker.model import (
     BACKGROUND,
     CLASS_NAMES,
@@ -201,6 +202,7 @@ class Views:
             "predecessor_lease": lease.predecessor_lease,
             "epoch": self._broker.epoch,
             "server_time": self._now(),
+            **self.low_disks(),
         }
         notice = lease.preemption
         if lease.standing and notice is not None:
@@ -485,13 +487,21 @@ class Views:
         return rows
 
     def _disk(self, total_gib: float | None, free_gib: float | None) -> dict[str, Any]:
-        limits = self._policy.limits
-        level = "unknown"
-        if free_gib is not None:
-            level = "ok"
-            if free_gib < limits.disk_low_gib:
-                level = "critical" if free_gib < limits.disk_critical_gib else "low"
+        level = disk_level(self._policy.limits, free_gib)
         return {"total_gib": _r(total_gib), "free_gib": _r(free_gib), "level": level}
+
+    def low_disks(self) -> dict[str, Any]:
+        """``{"disk_low": [...]}`` for a reply about a lease, or ``{}``: room on every disk.
+
+        Takes no lock: one look at the last measurement.
+        """
+        reading = self._broker.reading
+        rows = [
+            {"disk": name, "free_gib": _r(free), "level": level}
+            for name, free in (reading.disks() if reading else {}).items()
+            if (level := disk_level(self._policy.limits, free)) in ("low", "critical")
+        ]
+        return {"disk_low": rows} if rows else {}
 
     def state(self, caller: Caller) -> dict[str, Any]:
         broker = self._broker

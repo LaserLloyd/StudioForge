@@ -158,6 +158,8 @@ def make_app(tmp_path: Path, mode: str = "off", policy: Any = None) -> FastAPI:
     runtime = built.state.broker
     if runtime is not None:
         runtime._reader._probe = cards
+        runtime._reader._models_dir = lambda: None  # how full this machine is changes no answer
+        runtime._reader._data_dir = None
         runtime._reader._gpu_processes = lambda: {4: {0: 1}}  # counters work, nobody is there
         runtime.round()
     return built

@@ -120,6 +120,9 @@ class TenantClient:
         self.base_url = url.rstrip("/")
         self.holder = holder
         self.priority = int(priority)
+        #: The server's disks that are low, as the last grant or renewal said:
+        #: ``[{"disk", "free_gib", "level"}]``. Empty while there is room.
+        self.disk_low: list[dict[str, Any]] = []
         self.vacate_url = vacate_url
         self._vacate_token = vacate_token
         self.timeout_s = float(timeout_s)
@@ -262,6 +265,7 @@ class TenantClient:
             granted = data.get("devices")
             if not lease_id or not isinstance(granted, list):
                 return Unreachable("grant without an id")
+            self._note_disks(response)
             placement = data.get("placement") if isinstance(data.get("placement"), dict) else None
             return Granted(lease_id, [int(d) for d in granted], _public(data), placement)
         if response.status_code in (404, 405):
@@ -295,12 +299,19 @@ class TenantClient:
                     f"/api/leases/{lease_id}", json={"renew_time": _utc_now_iso()}
                 )
                 if response.status_code != 405:
+                    self._note_disks(response)
                     return _renewed(response)
                 self._renew_via_touch = True
             response = await self._http.post(f"/api/leases/{lease_id}/touch")
         except httpx.HTTPError:
             return None
+        self._note_disks(response)
         return _renewed(response)
+
+    def _note_disks(self, response: httpx.Response) -> None:
+        if response.is_success:
+            rows = _json(response).get("disk_low")
+            self.disk_low = [dict(r) for r in rows if isinstance(r, dict)] if rows else []
 
     async def release(self, lease_id: str) -> bool:
         """Give the card back. A 404 is success: the lease is gone, which is the point."""

@@ -311,6 +311,10 @@ Body `{"renew_time": "<anything>"}`; the server stamps its own clock. Reply `200
 record; `404 lease_not_found` when it is gone; `400` for any other key. `inference` scope, same
 ownership rule as the release.
 
+`expected_remaining_s` beside `renew_time` says anew how long you will need the cards. While a disk of the server is
+almost full, the reply has `disk_low` (`[{"disk": "model_disk", "free_gib": 12.0, "level": "low"}]`, [BROKER.md](BROKER.md)
+section 20): stop writing large files, or clear up your own. Nothing is refused because of it.
+
 ### `POST /api/leases/{id}/touch` — keep alive (deprecated alias of the renew)
 
 Reply `200` with the lease record and `Deprecation` / `Link: <docs/MIGRATION.md>;

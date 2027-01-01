@@ -255,6 +255,10 @@ class Reading:
     #: Commit charge per process id, for the processes that leases name.
     process_commit_gib: dict[int, float] = field(default_factory=dict)
 
+    def disks(self) -> dict[str, float | None]:
+        """Free GiB by the disk's name in the state."""
+        return {"system_disk": self.disk_free_gib, "model_disk": self.model_disk_free_gib}
+
 
 # -- who asks ----------------------------------------------------------------------------
 

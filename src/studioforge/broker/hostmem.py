@@ -49,6 +49,15 @@ def assess(
     return Memory(level, commit_free_gib, unused, limits.host_reserve_gib)
 
 
+def disk_level(limits: Limits, free_gib: float | None) -> str:
+    """``ok``, ``low`` or ``critical``. It is told to everybody and decides nothing."""
+    if free_gib is None:
+        return "unknown"
+    if free_gib < limits.disk_critical_gib:
+        return "critical"
+    return "low" if free_gib < limits.disk_low_gib else "ok"
+
+
 def admits(limits: Limits, memory: Memory, priority: int, need_gib: float | None) -> bool:
     """May a request of this class that needs ``need_gib`` start now?
 

@@ -11,6 +11,9 @@ Planning ahead (D116, `BROKER.md` section 20). Everything is new and optional.
 - `vt.1` leases keep `expected_duration_s`, `host_memory_gib`, `class_keys` and `min_free_gib` in `needs`; `PATCH` takes `expected_remaining_s` beside `renew_time`.
 - The vacate request has `move_to` (`[{index, class_key, free_gib}]`) when `leases.plan_ahead` is on and free cards fit the holder.
 
+- While a disk is almost full, replies about a lease have `disk_low`, and the event `disk.low` goes out (`resource`: `system_disk` or `model_disk`).
+- The fake broker knows all of this: `FakeBroker(plan_ahead=True)`, `GET /plan`, `set_disk()`. Its reservations now conflict only when their times overlap, as the server's do.
+
 ## rc5 → rc6 (2026-12-24)
 
 The server can now run `broker.mode: enforce` (D112). Everything here is new and optional; no field, code or status changed its meaning. **Nothing to re-vendor**: replace the `studioforge_tenant` folder only if your tests run its fake broker with a policy that

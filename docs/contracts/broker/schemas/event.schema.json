@@ -43,6 +43,7 @@
         "com.laserlloyd.studioforge.device.occupied",
         "com.laserlloyd.studioforge.device.free",
         "com.laserlloyd.studioforge.host_memory.low",
+        "com.laserlloyd.studioforge.disk.low",
         "com.laserlloyd.studioforge.policy.changed",
         "com.laserlloyd.studioforge.sync.required"
       ]
@@ -93,7 +94,9 @@
           "type": "string",
           "enum": [
             "gpu",
-            "host_memory"
+            "host_memory",
+            "system_disk",
+            "model_disk"
           ]
         },
         "reason_code": {

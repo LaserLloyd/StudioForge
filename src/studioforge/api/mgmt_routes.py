@@ -586,6 +586,12 @@ def _lease_uuids(state: Any) -> dict[int, str | None]:
     return gpu_uuid_map(getattr(planner, "probe", None))
 
 
+def _low_disks(state: Any) -> dict[str, Any]:
+    """``disk_low`` for the holder of a lease, while a disk is low (D116); nothing otherwise."""
+    runtime = getattr(state, "broker", None)
+    return {} if runtime is None else dict(runtime.api.views.low_disks())
+
+
 @router.post("/leases/declare-empty")
 async def declare_leases_empty(
     request: Request, confirm: bool = Body(False, embed=True)
@@ -849,7 +855,8 @@ async def create_lease(
         beside.abandoned()
         raise
     beside.granted(grant.lease.id)
-    return lease_grant_reply(grant, gpu_uuids=_lease_uuids(state), live=_live(state, grant.lease))
+    reply = lease_grant_reply(grant, gpu_uuids=_lease_uuids(state), live=_live(state, grant.lease))
+    return {**reply, **_low_disks(state)}
 
 
 async def _broker_beside(request: Request, state: Any, holder: str) -> Any:
@@ -1006,7 +1013,7 @@ async def renew_lease(
     lease = state.manager.renew_lease(lease_id)
     if "expected_remaining_s" in body:
         lease = state.manager.leases.expect_end(lease_id, left)
-    return lease_view(lease, gpu_uuids=_lease_uuids(state))
+    return {**lease_view(lease, gpu_uuids=_lease_uuids(state)), **_low_disks(state)}
 
 
 @lease_router.post("/leases/{lease_id}/touch")
@@ -1021,7 +1028,8 @@ async def touch_lease(lease_id: str, request: Request, response: Response) -> di
     state = _state(request)
     _require_lease_owner(state, request, lease_id)
     response.headers.update(deprecation_headers())
-    return lease_view(state.manager.touch_lease(lease_id), gpu_uuids=_lease_uuids(state))
+    lease = state.manager.touch_lease(lease_id)
+    return {**lease_view(lease, gpu_uuids=_lease_uuids(state)), **_low_disks(state)}
 
 
 router.include_router(lease_router)
@@ -3530,7 +3538,7 @@ async def openclaw_setup(request: Request) -> JSONResponse:
                 "New model: search_models -> repo_details(repo_id) -> download_model.",
                 "VRAM missing: server_status names every holder; reclaim_orphan_engines "
                 "(watchdog) kills leaked engine processes and nothing else.",
-                "`sfctl mcp` merges the app's 36 management tools with the "
+                "`sfctl mcp` merges the app's 37 management tools with the "
                 "watchdog's 10 recovery tools into one stdio tool list (43).",
             ],
         }

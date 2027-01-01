@@ -377,7 +377,7 @@ not restore models onto them.
 | `queue_per_key` | 100 | Waiting requests of one key, whatever tenants it acts as |
 | `event_streams` | 32 | |
 | `host_reserve_gib`, `host_low_gib`, `host_short_gib`, `host_critical_gib` | 4, 8, 4, 2 | Commit charge (section 7) |
-| `disk_low_gib` / `disk_critical_gib` | 20 / 5 | Shown only |
+| `disk_low_gib` / `disk_critical_gib` | 20 / 5 | Told to everybody (section 20); stops nothing |
 | `occupied_process_mib` / `occupied_unattributed_mib` | 512 / 1536 | Section 7 |
 | `leftover_mib` | 1536 | What an old holder's processes may keep before the next grant |
 | `clamp_vt1` | false | Apply ceilings to callers that use nothing of `vt.2` |
@@ -526,5 +526,9 @@ while another one stands empty.
    It is an order among the cards that fit: when only booked cards are free, the caller gets one.
 2. A holder that is asked to leave is told where it can go: the vacate request ([`TENANTS.md`](TENANTS.md) section 4) has `move_to` (index, class and free memory of each card), as many free cards as it holds, chosen as an automatic placement of its own would be, from what it said it needs.
    A holder that said nothing is sent only to cards of the class it is on. Two holders on their way out are never sent to one card, and nobody to a card that another tenant has booked for the time the holder still needs. No free card fits: no `move_to`.
+
+**A disk that is almost full** is everybody's: the server's own (`system_disk`) and the one with the models (`model_disk`). Below `disk_low_gib` (20 GiB) it is `low`, below `disk_critical_gib` (5 GiB) `critical`; both are
+in `policy.settings`, changed with `PUT /api/broker/v1/policy`. While it is, every reply about a lease (the grant, a renewal, `touch`) has `disk_low`: `[{"disk": "model_disk", "free_gib": 12.0, "level": "low"}]`, the plan marks the disk,
+and the event `disk.low` (`resource`, `level`, `gib`) went out once per level; the next one comes after the disk had 10 % more than `disk_low_gib` free again. It is information: nothing is refused, ended or waits because of it. A program that writes much stops writing, or clears up.
 
 Nobody is moved by the server. The holder takes a lease on those cards, starts there, and releases the old one.
