@@ -8124,13 +8124,15 @@ class ModelManager:
             return {}
         return self.bookings(holder, holder_key, holder_label, for_s)
 
-    def cards_to_move_to(self, lease: GpuLease, wanted: Iterable[int]) -> list[int]:
+    def cards_to_move_to(self, lease: GpuLease, wanted: Iterable[int]) -> list[dict[str, Any]]:
         """Free cards that fit the holder of ``lease``, which is asked to leave ``wanted`` (D116).
 
         As many as it has now, placed as an automatic lease of its own would be. What it can run on
         is what it said (``needs``); a holder that said nothing gets cards of the class it is on.
-        Cards already named to another holder on its way out are left alone. Empty when there are
-        none, and while ``leases.plan_ahead`` is off.
+        Cards already named to another holder on its way out are left alone, and so are those that
+        somebody else has booked for the time it still needs (any booking to come, when it did
+        not say how long or is over its time). ``[{index, class_key, free_gib}]``, measured now;
+        empty when there are none, and while ``leases.plan_ahead`` is off.
         """
         if not self.config.leases.plan_ahead:
             return []
@@ -8138,26 +8140,32 @@ class ModelManager:
         taken = {*wanted, *lease.devices}
         for other in self.leases.all():
             if other.id != lease.id and other.vacating():
-                taken |= set(other.vacate_move_to)
+                taken |= {card["index"] for card in other.vacate_move_to}
         left_s = None if needs.expected_end_at is None else needs.expected_end_at - time.time()
+        if left_s is not None and left_s <= 0:
+            left_s = None
+        booked = self._booked(lease.holder, lease.holder_key, lease.holder_label, left_s)
+        taken |= {device for device, mark in booked.items() if mark > 0}
         try:
             classes = needs.class_keys
             if not classes and needs.min_free_gib is None:
                 gpus = self.planner.probe.list_gpus()
                 classes = sorted({card_class_key(g) for g in gpus if g.index in lease.devices})
-            return list(
-                self.auto_lease_placement(
-                    None,
-                    priority=lease.priority,
-                    model_ids=lease.model_ids,
-                    min_free_gib=needs.min_free_gib,
-                    avoid=sorted(taken),
-                    count=len(lease.devices),
-                    class_keys=classes,
-                    booked=self._booked(lease.holder, lease.holder_key, lease.holder_label, left_s),
-                ).devices
-                or []
+            placement = self.auto_lease_placement(
+                None,
+                priority=lease.priority,
+                model_ids=lease.model_ids,
+                min_free_gib=needs.min_free_gib,
+                avoid=sorted(taken),
+                count=len(lease.devices),
+                class_keys=classes,
+                booked=booked,
             )
+            return [
+                {"index": r["device"], "class_key": r["class_key"], "free_gib": r["free_gib"]}
+                for r in placement.considered
+                if r["device"] in (placement.devices or [])
+            ]
         except Exception as exc:  # noqa: BLE001 - a hint: the request to leave goes out without it
             log.info("no card to move to", lease_id=lease.id, reason=type(exc).__name__)
             return []

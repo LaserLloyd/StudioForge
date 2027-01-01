@@ -132,8 +132,11 @@ better class** asks for cards the lease holds, and every lease in the way regist
    `leases.vacate_callback_timeout_s` (30 s) for your `2xx`.
 2. The lease is marked `vacating`; the asker is answered `409 lease_vacating` with
    `retry_after_s` (15 s) and re-asks on that interval.
-   With `leases.plan_ahead` on, the body also has `move_to` when free cards fit you (D116), as many as you hold
-   now: lease those, start there, then release this one. Without it: free the card, and ask for `"auto"` again.
+   With `leases.plan_ahead` on, the body also has `move_to` when free cards fit you (D116), as many as you hold now:
+   `[{"index": 0, "class_key": "sm_120-32g", "free_gib": 31.0}]`, `free_gib` as measured at that moment. Lease those
+   (`"devices": [0]`), start there, then release this lease, by `deadline_at` (Unix seconds; `deadline_s` from now) at the latest.
+   A card that another tenant has booked within the time you still need (`expected_duration_s`; without it, at any time
+   to come) is not offered. No `move_to`: free the card, and ask for `"auto"` again.
 3. The holder has **`deadline_s`** (`leases.vacate_timeout_s`, 180 s) — the **drain budget** — to
    stop taking new work, finish the piece in flight, free its VRAM and `DELETE` its lease. The
    moment it does, the asker's next request is granted.

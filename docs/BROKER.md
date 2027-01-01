@@ -524,7 +524,7 @@ while another one stands empty.
 
 1. An automatic placement takes a card that nobody else has booked for the time it is wanted before one that somebody has, and a card booked for its own tenant before both. Without `expected_duration_s` every coming booking counts.
    It is an order among the cards that fit: when only booked cards are free, the caller gets one.
-2. A holder that is asked to leave is told where it can go: the vacate request ([`TENANTS.md`](TENANTS.md) section 4) has `move_to`, as many free cards as it holds, chosen as an automatic placement of its own would be, from what it said it needs.
-   A holder that said nothing is sent only to cards of the class it is on. Two holders on their way out are never sent to one card. No free card fits: no `move_to`.
+2. A holder that is asked to leave is told where it can go: the vacate request ([`TENANTS.md`](TENANTS.md) section 4) has `move_to` (index, class and free memory of each card), as many free cards as it holds, chosen as an automatic placement of its own would be, from what it said it needs.
+   A holder that said nothing is sent only to cards of the class it is on. Two holders on their way out are never sent to one card, and nobody to a card that another tenant has booked for the time the holder still needs. No free card fits: no `move_to`.
 
 Nobody is moved by the server. The holder takes a lease on those cards, starts there, and releases the old one.

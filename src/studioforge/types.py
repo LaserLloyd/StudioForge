@@ -1512,8 +1512,9 @@ class GpuLease(BaseModel):
     #: The HTTP status or the exception's CLASS NAME behind ``vacate_delivery``.
     #: Never the exception text, which can quote the header (D6).
     vacate_delivery_status: str | None = None
-    #: The free cards named in the last vacate request (D116).
-    vacate_move_to: list[int] = Field(default_factory=list, exclude=True)
+    #: The free cards named in the last vacate request (D116), each as it was then:
+    #: ``{index, class_key, free_gib}``.
+    vacate_move_to: list[dict[str, Any]] = Field(default_factory=list, exclude=True)
     #: ``None``: the holder said nothing about it. :func:`lease_view` shows it when it did.
     needs: LeaseNeeds | None = Field(default=None, exclude=True)
     #: When this lease was re-entered from the registry after a restart (D61),

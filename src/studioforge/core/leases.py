@@ -788,7 +788,7 @@ class LeaseBook:
         requested_by: str,
         deadline_s: float,
         now: float | None = None,
-        move_to: Iterable[int] = (),
+        move_to: Iterable[dict[str, Any]] = (),
     ) -> GpuLease:
         """Open a vacate window on a lease: stamped, never sent from here."""
         lease = self._leases.get(lease_id)
@@ -1541,7 +1541,8 @@ def vacate_request_body(
 ) -> dict[str, Any]:
     """The wire body of a vacate request -- one place, so the docs cannot drift.
 
-    ``move_to`` is there only when free cards that fit the holder were found (D116).
+    ``move_to`` (``[{index, class_key, free_gib}]``) is there only when free cards that fit
+    the holder were found (D116).
     """
     move_to = {"move_to": list(lease.vacate_move_to)} if lease.vacate_move_to else {}
     return {

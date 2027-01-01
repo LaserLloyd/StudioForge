@@ -52,13 +52,15 @@ class VacateRequest:
     deadline_at: float | None
     raw: dict[str, Any] = field(default_factory=dict, repr=False)
     #: Free cards that fit this holder, as many as it has now: lease these before letting go.
+    #: Each is ``{"index", "class_key", "free_gib"}``, as measured when the request was sent.
     #: Empty when there are none, or from a server that does not plan ahead.
-    move_to: list[int] = field(default_factory=list)
+    move_to: list[dict[str, Any]] = field(default_factory=list)
 
     @classmethod
     def from_body(cls, body: dict[str, Any], *, header_lease_id: str | None) -> VacateRequest:
         priority = body.get("requester_priority")
         deadline_s = body.get("deadline_s")
+        moves = body.get("move_to")
         deadline_at = body.get("deadline_at")
         return cls(
             lease_id=str(body.get("lease_id") or header_lease_id or ""),
@@ -68,7 +70,11 @@ class VacateRequest:
             deadline_s=float(deadline_s) if isinstance(deadline_s, int | float) else None,
             deadline_at=float(deadline_at) if isinstance(deadline_at, int | float) else None,
             raw=dict(body),
-            move_to=_cards(body.get("move_to")),
+            move_to=[
+                dict(card)
+                for card in (moves if isinstance(moves, list) else [])
+                if isinstance(card, dict) and isinstance(card.get("index"), int)
+            ],
         )
 
 

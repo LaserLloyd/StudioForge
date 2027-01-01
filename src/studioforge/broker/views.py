@@ -612,7 +612,7 @@ class Views:
             "renew_by_in_s": self._left(self._expires_at(lease)),
             "host_memory_gib": needs.get("host_memory_gib") or lease.spec.host_memory_gib,
             "asked_to_leave": base.get("state") == "vacating" or lease.phase == "preempting",
-            "move_to": list(base.get("vacate_move_to") or ()),
+            "move_to": [card["index"] for card in base.get("vacate_move_to") or ()],
         }
 
     def _plan_span(self, override: Override) -> dict[str, Any]:

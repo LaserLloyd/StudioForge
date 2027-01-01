@@ -14,6 +14,7 @@ from fastapi.testclient import TestClient
 from studioforge.core.leases import lease_from_row, lease_row
 from tests.unit.test_broker_observe import BASE, LOOPBACK, make_app, valid
 from tests.unit.test_lease_vacate import Recorder
+from tests.unit.test_tenant_sdk import SDK_SRC  # noqa: F401 - puts the client package on the path
 
 BIG, SMALL = "sm_120-32g", "sm_86-24g"
 POLICY = {
@@ -176,7 +177,11 @@ def test_a_card_nobody_has_booked_comes_first(http: TestClient, app: Any) -> Non
 def test_a_holder_that_must_leave_is_told_where_to(http: TestClient, app: Any) -> None:
     app.state.config.leases.plan_ahead = True
     got = take(http, devices=[1], **IMAGES)
-    assert asked(http, app, [1])["move_to"] == [0]
+    before = time.time()
+    request = asked(http, app, [1])
+    assert request["move_to"] == [{"index": 0, "class_key": BIG, "free_gib": 31.0}]
+    assert request["deadline_s"] == 180
+    assert request["deadline_at"] == pytest.approx(before + 180, abs=5)
     now = plan(http, app)["cards"][1]["now"]
     assert now["asked_to_leave"] and now["move_to"] == [0]
     # It moves as it was told, and the one that asked gets the card.
@@ -196,7 +201,7 @@ def test_it_may_say_that_a_smaller_card_will_do(http: TestClient, app: Any) -> N
     app.state.config.leases.plan_ahead = True
     take(http, devices=[0], holder="translate")
     take(http, devices=[1], class_keys=[BIG, SMALL], **IMAGES)
-    assert asked(http, app, [1])["move_to"] == [2]
+    assert [card["index"] for card in asked(http, app, [1])["move_to"]] == [2]
 
 
 def test_two_that_must_leave_are_not_sent_to_one_card(http: TestClient, app: Any) -> None:
@@ -204,5 +209,34 @@ def test_two_that_must_leave_are_not_sent_to_one_card(http: TestClient, app: Any
     for card in (0, 1):
         take(http, devices=[card], class_keys=[BIG, SMALL], **IMAGES)
     asked(http, app, [0, 1])
-    told = [body["move_to"] for _, body, _ in app.state.manager._vacate_sender.calls]
+    told = [
+        [c["index"] for c in body["move_to"]]
+        for _, body, _ in app.state.manager._vacate_sender.calls
+    ]
     assert told == [[2], [3]]
+
+
+@pytest.mark.parametrize(
+    ("needs", "starts_in_s", "offered"),
+    [
+        ({"expected_duration_s": 600}, 3600, True),
+        ({"expected_duration_s": 7200}, 3600, False),
+        ({}, 3600, False),
+    ],
+)
+def test_it_is_not_sent_to_a_card_booked_within_its_time(
+    http: TestClient, app: Any, needs: dict[str, Any], starts_in_s: int, offered: bool
+) -> None:
+    app.state.config.leases.plan_ahead = True
+    take(http, devices=[1], **IMAGES, **needs)
+    book(http, "translate", devices=[0], starts_in_s=starts_in_s, for_s=600)
+    assert ("move_to" in asked(http, app, [1])) is offered
+
+
+def test_the_client_package_reads_where_to_move() -> None:
+    from studioforge_tenant.vacate import VacateRequest
+
+    cards = [{"index": 0, "class_key": BIG, "free_gib": 31.0}]
+    body = {"lease_id": "a", "devices": [1], "move_to": cards}
+    assert VacateRequest.from_body(body, header_lease_id=None).move_to == cards
+    assert VacateRequest.from_body({"devices": [1]}, header_lease_id=None).move_to == []
