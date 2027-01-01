@@ -268,7 +268,7 @@ SERVER_FEATURES: dict[str, str] = {
     "model_defaults": "D115",
     # Leases say what they need (class_keys, host_memory_gib, expected_duration_s), reservations
     # may start later and name a number of cards; GET /api/broker/v1/plan; `move_to` in a vacate
-    # request with leases.plan_ahead.
+    # request with leases.plan_ahead; `disk_low` in replies about a lease; MCP gpu_plan.
     "gpu_plan": "D116",
     # Monitor: slow_generation against the run's pre-monitor speed
     # (`pre_monitor`, `history_tps`), `memory_ok` on the issue, fix `restart`.

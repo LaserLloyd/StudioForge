@@ -104,6 +104,7 @@ EXPECTED_TOOLS = {
     # only sees server_status does not know the registry exists, and neither
     # may start, stop or warm anything -- warming is the GUI's and REST's.
     "gpu_leases",
+    "gpu_plan",
     "gpu_tenants",
     # The HuggingFace pair, split for the same reason list_models and
     # model_options are: browsing is cheap and knows nothing about sizes,

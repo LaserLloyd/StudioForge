@@ -195,6 +195,7 @@ Add `"args": ["-s", "rig", "mcp"]` to pin a profile.
 | `renew_lease` | Keep a reservation alive: restart its idle clock (`touch_lease` is the same call) |
 | `touch_lease` | The REST `touch` verb's name for `renew_lease` |
 | `gpu_leases` | Every standing lease with its clocks, class and `kind` — read-only |
+| `gpu_plan` | Who has each GPU until when, what is booked next, who waits, system memory and disks — read-only |
 | `gpu_tenants` | Who shares the rig's GPUs (the tenant registry, docs/TENANTS.md): kind, health, version, leases — read-only |
 | `test_model` | Smoke-test end to end on an idle server and report tokens/second |
 | `benchmark_parallel` | Measure how many concurrent slots a model is worth running on a set of cards |

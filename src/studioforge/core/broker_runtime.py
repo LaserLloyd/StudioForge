@@ -47,6 +47,7 @@ from studioforge.broker.core import Broker
 from studioforge.broker.events import Event
 from studioforge.broker.keyhook import KeyPolicyHook
 from studioforge.broker.model import (
+    OWNER,
     AuditNote,
     BrokerRefusal,
     Caller,
@@ -944,6 +945,10 @@ class BrokerRuntime:
             for device in override.devices:
                 out[device] = max(mark, out.get(device, mark))
         return out
+
+    async def plan(self) -> dict[str, Any] | None:
+        """``GET /api/broker/v1/plan`` as the owner sees it; ``None``: no answer in time."""
+        return await self._ask(lambda _broker: self.api.views.plan(Caller(OWNER, "admin")), None)
 
     async def check_call(self, caller: Caller, lease_id: str | None, loads: bool) -> Any:
         """The refusal for a call under a lease that was cut, or ``None``."""

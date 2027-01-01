@@ -68,7 +68,7 @@ Every command has `--json`.
 
 ## MCP tools
 
-`/mcp` on the gateway offers 36 management tools; the watchdog on `:1235` offers 10 recovery tools.
+`/mcp` on the gateway offers 37 management tools; the watchdog on `:1235` offers 10 recovery tools.
 `sfctl mcp` merges them into one stdio server, so an agent keeps `restart_server` even when the
 gateway is down. There are no inference tools: chat goes through `/v1`. Each tool needs a scope:
 read-only tools need `read`, tools that load or lease need `inference`, and anything destructive, or

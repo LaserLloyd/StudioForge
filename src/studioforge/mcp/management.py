@@ -141,6 +141,7 @@ QUICK RECIPES -- copy these exact calls; every argument name is literal:
   release that reservation      release_gpus(lease_id="<lease id>")
   who is holding the cards?     server_status()  -> leases[].kind
   every lease, with its clocks  gpu_leases()
+  who has a card until when?    gpu_plan()       -> cards[].now, .bookings; waiting
   who shares this rig's GPUs    gpu_tenants()    -> tenants[].health, .leases
   does it actually work?        test_model(model_id="<id>")
 Model ids come from list_models -- copy the `id` field exactly, slashes and
@@ -2376,6 +2377,45 @@ def build_management_mcp(state: Any) -> MCPServer:
         return {"ok": True, "leases": rows, "count": len(rows)}
 
     @_guard
+    async def gpu_plan() -> dict[str, Any]:
+        """Who has each GPU until when, what is booked next, and who waits -- read-only (D116).
+
+        Ask this before you take a card or name one: the same document as
+        ``GET /api/broker/v1/plan`` and ``sfctl plan``. Per card in ``cards``:
+        ``now`` (the lease on it: ``tenant``, ``holder``, ``until`` and
+        ``until_in_s``, null when the holder did not say how long;
+        ``asked_to_leave`` and ``move_to``), ``outside`` (memory used by a
+        program without a lease), ``bookings`` (reservations, the earliest
+        first, ``from_in_s`` 0 for one that has begun) and ``kept_off``
+        (tenants paused on it). Then ``waiting`` (the queue), ``host_memory``
+        with what is ``promised``, and the two disks, whose ``level`` is
+        ``low`` or ``critical`` when little is free.
+
+        ``mode: "observe"`` means that bookings are shown and not enforced.
+        Nothing here ends at ``until``: a lease lives by renewal.
+
+        Returns:
+            ``{"ok": true, "cards": [...], "waiting": [...], ...}``. With the
+            broker switched off: an error with code ``broker_unavailable``.
+        """
+        runtime = getattr(state, "broker", None)
+        if runtime is None:
+            raise StudioForgeError(
+                "there is no plan: the GPU broker is switched off (broker.mode). gpu_leases() "
+                "lists who holds the cards now.",
+                code="broker_unavailable",
+                status_code=409,
+            )
+        plan = await runtime.plan()
+        if plan is None:
+            raise StudioForgeError(
+                "the broker did not answer in time; ask again",
+                code="broker_not_ready",
+                status_code=503,
+            )
+        return {"ok": True, **plan}
+
+    @_guard
     async def gpu_tenants() -> dict[str, Any]:
         """Who shares this rig's GPUs, and whether each one is up -- read-only (D77).
 
@@ -3406,6 +3446,7 @@ def build_management_mcp(state: Any) -> MCPServer:
         renew_lease,
         touch_lease,
         gpu_leases,
+        gpu_plan,
         gpu_tenants,
         search_models,
         repo_details,

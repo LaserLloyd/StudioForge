@@ -1,5 +1,5 @@
 {
-  "count": 46,
+  "count": 47,
   "format": 1,
   "tools": [
     {
@@ -375,6 +375,25 @@
         "type": "object"
       },
       "name": "gpu_leases",
+      "output_schema": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "server": "gateway"
+    },
+    {
+      "annotations": {
+        "destructive_hint": false,
+        "idempotent_hint": true,
+        "open_world_hint": false,
+        "read_only_hint": true
+      },
+      "description": "Who has each GPU until when, what is booked next, and who waits -- read-only (D116).\n\nAsk this before you take a card or name one: the same document as\n``GET /api/broker/v1/plan`` and ``sfctl plan``. Per card in ``cards``:\n``now`` (the lease on it: ``tenant``, ``holder``, ``until`` and\n``until_in_s``, null when the holder did not say how long;\n``asked_to_leave`` and ``move_to``), ``outside`` (memory used by a\nprogram without a lease), ``bookings`` (reservations, the earliest\nfirst, ``from_in_s`` 0 for one that has begun) and ``kept_off``\n(tenants paused on it). Then ``waiting`` (the queue), ``host_memory``\nwith what is ``promised``, and the two disks, whose ``level`` is\n``low`` or ``critical`` when little is free.\n\n``mode: \"observe\"`` means that bookings are shown and not enforced.\nNothing here ends at ``until``: a lease lives by renewal.\n\nReturns:\n    ``{\"ok\": true, \"cards\": [...], \"waiting\": [...], ...}``. With the\n    broker switched off: an error with code ``broker_unavailable``.",
+      "input_schema": {
+        "properties": {},
+        "type": "object"
+      },
+      "name": "gpu_plan",
       "output_schema": {
         "additionalProperties": true,
         "type": "object"

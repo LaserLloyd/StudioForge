@@ -33,7 +33,7 @@ Which card is whose is a question with a live answer, never a written-down one:
 
 ## 2. Registration
 
-**StudioForge is a stdio bridge.** The companion CLI (`sfctl`) merges the app's 36 management tools
+**StudioForge is a stdio bridge.** The companion CLI (`sfctl`) merges the app's 37 management tools
 and the watchdog's 10 recovery tools into one local stdio MCP server, so OpenClaw launches a
 process rather than opening a socket:
 
@@ -134,6 +134,9 @@ open-ended default.
 Leases are **first-come-first-served and never revoked**: nothing on this rig takes a standing
 lease away from its holder. `kind` is descriptive — the server does not enforce your etiquette, it
 publishes the facts you need to have it.
+
+**Who has a card until when.** `gpu_plan()` (`sfctl plan`, or the Plan on the Status page) says it for every card, with what
+is booked next and who waits. Ask it before naming a card.
 
 **Who the holders are.** `gpu_tenants()` (or `GET /api/tenants`) lists every program that shares the
 cards — declared by the operator or self-registered — with its `family` (what its leases carry as
@@ -254,7 +257,7 @@ Everything else means *change the request*, *stand down*, or *report*.
 
 ## 10. The short version (this is the part to hand an agent)
 
-> **You are talking to one GPU rig.** `studioforge` (46 tools) manages the LLM host; text
+> **You are talking to one GPU rig.** `studioforge` (47 tools) manages the LLM host; text
 > generation is NOT a tool — it is `POST http://<rig-host>:1234/v1/chat/completions`. Other
 > programs share the four GPUs, and a **lease** is how one tenant tells the others to keep off a
 > card.

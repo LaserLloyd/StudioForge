@@ -528,6 +528,14 @@ CAPABILITIES: tuple[Capability, ...] = (
         panel="Settings > Graphics cards: GPU leases",
     ),
     Capability(
+        "leases.plan",
+        "Who has each GPU until when, what is booked next, who waits.",
+        mcp=_g("gpu_plan"),
+        sfctl="plan",
+        panel="Status tab: Plan",
+        notes="D116. GET /api/broker/v1/plan; the broker's routes have their own contract.",
+    ),
+    Capability(
         "leases.acquire",
         "Reserve GPUs for a holder until released or expired.",
         api=("POST", "/api/leases"),

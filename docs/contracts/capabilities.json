@@ -1025,6 +1025,19 @@
       "sfctl": "leases list"
     },
     {
+      "api": null,
+      "cli": null,
+      "description": "Who has each GPU until when, what is booked next, who waits.",
+      "id": "leases.plan",
+      "mcp": {
+        "server": "gateway",
+        "tool": "gpu_plan"
+      },
+      "notes": "D116. GET /api/broker/v1/plan; the broker's routes have their own contract.",
+      "panel": "Status tab: Plan",
+      "sfctl": "plan"
+    },
+    {
       "api": {
         "method": "DELETE",
         "path": "/api/leases/{lease_id}"

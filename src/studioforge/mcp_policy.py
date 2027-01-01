@@ -89,6 +89,7 @@ GATEWAY_TOOLS: dict[str, ToolPolicy] = {
     "model_defaults": _read(),
     "get_config": _read(),
     "gpu_leases": _read(),
+    "gpu_plan": _read(),
     "gpu_tenants": _read(),
     "list_downloads": _read(),
     "list_models": _read(),
