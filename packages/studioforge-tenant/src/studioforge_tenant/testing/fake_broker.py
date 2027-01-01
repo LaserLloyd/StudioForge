@@ -163,6 +163,7 @@ _REQUEST_FIELDS = frozenset(
         "devices",
         "count",
         "min_free_gib",
+        "class_keys",
         "prefer",
         "avoid",
         "model_ids",
@@ -350,6 +351,7 @@ class _Spec:
     job_id: str | None = None
     label: str | None = None
     host_memory_gib: float | None = None
+    expected_duration_s: float | None = None
     grace_s: float | None = None
     idle_ttl_s: float | None = 3600.0
     max_wait_s: float = 86400.0
@@ -423,6 +425,10 @@ class _Lease:
     vacate_reask_at: float | None = None
     vacate_delivery: str | None = None
     vacate_delivery_status: str | None = None
+    #: The free cards named in the last vacate request.
+    move_to: list[dict[str, Any]] = field(default_factory=list)
+    #: When its holder said it will be done.
+    expected_end: float | None = None
     #: ``idle_ttl_s`` after ``speed``; set when the lease is made.
     ttl_real: float = 0.0
 
@@ -797,6 +803,7 @@ class FakeBroker:
         policy: dict[str, Any] | None = None,
         speed: float = 1.0,
         mode: str = "enforce",
+        plan_ahead: bool = False,
     ) -> None:
         if mode not in MODES:
             raise ValueError(f"mode must be one of {MODES}")
@@ -806,6 +813,8 @@ class FakeBroker:
             raise ValueError("speed must be above 0")
         self.protocol = protocol
         self.mode = mode
+        #: The server's setting ``leases.plan_ahead`` (docs/BROKER.md section 20).
+        self.plan_ahead = plan_ahead
         self.speed = float(speed)
         self.cards = {c.index: c for c in (DEFAULT_CARDS if cards is None else cards)}
         self._keys: dict[bytes, FakeKey] | None = None
@@ -858,6 +867,7 @@ class FakeBroker:
         self._drops: list[str] = []
         self._audit_id = 0
         self._memory_level = "ok"
+        self._disks_told: dict[str, str] = {}
         self._queue_writable = True
         self._settle_until = 0.0
         self._events: list[tuple[int, float, dict[str, Any]]] = []
@@ -1044,15 +1054,18 @@ class FakeBroker:
             self._tick()
 
     def set_disk(self, free_gib: float) -> None:
-        """The free space the state document shows."""
+        """The free space on the server's disk. Below ``disk_low_gib`` everybody is told."""
         with self._lock:
             self._disk_free = float(free_gib)
+            self._version += 1
+            self._tick()
 
     def set_model_disk(self, free_gib: float | None) -> None:
         """The free space on the model disk; ``None``: the disk is gone (``unknown``)."""
         with self._lock:
             self._model_disk_free = None if free_gib is None else float(free_gib)
             self._version += 1
+            self._tick()
 
     def set_mode(self, mode: str) -> None:
         """Switch the broker. Leaving ``enforce`` ends tickets and withdraws notices."""
@@ -1525,7 +1538,55 @@ class FakeBroker:
                 notice.cut_short = now
             self._version += 1
 
-    def _ask_to_vacate(self, lease: _Lease, requester: str, priority: int) -> None:
+    def _booked(self, tenant: str, until: float | None) -> dict[int, int]:
+        """-1: booked for this tenant before ``until``; 1: for somebody else, or it is kept off."""
+        if not self.plan_ahead:
+            return {}
+        out: dict[int, int] = {}
+        for override in self._overrides.values():
+            doc = override.doc
+            if until is not None and (doc.get("from") or 0.0) >= until:
+                continue
+            if doc["kind"] == "reserve_devices":
+                mark = -1 if doc.get("tenant") == tenant else 1
+            elif doc["kind"] == "pause_tenant" and tenant in _paused_tenants(doc):
+                mark = 1
+            else:
+                continue
+            for d in doc.get("devices") or []:
+                out[d] = max(mark, out.get(d, mark))
+        return out
+
+    def _cards_to_move_to(self, lease: _Lease, wanted: Iterable[int]) -> list[dict[str, Any]]:
+        """Free cards that fit the holder, as many as it has; what the server would say."""
+        if not self.plan_ahead:
+            return []
+        now, claim = self._now(), lease.spec.claims[0] if lease.spec.claims else {}
+        end = lease.expected_end if (lease.expected_end or 0.0) > now else None
+        booked = self._booked(lease.spec.tenant, end)
+        out_of_question = {*wanted, *self._holders(), *(d for d, m in booked.items() if m > 0)}
+        for other in self._standing_leases():
+            if other is not lease and self._vacating(other):
+                out_of_question |= {card["index"] for card in other.move_to}
+        classes = claim.get("class_keys")
+        if not classes and not claim.get("min_free_gib"):
+            classes = sorted({self.cards[d].class_key for d in lease.devices})
+        ask = {
+            "name": "main",
+            "count": len(lease.devices),
+            "class_keys": classes,
+            "min_free_gib": claim.get("min_free_gib"),
+        }
+        open_ = {d: (booked.get(d, 0),) for d in self.cards if d not in out_of_question}
+        given = self._assign([ask], open_)
+        return [
+            {"index": d, "class_key": self.cards[d].class_key, "free_gib": self._free_gib(d)}
+            for d in (given or {}).get("main", [])
+        ]
+
+    def _ask_to_vacate(
+        self, lease: _Lease, requester: str, priority: int, wanted: Iterable[int] = ()
+    ) -> None:
         now = self._now()
         if lease.vacate_deadline is not None and now < (lease.vacate_reask_at or 0.0):
             return
@@ -1535,6 +1596,7 @@ class FakeBroker:
         lease.vacate_deadline = now + window
         lease.vacate_reask_at = now + 2 * window
         lease.vacate_delivery = lease.vacate_delivery_status = None
+        lease.move_to = self._cards_to_move_to(lease, wanted)
         self._version += 1
         body = {
             "lease_id": lease.id,
@@ -1543,6 +1605,7 @@ class FakeBroker:
             "requester_priority": priority,
             "deadline_s": window,
             "deadline_at": now + window,
+            **({"move_to": copy.deepcopy(lease.move_to)} if lease.move_to else {}),
         }
         spec = lease.spec
         assert spec.vacate_url and spec.vacate_token
@@ -1591,6 +1654,9 @@ class FakeBroker:
             priority=priority,
             clamped_by=clamped,
             ttl_real=(spec.idle_ttl_s or 0.0) / self.speed,
+            expected_end=now + spec.expected_duration_s / self.speed
+            if spec.expected_duration_s
+            else None,
         )
         self._leases[lease.id] = lease
         for model, where in list(self._models.items()):
@@ -1841,6 +1907,17 @@ class FakeBroker:
             "lease_id": lease.id,
             "expires_in_s": None if left is None else round(left),
         }
+        classes = spec.claims[0].get("class_keys") if spec.claims else None
+        if classes or lease.expected_end or spec.host_memory_gib:
+            view["needs"] = {
+                "min_free_gib": spec.claims[0].get("min_free_gib") if spec.claims else None,
+                "class_keys": list(classes or []),
+                "host_memory_gib": spec.host_memory_gib,
+                "expected_end_at": lease.expected_end,
+            }
+        if lease.move_to and self._vacating(lease):
+            view["vacate_move_to"] = copy.deepcopy(lease.move_to)
+        view |= self._low_disks()
         if reveal:
             view["vacate_url"] = spec.vacate_url
         if not extended:
@@ -2039,6 +2116,8 @@ class FakeBroker:
                         continue
                     if claim.get("class_key") not in (None, card.class_key):
                         continue
+                    if claim.get("class_keys") and card.class_key not in claim["class_keys"]:
+                        continue
                     if self._free_gib(d, pids) < (claim.get("min_free_gib") or 0):
                         continue
                     groups.setdefault(card.class_key, []).append(d)
@@ -2107,6 +2186,7 @@ class FakeBroker:
             self._version += 1
         for lease in self._standing_leases():
             self._tick_lease(lease, now)
+        self._tick_disks()
         if self._enforcing:
             self._tick_memory()
             for ticket in [t for t in self._tickets.values() if not t.done]:
@@ -2133,6 +2213,33 @@ class FakeBroker:
             lease.preemption = None
             lease.phase = "active" if lease.claim_deadline is None else "pending_claim"
             self._version += 1
+
+    def _disk_level(self, free: float | None) -> str:
+        if free is None:
+            return "unknown"
+        if free < self._setting("disk_critical_gib"):
+            return "critical"
+        return "low" if free < self._setting("disk_low_gib") else "ok"
+
+    def _disks(self) -> dict[str, float | None]:
+        return {"system_disk": self._disk_free, "model_disk": self._model_disk_free}
+
+    def _tick_disks(self) -> None:
+        for name, free in self._disks().items():
+            level, told = self._disk_level(free), self._disks_told.get(name)
+            if (level == "critical" and told != "critical") or (level == "low" and told is None):
+                self._disks_told[name] = level
+                self._emit("disk.low", None, {"level": level, "resource": name, "gib": free})
+            elif free is not None and free > self._setting("disk_low_gib") * 1.1:
+                self._disks_told.pop(name, None)
+
+    def _low_disks(self) -> dict[str, Any]:
+        rows = [
+            {"disk": name, "free_gib": free, "level": self._disk_level(free)}
+            for name, free in self._disks().items()
+            if self._disk_level(free) in ("low", "critical")
+        ]
+        return {"disk_low": rows} if rows else {}
 
     def _tick_memory(self) -> None:
         level = self._level()
@@ -2737,6 +2844,7 @@ class FakeBroker:
         table: dict[tuple[str, int], dict[str, str]] = {
             ("whoami", 0): {"GET": "read"},
             ("state", 0): {"GET": "read"},
+            ("plan", 0): {"GET": "read"},
             ("requests", 0): {"GET": "read"},
             ("requests", 1): {"GET": "read", "PATCH": "inference", "DELETE": "inference"},
             ("events", 0): {"GET": "read"},
@@ -2763,6 +2871,8 @@ class FakeBroker:
             if headers.get("if-none-match") == tag:
                 return _Reply(304, headers={"ETag": tag})
             return _Reply(200, self._state(who), {"ETag": tag})
+        if name == "plan":
+            return _Reply(200, self._plan(who))
         if name == "requests":
             if rest:
                 return self._one_request(method, rest[0], query, who, body)
@@ -2945,7 +3055,7 @@ class FakeBroker:
     def _capabilities(self) -> dict[str, Any]:
         features = list(_VT1_FEATURES)
         if self.protocol == "vt.2" and self.mode != "off":
-            features.append("broker_v1")
+            features += ["broker_v1", "gpu_plan"]
         if self._enforcing:
             features += _ENFORCE_FEATURES
         return {
@@ -3223,6 +3333,9 @@ class FakeBroker:
         if "priority" in body:
             lease.spec = _replace_priority(lease.spec, body["priority"])
             lease.priority, lease.clamped_by = self._effective(lease.spec, lease_id=lease.id)
+        if "expected_remaining_s" in body:
+            left = body["expected_remaining_s"]
+            lease.expected_end = None if left is None else self._now() + left / self.speed
         if "pids" in body.get("usage", {}):
             lease.spec = copy.copy(lease.spec)
             lease.spec.pids = tuple(body["usage"]["pids"])
@@ -3384,7 +3497,8 @@ class FakeBroker:
         spec.host_memory_gib = check("host_memory_gib", lambda v: _is_num(v) and v >= 0)
         if spec.host_memory_gib is None:  # what the tenant's row says its programs need
             spec.host_memory_gib = self._tenant(spec.tenant).get("host_memory_gib")
-        check("expected_duration_s", lambda v: _is_num(v) and v >= 0)
+        spec.expected_duration_s = check("expected_duration_s", lambda v: _is_num(v) and v >= 0)
+        check("class_keys", strings)
         check("exact", lambda v: isinstance(v, bool))
         spec.grace_s = check(
             "termination_grace_period_seconds", lambda v: _is_num(v) and 5 <= v <= 180
@@ -3449,6 +3563,7 @@ class FakeBroker:
                 "name": "main",
                 "count": count,
                 "min_free_gib": minimum,
+                "class_keys": body.get("class_keys"),
                 "prefer": body.get("prefer"),
                 "avoid": body.get("avoid"),
             }
@@ -3459,7 +3574,8 @@ class FakeBroker:
             raise _bad(f"unknown device(s) {unknown}", "devices")
         if steer:
             raise _bad(f"{', '.join(steer)} steer an automatic placement only", "devices")
-        return {"name": "main", "devices": sorted(devices)}
+        wishes = {"class_keys": body["class_keys"]} if body.get("class_keys") else {}
+        return {"name": "main", "devices": sorted(devices), **wishes}
 
     def _parse_claim(self, index: int, value: Any, warnings: list[str]) -> dict[str, Any]:
         where = f"claims[{index}]"
@@ -3524,7 +3640,13 @@ class FakeBroker:
         else:
             if not self._probe_healthy:
                 raise _bad("the GPU probe did not answer", "devices", "placement_unavailable")
-            usable = {d: (0,) for d in self.cards if d not in holders and not barred(d)}
+            end = None
+            if spec.expected_duration_s:
+                end = self._now() + spec.expected_duration_s / self.speed
+            booked = self._booked(spec.tenant, end)
+            usable = {
+                d: (booked.get(d, 0),) for d in self.cards if d not in holders and not barred(d)
+            }
             given = self._assign([claim], usable, spec.pids)
             considered = self._considered(claim, holders, usable, given, spec.pids)
             if given is None:
@@ -3616,7 +3738,7 @@ class FakeBroker:
         )
         if askable:
             for lease in clash:
-                self._ask_to_vacate(lease, spec.holder, priority)
+                self._ask_to_vacate(lease, spec.holder, priority, wanted)
             if all(self._vacating(x) for x in clash):
                 deadline = min(x.vacate_deadline or now for x in clash)
                 wait = max(1, int(min(15.0, deadline - now)))
@@ -3890,16 +4012,92 @@ class FakeBroker:
 
     # -- state, identity, presence, policy ----------------------------------------------
 
+    def _plan(self, who: _Principal) -> dict[str, Any]:
+        """``plan.schema.json``, from what the state says."""
+        state, now = self._state(who), self._now()
+
+        def span(override: _Override) -> dict[str, Any]:
+            start = override.doc.get("from") or override.created_at
+            until = override.doc.get("until")
+            return {
+                "override_id": override.id,
+                "from": start,
+                "from_in_s": round(max(0.0, start - now), 1),
+                "until": until,
+                "until_in_s": None if until is None else round(until - now, 1),
+            }
+
+        def booking(override: _Override) -> dict[str, Any]:
+            doc = override.doc
+            more = {"tenant": doc.get("tenant"), "host_memory_gib": doc.get("host_memory_gib")}
+            return {**span(override), **more}
+
+        def holder(lease: _Lease) -> dict[str, Any]:
+            end = lease.expected_end
+            sees = who.admin or self._is_holder(who, lease.spec, lease)
+            return {
+                "lease_id": lease.id,
+                "tenant": lease.spec.tenant,
+                "holder": lease.spec.holder if sees else None,
+                "priority": lease.priority,
+                "from": lease.created_at,
+                "until": end,
+                "until_in_s": None if end is None else round(end - now, 1),
+                "renew_by_in_s": self._left(lease.expires_at),
+                "host_memory_gib": lease.spec.host_memory_gib,
+                "asked_to_leave": self._vacating(lease) or lease.phase == "preempting",
+                "move_to": [card["index"] for card in lease.move_to]
+                if self._vacating(lease)
+                else [],
+            }
+
+        def on(device: int, kind: str) -> list[_Override]:
+            found = [
+                o
+                for o in self._overrides.values()
+                if o.doc["kind"] == kind and device in (o.doc.get("devices") or self.cards)
+            ]
+            return sorted(found, key=lambda o: (o.doc.get("from") or 0.0, o.created_at))
+
+        holders = self._holders()
+        cards = []
+        for row in state["devices"]:
+            d = row["index"]
+            names = ("index", "class_key", "status", "total_gib", "free_gib")
+            cards.append(
+                {
+                    **{name: row[name] for name in names},
+                    "now": holder(holders[d]) if d in holders else None,
+                    "outside": row["occupied"],
+                    "bookings": [booking(o) for o in on(d, "reserve_devices")],
+                    "kept_off": [
+                        {**span(o), "tenants": _paused_tenants(o.doc)}
+                        for o in on(d, "pause_tenant")
+                    ],
+                }
+            )
+        users = [holder(x) for x in self._standing_leases()]
+        users += [booking(o) for o in self._overrides.values() if o.doc.get("host_memory_gib")]
+        promised = [
+            {name: row[name] for name in ("tenant", "host_memory_gib", "from", "until")}
+            for row in users
+            if row["host_memory_gib"]
+        ]
+        return {
+            "schema": "studioforge.broker.plan/v1",
+            "generated_at": state["generated_at"],
+            "mode": self.mode,
+            "cards": cards,
+            "waiting": state["requests"],
+            "host_memory": {**state["host_memory"], "promised": promised},
+            "system_disk": state["system_disk"],
+            "model_disk": state["model_disk"],
+        }
+
     def _state(self, who: _Principal) -> dict[str, Any]:
-        disk = "ok"
-        if self._disk_free < self._setting("disk_low_gib"):
-            disk = "critical" if self._disk_free < self._setting("disk_critical_gib") else "low"
+        disk = self._disk_level(self._disk_free)
         free = self._model_disk_free
-        model_level = "unknown"
-        if free is not None:
-            model_level = "ok"
-            if free < self._setting("disk_low_gib"):
-                model_level = "critical" if free < self._setting("disk_critical_gib") else "low"
+        model_level = self._disk_level(free)
         model_disk = {
             "total_gib": None if free is None else 2000.0,
             "free_gib": free,
@@ -4178,6 +4376,11 @@ class FakeBroker:
             "until": lambda v: v is None or _is_num(v),
             "for_s": lambda v: _is_num(v) and 0 < v <= 31536000,
             "client_ref": lambda v: isinstance(v, str) and bool(_OPAQUE_RE.match(v)),
+            "starts_in_s": lambda v: _is_num(v) and v >= 0,
+            "count": lambda v: _is_int(v) and 1 <= v <= 16,
+            "class_keys": lambda v: isinstance(v, list) and all(isinstance(k, str) for k in v),
+            "min_free_gib": lambda v: _is_num(v) and v >= 0,
+            "host_memory_gib": lambda v: _is_num(v) and v >= 0,
         }
         for name, value in body.items():
             if name not in allowed or name not in checks or not checks[name](value):
@@ -4211,13 +4414,60 @@ class FakeBroker:
         if who.kind == "key" and not self._same_principal(override.key_id, who.key_id):
             raise _Refuse(403, "not_your_override", "another key or a person made this override")
 
-    def _free_for_reservation(self, devices: list[int], own: str | None = None) -> None:
-        for other in self._overrides.values():
-            if other.id == own or other.doc["kind"] != "reserve_devices":
-                continue
-            if set(other.doc["devices"]) & set(devices):
-                message = "a reservation already covers one of these cards"
-                raise _Refuse(409, "override_conflict", message, param="devices")
+    def _reserved(
+        self, start: float | None, until: float | None, own: str | None = None
+    ) -> set[int]:
+        """The cards that a reservation other than ``own`` has in this time."""
+        return {
+            d
+            for o in self._overrides.values()
+            if o.id != own
+            and o.doc["kind"] == "reserve_devices"
+            and (until is None or (o.doc.get("from") or 0.0) < until)
+            and (o.doc.get("until") is None or o.doc["until"] > (start or 0.0))
+            for d in o.doc["devices"]
+        }
+
+    def _cards_to_book(self, body: Mapping[str, Any], start: float, end: float | None) -> list[int]:
+        """The cards for a reservation that says how many (docs/BROKER.md section 11)."""
+        classes, count = body.get("class_keys") or [], body["count"]
+        groups: dict[str, list[int]] = {}
+        for d, card in sorted(self.cards.items()):
+            big = card.total_gib >= (body.get("min_free_gib") or 0)
+            if big and (not classes or card.class_key in classes):
+                groups.setdefault(card.class_key, []).append(d)
+        if not any(len(g) >= count for g in groups.values()):
+            raise _bad(f"this machine has no {count} cards of one class like that", "count")
+        booked = self._reserved(start, end)
+        held = {
+            d
+            for d, lease in self._holders().items()
+            if lease.spec.tenant != body.get("tenant")
+            and (lease.expected_end is None or lease.expected_end > start)
+        }
+        options = []
+        for key, group in groups.items():
+            open_ = sorted((d for d in group if d not in booked), key=lambda d: (d in held, d))
+            if len(open_) >= count:
+                rank = classes.index(key) if classes else self.cards[group[0]].total_gib
+                chosen = open_[:count]
+                options.append((sum(d in held for d in chosen), rank, chosen))
+        if not options:
+            message = "other reservations have too many of these cards in that time"
+            raise _Refuse(409, "override_conflict", message, param="count")
+        return sorted(min(options)[2])
+
+    def _free_for_reservation(
+        self,
+        devices: list[int],
+        own: str | None = None,
+        *,
+        start: float | None = None,
+        until: float | None = None,
+    ) -> None:
+        if self._reserved(start, until, own) & set(devices):
+            message = "a reservation already covers one of these cards"
+            raise _Refuse(409, "override_conflict", message, param="devices")
 
     def _record_override(
         self, who: _Principal, action: str, override: _Override, old: Any, new: Any
@@ -4232,10 +4482,16 @@ class FakeBroker:
     def _create_override(self, who: _Principal, body: Any) -> _Reply:
         if not isinstance(body, dict) or "kind" not in body:
             raise _bad("an override says its kind", "kind")
-        fields = "kind devices tenant target priority preempt from until for_s client_ref"
+        fields = (
+            "kind devices tenant target priority preempt from until for_s client_ref "
+            "starts_in_s count class_keys min_free_gib host_memory_gib"
+        )
         self._check_override_fields(body, fields.split())
         kind = body["kind"]
-        needed = {"reserve_devices": ("devices", "tenant"), "priority": ("target", "priority")}
+        cards = "count" if "count" in body else "devices"
+        if "count" in body and (kind != "reserve_devices" or "devices" in body):
+            raise _bad("count is for a reservation that names no devices", "count")
+        needed = {"reserve_devices": (cards, "tenant"), "priority": ("target", "priority")}
         for name in needed.get(kind, ("target",)):
             if name not in body:
                 raise _bad(f"{kind} needs {name}", name)
@@ -4256,9 +4512,21 @@ class FakeBroker:
         until = self._end_of(who, body)
         if who.kind == "key" and until is None:
             raise _bad("a key must say for how long: for_s or until", "until")
-        if kind == "reserve_devices":
-            self._free_for_reservation(body["devices"])
-        doc = {k: copy.deepcopy(v) for k, v in body.items() if k != "for_s"}
+        start = body.get("from")
+        if "starts_in_s" in body:
+            if start is not None:
+                raise _bad("give starts_in_s or from, not both", "starts_in_s")
+            start = self._now() + body["starts_in_s"] / self.speed
+            if until is not None and "for_s" in body:
+                until += body["starts_in_s"] / self.speed
+        own_words = ("for_s", "starts_in_s", "count", "class_keys", "min_free_gib")
+        doc = {k: copy.deepcopy(v) for k, v in body.items() if k not in own_words}
+        if start is not None:
+            doc["from"] = start
+        if "count" in body:
+            doc["devices"] = self._cards_to_book(body, start or self._now(), until)
+        elif kind == "reserve_devices":
+            self._free_for_reservation(body["devices"], start=start or self._now(), until=until)
         if until is not None:
             doc["until"] = until
         override = _Override(
@@ -4292,7 +4560,12 @@ class FakeBroker:
             if who.kind == "key" and changes["until"] is None:
                 raise _bad("a key must say until when", "until")
         if override.doc["kind"] == "reserve_devices" and "devices" in changes:
-            self._free_for_reservation(changes["devices"], override.id)
+            self._free_for_reservation(
+                changes["devices"],
+                override.id,
+                start=override.doc.get("from"),
+                until=changes.get("until", override.doc.get("until")),
+            )
         old = copy.deepcopy(override.doc)
         override.doc.update(changes)
         new = copy.deepcopy(override.doc)

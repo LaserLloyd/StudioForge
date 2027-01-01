@@ -9038,7 +9038,13 @@ observes, and most callers speak `vt.1`.
    program. It is sent to cards it said it can use, or to cards of the class it is on.
 6. A reservation still needs `admin`. Letting a tenant book for itself would let it pass its own priority once the broker enforces.
 
-**Not there.** The MCP tools and the panel do not show the plan yet. `move_to` is a hint at one moment: another program may take the card first.
+7. The panel (Status page) and the MCP tool `gpu_plan` show the same document as the route. They read it in a worker thread that waits for
+   the broker's lock a short while only.
+8. A disk that is almost full is told where a tenant looks anyway: in the reply to its renewal, which every `vt.1` program reads, and as an
+   event like the one for host memory. It decides nothing. The mark is the broker's own `disk_low_gib`, which the state showed before;
+   `notices.low_disk_gb` stays what the owner is told by.
+
+**Not there.** `move_to` is a hint at one moment: another program may take the card first.
 
 **Files.** `types.py`, `db.py`, `core/leases.py`, `core/manager.py`, `core/broker_runtime.py`, `core/broker_hands.py`, `broker/core.py`, `broker/views.py`,
 `broker/api.py`, `broker/wire.py`, `api/mgmt_routes.py`, `packages/`, `tests/unit/test_plan_ahead.py`.

@@ -575,6 +575,10 @@ class BrokerSession:
         """The whole picture (``state.schema.json``)."""
         return self._call("GET", "/api/broker/v1/state")
 
+    def plan(self) -> Any:
+        """Card by card, who has it until when and who is next (``plan.schema.json``)."""
+        return self._call("GET", "/api/broker/v1/plan")
+
     def reserve(
         self,
         devices: Sequence[int],

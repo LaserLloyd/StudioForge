@@ -18,6 +18,9 @@ the build implements, and the `build` field on `/health` names the exact commit.
   needs (`class_keys`, `count`, `min_free_gib`) and say how long it will take; a reservation can start later and name a number of cards
   instead of card numbers. With the new setting `leases.plan_ahead` (off by default) automatic placement keeps away from booked cards
   while others are free, and a program that is asked to leave a card is told which free card fits it (`move_to`).
+  The Status page shows the same plan, agents read it with the MCP tool `gpu_plan`, and the tenant package's fake broker serves it.
+- **Programs learn that a disk is almost full (D116).** Below 20 GiB (`disk_low_gib` of the broker's policy) every reply about a lease
+  says so (`disk_low`), the event `disk.low` goes out and the plan marks the disk. Nothing is refused because of it.
 - **Curated model defaults (D115).** A model without saved settings starts with the default for it, if there is one: the
   maker's recommended samplers and context, and a cache, slot count and micro-batch chosen to fit the cards. They
   can be made for certain cards (`2x RTX 5090`), one for each set. The first: Qwen3.8-Flash-Next IQ3_XXS on two RTX 5090s, and

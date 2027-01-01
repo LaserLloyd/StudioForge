@@ -211,7 +211,7 @@ class Client:
 
     def check_broker(self, method: str, route: str, body: dict[str, Any]) -> None:
         head, _, tail = route.partition("/")
-        single = {"whoami": "whoami", "state": "state", "policy": "policy"}
+        single = {"whoami": "whoami", "state": "state", "plan": "plan", "policy": "policy"}
         if head in single:
             valid(body, f"{single[head]}.schema.json")
         elif head == "requests" and tail:
@@ -1410,3 +1410,57 @@ def test_the_module_serves_on_a_free_port_until_ctrl_c(
     monkeypatch.setattr(module_entry, "time", stub)
     assert module_entry.main(["--port", "0", "--protocol", "vt.1"]) == 0
     assert seen and "lease_queue" not in seen[0]
+
+
+# --------------------------------------------------------------------------- planning ahead
+
+
+def test_a_program_can_be_tested_against_move_to_and_the_plan() -> None:
+    with Receiver() as hook, FakeBroker(keys=KEYS, plan_ahead=True) as fake:
+        images, video, admin = (
+            Client(fake, "a", "tenant-a"),
+            Client(fake, "b"),
+            Client(fake, "admin"),
+        )
+        needs = {"class_keys": ["sm_120-32g"], "expected_duration_s": 3600}
+        mine = {"holder": "tenant-a", "priority": 2, "idle_ttl_s": 600}
+        url = {"vacate_url": hook.url, "vacate_token": "t"}
+        first = images.call("POST", "/api/leases", json={"devices": [1], **mine, **needs, **url})
+        ask = {"devices": [1], "holder": "video-pipeline", "priority": 1}
+        refused = video.call("POST", "/api/leases", 409, json=ask)
+        assert refused.json()["error"]["code"] == "lease_vacating"
+
+        document = admin.call("GET", "/api/broker/v1/plan").json()
+        valid(document, "plan.schema.json")
+        now = document["cards"][1]["now"]
+        assert now["tenant"] == "tenant-a" and now["asked_to_leave"] and now["move_to"] == [0]
+        lease = images.call("PATCH", f"/api/leases/{first.json()['id']}", json={"renew_time": "x"})
+        (card,) = lease.json()["vacate_move_to"]
+        assert card == {"index": 0, "class_key": "sm_120-32g", "free_gib": 32.0}
+        fake.wait_for(lambda: hook.got)
+        request = json.loads(hook.got[0][2])
+        assert request["move_to"] == [card]
+        assert request["deadline_at"] == pytest.approx(time.time() + request["deadline_s"], abs=5)
+
+        # A card booked within its time is not offered.
+        booking = {"kind": "reserve_devices", "tenant": "video-pipeline", "for_s": 600}
+        soon = {**booking, "count": 2, "class_keys": ["sm_86-24g"], "starts_in_s": 60}
+        made = admin.call("POST", "/api/broker/v1/overrides", 201, json=soon).json()
+        valid(made, "override.schema.json")
+        assert made["devices"] == [2, 3]
+        any_card = {**needs, "class_keys": ["sm_86-24g"]}
+        images.call("POST", "/api/leases", json={"devices": [0], **mine, **any_card, **url})
+        video.call("POST", "/api/leases", 409, json={**ask, "devices": [0]})
+        assert admin.call("GET", "/api/broker/v1/plan").json()["cards"][0]["now"]["move_to"] == []
+        assert fake.errors == []
+
+
+def test_a_program_can_be_tested_against_a_full_disk() -> None:
+    with FakeBroker(keys=KEYS) as fake:
+        client = Client(fake, "a", "tenant-a")
+        lease = client.call("POST", "/api/leases", json={"devices": [0], "holder": "tenant-a"})
+        assert "disk_low" not in lease.json()
+        fake.set_disk(12)
+        path = f"/api/leases/{lease.json()['id']}"
+        (row,) = client.call("PATCH", path, json={"renew_time": "x"}).json()["disk_low"]
+        assert row == {"disk": "system_disk", "free_gib": 12.0, "level": "low"}

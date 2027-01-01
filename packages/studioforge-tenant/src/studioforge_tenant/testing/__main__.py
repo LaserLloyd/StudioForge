@@ -18,12 +18,19 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--protocol", choices=PROTOCOLS, default="vt.2")
     parser.add_argument("--mode", choices=MODES, default="enforce")
     parser.add_argument("--speed", type=float, default=1.0, help="divides server-side durations")
+    parser.add_argument(
+        "--plan-ahead", action="store_true", help="the server's leases.plan_ahead: send move_to"
+    )
     args = parser.parse_args(argv)
     if not args.speed > 0:
         parser.error("--speed must be above 0")
     try:
         fake = FakeBroker(
-            port=args.port, protocol=args.protocol, speed=args.speed, mode=args.mode
+            port=args.port,
+            protocol=args.protocol,
+            speed=args.speed,
+            mode=args.mode,
+            plan_ahead=args.plan_ahead,
         ).start()
     except (OSError, OverflowError) as exc:
         parser.exit(1, f"cannot listen on 127.0.0.1:{args.port}: {exc}\n")

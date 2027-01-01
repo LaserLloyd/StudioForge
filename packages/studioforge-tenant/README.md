@@ -218,6 +218,10 @@ with FakeBroker(speed=20) as fake:  # loopback, a free port, standard library on
     fake.set_occupied(0, gib=8)
 ```
 
+With `FakeBroker(plan_ahead=True)` a program that is asked to leave is told where to go: take a lease with a `vacate_url` on card 1, ask for card 1 at a better class, and the
+request your program gets has `move_to`. Book cards with `POST /api/broker/v1/overrides` (`count`, `class_keys`, `starts_in_s`) and read `GET /api/broker/v1/plan`; `fake.set_disk(12)` makes
+the disk low (`disk_low` in every reply about a lease, event `disk.low`).
+
 `FakeBroker(protocol="vt.1")` is an older server. `python -m studioforge_tenant.testing --port 1289` serves one by hand.
 
 **Vendoring:** copy `src/studioforge_tenant/` whole (MIT-0, `httpx` only). `testing/` may be left out of a release.

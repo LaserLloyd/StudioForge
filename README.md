@@ -95,7 +95,7 @@ The panel also works on a narrow screen. Reaching it from a phone means putting 
 
 ### Also
 
-- `sfctl`, a remote control that installs on a machine without CUDA, and 46 MCP tools so an AI agent can load, pin, download, lease and recover: [command line and MCP tools](docs/SFCTL-AND-MCP.md)
+- `sfctl`, a remote control that installs on a machine without CUDA, and 47 MCP tools so an AI agent can load, pin, download, lease and recover: [command line and MCP tools](docs/SFCTL-AND-MCP.md)
 - OpenAI, Anthropic Messages, LM Studio native and `llama-server` routes: [API](docs/API.md)
 - Several copies of one model under separate leases: [multi-instance](docs/MULTI-INSTANCE.md)
 - A watchdog that can restart a wedged server: [runbook](docs/RUNBOOK.md)
@@ -312,6 +312,7 @@ Built and maintained by Laser Lloyd, [LaserLloyd.com](https://laserlloyd.com). [
 
 ## Recent updates
 
+- **2027-01-02:** The Status page shows the plan of the graphics cards, agents can read it with `gpu_plan`, and programs that hold a card are told when a disk is almost full.
 - **2027-01-01:** `sfctl plan` shows who has which GPU until when and what is booked next. Programs can ask for the kind of card they need instead of a card number, bookings can start later, and with `leases.plan_ahead` on, a program that has to leave a card is told which free one fits it.
 - **2026-12-31:** Test chat reads better: replies come in steadily, tables sort, selected text stays selected, and the model's thinking is one quiet line you can open. A View button switches to role-play text and shows or hides the thinking. Reloading the page keeps the conversation.
 - **2026-12-24:** The panel's Settings are grouped by what you want to do, with a search box, one save bar and errors shown beside the field they belong to. The look and controls now come from ThemeForge 2.2.0, committed in this repo and checked offline, so nothing is downloaded; switches show a tick or a cross.

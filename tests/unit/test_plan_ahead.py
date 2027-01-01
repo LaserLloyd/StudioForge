@@ -11,11 +11,15 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 
+from studioforge.core import broker_reading
 from studioforge.core.leases import lease_from_row, lease_row
+from studioforge.gui import broker_view as bv
 from tests.unit.test_broker_observe import BASE, LOOPBACK, make_app, valid
 from tests.unit.test_lease_vacate import Recorder
 from tests.unit.test_tenant_sdk import SDK_SRC  # noqa: F401 - puts the client package on the path
 
+#: What both disks have free.
+FREE = {"gib": 500.0}
 BIG, SMALL = "sm_120-32g", "sm_86-24g"
 POLICY = {
     "schema": "studioforge.broker.policy/v1",
@@ -29,7 +33,9 @@ IMAGES = {"holder": "images", "priority": 2, "vacate_url": "http://127.0.0.1:812
 
 
 @pytest.fixture
-def app(tmp_path: Path) -> Any:
+def app(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Any:
+    monkeypatch.setattr(broker_reading, "disk", lambda _path: (1000.0, FREE["gib"]))
+    monkeypatch.setitem(FREE, "gib", 500.0)
     built = make_app(tmp_path, policy=POLICY)
     built.state.manager._vacate_sender = Recorder()
     return built
@@ -240,3 +246,76 @@ def test_the_client_package_reads_where_to_move() -> None:
     body = {"lease_id": "a", "devices": [1], "move_to": cards}
     assert VacateRequest.from_body(body, header_lease_id=None).move_to == cards
     assert VacateRequest.from_body({"devices": [1]}, header_lease_id=None).move_to == []
+
+
+# -- a disk that is almost full ----------------------------------------------------------------
+
+
+def test_a_low_disk_is_told_to_everybody_and_stops_nobody(http: TestClient, app: Any) -> None:
+    runtime = app.state.broker
+
+    def told() -> list[tuple[str, str]]:
+        events, _ = runtime.service.events.after(0)
+        found = [e for _, _, e in events if e["type"].endswith("disk.low")]
+        assert all(valid("event", e) == [] for e in found)
+        return [(e["data"]["resource"], e["data"]["level"]) for e in found]
+
+    got = take(http, holder="images", devices=[0])
+    path = f"/api/leases/{got['id']}"
+    assert "disk_low" not in got and told() == []
+
+    FREE["gib"] = 12.0
+    runtime.round()
+    runtime.round()
+    assert told() == [("system_disk", "low"), ("model_disk", "low")], "once, not every round"
+    row = {"disk": "system_disk", "free_gib": 12.0, "level": "low"}
+    assert row in http.patch(path, json={"renew_time": "now"}).json()["disk_low"]
+    assert row in http.post(f"{path}/touch").json()["disk_low"]
+    assert row in take(http, holder="video", devices=[1])["disk_low"]
+    assert plan(http, app)["model_disk"]["level"] == "low"
+
+    for free, events in ((21.0, 2), (19.0, 2), (4.0, 4), (30.0, 4), (19.0, 6)):
+        FREE["gib"] = free
+        runtime.round()
+        assert len(told()) == events, free
+    FREE["gib"] = 500.0
+    runtime.round()
+    assert "disk_low" not in http.patch(path, json={"renew_time": "now"}).json()
+
+
+# -- for agents, and for a person --------------------------------------------------------------
+
+
+async def test_an_agent_reads_the_same_plan(app: Any) -> None:
+    from studioforge.mcp.management import build_management_mcp
+    from tests.unit.test_mcp import call
+
+    await app.state.manager.grant_lease([1], holder="images", expected_duration_s=600)
+    app.state.broker.round()
+    document = await call(build_management_mcp(app.state), "gpu_plan")
+    assert document.pop("ok") is True
+    assert valid("plan", document) == []
+    assert document["cards"][1]["now"]["holder"] == "images"
+
+    app.state.broker = None
+    refused = await call(build_management_mcp(app.state), "gpu_plan")
+    assert refused["ok"] is False and "switched off" in str(refused)
+
+
+def test_the_panel_says_it_in_words(http: TestClient, app: Any) -> None:
+    app.state.config.leases.plan_ahead = True
+    FREE["gib"] = 12.0
+    take(http, devices=[1], expected_duration_s=5400, host_memory_gib=12, **IMAGES)
+    asked(http, app, [1])
+    book(http, "video", devices=[1], starts_in_s=3600, for_s=7200)
+    rows = bv.plan_rows(plan(http, app))
+    assert rows[0].title == "Card 0: free" and rows[0].lines == ["Nobody has booked it"]
+    assert rows[1].title == "Card 1: images, requested"
+    until, leave, then = rows[1].lines
+    assert until.startswith("Until ") and until.endswith(("1h 29m left", "1h 30m left"))
+    assert leave == "Asked to leave; it can move to card 0"
+    assert then.startswith("Next: video from ")
+    facts = {name: (text, warn) for name, text, warn in bv.plan_facts(plan(http, app))}
+    assert facts["Waiting"] == ("Nobody", False)
+    assert "images uses up to 12 GiB" in facts["System memory"][0]
+    assert facts["Model disk"] == ("12 GiB free, almost full", True)
