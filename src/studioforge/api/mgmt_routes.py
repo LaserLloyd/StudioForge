@@ -58,6 +58,7 @@ from studioforge.core.instances import Caller, exact_owners, names_other_holder
 from studioforge.core.leases import (
     LEASE_DEPRECATED_FIELDS,
     VACATE_TOKEN_HEADER,
+    check_amount,
     deprecation_headers,
     gpu_uuid_map,
     holder_family,
@@ -1007,8 +1008,7 @@ async def renew_lease(
             param=unknown[0],
         )
     left = body.get("expected_remaining_s")
-    if left is not None and (isinstance(left, bool) or not isinstance(left, int | float)):
-        raise BadRequestError("expected_remaining_s must be a number", param="expected_remaining_s")
+    check_amount("expected_remaining_s", left)
     _require_lease_owner(state, request, lease_id)
     lease = state.manager.renew_lease(lease_id)
     if "expected_remaining_s" in body:
@@ -3539,7 +3539,7 @@ async def openclaw_setup(request: Request) -> JSONResponse:
                 "VRAM missing: server_status names every holder; reclaim_orphan_engines "
                 "(watchdog) kills leaked engine processes and nothing else.",
                 "`sfctl mcp` merges the app's 37 management tools with the "
-                "watchdog's 10 recovery tools into one stdio tool list (43).",
+                "watchdog's 10 recovery tools into one stdio tool list (47).",
             ],
         }
     )

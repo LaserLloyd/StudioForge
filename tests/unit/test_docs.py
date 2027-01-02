@@ -186,7 +186,18 @@ def test_the_documented_mcp_tool_counts_are_the_real_ones() -> None:
     )
     assert f"app's {len(management)} management tools" in setup
     # 37 + 10 watchdog tools. The total is what an operator reads in the README.
-    assert "47 MCP tools" in (REPO_ROOT / "README.md").read_text(encoding="utf-8")
+    total = len(management) + 10
+    for page, words in (
+        ("README.md", f"{total} MCP tools"),
+        ("docs/ARCHITECTURE.md", f"{total} MCP tools"),
+        ("packages/studioforge-companion/README.md", f"**{total} tools**"),
+        ("src/studioforge/api/mgmt_routes.py", f"stdio tool list ({total})"),
+        (
+            "packages/studioforge-companion/src/studioforge_companion/cli.py",
+            f"one {total}-tool list",
+        ),
+    ):
+        assert words in (REPO_ROOT / page).read_text(encoding="utf-8"), page
 
 
 def test_the_recovery_prefix_rule_is_described_as_the_allowlist_it_is() -> None:

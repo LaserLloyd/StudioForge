@@ -9033,7 +9033,9 @@ observes, and most callers speak `vt.1`.
    of a class instead of their numbers; the server picks cards free in that span.
 3. `GET /api/broker/v1/plan` is a view of what the broker knows anyway. It works while observing, for every key with `read`.
 4. What changes a decision is behind `leases.plan_ahead`, off by default and independent of `broker.mode`. Bookings order the cards of an
-   automatic placement and rule none out: work that is accepted today is accepted with it on.
+   automatic placement and rule none out: work that is accepted today is accepted with it on. Not behind it, because only a caller that
+   uses them meets them: `class_keys` on an acquire, which an automatic placement keeps to, and the check of the new numbers. With a
+   broker, `disk_low` is added to replies about a lease while a disk is almost full; no field or status that was there changes.
 5. The server tells a holder where to go (`move_to` in the vacate request) and moves nobody. Only the holder knows how to move its own
    program. It is sent to cards it said it can use, or to cards of the class it is on.
 6. A reservation still needs `admin`. Letting a tenant book for itself would let it pass its own priority once the broker enforces.
@@ -9059,7 +9061,8 @@ socket", closes the listening socket and goes on without it.
 **Decision.**
 
 1. `netports.KeepAccepting` sits in front of the proactor's `accept`: a failure of one connection is logged as a warning and the accept is
-   made again at once: such clients wait in the listener's queue until they are accepted, and Windows refuses new ones while it is full. A listener that was closed on purpose ends it, as before.
+   made again at once: such clients wait in the listener's queue until they are accepted, and Windows refuses new ones while it is full.
+   After 4096 failures in a row, more than that queue holds, it is a fault that lasts, and each further try waits 10 ms. A listener that was closed on purpose ends it, as before.
 2. The server and the watchdog run on a loop with it (`asyncio.run(loop_factory=...)`). Other systems keep their loop.
 3. A test runs asyncio's own accept loop without the change and expects it to close the port. When that fails, Python has changed and this may go.
 

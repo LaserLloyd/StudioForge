@@ -16,6 +16,7 @@ import socket
 import sys
 import time
 from collections.abc import Callable
+from dataclasses import dataclass
 from typing import Any
 
 import psutil
@@ -128,6 +129,18 @@ def bind_listeners(host: str, port: int) -> list[socket.socket]:
 CLIENT_GONE = frozenset({64, 10053, 10054, 10057, errno.ECONNRESET, errno.ECONNABORTED})
 #: Before an accept that Windows refused to start for any other reason is tried again.
 ACCEPT_AGAIN_S = 1.0
+#: So many failures in a row are made good at once: more clients than a listener's queue holds
+#: (uvicorn's: 2048), so a full queue of vanished ones is emptied without a pause.
+FAILURES_AT_ONCE = 4096
+#: After that it is no burst of clients but a fault that lasts: a pause each time.
+LASTING_PAUSE_S = 0.01
+
+
+@dataclass(frozen=True)
+class _Failed:
+    """The result of an accept that failed (:meth:`KeepAccepting._register`)."""
+
+    error: OSError
 
 
 class KeepAccepting:
@@ -138,37 +151,62 @@ class KeepAccepting:
     ports answer, and this one is gone until a restart (D117).
 
     It is made again without a pause. Every failure takes one such client out of the listener's
-    queue, and while nobody accepts, a full queue makes Windows refuse whoever comes next.
+    queue, and while nobody accepts, a full queue makes Windows refuse whoever comes next. Only a
+    fault that does not end gets pauses, so that it does not take a processor for itself.
     """
 
     _loop: Any
+    #: While asyncio starts an accept: what it registers then is that accept.
+    _starting = False
+
+    def _register(self, ov: Any, obj: Any, callback: Callable[..., Any]) -> Any:
+        """A failed accept becomes a result: asyncio awaits it in a task of its own as well, and
+        that one would log every exception as never retrieved."""
+        if not self._starting:
+            return super()._register(ov, obj, callback)  # type: ignore[misc]
+
+        def finish_accept(*args: Any) -> Any:
+            try:
+                return callback(*args)
+            except OSError as exc:
+                return _Failed(exc)
+
+        return super()._register(ov, obj, finish_accept)  # type: ignore[misc]
 
     def accept(self, listener: socket.socket) -> asyncio.Future[Any]:
         loop, start = self._loop, super().accept  # type: ignore[misc]
         answer: asyncio.Future[Any] = loop.create_future()
         pending: asyncio.Future[Any] | None = None
-        told = False
+        failures = 0
 
-        def failed(error: BaseException, again_in_s: float) -> None:
-            nonlocal told
-            if not isinstance(error, OSError) or listener.fileno() == -1:
-                answer.set_exception(error)
+        def failed(error: BaseException, pause_s: float = 0.0) -> None:
+            nonlocal failures
+            if listener.fileno() == -1:
+                if isinstance(error, OSError):
+                    answer.set_exception(error)
+                else:
+                    answer.cancel()
                 return
-            if not told:  # a burst of them is one line
-                told = True
+            failures += 1
+            if failures == 1:  # a burst of them is one line
                 log.warning("a connection failed while it was accepted; still listening: %s", error)
-            loop.call_later(again_in_s, arm)
+            if failures > FAILURES_AT_ONCE:
+                pause_s = max(pause_s, LASTING_PAUSE_S)
+            loop.call_later(pause_s, arm)
 
         def arm() -> None:
             nonlocal pending
             if answer.done():
                 return
+            self._starting = True
             try:
                 pending = start(listener)
-            except OSError as exc:
-                code = getattr(exc, "winerror", None) or exc.errno
+            except Exception as exc:  # noqa: BLE001 - whatever it is, somebody has to accept
+                code = getattr(exc, "winerror", None) or getattr(exc, "errno", None)
                 failed(exc, 0.0 if code in CLIENT_GONE else ACCEPT_AGAIN_S)
                 return
+            finally:
+                self._starting = False
             pending.add_done_callback(done)
 
         def done(accepted: asyncio.Future[Any]) -> None:
@@ -177,10 +215,12 @@ class KeepAccepting:
                 return
             if accepted.cancelled():
                 answer.cancel()
-            elif error is None:
-                answer.set_result(accepted.result())
+            elif error is not None:
+                failed(error)
+            elif isinstance(accepted.result(), _Failed):
+                failed(accepted.result().error)
             else:
-                failed(error, 0.0)
+                answer.set_result(accepted.result())
 
         def given_up(_answer: asyncio.Future[Any]) -> None:
             if answer.cancelled() and pending is not None:

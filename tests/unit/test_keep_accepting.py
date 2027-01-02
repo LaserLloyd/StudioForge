@@ -4,6 +4,8 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
+import gc
 import os
 import socket
 import struct
@@ -31,7 +33,7 @@ class Accepts:
 
     def accept(self, _listener: Any) -> asyncio.Future[Any]:
         outcome = self.outcomes.pop(0) if self.outcomes else None
-        if isinstance(outcome, tuple) and isinstance(outcome[0], OSError):
+        if isinstance(outcome, tuple) and isinstance(outcome[0], Exception):
             raise outcome[0]
         self.last = self._loop.create_future()
         if outcome is not None:
@@ -89,6 +91,93 @@ async def test_a_listener_that_was_closed_ends_it() -> None:
     proactor.last.set_exception(GONE)
     with pytest.raises(OSError):
         await answer
+
+
+@pytest.mark.parametrize("failure", [GONE, (GONE,)], ids=["later", "at once"])
+async def test_a_fault_that_lasts_gets_pauses_and_a_full_queue_does_not(
+    failure: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    loop = asyncio.get_running_loop()
+    with socket.socket() as listener:
+        burst = Patient(loop, [failure] * 2048 + ["a client"])
+        begun = loop.time()
+        assert await asyncio.wait_for(burst.accept(listener), 10) == "a client"
+        assert loop.time() - begun < 2, "no pause while vanished clients are taken out"
+
+        monkeypatch.setattr(netports, "FAILURES_AT_ONCE", 100)
+        fault = Patient(loop, [failure] * 100_000)
+        answer = fault.accept(listener)
+        await asyncio.sleep(0.5)
+        tried = 100_000 - len(fault.outcomes)
+        assert 100 < tried < 200, "100 at once, then 100 a second at most"
+        fault.outcomes[:] = ["a client"]
+        assert await asyncio.wait_for(answer, 5) == "a client", "and it ends by itself"
+
+
+async def test_an_error_of_any_other_kind_does_not_leave_the_port_to_nobody(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(netports, "ACCEPT_AGAIN_S", 0.05)
+    proactor = Patient(asyncio.get_running_loop(), [GONE, (ValueError("odd"),), "a client"])
+    with socket.socket() as listener:
+        assert await asyncio.wait_for(proactor.accept(listener), 5) == "a client"
+
+
+class LikeAsyncio:
+    """An accept as asyncio makes it: the same future awaited by a task of its own as well."""
+
+    def __init__(self, loop: Any, outcomes: list[Any]) -> None:
+        self._loop = loop
+        self.outcomes = outcomes
+
+    def _register(self, _ov: Any, _obj: Any, callback: Any) -> Any:
+        future = self._loop.create_future()
+
+        def poll() -> None:
+            try:
+                future.set_result(callback())
+            except OSError as exc:
+                future.set_exception(exc)
+
+        self._loop.call_soon(poll)
+        return future
+
+    def accept(self, _listener: Any) -> Any:
+        outcome = self.outcomes.pop(0)
+
+        def finish_accept() -> Any:
+            if isinstance(outcome, OSError):
+                raise outcome
+            return outcome
+
+        async def accept_coro(future: Any) -> None:
+            await future
+
+        future = self._register(None, None, finish_accept)
+        self._loop.create_task(accept_coro(future))
+        return future
+
+
+class QuietAccepts(KeepAccepting, LikeAsyncio):
+    pass
+
+
+async def test_clients_that_vanish_do_not_fill_the_log() -> None:
+    loop = asyncio.get_running_loop()
+    told: list[Any] = []
+    loop.set_exception_handler(lambda _loop, context: told.append(context["message"]))
+    with socket.socket() as listener:
+        with contextlib.suppress(OSError):
+            await LikeAsyncio(loop, [GONE]).accept(listener)
+        gc.collect()
+        assert told == ["Task exception was never retrieved"], "as asyncio does it"
+        told.clear()
+        gone = [OSError(64, "gone") for _ in range(20)]
+        assert await QuietAccepts(loop, [*gone, "a client"]).accept(listener) == "a client"
+        del gone
+        await asyncio.sleep(0)
+        gc.collect()
+    assert told == []
 
 
 async def test_windows_refusing_to_accept_for_a_while_does_not_close_it(
@@ -170,8 +259,11 @@ def test_both_real_ports_outlive_failed_accepts_and_clients_that_vanish() -> Non
     factory = server_loop_factory()
     assert factory is not None
     ports: list[Watched] = []
+    told: list[str] = []
 
     async def work() -> None:
+        handler = lambda _loop, context: told.append(str(context["message"]))  # noqa: E731
+        asyncio.get_running_loop().set_exception_handler(handler)
         for _ in range(2):
             ports.extend(Watched(sock) for sock in bind_listeners("127.0.0.1", 0))
         for port in ports:
@@ -187,6 +279,8 @@ def test_both_real_ports_outlive_failed_accepts_and_clients_that_vanish() -> Non
                 for _ in range(50):  # while nobody accepts; asyncio's queue holds 100
                     port.vanish()
                 assert await port.answers() == b"ok"
+        gc.collect()
+        assert told == [], "a vanished client is no error to log"
         for port in ports:
             port.server.close()
 

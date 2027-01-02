@@ -41,6 +41,7 @@ import hmac
 import http.client
 import ipaddress
 import json
+import math
 import os
 import queue
 import re
@@ -609,7 +610,8 @@ class _Handler(BaseHTTPRequestHandler):
 
 
 def _is_num(value: Any) -> bool:
-    return isinstance(value, int | float) and not isinstance(value, bool)
+    number = isinstance(value, int | float) and not isinstance(value, bool)
+    return number and math.isfinite(value)
 
 
 def _is_int(value: Any) -> bool:
@@ -1553,7 +1555,7 @@ class FakeBroker:
                 mark = 1
             else:
                 continue
-            for d in doc.get("devices") or []:
+            for d in doc.get("devices") or self.cards:  # none named: all of them
                 out[d] = max(mark, out.get(d, mark))
         return out
 
@@ -4491,6 +4493,9 @@ class FakeBroker:
         cards = "count" if "count" in body else "devices"
         if "count" in body and (kind != "reserve_devices" or "devices" in body):
             raise _bad("count is for a reservation that names no devices", "count")
+        for name in ("class_keys", "min_free_gib"):
+            if name in body and "count" not in body:
+                raise _bad(f"{name} goes with count; devices names the cards", name)
         needed = {"reserve_devices": (cards, "tenant"), "priority": ("target", "priority")}
         for name in needed.get(kind, ("target",)):
             if name not in body:
@@ -4557,6 +4562,9 @@ class FakeBroker:
         changes = {k: copy.deepcopy(v) for k, v in body.items() if k not in ("until", "for_s")}
         if "until" in body or "for_s" in body:
             changes["until"] = self._end_of(who, body)
+            if body.get("for_s") is not None:  # not begun yet: from its start
+                start = override.doc.get("from") or 0.0
+                changes["until"] += max(0.0, start - self._now())
             if who.kind == "key" and changes["until"] is None:
                 raise _bad("a key must say until when", "until")
         if override.doc["kind"] == "reserve_devices" and "devices" in changes:

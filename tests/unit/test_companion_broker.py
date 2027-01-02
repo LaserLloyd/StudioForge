@@ -953,3 +953,20 @@ def test_a_server_from_before_the_plan_is_told_apart() -> None:
         front.close()
     assert result.exit_code == 1
     assert "no plan yet" in result.output
+
+
+def test_a_repeat_with_other_wishes_is_another_booking(rig: Any) -> None:
+    _, front = rig
+    common = ("--count", "1", "--to", "bench", "--for", "2h", "--ref", "ep1")
+
+    def book(*more: str) -> Any:
+        command = ("reservations", "set", *common, *more, "--json")
+        return json.loads(sfctl(front.url, *command, key=ADMIN).output)
+
+    small = book("--class", "sm_86-24g")
+    assert small["devices"] == [2]
+    assert book("--class", "sm_86-24g")["already"] is True
+    big = book("--class", "sm_120-32g")
+    assert big["id"] != small["id"] and big["devices"] == [0]
+    roomy = book("--min-free", "30", "--memory", "85")
+    assert roomy["id"] not in (small["id"], big["id"]) and roomy["devices"] == [1]

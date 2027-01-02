@@ -1464,3 +1464,25 @@ def test_a_program_can_be_tested_against_a_full_disk() -> None:
         path = f"/api/leases/{lease.json()['id']}"
         (row,) = client.call("PATCH", path, json={"renew_time": "x"}).json()["disk_low"]
         assert row == {"disk": "system_disk", "free_gib": 12.0, "level": "low"}
+
+
+def test_the_fake_agrees_with_the_server_on_what_a_review_found() -> None:
+    with FakeBroker(keys=KEYS, plan_ahead=True) as fake:
+        admin, client = Client(fake, "admin"), Client(fake, "a", "tenant-a")
+        overrides = "/api/broker/v1/overrides"
+        booking = {"kind": "reserve_devices", "tenant": "bench", "devices": [1]}
+        made = admin.call(
+            "POST", overrides, 201, json={**booking, "starts_in_s": 3600, "for_s": 1800}
+        ).json()
+        longer = admin.call("PATCH", f"{overrides}/{made['id']}", json={"for_s": 3600}).json()
+        assert longer["until"] - longer["from"] == pytest.approx(3600, abs=5)
+        for wish in ({"class_keys": ["sm_120-32g"]}, {"min_free_gib": 1}):
+            body = {**booking, "devices": [2], "for_s": 60, **wish}
+            admin.call("POST", overrides, 400, json=body)
+        pause = {"kind": "pause_tenant", "target": {"tenants": ["tenant-a"]}, "for_s": 600}
+        admin.call("POST", overrides, 201, json=pause)
+        assert fake._booked("tenant-a", None) == {0: 1, 1: 1, 2: 1, 3: 1}
+        zero = {"devices": [0], "holder": "x", "host_memory_gib": 0, "expected_duration_s": 0}
+        infinite = '{"devices": [3], "holder": "x", "expected_duration_s": 1e999}'
+        admin.call("POST", "/api/leases", json=zero)
+        client.call("POST", "/api/leases", 400, content=infinite)

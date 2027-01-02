@@ -174,9 +174,9 @@ others — want this shape:
 
 Add `"args": ["-s", "rig", "mcp"]` to pin a profile.
 
-`sfctl mcp` merges **two** upstream MCP servers into one list of **41 tools**.
+`sfctl mcp` merges **two** upstream MCP servers into one list of **47 tools**.
 
-**Management** (the main app, `<url>/mcp`) — 31 tools:
+**Management** (the main app, `<url>/mcp`) — 37 tools:
 
 | Tool | What it does |
 | --- | --- |

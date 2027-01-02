@@ -347,7 +347,7 @@ not restore models onto them.
 - A key MUST give an end, `for_s` (the normal form) or `until`, at most 7 days ahead (else `400 invalid_request_error`, `param: until`). An `until` that has passed is refused the same way. To go on, extend it.
 - The server records `origin` (`panel` or `key`) and who made it. **A key changes and clears only what the same principal made** (`403 not_your_override`); what a person set at
   the panel is changed at the panel.
-- It may start later: `starts_in_s`, and `for_s` then counts from that start. Instead of `devices` it may say `count`, with `class_keys` and `min_free_gib`: the server picks cards that nobody has booked for that time (section 20).
+- It may start later: `starts_in_s`, and `for_s` then counts from that start. `PATCH` with `for_s` counts from now, and from its start while it has not begun. Instead of `devices` it may say `count`, with `class_keys` and `min_free_gib` (only with `count`; `400` beside `devices`): the server picks cards that nobody has booked for that time (section 20).
 - Two reservations on one card conflict (`409 override_conflict`); pauses do not.
 - A script that lends cards MUST NOT depend on the broker: it asks first and then pauses its own work whatever the answer was, or if there was none.
 

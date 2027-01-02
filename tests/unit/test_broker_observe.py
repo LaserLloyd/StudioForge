@@ -563,19 +563,23 @@ def test_a_driver_call_that_never_returns_stalls_nobody(app: Any) -> None:
         release.set()
 
 
-def test_stopping_while_it_writes_never_crashes(tmp_path: Path) -> None:
+@pytest.mark.parametrize(("rounds", "save_takes_s"), [(60, 0.0), (5, 0.1)], ids=["", "slow disk"])
+def test_stopping_while_it_writes_never_crashes(
+    tmp_path: Path, rounds: int, save_takes_s: float
+) -> None:
     """In a process of its own: the fault would be an access violation, not an exception."""
     program = ROOT / "tests" / "fixtures" / "broker_stop_race.py"
     done = subprocess.run(
-        [sys.executable, str(program), str(tmp_path), "60"],
+        [sys.executable, str(program), str(tmp_path), str(rounds), str(save_takes_s)],
         capture_output=True,
         text=True,
         timeout=240,
         cwd=ROOT,
         env={**os.environ, "PYTHONPATH": os.pathsep.join([str(ROOT / "src"), str(ROOT)])},
     )
-    assert done.returncode == 0, (done.returncode, done.stdout[-2000:], done.stderr[-2000:])
-    assert "ok: 60 rounds" in done.stdout
+    said = done.stdout.splitlines()[-1:]  # first, or a long log hides it
+    assert done.returncode == 0, (done.returncode, said, done.stderr[-2000:])
+    assert said and said[0].startswith(f"ok: {rounds} rounds"), said
 
 
 def test_a_call_that_keeps_the_database_does_not_keep_the_server(app: Any) -> None:

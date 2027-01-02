@@ -1257,8 +1257,23 @@ def reservations(ctx: typer.Context, json_out: bool = cli.JSON_OPTION) -> None:
         cli.STATE.console.print("nothing is reserved or paused")
 
 
-def _same(row: Mapping[str, Any], body: Mapping[str, Any]) -> bool:
-    """Whether a standing override already is what ``body`` asks for, its end aside."""
+def _fits(row: Mapping[str, Any], body: Mapping[str, Any], cards: list[dict[str, Any]]) -> bool:
+    """Whether the cards that the server picked for ``row`` are such as ``body`` asks for now."""
+    mine = [c for c in cards if c.get("index") in (row.get("devices") or [])]
+    classes, least = body.get("class_keys"), body.get("min_free_gib") or 0
+    return len(mine) == body["count"] and all(
+        (not classes or c.get("class_key") in classes) and (c.get("total_gib") or 0) >= least
+        for c in mine
+    )
+
+
+def _same(
+    row: Mapping[str, Any], body: Mapping[str, Any], cards: list[dict[str, Any]] | None = None
+) -> bool:
+    """Whether a standing override already is what ``body`` asks for, its end aside.
+
+    ``cards``: the server's, for a ``body`` that names a number of them."""
+    starts_in = max(0.0, (row.get("from") or 0) - (row.get("server_time") or 0))
     return (
         bool(row.get("mine"))
         and row.get("client_ref") == body.get("client_ref")
@@ -1268,11 +1283,13 @@ def _same(row: Mapping[str, Any], body: Mapping[str, Any]) -> bool:
             if body.get(name) is not None or row.get(name) is not None
         )
         and (
-            len(row.get("devices") or []) == body["count"]
+            _fits(row, body, cards or [])
             if "count" in body
             else sorted(row.get("devices") or []) == sorted(body.get("devices") or [])
         )
         and bool(row.get("preempt")) == bool(body.get("preempt"))
+        and row.get("host_memory_gib") == body.get("host_memory_gib")
+        and abs(starts_in - (body.get("starts_in_s") or 0)) <= 60
     )
 
 
@@ -1287,10 +1304,13 @@ async def set_override(
     """
     enforced = ENFORCED_FEATURE in found
     if body.get("client_ref"):
+        cards = None
+        if "count" in body:
+            cards = _rows(_dict(await client.get(f"{BASE}/state")).get("devices"))
         listing = await client.get(f"{BASE}/overrides")
         for row in _rows(listing.get("overrides") if isinstance(listing, dict) else None):
             ends_in = seconds + (body.get("starts_in_s") or 0)
-            if _same(row, body) and abs((row.get("until_in_s") or 0) - ends_in) <= 60:
+            if _same(row, body, cards) and abs((row.get("until_in_s") or 0) - ends_in) <= 60:
                 return {"enforced": enforced, **row, "already": True}
     made = await _send(client, "POST", f"{BASE}/overrides", {**body, "for_s": seconds})
     if not isinstance(made, dict) or not made.get("id"):
@@ -1462,7 +1482,8 @@ def reservations_extend(
     duration: str = _FOR,
     json_out: bool = cli.JSON_OPTION,
 ) -> None:
-    """Set another end, counted from now, without a gap. Only for what this key made."""
+    """Set another end, without a gap: counted from now, or from its start if it has not begun.
+    Only for what this key made."""
     cli.want_json(json_out)
     if not _OVERRIDE.fullmatch(override):
         usage(f"'{override}' is not a reservation id (ov_...)")

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import base64
 import binascii
+import math
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass, field
@@ -88,7 +89,8 @@ def number(
     value = body.get(name)
     if value is None:
         return None
-    if isinstance(value, bool) or not isinstance(value, int | float) or not value >= low:
+    plain = isinstance(value, int | float) and not isinstance(value, bool)
+    if not plain or not math.isfinite(value) or value < low:  # JSON's 1e999 is infinity
         raise wrong(name, f"must be a number, {low:g} or more")
     if high is not None and value > high:
         raise wrong(name, f"must be at most {high:g}")
