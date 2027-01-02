@@ -93,6 +93,9 @@ class BrokerService:
         self.changed = threading.Condition(self._lock)
         self.version = 0
         self.saved = True
+        #: The server stops: whoever comes now is told so and does not queue for the lock. Callers
+        #: without a pause would keep it from the stop, which waits for it only a moment.
+        self.ended = False
         self.counters = Counters()
         #: Called first in every call from outside, with the lock held: what the server knows and
         #: the broker does not yet (the lease book). It MUST be quick and MUST NOT raise.
@@ -163,11 +166,15 @@ class BrokerService:
     @contextmanager
     def locked(self) -> Iterator[None]:
         """The lock, but not for ever: a caller hears that the broker does not answer."""
-        if not self._lock.acquire(timeout=LOCK_WAIT_S):
+        if self.ended or not self._lock.acquire(timeout=LOCK_WAIT_S):
             raise BrokerRefusal(
                 "broker_not_ready", "The broker does not answer right now.", retry_after_s=5.0
             )
         try:
+            if self.ended:  # while it waited
+                raise BrokerRefusal(
+                    "broker_not_ready", "The broker does not answer right now.", retry_after_s=5.0
+                )
             yield
         finally:
             self._lock.release()
@@ -345,6 +352,8 @@ class BrokerService:
     ) -> tuple[list[dict[str, Any]], int | None]:
         if self._store is None:
             return [], None
+        if self.ended:
+            raise StoreError("closed")
         with self._lock:
             return self._store.audit(limit, since=since, cursor=cursor, tenants=tenants)
 

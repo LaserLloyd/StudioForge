@@ -361,6 +361,7 @@ class BrokerRuntime:
 
     def _stop(self) -> None:
         self._ending = True
+        self.service.ended = True  # first: the round that runs now needs the lock to finish
         self._book.on_change = None
         self._wake.set()
         if self._thread is not None:

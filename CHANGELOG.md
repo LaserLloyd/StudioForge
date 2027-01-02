@@ -13,6 +13,8 @@ the build implements, and the `build` field on `/health` names the exact commit.
 
 ### Fixed
 
+- **A stop closes the broker's database also while programs keep calling on a slow disk.** Once the server stops, later callers are turned
+  away at once instead of queueing for the lock that the stop needs.
 - **Windows: one connection that broke off at the wrong moment closed the API port until a restart (D117).** The process, the panel and the
   watchdog went on, and every program was refused. The server and the watchdog now go on listening.
 

@@ -12,18 +12,30 @@ import sys
 import threading
 import time
 from pathlib import Path
+from typing import Any
 
 from tests.unit.test_broker_observe import POLICY, make_app
 
 from studioforge.broker.api import BASE, Call
 from studioforge.broker.model import Caller
-from studioforge.broker.store import StoreError
+from studioforge.broker.store import BrokerStore, StoreError
 from studioforge.core.broker_runtime import DB_FILE, BrokerRuntime
 
 OWNER = Caller("local", "admin")
 
 
-def main(folder: Path, rounds: int) -> int:
+def slow_down(save_takes_s: float) -> None:
+    """Every save takes this long, as on a busy disk."""
+    save = BrokerStore.save
+
+    def slowly(self: BrokerStore, snapshot: Any) -> None:
+        save(self, snapshot)
+        time.sleep(save_takes_s)
+
+    BrokerStore.save = slowly  # type: ignore[method-assign]
+
+
+def main(folder: Path, rounds: int, save_takes_s: float) -> int:
     app = make_app(folder, policy=POLICY)
     unexpected: list[str] = []
     writes = 0
@@ -57,7 +69,7 @@ def main(folder: Path, rounds: int) -> int:
         runtime.start()
         for thread in threads:
             thread.start()
-        time.sleep(0.01 + 0.001 * (number % 17))
+        time.sleep(0.01 + 0.001 * (number % 17) + 5 * save_takes_s)
         runtime._stop()  # under full load, as a server that ends does it
         try:
             runtime._db.execute("SELECT 1")
@@ -80,4 +92,5 @@ def main(folder: Path, rounds: int) -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main(Path(sys.argv[1]), int(sys.argv[2])))
+    slow_down(float(sys.argv[3]))
+    sys.exit(main(Path(sys.argv[1]), int(sys.argv[2]), float(sys.argv[3])))
