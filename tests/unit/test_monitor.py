@@ -566,3 +566,56 @@ async def test_runner_reads_pre_monitor_history_and_restarts_once(
     row2 = await runner.check("m")
     assert row2["fix"]["action"] == "drop_slots"
     await runner.stop()
+
+
+async def test_a_crash_and_relaunch_between_two_checks_is_reported(tmp_path: Any) -> None:
+    """The relaunched child has a new start time, which took its crash for the normal count."""
+    from studioforge.core.monitor_runner import MonitorRunner
+
+    fake = _fake_manager(tmp_path, free_gib=(9.0, 9.0))
+    runner = MonitorRunner(fake)
+    runner.enable("m", mon.MonitorSpec())
+    child = fake.supervisor.instance
+    child.restarts = 2  # before anybody looked: not this monitor's news
+    await runner.tick()
+
+    def told(row: dict[str, Any]) -> list[str]:
+        return [i["message"] for i in row["issues"] if i["code"] == "restarted"]
+
+    assert told(await runner.check("m")) == []
+    child.restarts, child.started_at = 3, child.started_at + 60
+    await runner.tick()  # a baseline of the new child
+    (message,) = told(await runner.check("m"))
+    assert "restarted 1 time(s)" in message
+    assert told(await runner.check("m")) == [], "once"
+
+    child.restarts, child.started_at = 0, child.started_at + 60  # loaded anew
+    await runner.tick()
+    assert told(await runner.check("m")) == []
+    child.restarts, child.started_at = 1, child.started_at + 60
+    await runner.tick()
+    assert len(told(await runner.check("m"))) == 1
+
+
+async def test_a_model_that_never_answers_slots_is_checked_all_the_same(
+    tmp_path: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from studioforge.core import manager as manager_mod
+    from studioforge.core.monitor_runner import MonitorRunner
+
+    usage = (30 * GIB, {0: 16 * GIB, 1: 14 * GIB})
+    monkeypatch.setattr(manager_mod, "measure_child_vram", lambda probe, pid, devices: usage)
+    fake = _fake_manager(tmp_path, free_gib=(0.4, 9.0))  # one card is full: there is news
+    fake.supervisor.slot_rows = [[]]
+    runner = MonitorRunner(fake)
+    runner.enable("m", mon.MonitorSpec())
+    state = runner.get("m")
+    assert state is not None
+    await runner.tick()
+    assert not state.history, "not before it is due"
+    state.next_check_at = 0.0
+    await runner.tick()
+    assert len(state.history) == 1 and state.last_issues
+    assert state.next_check_at > 0.0
+    await runner.tick()
+    assert len(state.history) == 1, "and then one interval later"

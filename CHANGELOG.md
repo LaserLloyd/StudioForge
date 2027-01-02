@@ -13,6 +13,7 @@ the build implements, and the `build` field on `/health` names the exact commit.
 
 ### Fixed
 
+- **The monitor reports a model that crashed and was started again,** and checks one whose `/slots` has never answered.
 - **Planning ahead, after a review (D116).** A pause that names no cards counts for all of them in automatic placement and `move_to`. Extending a
   booking that has not begun counts from its start. Infinite numbers are refused instead of breaking the next reply. `sfctl reservations set`
   repeated with another `--class`, `--min-free`, `--memory` or `--in` makes another booking. Zero memory or duration is accepted.

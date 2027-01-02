@@ -215,7 +215,8 @@ class MonitorRunner:
                 not state.slots or state.child_started_at != instance.started_at
             ):
                 await self._take_baseline(state, instance, now)
-                continue
+                if state.slots or now < state.next_check_at:
+                    continue
             if now >= state.next_check_at:
                 try:
                     await self.check(model_id)
@@ -231,9 +232,10 @@ class MonitorRunner:
             state.pre_monitor_read = True
             with contextlib.suppress(Exception):
                 state.pre_monitor = await self._read_history(state.model_id)
-        if state.child_started_at != instance.started_at:
-            state.child_started_at = instance.started_at
-            state.restarts = int(getattr(instance, "restarts", 0) or 0)
+        restarts = int(getattr(instance, "restarts", 0) or 0)
+        if state.child_started_at is None or restarts < state.restarts:
+            state.restarts = restarts  # first look, or a reload began a new count
+        state.child_started_at = instance.started_at
 
     async def _read_history(self, model_id: str) -> dict[str, Any] | None:
         """The run's per-stream speed so far, from llama.cpp's lifetime counters.
