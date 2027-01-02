@@ -12,6 +12,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import functools
+import math
 import re
 import time
 from collections import OrderedDict, deque
@@ -67,6 +68,7 @@ from studioforge.core.leases import (
     AutoPlacement,
     LeaseBook,
     card_class_key,
+    check_amount,
     choose_auto_devices,
     holder_family,
     lease_store_for,
@@ -662,12 +664,10 @@ def _lease_needs(
     expected_duration_s: float | None,
 ) -> LeaseNeeds | None:
     """What the caller of an acquire said it needs (D116), or ``None``: nothing."""
-    for name, value in (
-        ("host_memory_gib", host_memory_gib),
-        ("expected_duration_s", expected_duration_s),
-    ):
-        if value is not None and (isinstance(value, bool) or not value > 0):
-            raise BadRequestError(f"{name} must be a positive number", param=name)
+    check_amount("host_memory_gib", host_memory_gib)
+    check_amount("expected_duration_s", expected_duration_s)
+    if min_free_gib is not None and not math.isfinite(min_free_gib):
+        min_free_gib = None  # the placement answers it, as ever; here it is only kept
     if min_free_gib is None and not class_keys and not host_memory_gib and not expected_duration_s:
         return None
     return LeaseNeeds(

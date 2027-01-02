@@ -13,7 +13,7 @@ import time
 from pathlib import Path
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field, computed_field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, computed_field, field_validator
 
 from studioforge.config import FlashAttn, KvCacheType, SplitMode
 
@@ -1452,6 +1452,9 @@ class LeaseInstance(BaseModel):
 
 class LeaseNeeds(BaseModel):
     """What the holder of a lease said it needs (D116), so that other cards can be found for it."""
+
+    # No JSON has a word for infinity: one in a stored row would break every reply that shows it.
+    model_config = ConfigDict(allow_inf_nan=False)
 
     #: GiB free per card, as asked for (``min_free_gib``).
     min_free_gib: float | None = None

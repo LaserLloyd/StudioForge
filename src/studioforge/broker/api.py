@@ -816,6 +816,10 @@ def _override_fields(body: Mapping[str, Any]) -> dict[str, Any]:
         raise wire.wrong("for_s", "cannot stand beside until")
     if ref is not None and not (isinstance(ref, str) and _REF.fullmatch(ref)):
         raise wire.wrong("client_ref", "must be an opaque id of at most 40 characters")
+    if body.get("count") is None:
+        for name in ("class_keys", "min_free_gib"):
+            if body.get(name) is not None:
+                raise wire.wrong(name, "goes with count; devices names the cards")
     return {
         "devices": wire.cards(body.get("devices"), "devices"),
         "tenant": tenant,

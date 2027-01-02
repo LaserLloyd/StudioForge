@@ -113,7 +113,7 @@ flowchart LR
   ([`DECISIONS.md`](../DECISIONS.md) D46, D48).
 - **Drop-in for LM Studio.** Same port, same `/v1/models` behaviour, same library on disk —
   switching a client is a host change.
-- **Built for agents.** 43 MCP tools with a catalog that hands an agent the exact load
+- **Built for agents.** 47 MCP tools with a catalog that hands an agent the exact load
   arguments, a benchmarking playbook it can follow, and recovery tools that survive a wedged server.
 - **One call answers "do I even need to load anything?"** `check_loaded_model(min_params="20b",
   vision=true)` asks whether what is *already* resident clears the bar — size, and capabilities

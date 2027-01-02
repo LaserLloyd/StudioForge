@@ -932,6 +932,8 @@ class BrokerRuntime:
         tenant, _ = self.policy.match(caller, holder[:MAX_TEXT])
         now = self._wall()
         end = math.inf if for_s is None else now + for_s
+        reading = self.service.broker.reading
+        every = tuple(card.index for card in reading.cards) if reading is not None else ()
         out: dict[int, int] = {}
         for override in calmly(self.service.broker.overrides.values):
             over = override.until_wall is not None and override.until_wall <= now
@@ -943,7 +945,7 @@ class BrokerRuntime:
                 mark = 1
             else:
                 continue
-            for device in override.devices:
+            for device in override.devices or every:  # a pause without cards is for all of them
                 out[device] = max(mark, out.get(device, mark))
         return out
 

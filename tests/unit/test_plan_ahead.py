@@ -319,3 +319,62 @@ def test_the_panel_says_it_in_words(http: TestClient, app: Any) -> None:
     assert facts["Waiting"] == ("Nobody", False)
     assert "images uses up to 12 GiB" in facts["System memory"][0]
     assert facts["Model disk"] == ("12 GiB free, almost full", True)
+
+
+# -- found in a review -------------------------------------------------------------------------
+
+
+def test_a_pause_that_names_no_cards_is_for_all_of_them(http: TestClient, app: Any) -> None:
+    app.state.config.leases.plan_ahead = True
+    app.state.broker.round()
+    pause = {"kind": "pause_tenant", "target": {"tenants": ["images"]}, "for_s": 600}
+    assert http.post(f"{BASE}/overrides", json=pause).status_code == 201
+    assert app.state.broker.bookings("images", None, None, None) == {0: 1, 1: 1, 2: 1, 3: 1}
+    assert app.state.broker.bookings("video", None, None, None) == {}
+    take(http, devices=[1], **IMAGES)
+    assert "move_to" not in asked(http, app, [1])
+
+
+@pytest.mark.parametrize("value", ["1e999", "NaN", "-1", "true", "1" + "0" * 400])
+def test_a_number_that_no_reply_can_carry_is_refused(http: TestClient, value: str) -> None:
+    got = take(http, holder="video", devices=[1])
+    path, json_body = f"/api/leases/{got['id']}", {"content-type": "application/json"}
+    body = f'{{"renew_time": "now", "expected_remaining_s": {value}}}'
+    assert http.patch(path, content=body, headers=json_body).status_code == 400
+    for name in ("expected_duration_s", "host_memory_gib"):
+        if value == "true":
+            continue  # the route's own reading of a flag as 1 is older than this
+        body = f'{{"devices": [2], "holder": "translate", "{name}": {value}}}'
+        assert http.post("/api/leases", content=body, headers=json_body).status_code in (400, 422)
+    body = f'{{"kind": "reserve_devices", "tenant": null, "devices": [3], "for_s": {value}}}'
+    reply = http.post(f"{BASE}/overrides", content=body, headers=json_body)
+    assert reply.status_code == 400
+    again = http.post("/api/leases", json={"devices": [1], "holder": "translate"})
+    assert again.status_code == 409, "the next caller gets its own answer"
+
+
+def test_a_stored_infinity_does_not_come_back() -> None:
+    row = {"id": "a", "devices": [0], "holder": "x", "created_at": 1.0, "last_activity_at": 1.0}
+    assert lease_from_row({**row, "needs": {"expected_end_at": float("inf")}}).needs is None
+
+
+def test_nothing_needed_may_be_said_as_zero(http: TestClient) -> None:
+    got = take(http, devices=[1], holder="video", host_memory_gib=0, expected_duration_s=0)
+    assert "needs" not in got
+
+
+def test_a_booking_to_come_is_extended_from_its_start(http: TestClient, app: Any) -> None:
+    app.state.broker.round()
+    made = book(http, "video", devices=[1], starts_in_s=3600, for_s=1800).json()
+    path = f"{BASE}/overrides/{made['id']}"
+    longer = http.patch(path, json={"for_s": 3600}).json()
+    assert longer["until"] - longer["from"] == pytest.approx(3600, abs=5)
+    running = book(http, "video", devices=[2], for_s=600).json()
+    path = f"{BASE}/overrides/{running['id']}"
+    assert http.patch(path, json={"for_s": 900}).json()["until_in_s"] == pytest.approx(900, abs=5)
+
+
+@pytest.mark.parametrize("wish", [{"class_keys": [BIG]}, {"min_free_gib": 30}])
+def test_a_booking_of_named_cards_takes_no_wishes(http: TestClient, wish: dict[str, Any]) -> None:
+    refused = book(http, "video", devices=[2], for_s=600, **wish)
+    assert refused.status_code == 400 and refused.json()["param"] in wish

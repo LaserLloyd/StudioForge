@@ -36,6 +36,7 @@ import asyncio
 import contextlib
 import functools
 import ipaddress
+import math
 import re
 import socket
 import ssl
@@ -283,6 +284,19 @@ def lease_from_row(row: Mapping[str, Any]) -> GpuLease:
         instances=_instances_from_row(row),
         needs=_needs_from_row(row),
     )
+
+
+def check_amount(name: str, value: Any) -> None:
+    """``value`` is ``None`` or a number that can be sent on: finite, 0 or more (D116)."""
+    if value is None:
+        return
+    plain = isinstance(value, int | float) and not isinstance(value, bool)
+    try:
+        good = plain and math.isfinite(value) and value >= 0
+    except OverflowError:  # an integer beyond every float
+        good = False
+    if not good:
+        raise BadRequestError(f"{name} must be a number, 0 or more", param=name)
 
 
 def _needs_from_row(row: Mapping[str, Any]) -> LeaseNeeds | None:

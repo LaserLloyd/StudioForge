@@ -13,6 +13,10 @@ the build implements, and the `build` field on `/health` names the exact commit.
 
 ### Fixed
 
+- **Planning ahead, after a review (D116).** A pause that names no cards counts for all of them in automatic placement and `move_to`. Extending a
+  booking that has not begun counts from its start. Infinite numbers are refused instead of breaking the next reply. `sfctl reservations set`
+  repeated with another `--class`, `--min-free`, `--memory` or `--in` makes another booking. Zero memory or duration is accepted.
+- **Windows: a fault of the accept that lasts no longer takes a processor for itself,** and clients that vanish no longer log a traceback each (D117).
 - **A stop closes the broker's database also while programs keep calling on a slow disk.** Once the server stops, later callers are turned
   away at once instead of queueing for the lock that the stop needs.
 - **Windows: one connection that broke off at the wrong moment closed the API port until a restart (D117).** The process, the panel and the

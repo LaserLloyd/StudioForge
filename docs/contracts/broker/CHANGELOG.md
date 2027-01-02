@@ -12,6 +12,7 @@ Planning ahead (D116, `BROKER.md` section 20). Everything is new and optional.
 - The vacate request has `move_to` (`[{index, class_key, free_gib}]`) when `leases.plan_ahead` is on and free cards fit the holder.
 
 - While a disk is almost full, replies about a lease have `disk_low`, and the event `disk.low` goes out (`resource`: `system_disk` or `model_disk`).
+- `PATCH /overrides/{id}` with `for_s` counts from the start of a reservation that has not begun. `class_keys` and `min_free_gib` beside `devices` are refused on a reservation. Numbers must be finite.
 - The fake broker knows all of this: `FakeBroker(plan_ahead=True)`, `GET /plan`, `set_disk()`. Its reservations now conflict only when their times overlap, as the server's do.
 
 ## rc5 → rc6 (2026-12-24)

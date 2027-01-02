@@ -1028,6 +1028,9 @@ class Broker:
         if for_s is not None or not isinstance(until_wall, _Unset):
             given = None if isinstance(until_wall, _Unset) else until_wall
             after.until_wall = self._end_of(given, for_s)
+            if for_s is not None and after.until_wall is not None:
+                # One that has not begun: from its start, as when it was made.
+                after.until_wall += max(0.0, (after.from_wall or 0.0) - self._clock.wall())
             self._check_end(after)
         if devices is not None:
             after.devices = tuple(sorted(set(devices)))
